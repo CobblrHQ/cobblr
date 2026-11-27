@@ -1,3 +1,4 @@
+import { heldInside } from "@cobblr/platform-contract/held-inside";
 import { handedRecord } from "./handed-record.js";
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
@@ -442,6 +443,9 @@ async function undoSendUnlocked(orgId: string, userId: string, offerId: string, 
       if (current && !t.target_after) throw new SendError("This item was filed after it arrived. Remove it here before undoing the send.");
       if (current && t.target_after && !sameSendSnapshot(current, t.target_after)) throw new SendError("The received record changed since the send. Keep those changes or remove it before undoing.");
       if (current && t.target_related !== undefined && !sameSendSnapshot((await writer.snapshotDeletion?.(target.id, state.record.id))?.related, t.target_related)) throw new SendError("The received record's related records changed since the send. Keep them or remove the arrival before undoing.");
+      // People there may have put things in what arrived: an Undo's delete
+      // would empty it in a workspace that is not the sender's (#9775).
+      if (current && (await heldInside(target.id, state.record.kind, state.record.id)).length) throw new SendError("Things are kept in the received record now. Take them out there before undoing the send.");
       if (!checkOnly) {
         await writer.delete(target.id, state.record.id);
         await forgetDeletedTarget(target.id, state.record.kind, state.record.id);
@@ -573,6 +577,9 @@ async function refuseUnsentDependents(orgId: string, kind: string, id: string, u
   if (writer?.retire && writer.unretire) return;
   const related = object((await writer?.snapshotDeletion?.(orgId, id))?.related);
   if ([related.rows, related.cleared].some((rows) => Array.isArray(rows) && rows.length)) throw new SendError("This record has related records that are not travelling. Copy it instead, or move those records first.");
+  // A move deletes the source, and a delete takes every record under it and
+  // empties what is kept in it, none of which travels (#9775).
+  if ((await heldInside(orgId, kind, id)).length) throw new SendError("Things are kept in this record that are not travelling. Copy it instead, or move those things out first.");
 }
 
 export { sendThing, sendFieldDefs, sendWriter, refuseUnsentDependents, membership as sendMembership, mayCreate as mayCreateSend, unrestrictedToken as requireSendToken };

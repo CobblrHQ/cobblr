@@ -33,6 +33,19 @@ export function notSecurityReason(messages, subjects) {
   return null;
 }
 
+/** PURE. What lint:changelog says when a branch owes a security entry. A
+ *  commit whose subject names security can't waive it, so that commit is told
+ *  what it needs and never offered the Not-security line the lint then
+ *  ignores (#9772). */
+export function owedEntryMessage(owed, subjects) {
+  const named = subjects.find((s) => SECURITY_SUBJECT.test(s));
+  const head =
+    `[lint:changelog] ✗ this PR changes who gets in (${owed.join("; ")}) and adds no "type: security" entry.\n` +
+    '  Add one, so a person on an older release knows to move: pnpm run new:changelog "<what can no longer happen>" --type security';
+  if (named) return `${head}\n  "${named}" names security in its subject, so it always carries an entry: a Not-security line does not waive it.`;
+  return `${head}\n  Not a security change? Add this line to a commit message: Not-security: <why>`;
+}
+
 /** PURE. Does an entry's frontmatter say `type: security`? */
 export function isSecurityEntry(raw) {
   const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---/.exec(raw)?.[1] ?? "";

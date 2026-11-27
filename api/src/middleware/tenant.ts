@@ -304,6 +304,7 @@ export async function withTenant(
     // The rest of the request runs inside the probe, which stops it there.
     const probe = takeGateProbe(req.get(GATE_PROBE_HEADER));
     if (probe) {
+      // capability-except code:release-before-answer: settles a gate probe after the answer; it releases no claim and its updateTable is another route's
       res.on("finish", () => settleGateProbe(probe));
       runInGateProbe(probe, next);
       return;

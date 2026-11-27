@@ -455,6 +455,23 @@ testSupportRouter.post("/test-support/runtime-module", async (req, res, next) =>
     next(err);
   }
 });
+// Arm a named fault point (packages/platform-contract/src/test-faults.ts) for one workspace (#4115).
+// Body: { slug, name, times }.
+testSupportRouter.post("/test-support/fault", async (req, res, next) => {
+  try {
+    const { slug, name, times } = (req.body ?? {}) as { slug?: string; name?: string; times?: number };
+    const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
+    if (!o || typeof name !== "string" || typeof times !== "number") {
+      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace, a fault name and times required" } });
+      return;
+    }
+    const { armTestFault } = await import("@cobblr/platform-contract/test-faults");
+    armTestFault(name, o.id, times);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
 // The next record moves in one workspace die between their two commits (#9071). Body: { slug, times }.
 testSupportRouter.post("/test-support/move-fails", async (req, res, next) => {
   try {

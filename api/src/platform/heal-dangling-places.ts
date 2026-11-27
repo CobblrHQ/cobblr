@@ -104,3 +104,32 @@ export function registerDanglingPlacesHeal(): void {
     },
   });
 }
+
+/** PERMANENT RECONCILE: a place delete that died after the place was gone and
+ *  before its things came out (place-delete.ts takes them out after the
+ *  commit, #4115) leaves things naming that place; this takes them out, the
+ *  way the delete would have, on every round. Undo still puts each back: the
+ *  record kept before the delete holds where each one was.
+ *  BORN WITH: nothing (a workspace with no deleted place has nothing here). */
+export function registerFinishPlaceDeletes(): void {
+  platform().sweeps.register({
+    name: "placement.finish-place-deletes",
+    everyMs: 30 * 60_000,
+    // Only a workspace that deleted a place lately can hold a delete that died
+    // halfway; the rest cost no connection. A week covers a box that was down.
+    candidates: async (orgIds, { named }) => {
+      if (named || !orgIds.length) return orgIds;
+      const { meta } = await import("../db/meta.js");
+      const since = new Date(Date.now() - 7 * 86_400_000);
+      const rows = await sql<{ org_id: string }>`
+        select distinct org_id::text as org_id from deleted_records
+         where entity_kind = ${LOCATION} and deleted_at > ${since} and org_id::text = any(${orgIds})`.execute(meta as unknown as Kysely<unknown>);
+      return rows.rows.map((r) => r.org_id);
+    },
+    visit: async ({ orgId, db }) => {
+      const n = await healDanglingPlacesIn(kyselyDanglingPlacesStore(orgId, db as Kysely<unknown>, new Date()));
+      if (n) console.log(`[placement] org ${orgId}: finished a place delete, took ${n} thing${n === 1 ? "" : "s"} out`);
+      return { finished: n };
+    },
+  });
+}

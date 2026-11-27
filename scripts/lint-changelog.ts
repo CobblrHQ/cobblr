@@ -31,7 +31,7 @@ import { ALL_ENTRY_TYPES, AUDIENCE_TYPES, isInternalChangelogEntry } from "./pub
 // plain .mjs module, shared with docs-flush so this gate and the
 // release-time splice can never disagree about what "the heading exists" means
 import { findHeadingLine, headingsAlreadyIn, listHeadings, paragraphsAlreadyIn, parseDocsTarget, resolveDocsTarget } from "./docs-target.mjs";
-import { isSecurityEntry, notSecurityReason, securityReasons } from "./lib/security-changelog.mjs";
+import { isSecurityEntry, notSecurityReason, owedEntryMessage, securityReasons } from "./lib/security-changelog.mjs";
 import { areaForScope, AREAS_FILE, GUIDE_INDEX } from "./lib/user-guide.mjs";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
 
@@ -362,11 +362,7 @@ if (owed.length && !touchedEntries.some((f) => isSecurityEntry(readFileSync(f, "
   if (why) {
     console.log(`[lint:changelog] ${owed.join("; ")}: no security entry, because "${why}"`);
   } else {
-    console.error(
-      `[lint:changelog] ✗ this PR changes who gets in (${owed.join("; ")}) and adds no "type: security" entry.\n` +
-        '  Add one, so a person on an older release knows to move: pnpm run new:changelog "<what can no longer happen>" --type security\n' +
-        "  Not a security change? Add this line to a commit message: Not-security: <why>",
-    );
+    console.error(owedEntryMessage(owed, subjects));
     process.exit(1);
   }
 }

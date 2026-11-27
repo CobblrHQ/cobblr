@@ -32,6 +32,9 @@ export interface HoldingsOutcome {
   retired: number;
   /** Places whose location is not mirrored yet; the next run adds them. */
   unmapped: Array<{ section: string; externalId: string }>;
+  /** Places the source dropped that were kept, because a person had put
+   *  something in them; one sentence each (#4115). */
+  kept: string[];
 }
 
 /** The card's identity as it stands now (not as the source says), so a place
@@ -75,7 +78,7 @@ export async function reconcileHoldings(args: {
 }): Promise<HoldingsOutcome> {
   const { db, ref, writer, targetKind, cardId } = args;
   const section = holdingsSectionOf(args.typeKey);
-  const out: HoldingsOutcome = { added: 0, moved: 0, retired: 0, unmapped: [] };
+  const out: HoldingsOutcome = { added: 0, moved: 0, retired: 0, unmapped: [], kept: [] };
   const mine = await db
     .selectFrom("core_integrations_synced_records")
     .selectAll()
@@ -89,10 +92,13 @@ export async function reconcileHoldings(args: {
 
   for (const m of mine) {
     if (wanted.has(m.external_id)) continue;
-    await deleteMirror(writer, ref.orgId, m.cobblr_entity_id);
+    const held = await deleteMirror({ db, ref, kind: targetKind, writer, id: m.cobblr_entity_id });
     await unpair(ref, targetKind, m.cobblr_entity_id, cardId);
     await db.updateTable("core_integrations_synced_records").set({ deleted_at: new Date(), updated_at: new Date() }).where("id", "=", m.id).execute();
-    out.retired++;
+    if (held) {
+      const name = (await platform().entities.snapshot(ref.orgId, targetKind, m.cobblr_entity_id).catch(() => null))?.name;
+      out.kept.push(`${String(name ?? m.external_id)}: a place the source dropped, kept here because it holds ${held === 1 ? "something" : `${held} things`} put there in Cobblr; no longer synced`);
+    } else out.retired++;
   }
 
   const identity = identityOf(args.card);
@@ -138,8 +144,7 @@ export async function reconcileHoldings(args: {
 }
 
 /** The card is going away: so are the places the source gave it. */
-export async function retireHoldingsOf(args: { db: Kysely<CoreIntegrationsDB>; ref: HoldingsRef; writer: EntityWriter; targetKind: string; typeKey: string; cardExternalId: string; cardId: string }): Promise<number> {
+export async function retireHoldingsOf(args: { db: Kysely<CoreIntegrationsDB>; ref: HoldingsRef; writer: EntityWriter; targetKind: string; typeKey: string; cardExternalId: string; cardId: string }): Promise<HoldingsOutcome> {
   const { cardExternalId, ...rest } = args;
-  const out = await reconcileHoldings({ ...rest, cardExternalId, card: null, holdings: [] });
-  return out.retired;
+  return reconcileHoldings({ ...rest, cardExternalId, card: null, holdings: [] });
 }

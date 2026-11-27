@@ -2,6 +2,12 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-11-27
+
+### Fixes
+- If deleting a place fails partway, everything kept there stays where it was. Before, the things inside could lose their place while the place itself stayed, and Recently deleted listed a place that was still there.
+- A scan that could not be filed, for example because it goes to an app you removed, stays in your inbox. It could briefly disappear from the list when the refusal came back, as if it had been filed.
+
 ## 2026-11-26
 
 ### Security
@@ -10,6 +16,8 @@ User-facing changes, newest first. Dates are release dates.
 ### Fixes
 - After a power cut, the api waits for its database to finish crash recovery however long it takes, instead of giving up after ten minutes and restarting into the same wait.
 - When the AI model a change is planned on takes the request and then says nothing for two minutes, Cobb now asks the next model on the same connection instead of failing, and the next request starts on the model that answered. When none is left, Cobb says the AI is taking too long to answer, not that it could not be reached.
+- When a synced location disappears from Homebox, Snipe-IT or Part-DB, a place you have filled in Cobblr is kept. The sync used to delete the place along with the shelves you made inside it, and the things kept there lost their place. Now the sync stops syncing that place, keeps it with everything in it, and says so in its last run.
+- Undoing a scan, an import or a send no longer deletes a bin, place or record you have since put things in. It stays with everything inside it and says why. A shared copy that people in your workspace have filled also stays when the original is removed.
 
 ## 2026-11-22
 

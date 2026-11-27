@@ -33,7 +33,7 @@ import { type Kysely } from "kysely";
 import type { CoreIntegrationsDB } from "../db.js";
 import { edgeRelayFetch } from "./edge-fetch.js";
 import { reconcileHoldings, retireHoldingsOf } from "./holdings.js";
-import { deleteMirror } from "./delete-mirror.js";
+import { deleteMirror, heldByAPerson } from "./delete-mirror.js";
 
 /** A resolved, decrypted handle to one sync connection. */
 export interface SyncConnectionRef {
@@ -75,6 +75,11 @@ export interface ReconcileResult {
   /** Records the target refused to write or delete, one sentence each.
    *  The rest of the run carries on; a run with any is a warning. */
   failed: string[];
+  /** Records the source dropped that were kept here, because a person had
+   *  put something in them (a shelf, or a box of bolts) that this sync did not
+   *  bring in. The sync lets go of them instead of deleting it all, one
+   *  sentence each; a run with any is a warning (#4115). */
+  keptRecords: string[];
   /** Fields where the person's Cobblr value was kept over a different one at
    *  the source (the section's rule is "Cobblr wins" or "ask"). Counted, so a
    *  run that kept something says so; listed below only when it is to ask. */
@@ -118,7 +123,7 @@ export function runStatusOf(result: ReconcileResult): {
   last_conflicts: { conflicts: ConflictNote[]; ambiguous: AmbiguousNote[] };
 } {
   const last_conflicts = { conflicts: result.conflicts.slice(0, 100), ambiguous: result.ambiguous.slice(0, 100) };
-  const said = [...result.failed, ...result.unmapped, ...conflictWords(result)];
+  const said = [...result.failed, ...(result.keptRecords ?? []), ...result.unmapped, ...conflictWords(result)];
   if (!said.length) return { last_status: "ok", last_error: null, last_conflicts };
   const head = said.slice(0, 3).join("; ");
   const more = said.length > 3 ? ` (and ${said.length - 3} more)` : "";
@@ -445,11 +450,12 @@ function upsertOne(
   type: SyncEntityType,
   record: SyncRecord,
   run: RunCtx,
-): Promise<{ action: UpsertAction; tagsFailed: number; unmapped: Unmapped[] }> {
+): Promise<{ action: UpsertAction; tagsFailed: number; unmapped: Unmapped[]; keptRecords?: string[] }> {
   return oneAtATime(`${ref.connectorRowId}:${type.key}:${record.externalId}`, async () => {
     const res = await upsertOneLocked(db, ref, type, record, run);
     if (!record.holdings || res.action === "ask") return res;
-    return { ...res, unmapped: [...res.unmapped, ...(await settleHoldings(db, ref, type, record))] };
+    const held = await settleHoldings(db, ref, type, record);
+    return { ...res, unmapped: [...res.unmapped, ...held.unmapped], keptRecords: held.kept };
   });
 }
 
@@ -457,7 +463,7 @@ function upsertOne(
  *  unchanged card too: it is cheap (one read, a hash per place) and a place
  *  that could not be written last time, its location not mirrored yet, is
  *  written now. */
-async function settleHoldings(db: Kysely<CoreIntegrationsDB>, ref: SyncConnectionRef, type: SyncEntityType, record: SyncRecord): Promise<Unmapped[]> {
+async function settleHoldings(db: Kysely<CoreIntegrationsDB>, ref: SyncConnectionRef, type: SyncEntityType, record: SyncRecord): Promise<{ unmapped: Unmapped[]; kept: string[] }> {
   const writer = await platform().entities.getWriter(ref.orgId, type.targetKind);
   const row = await db
     .selectFrom("core_integrations_synced_records")
@@ -467,7 +473,7 @@ async function settleHoldings(db: Kysely<CoreIntegrationsDB>, ref: SyncConnectio
     .where("external_id", "=", record.externalId)
     .where("deleted_at", "is", null)
     .executeTakeFirst();
-  if (!writer || !row) return [];
+  if (!writer || !row) return { unmapped: [], kept: [] };
   const card = writer.read ? await writer.read(ref.orgId, row.cobblr_entity_id).catch(() => null) : null;
   const out = await reconcileHoldings({
     db,
@@ -480,7 +486,7 @@ async function settleHoldings(db: Kysely<CoreIntegrationsDB>, ref: SyncConnectio
     card: card as Record<string, unknown> | null,
     holdings: record.holdings ?? [],
   });
-  return out.unmapped.map((u) => ({ field: "holding location", section: u.section, externalId: u.externalId }));
+  return { unmapped: out.unmapped.map((u) => ({ field: "holding location", section: u.section, externalId: u.externalId })), kept: out.kept };
 }
 
 /** Work for one source id runs one at a time, in order. Create-or-link is a
@@ -824,13 +830,16 @@ async function attachTags(orgId: string, targetKind: string, id: string, tags: s
 }
 
 /** How many tombstones a reconcile runs at once. */
-/** Tombstone one external id: delete the mirror + mark the map row. */
+/** Tombstone one external id: delete the mirror + mark the map row. Or, when
+ *  a person has put something in it, keep it and let go of the mirror. What
+ *  comes back says whether it was deleted, and one sentence for each record
+ *  kept (it, or a holding of it). */
 async function tombstoneOne(
   db: Kysely<CoreIntegrationsDB>,
   ref: SyncConnectionRef,
   type: SyncEntityType,
   externalId: string,
-): Promise<boolean> {
+): Promise<{ deleted: boolean; kept: string[] }> {
   const row = await db
     .selectFrom("core_integrations_synced_records")
     .selectAll()
@@ -839,17 +848,23 @@ async function tombstoneOne(
     .where("external_id", "=", externalId)
     .where("deleted_at", "is", null)
     .executeTakeFirst();
-  if (!row) return false;
+  if (!row) return { deleted: false, kept: [] };
   const writer = await platform().entities.getWriter(ref.orgId, type.targetKind);
   if (!writer) throw new Error(`sync: no entity writer registered for ${type.targetKind}`);
-  await retireHoldingsOf({ db, ref, writer, targetKind: type.targetKind, typeKey: type.key, cardExternalId: externalId, cardId: row.cobblr_entity_id });
-  await deleteMirror(writer, ref.orgId, row.cobblr_entity_id);
+  const held = await heldByAPerson(db, ref, type.targetKind, writer, row.cobblr_entity_id);
+  if (held) {
+    const name = (await platform().entities.snapshot(ref.orgId, type.targetKind, row.cobblr_entity_id).catch(() => null))?.name;
+    await db.updateTable("core_integrations_synced_records").set({ deleted_at: new Date(), updated_at: new Date() }).where("id", "=", row.id).execute();
+    return { deleted: false, kept: [`${String(name ?? externalId)}: gone from the source, kept here because it holds ${held === 1 ? "something" : `${held} things`} put there in Cobblr; no longer synced`] };
+  }
+  const holdings = await retireHoldingsOf({ db, ref, writer, targetKind: type.targetKind, typeKey: type.key, cardExternalId: externalId, cardId: row.cobblr_entity_id });
+  await deleteMirror({ db, ref, kind: type.targetKind, writer, id: row.cobblr_entity_id });
   await db
     .updateTable("core_integrations_synced_records")
     .set({ deleted_at: new Date(), updated_at: new Date() })
     .where("id", "=", row.id)
     .execute();
-  return true;
+  return { deleted: true, kept: holdings.kept };
 }
 
 /** Order records so a parent is always upserted before its children — the
@@ -924,6 +939,7 @@ async function reconcileOnce(
   let tagsFailed = 0;
   const unmapped: string[] = [];
   const failed: string[] = [];
+  const keptFromHoldings: string[] = [];
   const source = type.sourceLabel || ref.connectorId;
   for (const r of ordered) {
     // One record the target refuses must not fail the section: a single
@@ -938,6 +954,7 @@ async function reconcileOnce(
     }
     tagsFailed += res.tagsFailed;
     for (const w of unmappedWords(res.unmapped, source)) unmapped.push(`${String(r.fields.name ?? r.externalId)}: ${w}`);
+    keptFromHoldings.push(...(res.keptRecords ?? []));
     if (res.action === "created") created++;
     else if (res.action === "updated") updated++;
     else if (res.action === "linked") linked++;
@@ -963,11 +980,12 @@ async function reconcileOnce(
       return await tombstoneOne(db, ref, type, m.external_id);
     } catch (err) {
       failed.push(`${source} ${m.external_id}: could not delete: ${(err as Error).message}`);
-      return false;
+      return { deleted: false, kept: [] };
     }
   });
-  const tombstoned = done.filter(Boolean).length;
-  return { created, updated, linked, tombstoned, total: records.length, tagsFailed, unmapped, failed, kept: run.kept, conflicts: run.conflicts, ambiguous: run.ambiguous };
+  const tombstoned = done.filter((d) => d.deleted).length;
+  const keptRecords = [...keptFromHoldings, ...done.flatMap((d) => d.kept)];
+  return { created, updated, linked, tombstoned, total: records.length, tagsFailed, unmapped, failed, keptRecords, kept: run.kept, conflicts: run.conflicts, ambiguous: run.ambiguous };
 }
 
 /** Dry run: what runReconcile WOULD do, computed without a single write — the

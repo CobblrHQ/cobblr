@@ -1,3 +1,4 @@
+import { heldInside, type HeldThing } from "@cobblr/platform-contract/held-inside";
 import { shareChildrenFor } from "./share-children.js";
 import { isOwnLink } from "./share-sync.js";
 // The mirror: what the owner shares, copied into the share space, kept in step
@@ -440,6 +441,18 @@ export async function copyOf(orgId: string, kind: string, ref: string): Promise<
   return all.items[0]?.id ?? null;
 }
 
+/** What the receiving workspace's people put in a copy: everything a delete of
+ *  it would take, less the share's own copies (they carry their origin). */
+async function theirsInside(orgId: string, kind: string, id: string): Promise<HeldThing[]> {
+  const theirs: HeldThing[] = [];
+  for (const h of await heldInside(orgId, kind, id)) {
+    const snap = await platform().entities.snapshot(orgId, h.kind, h.id).catch(() => null);
+    const meta = (snap?.metadata ?? {}) as Record<string, unknown>;
+    if (!meta[ORIGIN_REF_KEY]) theirs.push(h);
+  }
+  return theirs;
+}
+
 /** The one way a copy is made: always carrying where it came from
  *  (lint:mirror-copies-carry-origin). */
 async function createMirrorCopy(link: ShareLinkRow, kind: string, ref: string, fields: Record<string, unknown>, metadata: Record<string, unknown>): Promise<string> {
@@ -783,7 +796,10 @@ export function registerShareMirrorOps(): void {
     // endpoints (a project) was never removed here when only a native
     // writer was looked for.
     const w = await copyWriter(link, origin.kind);
-    await w?.delete(link.org_id, id);
+    // The copy is this workspace's to fill: one its people have put things in
+    // stays, with them, and only stops mirroring (#9775). Copies inside it
+    // (a shared shelf under a shared rack) are the share's, not theirs.
+    if (!(await theirsInside(link.org_id, origin.kind, id)).length) await w?.delete(link.org_id, id);
     await meta.deleteFrom("share_copy_base").where("link_id", "=", link.id).where("origin_kind", "=", origin.kind).where("origin_id", "=", origin.id).execute();
   });
 }

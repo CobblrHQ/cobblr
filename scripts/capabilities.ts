@@ -212,6 +212,18 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     kind: "owns",
+    id: "code:release-before-answer",
+    what: "a claim a request took is put back before its failed answer goes out (releaseBeforeAFailedAnswer), never in a finish or close hook",
+    why: "a refused filing released its scan row in res.once(\"finish\"), after the 409 had gone out, so a page refetching on the refusal saw the row resolved and the book vanished from the inbox, filed nowhere (#9759)",
+    owner: "packages/platform-contract/src/release-before-answer.ts",
+    scope: ["api/src/**/*.ts", "modules/*/src/**/*.ts"],
+    detect: /res\.(once|on)\(\s*["'`](finish|close)["'`]/,
+    also: /updateTable\(/,
+    use: 'releaseBeforeAFailedAnswer(res, () => db.updateTable(...).set({ status: row.status }).where(...).execute())  // import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer"',
+    except: {},
+  },
+  {
+    kind: "owns",
     id: "code:web-link",
     what: "every link a schema takes is a web address (http or https): webLink, never a bare zod .url()",
     why: "z.string().url() takes any scheme the URL parser reads, so a part's supplier link was stored as javascript:alert(document.cookie) and kept, and anything that rendered it as a link ran script for whoever followed it (#9709)",

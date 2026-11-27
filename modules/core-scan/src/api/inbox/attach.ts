@@ -1,5 +1,6 @@
 // A scan of something already here: tracked matches, place, attach, unconfirm, and a bin's contents.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
+import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer";
 import { Router } from "express";
 import { attachPhotoFileId } from "../../services/attach-photo.js";
 import { appendScanHistory } from "../../services/scan-history.js";
@@ -29,6 +30,7 @@ import { mergeMeta } from "../../services/metadata.js";
 import { FILED_SEEN_KEY, SENDING_BACK_EXPIRES_MS, SENDING_BACK_KEY, SENT_BACK_KEY, actOf, sentBackRefusal } from "../../services/who-did-it.js";
 import { FILED_BY_KEY, scanFilingRefusal } from "@cobblr/platform-contract/scan-recovery";
 import { newPlaceAt } from "../../services/tracked-stamp.js";
+import { heldInside, heldWords } from "@cobblr/platform-contract/held-inside";
 import { matchQuery, scanPlaceOf, trackedMatchFor, type TrackedMatchStamp } from "../../services/tracked-stamp.js";
 import { filingDestination } from "../../services/destination.js";
 import { evidencedFill } from "@cobblr/platform-contract/scan-evidence";
@@ -461,7 +463,12 @@ attachRouter.post(
         // stays, given back what it said before the scan's identity landed.
         const writer = await platform().entities.getWriter(ctx.org.id, attached.kind ?? "core-locations:location");
         const before = (attached as { before?: { metadata?: unknown; description?: unknown; image_path?: unknown } }).before;
-        if (attached.mode === NEW_BIN) {
+        // A bin the scan made is a person's once they file something in it: it
+        // stays, with what is in it, and the note says why (#9775).
+        const held = attached.mode === NEW_BIN ? await heldInside(ctx.org.id, attached.kind ?? "core-locations:location", attached.id) : [];
+        if (attached.mode === NEW_BIN && held.length) {
+          note = `The bin stays: ${await heldWords(ctx.org.id, held)} ${held.length === 1 ? "is" : "are"} kept in it now.`;
+        } else if (attached.mode === NEW_BIN) {
           const gone = writer?.delete ? await writer.delete(ctx.org.id, attached.id).then(() => true).catch(() => false) : false;
           if (gone) entityDeleted = true;
           else note = "The bin it made couldn't be removed automatically. Delete it from Locations.";
@@ -553,7 +560,10 @@ attachRouter.post(
           note = `${existing.title} stays: it is the place this scan was taken in.`;
         } else {
           const writer = await platform().entities.getWriter(ctx.org.id, kindKey);
-          if (!writer?.delete) {
+          const held = await heldInside(ctx.org.id, kindKey, row.target_entity_id);
+          if (held.length) {
+            note = `${existing.title} stays: ${await heldWords(ctx.org.id, held)} ${held.length === 1 ? "is" : "are"} kept in it now.`;
+          } else if (!writer?.delete) {
             note = `The created entry couldn't be removed automatically — delete it from its own page (${existing.title}).`;
           } else {
             try {
@@ -807,18 +817,15 @@ attachRouter.post(
     // Release the claim on any post-claim failure or validation bail (the
     // target_entity_id guard protects a stamped success) — same hook shape as
     // confirm's.
-    res.once("finish", () => {
-      if (res.statusCode < 400) return;
-      // DETACHED: runs after a failed answer by design, putting the row back; there is no response left to wait
-      void db
+    releaseBeforeAFailedAnswer(res, () =>
+      db
         .updateTable("core_scan_inbox_items")
         .set({ status: "pending", updated_at: new Date() })
         .where("id", "=", id ?? "")
         .where("status", "=", "resolved")
         .where("target_entity_id", "is", null)
-        .execute()
-        .catch(() => {});
-    });
+        .execute(),
+    );
     // The match's kind is the kind the record LIVES under (`groceries:item`
     // for a Groceries table's milk); scannability belongs to its module and
     // the instance routes the write. Resolved in one place for every scan

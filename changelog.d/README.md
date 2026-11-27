@@ -64,7 +64,9 @@ to the files that decide who gets in (`scripts/lib/security-changelog.mjs` names
 them), needs a `type: security` entry, even as a fix: someone on an older release
 reads it to know they should move. `lint:changelog` holds this. A change to those
 files that has nothing to do with security says why on a commit, in a line
-`Not-security: <why>`, so nothing is announced that didn't happen. The entry
+`Not-security: <why>`, so nothing is announced that didn't happen. A commit
+scoped `(security)` can't take that line: a test or doc that pins a security
+rule is security work and carries an entry too (#9772). The entry
 leads the release notes and the public changelog under a Security heading; every
 reader takes its sections from `NOTE_SECTIONS` in that same file, never a list of
 its own.

@@ -4,8 +4,9 @@
 // in the database knows what was kept in those places: a thing's place is a
 // placement row plus the legacy location_id, and neither has a foreign key to
 // the location. So a delete takes everything out through the placement seam
-// first (the same door a person's own "take it out" uses), or every thing
-// kept there would go on pointing at a place that no longer exists (#4115).
+// (the same door a person's own "take it out" uses), once the place itself is
+// gone, or every thing kept there would go on pointing at a place that no
+// longer exists (#4115).
 //
 // Before any of that, it writes down what is about to go: every place in the
 // subtree, whole rows with their ids, and where each thing inside them was.
@@ -18,6 +19,7 @@ import type { MergedInto } from "./place-gone.js";
 import { lockTree } from "./place-move.js";
 import { platform, restoreRowTree } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
+import { testFaultHere } from "@cobblr/platform-contract/test-faults";
 import type { CoreLocationsDB } from "../db.js";
 
 const LOCATION = "core-locations:location";
@@ -37,7 +39,7 @@ async function dbOf(orgId: string): Promise<Db> {
 }
 
 /** The place and every place under it, root first. */
-async function withDescendants(db: Db, rootId: string): Promise<string[]> {
+export async function withDescendants(db: Db, rootId: string): Promise<string[]> {
   const all = [rootId];
   let frontier = [rootId];
   while (frontier.length) {
@@ -90,7 +92,16 @@ export async function deletePlace(
   keepIfThingsInside = false,
 ): Promise<{ name: string; places: number; things: number } | null | "places_inside" | "things_inside"> {
   const db = await dbOf(orgId);
-  const done = await db.transaction().execute(async (trx) => {
+  // THE PLACE GOES FIRST (#4115). Things come out only once its delete has
+  // committed: taken out first, on the placement seam's own connections, a
+  // delete that then failed left the place standing and everything kept there
+  // unplaced. A crash between the commit and the taking out leaves things
+  // naming a place that is gone, which placement.finish-place-deletes takes
+  // out; the record kept for Undo already holds where each one was.
+  let kept = false;
+  let done;
+  try {
+  done = await db.transaction().execute(async (trx) => {
     await lockTree(trx);
     const ids = await withDescendants(trx, rootId);
     const rows = (await trx.selectFrom(TABLE).selectAll().where("id", "in", ids).orderBy("depth").execute()) as Array<
@@ -104,11 +115,19 @@ export async function deletePlace(
     if (keepIfThingsInside && things.length) return "things_inside" as const;
     const details = { name: root.name, rows, placements, merged_into: mergedInto ?? null };
     await platform().deletedRecords.keep(orgId, LOCATION, rootId, root, details, deletedBy);
-    for (const t of things) await platform().placement.remove({ orgId, containee: t.containee });
+    kept = true;
+    testFaultHere("core-locations.place-delete-fails", orgId);
     await trx.deleteFrom(TABLE).where("id", "=", rootId).execute();
-    return { root, ids, details, things: things.length };
+    return { root, ids, details, things };
   });
+  } catch (err) {
+    // Nothing was deleted, so nothing is in Recently deleted.
+    if (kept) await platform().deletedRecords.forget(orgId, LOCATION, rootId).catch(() => undefined);
+    throw err;
+  }
   if (!done || done === "places_inside" || done === "things_inside") return done;
+  testFaultHere("core-locations.place-delete-dies-after-commit", orgId);
+  for (const t of done.things) await platform().placement.remove({ orgId, containee: t.containee });
 
   // Filed in after the read above: taken out now the places are gone, and kept
   // for the undo with the rest.
@@ -119,7 +138,7 @@ export async function deletePlace(
     await platform().deletedRecords.keep(orgId, LOCATION, rootId, done.root, details, deletedBy);
   }
   void platform().events.emit("core-locations.location.deleted", { orgId, locationId: rootId });
-  return { name: done.root.name, places: done.ids.length - 1, things: done.things + late.length };
+  return { name: done.root.name, places: done.ids.length - 1, things: done.things.length + late.length };
 }
 
 /** Put a deleted place back, with every place that went with it and each

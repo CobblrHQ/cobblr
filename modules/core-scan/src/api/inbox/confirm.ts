@@ -1,5 +1,6 @@
 // Confirm: filing a scan into a table, or onto a bin.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
+import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer";
 import { Router } from "express";
 import { finishOwnSend } from "../../services/offer-intake.js";
 import { mapOfferedFields, type OfferedThing } from "@cobblr/platform-contract/share-offer";
@@ -343,18 +344,17 @@ confirmRouter.post(
     // target_entity_id guard keeps a stamped success safe) — one hook covers
     // the thrown-error path and every `res.status(4xx); return` inside the
     // create flow alike, so an item can never strand resolved-without-entity.
-    res.once("finish", () => {
-      if (res.statusCode < 400) return;
-      // DETACHED: runs after a failed answer by design, putting the row back; there is no response left to wait
-      void db
+    // The row is back before the failed answer goes out, so a page refetching
+    // on the refusal never sees it resolved (#9759).
+    releaseBeforeAFailedAnswer(res, () =>
+      db
         .updateTable("core_scan_inbox_items")
         .set({ status: row.status, updated_at: new Date() })
         .where("id", "=", id)
         .where("status", "=", "resolved")
         .where("target_entity_id", "is", null)
-        .execute()
-        .catch(() => {});
-    });
+        .execute(),
+    );
 
     const meta = (row.suggested_metadata as Record<string, unknown> | null) ?? {};
     // Route to the right kind: explicit choice wins, else the identify's

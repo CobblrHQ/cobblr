@@ -16,6 +16,7 @@
 // quietly taking their edit away with the import. Asked again with `force`,
 // it goes through with those too.
 
+import { heldInside } from "@cobblr/platform-contract/held-inside";
 import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { fieldTypeTakesUnit, platform, SYSTEM_VIEWER } from "@cobblr/platform-contract";
@@ -813,6 +814,13 @@ export async function undoRun(orgId: string, db: ImportDb, lb: Loopback, runId: 
           const writer = await platform().entities.getWriter(orgId, kind);
           if (!writer) {
             hold(s, "nothing can remove it");
+            break;
+          }
+          // Its own fields can be as the import left them while a person has
+          // put things in it since (an imported toolbox): a delete would empty
+          // it, so it stays (#9775).
+          if ((await heldInside(orgId, kind, id)).length) {
+            hold(s, "things are kept in it now");
             break;
           }
           const baseKind = await platform().entities.baseKindOf(orgId, kind);

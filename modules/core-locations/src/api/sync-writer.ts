@@ -12,7 +12,7 @@ import { DuplicateRecordError, findRowIdByKey, imageId, platform, restoreRow, sn
 import { storedPicture } from "@cobblr/platform-contract/image-reference";
 import { sql, type Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
-import { deletePlace, restoreDeletedPlace } from "./place-delete.js";
+import { deletePlace, restoreDeletedPlace, withDescendants } from "./place-delete.js";
 import { movePlace } from "./place-move.js";
 
 let registered = false;
@@ -178,6 +178,12 @@ export function registerLocationsWriter(): void {
         .where("parent_id", "=", id)
         .execute();
       return kids.map((k) => k.name);
+    },
+
+    /** Every place a delete of this one takes with it, by id, at every level. */
+    async dependentIds(orgId, id) {
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreLocationsDB>;
+      return (await withDescendants(db, id)).filter((d) => d !== id);
     },
 
     // Existing locations, for the import preview's name-merge — so importing a

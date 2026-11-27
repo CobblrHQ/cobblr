@@ -646,6 +646,11 @@ export interface EntityWriter {
    *
    *  Names, not a count, so the refusal can say WHICH thing it protected. */
   dependents?(orgId: string, id: string): Promise<string[]>;
+  /** Optional: the ids of every record of this kind a delete of this one takes
+   *  with it, at every level (a rack's shelves and the bins on them). A sync
+   *  reads them to tell what it brought in from what a person made inside it,
+   *  which no name can (#4115). */
+  dependentIds?(orgId: string, id: string): Promise<string[]>;
   /** Optional: the usage counters a record of this kind keeps (a printer's
    *  print hours and prints), and a read of one record's current values. A
    *  maintenance schedule "every 200 print hours" is due by these, and the
