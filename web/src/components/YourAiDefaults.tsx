@@ -15,7 +15,7 @@ import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowRight, ArrowUp, ChevronDown, GripVertical, Plus, X } from "lucide-react";
 import { useToast, WorkspaceLink } from "@cobblr/platform-web";
-import { api, ApiError, type AiModelChoiceView, type MyAiDefaults, type UserConnection } from "../lib/api";
+import { api, type AiModelChoiceView, type MyAiDefaults, type UserConnection } from "../lib/api";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { AI_JOB_GROUPS, WHO_ANSWERS_ANCHOR, modelWords, type AiJobGroup } from "../lib/ai-chain";
 import { slowForQuickLook } from "@cobblr/platform-contract/ai-models";
@@ -23,6 +23,7 @@ import { SettingsSection } from "./SettingsSection";
 import { VerificationBadge } from "./ConnectionState";
 import { ModelChoiceOptions } from "./ModelChoiceOptions";
 import { useSortKit, type SortKit } from "./sort-kit-static";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Step = { credential_id: string; model: string };
 /** What the editor draws: a person's own defaults (#5404) or a workspace's
@@ -63,7 +64,7 @@ export function YourAiDefaults({ connections }: { connections: UserConnection[] 
   const save = useMutation({
     mutationFn: ({ job, steps }: { job: string; steps: Step[] }) => (steps.length ? api.setMyAiDefaults(job, steps) : api.clearMyAiDefaults(job)),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const useMineThere = useMutation({
     mutationFn: async ({ slug, job, capabilities, ownOrder }: { slug: string; job: string; capabilities: string[]; ownOrder: boolean }) => {
@@ -71,12 +72,12 @@ export function YourAiDefaults({ connections }: { connections: UserConnection[] 
       for (const c of capabilities) await api.deleteAiCapabilityDefault(slug, c);
     },
     onSuccess: () => refresh(),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const relist = useMutation({
     mutationFn: () => api.getMyAiDefaults(true),
     onSuccess: (next) => qc.setQueryData(aiAvailabilityKeys.myDefaults(), next),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const data = mine.data;

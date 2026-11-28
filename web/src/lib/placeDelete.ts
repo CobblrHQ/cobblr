@@ -37,12 +37,14 @@ export function deletedSentence(name: string, goes: WhatGoes): string {
 }
 
 /** What the toast says once Undo has put it back. */
-export function restoredSentence(r: { name: string; things: number; leftWhereTheyAre: number }): string {
+export function restoredSentence(r: { name: string; things: number; leftWhereTheyAre: number; renamedFrom?: string }): string {
   const moved =
     r.leftWhereTheyAre > 0
       ? ` ${countOf(r.leftWhereTheyAre, "thing")} ${r.leftWhereTheyAre === 1 ? "was" : "were"} put somewhere else since, so ${r.leftWhereTheyAre === 1 ? "it stays" : "they stay"} there.`
       : "";
-  return `Put ${r.name} back${r.things > 0 ? `, with ${countOf(r.things, "thing")} where ${r.things === 1 ? "it was" : "they were"}` : ""}.${moved}`;
+  // A place made since took its name, so it came back as "(restored)" (#4115).
+  const as = r.renamedFrom ? ` as ${r.name}, since another ${r.renamedFrom} is there now` : "";
+  return `Put ${r.renamedFrom ?? r.name} back${as}${r.things > 0 ? `, with ${countOf(r.things, "thing")} where ${r.things === 1 ? "it was" : "they were"}` : ""}.${moved}`;
 }
 
 /** Undo several deletes at once (the tree's bulk delete). */

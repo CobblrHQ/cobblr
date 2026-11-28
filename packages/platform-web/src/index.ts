@@ -88,6 +88,7 @@ export { TableFileIntake, intakeSummary, type TableFileIntakeResult, type AskFie
 export { SnippetText } from "./SnippetText";
 export { TableConnectorImport, importSummary, type SectionOutcome } from "./TableConnectorImport";
 export { MutationError, errorSentence } from "./MutationError";
+export { LinkInput, type LinkInputProps } from "./LinkInput";
 export { PasswordInput, SecretInput, AddressInput, NOT_A_LOGIN, type PasswordInputProps } from "./PasswordInput";
 export { NounChoiceButtons, nounChoiceHeading } from "./NounChoice";
 export { SegmentedChoice, SEGMENTED_MAX, type SegmentedOption } from "./SegmentedChoice";
@@ -314,6 +315,7 @@ export {
 // "Unsupported device.", which is the signature of a Bluetooth CLASSIC printer
 // that needs the serial route rather than a defective one.
 export { explainPairingFailure, type PairingFailure, type PairingRemedy } from "./pairing-errors.js";
+export { deviceRefusal, type DeviceDoor } from "./device-refusal";
 
 // ONE door for connecting a label printer. The Bluetooth-vs-serial split is our
 // transport detail, never the user's choice — see the file header.

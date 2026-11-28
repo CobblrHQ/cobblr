@@ -45,7 +45,9 @@ export async function healPlacesOffTheTree(db: Kysely<CoreLocationsDB>, since: D
     const loop = aLoop(rows)?.filter((r) => new Date(r.created_at) < since);
     if (!loop?.length) return healed;
     const latest = loop.reduce((a, b) => (new Date(b.updated_at) > new Date(a.updated_at) ? b : a));
-    await movePlace(db, latest.id, null);
+    // A place nobody can see is worse than two of a name at the top, and a
+    // heal renames nothing: it goes up as a kept duplicate if it has to.
+    await movePlace(db, latest.id, null, { allowDuplicate: true });
     healed++;
   }
 }

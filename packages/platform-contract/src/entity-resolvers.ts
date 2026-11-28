@@ -568,7 +568,13 @@ export interface EntityWriter {
   findByKey?(orgId: string, key: { field: string; metadata: boolean }, value: string): Promise<string | null>;
   snapshotDeletion?(orgId: string, id: string): Promise<DeletionSnapshot | null>;
   restoreDeletion?(orgId: string, snapshot: DeletionSnapshot): Promise<void>;
-  delete(orgId: string, id: string): Promise<void>;
+  /** A delete by code, not a person (an Undo, a sync, a scan sent back, a
+   *  share): a writer whose records hold others (places) refuses, under its
+   *  own lock, one with anything inside that `origin` (the sync connection
+   *  or share link deleting it) did not make, checked by that origin's own
+   *  records (delete-origins.ts), and throws HeldInsideError (#4115). A
+   *  person's own delete goes through the record's route, after its dialog. */
+  delete(orgId: string, id: string, opts?: { origin?: { kind: string; id: string } }): Promise<void>;
   /** Optional: this thing is no longer the person's (sold, given away, parted
    *  out, …; `@cobblr/platform-contract/disposition`). The module records it
    *  the way its kind already means "out of use" (a machine's lifecycle

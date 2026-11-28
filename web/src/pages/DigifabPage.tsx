@@ -30,6 +30,8 @@ import { dayLabel } from "@cobblr/platform-contract/day";
 import { centsFromAmount, formatMoney } from "@cobblr/platform-contract/money";
 import { HourRateEditor } from "../features/digifab/HourRate";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 
 /** What a Start confirm says: that it starts a machine, and how to stop it. It said a print "can't be stopped
  *  from here" beside a job that offers Pause and Cancel (#6785). */
@@ -100,7 +102,7 @@ export function DigifabPage({
     onSuccess: () => {
       toast.success("Digital Fabrication enabled");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const list = useQuery({
@@ -119,7 +121,7 @@ export function DigifabPage({
       );
       void qc.invalidateQueries({ queryKey: ["digifab-connections", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const del = useMutation({
@@ -128,7 +130,7 @@ export function DigifabPage({
       toast.success("Connection removed");
       void qc.invalidateQueries({ queryKey: ["digifab-connections", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const bridges = useQuery({ queryKey: ["edge-bridges", activeSlug], queryFn: () => api.listEdgeBridges(activeSlug), enabled: !!activeSlug && digifabEnabled === true, refetchInterval: 8000 });
@@ -595,7 +597,7 @@ function DriversModal({ onClose }: { onClose: () => void }) {
       if (manifestSent.landed()) setManifest("");
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const installPasted = () => {
     let parsed: unknown;
@@ -612,7 +614,7 @@ function DriversModal({ onClose }: { onClose: () => void }) {
     // GATED-BY: DriversModal: DigifabPage opens this only from its Setup buttons drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
     mutationFn: (key: string) => api.deleteDigifabDriver(activeSlug, key),
     onSuccess: () => { toast.success("Driver removed"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const builtins = list.data?.builtins ?? [];
@@ -762,7 +764,7 @@ function ReassignControl({ job, slug, onDone }: { job: DigifabJob; slug: string;
       setOpen(false);
       onDone();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!open) {
     return (
@@ -1052,7 +1054,7 @@ function DetectorsModal({ slug, onClose }: { slug: string; onClose: () => void }
   const [apiKey, setApiKey] = useState("");
   const selectedCat = cat.find((c) => c.key === key);
   const create = useMutation({
-    mutationFn: () => api.createDigifabDetector(slug, { key, label, base_url: baseUrl, api_key: apiKey || undefined }),
+    mutationFn: () => api.createDigifabDetector(slug, { key, label, base_url: serverAddressToSave(baseUrl), api_key: apiKey || undefined }),
     onSuccess: () => { toast.success("Detector added"); setKey(""); setLabel(""); setBaseUrl(""); setApiKey(""); invalidate(); },
     onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add detector"),
   });
@@ -1076,7 +1078,7 @@ function DetectorsModal({ slug, onClose }: { slug: string; onClose: () => void }
           {key && (
             <>
               <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label - e.g. Obico on the NAS" className={input} />
-              <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL - http://nas.lan:3333 (or cobblr-edge://<instance> from the cloud)" className={input} />
+              <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="Base URL - http://nas.lan:3333 (or cobblr-edge://<instance> from the cloud)" className={input} />
               <SecretInput secret what="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API token (only if the service needs one)" className={input} />
               {selectedCat?.shape === "camera-watcher" && (
                 <p className="text-[10px] text-faint">This service watches its own cameras - after adding, map each printer to its camera id on the detector's row below.</p>
@@ -1126,7 +1128,7 @@ function DetectorCard({ slug, det, cat, onChanged }: { slug: string; det: Digifa
       for (const r of rows) if (r.ref.trim() && r.cam.trim()) camera_map[r.ref.trim()] = r.cam.trim();
       return api.updateDigifabDetector(slug, det.id, {
         label,
-        ...(onConnection ? {} : { base_url: baseUrl }),
+        ...(onConnection ? {} : { base_url: serverAddressToSave(baseUrl) }),
         ...(!onConnection && apiKey ? { api_key: apiKey } : {}),
         ...(isWatcher ? { config: { camera_map, owns } } : {}),
       });
@@ -1184,7 +1186,7 @@ function DetectorCard({ slug, det, cat, onChanged }: { slug: string; det: Digifa
           <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label" className={input} />
           {!onConnection && (
             <>
-              <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="Base URL - http://nas.lan:3333" className={input} />
+              <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="Base URL - http://nas.lan:3333" className={input} />
               <SecretInput secret what="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder={det.has_credentials ? "API token (leave blank to keep)" : "API token (optional)"} className={input} />
             </>
           )}
@@ -1533,12 +1535,12 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       );
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const poll = useMutation({
     mutationFn: (id: string) => api.pollDigifabJob(activeSlug, id),
     onSuccess: () => invalidate(),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const cancel = useMutation({
     mutationFn: (id: string) => api.cancelDigifabJob(activeSlug, id),
@@ -1547,12 +1549,12 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       toast[o.tone](o.text);
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteDigifabJob(activeSlug, id),
     onSuccess: () => { toast.success("Removed from the queue"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const retry = useMutation({
     mutationFn: (id: string) => api.retryDigifabJob(activeSlug, id),
@@ -1562,7 +1564,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       );
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const askSend = async (j: DigifabJob) => startReview.beforeStart(j.id, async () => {
@@ -1891,19 +1893,19 @@ function JobDetailModal({
   const conn = j?.connection_id ? connections.find((c) => c.id === j.connection_id) : undefined;
   const refresh = () => { void q.refetch(); onChanged(); };
   const act = (fn: () => Promise<unknown>, ok: string) =>
-    fn().then(() => { toast.success(ok); refresh(); }).catch((e) => toast.error(e instanceof ApiError ? e.message : String(e)));
+    fn().then(() => { toast.success(ok); refresh(); }).catch((e) => toast.error(errorSentence(e)));
   const startReview = useJobStartReview(refresh);
   const may = { send: useCan("digifab:send"), operate: useCan("digifab:operate"), edit: useCan("digifab:prioritize-job") };
-  const send = useMutation({ mutationFn: () => api.sendDigifabJob(activeSlug, jobId), onSuccess: () => { toast.success("Sent"); refresh(); }, onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)) });
+  const send = useMutation({ mutationFn: () => api.sendDigifabJob(activeSlug, jobId), onSuccess: () => { toast.success("Sent"); refresh(); }, onError: (e) => toast.error(errorSentence(e)) });
   const setField = useMutation({
     mutationFn: (metadata: Record<string, unknown>) => api.updateDigifabJob(activeSlug, jobId, editOf(j, { metadata })),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setPriority = useMutation({
     mutationFn: (p: number) => api.updateDigifabJob(activeSlug, jobId, editOf(j, { priority: p })),
     onSuccess: () => { toast.success("Priority updated"); refresh(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const row = (label: string, value: ReactNode) => (
@@ -1983,7 +1985,7 @@ function JobDetailModal({
               <button
                 onClick={async () => {
                   if (!(await confirm({ title: "Cancel this print?", message: `${productName()} asks the printer to stop. It shows as cancelled once the printer confirms; if the printer can't be stopped from here, you'll be told to stop it at the machine.`, confirmLabel: "Cancel print", destructive: true }))) return;
-                  api.cancelDigifabJob(activeSlug, jobId).then((r) => { const o = cancelOutcome(r); toast[o.tone](o.text); refresh(); }).catch((e) => toast.error(e instanceof ApiError ? e.message : String(e)));
+                  api.cancelDigifabJob(activeSlug, jobId).then((r) => { const o = cancelOutcome(r); toast[o.tone](o.text); refresh(); }).catch((e) => toast.error(errorSentence(e)));
                 }}
                 className="inline-flex items-center gap-1.5 rounded border border-line dark:border-slate-600 hover:border-ember-500 hover:text-ember-500 px-3 py-1.5 text-sm"
               >
@@ -2013,12 +2015,12 @@ function ConnectionEditModal({ connection, onClose, onSaved }: { connection: Dig
       // GATED-BY: ConnectionEditModal: DigifabPage sets editConn only from the Edit button drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
       api.updateDigifabConnection(activeSlug, connection.id, {
         label: label.trim(),
-        base_url: baseUrl.trim(),
+        base_url: serverAddressToSave(baseUrl),
         enabled,
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       }),
     onSuccess: () => { toast.success("Connection updated"); onSaved(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
   const lbl = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
@@ -2031,7 +2033,7 @@ function ConnectionEditModal({ connection, onClose, onSaved }: { connection: Dig
         </label>
         <label className="block">
           <span className={lbl}>Base URL</span>
-          <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://printer.local" className={field} />
+          <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://printer.local" className={field} />
         </label>
         {!isMock && (
           <label className="block">
@@ -2307,7 +2309,7 @@ function NewJobModal({
       toast.success(routeBy === "pool" ? "Queued to the pool. It auto-assigns to a free printer" : "Job queued");
       onCreated();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
@@ -2600,12 +2602,12 @@ function ConnectionPrinters({ connection }: { connection: DigifabConnection }) {
     mutationFn: (v: { remote_device_id: string; remote_device_name: string | null; machine_id: string; machine_label: string | null }) =>
       api.createDigifabLink(activeSlug, { connection_id: connection.id, ...v }),
     onSuccess: () => { toast.success("Linked to machine"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const unlink = useMutation({
     mutationFn: (id: string) => api.deleteDigifabLink(activeSlug, id),
     onSuccess: () => { toast.success("Unlinked"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = printers.data?.items ?? [];
@@ -2955,24 +2957,24 @@ function PoolsSection({ slug }: { slug: string }) {
   const create = useMutation({
     mutationFn: () => api.createDigifabPool(slug, name.trim()),
     onSuccess: () => { setName(""); toast.success("Pool created"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const addMember = useMutation({
     mutationFn: (v: { poolId: string; connId: string; deviceId: string }) =>
       api.addDigifabPoolMember(slug, v.poolId, v.connId, v.deviceId),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const removeMember = useMutation({
     mutationFn: (v: { poolId: string; connId: string; deviceId: string }) =>
       api.removeDigifabPoolMember(slug, v.poolId, v.connId, v.deviceId),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteDigifabPool(slug, id),
     onSuccess: () => { toast.success("Pool removed"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const poolList = pools.data?.items ?? [];
@@ -3081,7 +3083,7 @@ function FdmmImportModal({ slug, onClose, onDone }: { slug: string; onClose: () 
   const run = useMutation({
     mutationFn: () =>
       // GATED-BY: FdmmImportModal: DigifabPage opens this only from its Setup buttons drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
-      api.importDigifabFdmMonster(slug, { base_url: baseUrl.trim(), api_key: apiKey.trim() || undefined, mode, pool_name: poolName.trim() || "Imported farm" }),
+      api.importDigifabFdmMonster(slug, { base_url: serverAddressToSave(baseUrl), api_key: apiKey.trim() || undefined, mode, pool_name: poolName.trim() || "Imported farm" }),
     onSuccess: (r) => {
       toast.success(
         r.mode === "direct"
@@ -3091,7 +3093,7 @@ function FdmmImportModal({ slug, onClose, onDone }: { slug: string; onClose: () 
       onDone();
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
@@ -3110,7 +3112,7 @@ function FdmmImportModal({ slug, onClose, onDone }: { slug: string; onClose: () 
         </p>
         <label className="block">
           <span className={lbl}>FDM Monster URL</span>
-          <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://fdm-monster.local:4000" className={field} autoFocus />
+          <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://fdm-monster.local:4000" className={field} autoFocus />
         </label>
         <label className="block">
           <span className={lbl}>API key (optional)</span>
@@ -3262,7 +3264,7 @@ function BulkAddModal({ slug, onClose, onDone }: { slug: string; onClose: () => 
       onDone();
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";

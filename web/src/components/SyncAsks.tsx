@@ -9,7 +9,8 @@ import { productName } from "@cobblr/platform-web";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import { CONFLICT_POLICIES, CONFLICT_POLICY_LABELS } from "@cobblr/platform-contract/sync-merge";
-import { ApiError, api, type SyncConflictPolicy, type SyncStateRow } from "../lib/api";
+import { api, type SyncConflictPolicy, type SyncStateRow } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const shown = (v: unknown): string => (v === null || v === undefined || v === "" ? "empty" : typeof v === "object" ? JSON.stringify(v) : String(v));
 
@@ -25,7 +26,7 @@ export function SyncRuleSelect({ slug, connId, entityType, value }: { slug: stri
   const save = useMutation({
     mutationFn: (policy: SyncConflictPolicy) => api.setSyncPolicy(slug, connId, entityType, policy),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["sync-connection", slug, connId] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <label className="flex items-center gap-1 text-[10px] text-faint dark:text-slate-500 shrink-0" title={RULE_WORDS[value]}>
@@ -57,7 +58,7 @@ export function SyncAsks({ slug, connId, entityType, state }: { slug: string; co
       toast.success("Done");
       void qc.invalidateQueries({ queryKey: ["sync-connection", slug, connId] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const conflicts = state.last_conflicts?.conflicts ?? [];
   const ambiguous = state.last_conflicts?.ambiguous ?? [];

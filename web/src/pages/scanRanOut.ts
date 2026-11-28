@@ -7,11 +7,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import { ranOutPlan, type RanOutPlan, type ScanRowStateContext } from "@cobblr/platform-contract/scan-triage";
-import { api, ApiError, type ScanInboxItem, type ScanMenuEntry, type ScanRanOutAnswer } from "../lib/api";
+import { api, type ScanInboxItem, type ScanMenuEntry, type ScanRanOutAnswer } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { baseKind, destinationCandidateOf } from "./scanFileAll";
 import { resolveInstanceForFiling } from "./scanInstall";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The plan for this row, as the person sees it: where it would go and
  *  whether that table keeps a count (a table the menu marks one-of-a-kind
@@ -70,13 +71,13 @@ export function useRanOut(item: ScanInboxItem | null, viewer: ScanRowStateContex
             void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
             toast.success(back.note ?? "Put back as it was");
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
       onDone?.();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return { plan, offered: plan.kind !== "none", run: () => run.mutate(), pending: run.isPending, error: run.error };
 }

@@ -46,13 +46,14 @@ export function CredentialInput({
         {note && <span className="text-faint font-normal"> {note}</span>}
       </label>
       {format === "uri" ? (
+        // server-address-ok: the forms that hold a credential field send it through credentialsToSave (CredentialFields)
         <AddressInput
           id={`cred-${fieldKey}`}
           name={`cobblr-cred-${fieldKey}`}
           value={value}
           placeholder={placeholder ?? "https://server.example"}
-          onChange={(e) => {
-            onChange(e.target.value);
+          onValue={(v) => {
+            onChange(v);
             setHint("");
           }}
           className="w-full px-2 py-1.5 text-sm rounded border dark:border-slate-700 bg-surface dark:bg-slate-900 font-mono"

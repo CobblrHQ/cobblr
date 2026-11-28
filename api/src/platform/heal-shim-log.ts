@@ -15,7 +15,9 @@
 //
 // So each pass records what it found, and /healthz reports it. `zero_since` is
 // the column that matters: set the first time a pass finds nothing and fails
-// nowhere, cleared the moment it finds something or cannot read a workspace.
+// nowhere and cleared the moment it finds something. A workspace it cannot read
+// leaves the date where it was: not reading is not finding. `last_failed` says
+// so, and no shim reads DELETABLE while it is above zero.
 // "Nothing anywhere since <date>" is then a fact anybody can read over HTTPS,
 // and deleting a shim stops being a judgement call (#3453).
 //
@@ -64,9 +66,10 @@ export async function noteHealShim(shim: string, found: number, failed = 0, now:
           last_run_at: now,
           last_found: t,
           last_failed: f,
-          // Clean: keep the date it first went clean, or start it now.
-          // Anything else restarts the clock.
-          zero_since: clean ? eb.fn.coalesce("heal_shim_runs.zero_since", eb.val(now)) : eb.val(null),
+          // Work found restarts the clock. A clean pass keeps the date it first
+          // went clean, or starts it now. A pass that only failed to read leaves
+          // it: one visit lock held by another api restarted every clock at once.
+          zero_since: t > 0 ? eb.val(null) : clean ? eb.fn.coalesce("heal_shim_runs.zero_since", eb.val(now)) : eb.ref("heal_shim_runs.zero_since"),
         })),
       )
       .execute();

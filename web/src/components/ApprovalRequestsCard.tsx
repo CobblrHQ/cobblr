@@ -8,7 +8,8 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, X } from "lucide-react";
 import { useToast, relativeTime } from "@cobblr/platform-web";
-import { api, ApiError, type ApprovalRequestView } from "../lib/api";
+import { api, type ApprovalRequestView } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const PRIMARY = "inline-flex items-center gap-1 rounded border border-cobble-500 bg-cobble-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-cobble-700 disabled:opacity-50";
 const SECONDARY = "inline-flex items-center gap-1 rounded border border-line dark:border-slate-600 px-2.5 py-1 text-[11px] font-medium text-muted hover:text-content disabled:opacity-50";
@@ -33,7 +34,7 @@ export function ApprovalRequestsCard({ slug }: { slug: string }) {
       void qc.invalidateQueries({ queryKey: ["permissions-matrix", slug] });
     },
     onError: (e) => {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
       void qc.invalidateQueries({ queryKey: ["approval-requests", slug] });
     },
   });

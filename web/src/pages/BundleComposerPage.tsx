@@ -32,6 +32,7 @@ import {
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 interface ManifestWire {
   source_kind: string;
   action_id: string;
@@ -132,7 +133,7 @@ export function BundleComposerPage() {
         });
       } catch (e) {
         if (!cancelled) {
-          setErr(e instanceof ApiError ? e.message : (e as Error).message);
+          setErr(errorSentence(e));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -181,7 +182,7 @@ export function BundleComposerPage() {
     },
     onSuccess: () => toast.success("Bundle installed in this workspace."),
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : (e as Error).message),
+      toast.error(errorSentence(e)),
   });
 
   function toggleWire(k: string, on: boolean) {

@@ -15,6 +15,7 @@ import { Calendar, CheckCircle, History, Plus, Trash2 } from "lucide-react";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { dayLabel, dayStoredHere } from "@cobblr/platform-contract/day";
 import { useInventory } from "./context";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface MaintenanceEntry {
   id: string;
@@ -358,7 +359,7 @@ function AddEntryModal({
       });
       onClose();
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setBusy(false);
     }

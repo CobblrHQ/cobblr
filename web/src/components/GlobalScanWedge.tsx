@@ -9,13 +9,14 @@ import { currentScanTarget } from "../lib/scanTarget";
 import { wedgeVerdict } from "../lib/scanPayload";
 import { useBarcodeWedge } from "../lib/useBarcodeWedge";
 import { resolveSessionBatch } from "../lib/scanSession";
-import { api, ApiError, type ScanResolveCandidate } from "../lib/api";
+import { api, type ScanResolveCandidate } from "../lib/api";
 import { ScanAmbiguityModal } from "./ScanAmbiguityModal";
 import { ScanScopeChip } from "./ScanScopeChip";
 import { scanResolveActionFor } from "../lib/scanResolveAction";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { useOpenOwnRoute } from "../lib/openOwnRoute";
+import { errorSentence } from "@cobblr/platform-web";
 
 /**
  * App-wide hardware-scanner (keyboard-wedge) intake + Cobblr-QR navigation.
@@ -116,7 +117,7 @@ export function GlobalScanWedge({ activeSlug }: { activeSlug: string }) {
       });
     },
     onError: (e) =>
-      toast.error(`Scan failed: ${e instanceof ApiError ? e.message : String(e)}`),
+      toast.error(`Scan failed: ${errorSentence(e)}`),
   });
 
   function goTo(r: ResolvedQr) {
@@ -137,7 +138,7 @@ export function GlobalScanWedge({ activeSlug }: { activeSlug: string }) {
       try {
         toast.success(await target.take({ kind: out.entity_kind, id: out.entity_id, label: out.entity_label }));
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorSentence(e));
       }
       return;
     }
@@ -181,7 +182,7 @@ export function GlobalScanWedge({ activeSlug }: { activeSlug: string }) {
       try {
         toast.success(await target.take({ kind: resolved.entity_kind, id: resolved.entity_id, label: "" }));
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : String(e));
+        toast.error(errorSentence(e));
       }
       return;
     }

@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, useToast } from "@cobblr/platform-web";
 import type { SalesApi, SalesOrderDetail } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function HoldPanel({ api, order }: { api: SalesApi; order: SalesOrderDetail }) {
   const qc = useQueryClient();
@@ -19,7 +20,7 @@ export function HoldPanel({ api, order }: { api: SalesApi; order: SalesOrderDeta
   const release = useMutation({
     mutationFn: () => api.releaseHold(order.id),
     onSuccess: () => { toast.success("Hold released."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const held = !!order.held_at;
   const stocked = order.items.some((it) => it.part_id && Number(it.qty) - Number(it.qty_fulfilled) > 0);
@@ -59,9 +60,9 @@ function HoldForm({ api, order, who, onClose, onDone }: { api: SalesApi; order: 
       onDone();
       onClose();
       // UNDO: this hold only, while the order still has it; the route refuses over a teammate's hold since (#9421)
-      toast.action("Held.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoHold(order.id, held); toast.success(held.previous ? "Back to the hold it had." : "Hold released."); } catch (e) { toast.error((e as Error).message); } onDone(); } });
+      toast.action("Held.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoHold(order.id, held); toast.success(held.previous ? "Back to the hold it had." : "Hold released."); } catch (e) { toast.error(errorSentence(e)); } onDone(); } });
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError(errorSentence(e)),
   });
   const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-content dark:border-slate-600";
   return (

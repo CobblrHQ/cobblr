@@ -15,6 +15,7 @@ import { sendUpload, uploadErrorOf } from "./upload-client";
 import { usePasteImage } from "./usePasteImage";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "./MutationError";
 const TOKEN_KEY = "cobblr.token";
 
 /** What happened to one file. A duplicate carries the file already holding
@@ -130,7 +131,7 @@ export function useFileIntake(opts: FileIntakeOptions) {
           const r = (await res.json()) as { id: string; filename: string; folder_id?: string | null; mime_type?: string; duplicate?: boolean; duplicate_of?: { folder_names?: string[] } | null };
           lines.push({ path: f.name, filename: r.filename, status: r.duplicate ? "duplicate" : "stored", file_id: r.id, folder_id: r.folder_id ?? null, mime_type: r.mime_type, existing_filename: r.duplicate ? r.filename : undefined, existing_folder: r.duplicate ? r.duplicate_of?.folder_names : undefined });
         } catch (err) {
-          lines.push({ path: f.name, filename: f.name, status: "failed", reason: (err as Error).message });
+          lines.push({ path: f.name, filename: f.name, status: "failed", reason: errorSentence(err) });
         }
       }
       setProgress(null);
@@ -155,7 +156,7 @@ export function useFileIntake(opts: FileIntakeOptions) {
           }
           lines.push(...((await res.json()) as { lines: IntakeLine[] }).lines);
         } catch (err) {
-          lines.push({ path: z.name, filename: z.name, status: "failed", reason: (err as Error).message });
+          lines.push({ path: z.name, filename: z.name, status: "failed", reason: errorSentence(err) });
         }
       }
       setBusy(false);

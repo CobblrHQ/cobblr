@@ -14,6 +14,7 @@ import { TrackingApi, type MetricSummary, type MetricDetail, type Measurement, t
 import { valueWithUnit } from "@cobblr/platform-contract/money";
 import { dayHere } from "@cobblr/platform-contract/day";
 import { chartRange, instantOfPickedDay } from "./chart-range.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const navItems = [{ label: "Tracking", path: "/tracking", icon: TrendingUp }];
 
@@ -42,7 +43,7 @@ export function TrackingUI({ orgSlug, getToken }: Props) {
   const del = useMutation({
     mutationFn: (id: string) => api.deleteMetric(id),
     onSuccess: () => { toast.success("Metric deleted"); void qc.invalidateQueries({ queryKey: ["tracking", orgSlug] }); },
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -99,7 +100,7 @@ function MetricCard({ metric, api, orgSlug, onOpen, onDelete }: { metric: Metric
       void qc.invalidateQueries({ queryKey: ["tracking", orgSlug] });
       void qc.invalidateQueries({ queryKey: ["tracking-detail", metric.id] });
     },
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     // min-w-0: a grid cell's floor is its widest content, and at 200% text the
@@ -158,7 +159,7 @@ export function MetricFormModal({ api, orgSlug, metric: shown, onClose }: { api:
       if (metric) void qc.invalidateQueries({ queryKey: ["tracking-detail", metric.id] });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm";
@@ -238,18 +239,18 @@ function MetricDetailModal({ metricId, api, orgSlug, onClose }: { metricId: stri
   const log = useMutation({
     mutationFn: (v: number) => api.logMeasurement(metricId, v, undefined, instantOfPickedDay(day, today)),
     onSuccess: () => { setVal(""); setDay(today); invalidate(); },
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setField = useMutation({
     mutationFn: (m: Record<string, unknown>) => api.updateMetric(metricId, editOf(detail.data, { metadata: m })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const remove = useMutation({
     mutationFn: (id: string) => api.removeMeasurement(id),
     onSuccess: () => { toast.success("Reading removed"); invalidate(); },
-    onError: (e) => toast.error(e instanceof TrackingApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const d = detail.data;

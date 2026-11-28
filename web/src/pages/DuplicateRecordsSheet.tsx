@@ -21,6 +21,7 @@ import { ArrowRight, Copy, Loader2, X } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
 import { api, ApiError } from "../lib/api";
 import { SidePanel } from "../components/SidePanel";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Side = { id: string; title: string; qty: number | null; location_id: string | null };
 
@@ -66,7 +67,7 @@ export function DuplicateRecordsSheet({
       // is gone.
       void qc.invalidateQueries();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
     onSettled: () => setBusyPair(null),
   });
 

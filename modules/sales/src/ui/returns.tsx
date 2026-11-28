@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, NumberField, useToast } from "@cobblr/platform-web";
 import { formatStoredMoney, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { SalesApi, SalesOrderDetail } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 const money = (n: number, currency: string) => formatStoredMoney(n, "amount", { currency }) ?? String(n);
 
@@ -27,7 +28,7 @@ export function ReturnsPanel({ api, order }: { api: SalesApi; order: SalesOrderD
   const undo = useMutation({
     mutationFn: (id: string) => api.undoReturn(order.id, id),
     onSuccess: () => { toast.success("Taken back."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!m || (lines.length === 0 && returns.length === 0 && !refundable && m.refund_due === 0)) return null;
   const currency = m.currency;
@@ -96,9 +97,9 @@ function ReturnForm({ api, order, currency, lines, onClose, onDone }: { api: Sal
       onDone();
       onClose();
       // UNDO: takes back only the return this run recorded, by its id
-      toast.action("Recorded.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoReturn(order.id, r.return_id); toast.success("Taken back."); } catch (e) { toast.error((e as Error).message); } onDone(); } });
+      toast.action("Recorded.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoReturn(order.id, r.return_id); toast.success("Taken back."); } catch (e) { toast.error(errorSentence(e)); } onDone(); } });
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError(errorSentence(e)),
   });
   const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-content dark:border-slate-600";
   return (

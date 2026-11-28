@@ -15,7 +15,7 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Circle, CircleDashed, FileText, Loader2, RotateCcw, Sparkles, Upload, XCircle } from "lucide-react";
 import { RecordFormModal, CustomFieldsPanel, EntityPhoto, FilePreview, Modal, SearchInput, useConfirm, useFilePreviewRegistry, useMayDelete, usePageTitle, usePasteImage, useToast, editOf, CreateDraftNote, useCreateDraft } from "@cobblr/platform-web";
-import { api, ApiError, MAKE_STEPS, type MakeDetail, type MakeFileRole, type MakeStepName, type MakeStepRecord, type MakeSummary, getToken } from "../lib/api";
+import { api, MAKE_STEPS, type MakeDetail, type MakeFileRole, type MakeStepName, type MakeStepRecord, type MakeSummary, getToken } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useEnabledModules } from "../lib/useEnabledModules";
 import { openAuthedFile } from "../lib/authed-file";
@@ -24,6 +24,7 @@ import { DesignMakeDoor } from "../features/digifab/designMake";
 import { PrintConfirmCard, PrintThisDialog } from "../features/digifab/printThis";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 const STEP_TITLE: Record<MakeStepName, string> = {
   request: "Request",
   design: "Design",
@@ -186,7 +187,7 @@ function NewMakeModal({ onClose }: { onClose: () => void }) {
       onClose();
       navigate(`/makes/${m.id}`);
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : (err as Error).message),
+    onError: (err) => toast.error(errorSentence(err)),
   });
   const ready = file ? !!brought : prompt.trim().length > 0;
 
@@ -271,7 +272,7 @@ export function MakePage() {
   });
   usePageTitle(one.data?.make.name ?? "Make");
   const refresh = () => void qc.invalidateQueries({ queryKey: makeKeys.all(activeSlug) });
-  const fail = (err: unknown) => toast.error(err instanceof ApiError ? err.message : (err as Error).message);
+  const fail = (err: unknown) => toast.error(errorSentence(err));
 
   const setOutcome = useMutation({
     mutationFn: (body: { outcome?: "pass" | "fail" | null; outcome_notes?: string }) => api.patchMake(activeSlug, id, editOf(one.data?.make, body)),
@@ -672,7 +673,7 @@ function RerunModal({ make, onClose }: { make: MakeDetail; onClose: () => void }
       onClose();
       navigate(`/makes/${m.id}`);
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : (err as Error).message),
+    onError: (err) => toast.error(errorSentence(err)),
   });
   return (
     <RecordFormModal open onClose={onClose} title="Make again">

@@ -12,6 +12,7 @@ import { useQuery, useQueryClient, type InfiniteData, type QueryKey } from "@tan
 import { editOf, useToast, type Edit } from "@cobblr/platform-web";
 import { entityEndpointPath } from "@cobblr/platform-contract/entity-endpoints";
 import { api, ApiError, type ViewDataResponse } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Row = { kind: string; id: string; title?: string };
 
@@ -80,7 +81,7 @@ export function useViewRecordEdit(slug: string) {
       return true;
     } catch (e) {
       for (const [k, data] of before) qc.setQueryData(k, data);
-      toast.error(`${row.title ? `${row.title}: ` : ""}${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`${row.title ? `${row.title}: ` : ""}${errorSentence(e)}`);
       return false;
     }
   };

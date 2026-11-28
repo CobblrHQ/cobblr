@@ -11,6 +11,7 @@ import { downloadBlob, useToast } from "@cobblr/platform-web";
 import { ownAddressSentWords, ownAddressVCard } from "@cobblr/platform-contract/address-name";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function OwnAddressActions({
   address,
@@ -34,7 +35,7 @@ export function OwnAddressActions({
       const out = await api.emailMyAddress(activeSlug, which);
       setSentTo(out.to);
     } catch (err) {
-      toast.error((err as Error).message || "Could not send it. Copy the address instead.");
+      toast.error(errorSentence(err) || "Could not send it. Copy the address instead.");
     } finally {
       setSending(false);
     }

@@ -165,7 +165,7 @@ export const locationsApi = {
   moveEverything: (slug: string, id: string, body: { to: string; to_kind?: string; places?: boolean; then_delete?: boolean }) =>
     request<PlaceMove>("POST", `/orgs/${slug}/modules/core-locations/locations/${id}/move-everything`, body),
   putBackEverything: (slug: string, move: PlaceMove) =>
-    request<{ things: number; places: number; leftWhereTheyAre: number }>(
+    request<{ things: number; places: number; leftWhereTheyAre: number; renamed?: Array<{ from: string; to: string }> }>(
       "POST",
       `/orgs/${slug}/modules/core-locations/locations/move-everything/undo`,
       { move },
@@ -180,7 +180,7 @@ export const locationsApi = {
   /** Undo a place delete: the place, the places inside it, and each thing
    *  back where it was (unless it has been put somewhere else since). */
   restoreDeletedLocation: (slug: string, id: string) =>
-    request<{ restored: true; name: string; places: number; things: number; leftWhereTheyAre: number }>(
+    request<{ restored: true; name: string; places: number; things: number; leftWhereTheyAre: number; renamedFrom?: string }>(
       "POST",
       `/orgs/${slug}/modules/core-locations/locations/deleted/${id}/restore`,
     ),

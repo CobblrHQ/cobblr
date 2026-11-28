@@ -1,5 +1,5 @@
 import { withArticle } from "@cobblr/platform-contract/plural";
-import { editOf, productName, UploadError } from "@cobblr/platform-web";
+import { deviceRefusal, editOf, errorSentence, productName, UploadError } from "@cobblr/platform-web";
 import type { ScanPurpose } from "@cobblr/platform-contract/scan-triage";
 import { useScanOrigins } from "../lib/useScanOrigins";
 // /scan/camera — full-screen immersive scanner, production-grade.
@@ -211,7 +211,7 @@ export function ScanCameraPage() {
   }, []);
   /** Whatever the API threw, in a sentence. */
   const noteError = useCallback(
-    (e: unknown) => showFilingNote(e instanceof ApiError ? e.message : String(e), "warn"),
+    (e: unknown) => showFilingNote(errorSentence(e), "warn"),
     [showFilingNote],
   );
 
@@ -614,7 +614,7 @@ export function ScanCameraPage() {
             void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
             showFilingNote(`${bin.name} is gone`);
           })
-          .catch((e: unknown) => showFilingNote(e instanceof ApiError ? e.message : String(e), "warn"));
+          .catch((e: unknown) => showFilingNote(errorSentence(e), "warn"));
       },
     });
   }, [activeSlug, qc, showFilingNote]);
@@ -1562,7 +1562,8 @@ export function ScanCameraPage() {
           };
         }
       } catch (err) {
-        setError((err as Error).message);
+        // The browser's own camera error, said by the one device reader (#9795).
+        setError(deviceRefusal(err, "camera") ?? "");
         setNoCamera(err instanceof NoCameraHere);
         cameraDeadRef.current = true;
         setCameraDead(true);

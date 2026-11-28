@@ -11,6 +11,7 @@ import { Undo2 } from "lucide-react";
 import { usePlatformWeb } from "./context";
 import { useConfirm } from "./ConfirmContext";
 import { useToast } from "./ToastContext";
+import { errorSentence } from "./MutationError";
 
 export function RecordSendBack({ kind, id }: { kind: string; id: string }) {
   const { api, orgSlug } = usePlatformWeb();
@@ -34,7 +35,7 @@ export function RecordSendBack({ kind, id }: { kind: string; id: string }) {
       toast.success(`Sent back to ${who}.`);
       await q.refetch();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

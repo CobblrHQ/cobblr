@@ -9,6 +9,7 @@ export async function desktopBridgeAction(action: "status" | "pair" | "connect",
   if (native) {
     try { return await native(action === "status" ? "desktop_bridge_status" : action === "pair" ? "pair_lightburn" : "connect_desktop", code ? { code } : {}) as Awaited<ReturnType<typeof desktopBridgeAction>>; }
     catch (error) {
+      // failure-text-ok: the desktop app's own sentence, matched for an old app and passed on as it wrote it
       if (!/not found|unknown command|not allowed|does not exist/i.test(String(error))) throw new Error(String(error));
       throw new Error(`Update ${productName()} Desktop to use LightBurn pairing, then try again. Check its App settings for updates.`); }
   }

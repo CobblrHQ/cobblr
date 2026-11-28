@@ -155,6 +155,7 @@ import { countOf } from "@cobblr/platform-contract/plural";
 import { PAST_SHELF_LIFE, useAlreadyGone } from "../lib/useAlreadyGone";
 import { InboxFacets } from "./InboxFacets";
 import { useOpenOwnRoute } from "../lib/openOwnRoute";
+import { errorSentence } from "@cobblr/platform-web";
 export type { ScanTarget } from "./scanInboxShared";
 
 interface ScanDrive {
@@ -379,7 +380,7 @@ function useScanDrive(slug: string | undefined, batchId: string | undefined): Sc
       if (r.kind === "qr") toast.success("Opened from QR");
       else toast.success(r.driven ? "Scanned → sent to your screen" : "Scanned → in the inbox");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return { on, active, toggle, mode, setMode, scan: (code) => scanMut.mutate(code) };
@@ -558,7 +559,7 @@ export function ScanPage() {
       );
       void qc.invalidateQueries({ queryKey: ["scan-photo-rank-config", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // "Same thing twice" - the pairs that already exist. Filing stops NEW ones;
   // nothing but a review removes the ones created before it could.
@@ -578,7 +579,7 @@ export function ScanPage() {
       qc.setQueryData(["scan-glance-config", activeSlug], r);
       void qc.invalidateQueries({ queryKey: ["scan-glance-config", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't change that setting: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't change that setting: ${errorSentence(e)}`),
   });
 
   const into = params.get("into");
@@ -632,7 +633,7 @@ export function ScanPage() {
         duration: 15000,
         onAction: () =>
           void importReceiptFile(reimportFile, true).catch((e) =>
-            toast.error(e instanceof ApiError ? e.message : String(e)),
+            toast.error(errorSentence(e)),
           ),
       },
     );
@@ -788,7 +789,7 @@ export function ScanPage() {
       // the refreshed list puts it back as a pending card, in the same place.
       await api.unconfirmScanItem(activeSlug, id);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setUndoingId(null);
     }
@@ -862,7 +863,7 @@ export function ScanPage() {
       const qty = Number(fresh.quantity) || 1;
       toast.success(`Combined into one: ${displayName(fresh) ?? "item"}${qty > 1 ? ` ×${qty}` : ""}`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Render the combine offer INLINE, right above the cluster's first item (not in
   // a stack at the top) — so it sits with the items it's about.
@@ -1265,7 +1266,7 @@ export function ScanPage() {
       setHighlightId(r.id);
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const uncombine = useMutation({
@@ -1275,7 +1276,7 @@ export function ScanPage() {
       setHighlightId(r.kept.id);
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Recently committed: a confirm is revertible too — "Send back" reopens the
@@ -1324,7 +1325,7 @@ export function ScanPage() {
       setHighlightId(r.item.id);
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A split parent in this list did not create an entry; it made N inbox
   // items. Sending it back would leave them (the api refuses); undoing the
@@ -1441,7 +1442,7 @@ export function ScanPage() {
           try {
             await api.unsplitScanItem(activeSlug, p.id);
           } catch (e) {
-            result.failures.push({ id: p.id, message: e instanceof ApiError ? e.message : String(e) });
+            result.failures.push({ id: p.id, message: errorSentence(e) });
             result.failed++;
           }
         }
@@ -1486,7 +1487,7 @@ export function ScanPage() {
     onSuccess: (item) => {
       toast.success(`Scanned: ${displayName(item) ?? `Barcode ${item.barcode_text}`}`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
     onSettled: async (_data, _err, _code, ctx) => {
       // Wait for the refetch so the real row is present before dropping the
       // phantom — no flicker-gap between the two.
@@ -2040,12 +2041,12 @@ export function ScanPage() {
             await qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
             toast.success("Merge undone - the session is back on its own");
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Receipt session: view the original + re-parse it (re-run the parser on the
@@ -2092,7 +2093,7 @@ export function ScanPage() {
       // Failed again: the session's state carries the new reason; refetch so
       // the row says it rather than keeping the old sentence.
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
     onSettled: () => setReparseBatch(null),
   });
@@ -2177,7 +2178,7 @@ export function ScanPage() {
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       setEditingPo(null);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const setTracking = useMutation({
@@ -2191,7 +2192,7 @@ export function ScanPage() {
       // is the part a person would not guess from a number appearing in a row.
       if (v.tracking) toast.success("Tracking number saved. This receipt will file as still in transit.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // "Add all to …" — commit the whole selection into ONE explicit table
@@ -2213,7 +2214,7 @@ export function ScanPage() {
         await api.confirmScanItem(activeSlug, it, { ...r.body, filed_with: ask.filedWith, file_doubted: true });
         ok++;
       } catch (e) {
-        lastErr = e instanceof Error ? e.message : String(e);
+        lastErr = errorSentence(e);
       }
     }
     void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
@@ -2402,7 +2403,7 @@ export function ScanPage() {
         // The endpoint's message is actionable ("Enable Inventory in
         // Configuration") - throwing it away turned every total failure into
         // an unexplained green "0 confirmed · N failed" (2026-08-25 audit).
-        lastErr = e instanceof Error ? e.message : String(e);
+        lastErr = errorSentence(e);
       }
     }
     setBulkProgress(null);
@@ -2937,7 +2938,7 @@ export function ScanPage() {
                     : "Every named item already has a photo",
                 ),
               )
-              .catch((e) => toast.error(e instanceof ApiError ? e.message : String(e)))
+              .catch((e) => toast.error(errorSentence(e)))
           }
           onUploadReceipt={() => receiptRef.current?.click()}
           onReadPersonalDocument={() => setReadingPersonal(true)}

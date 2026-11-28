@@ -33,6 +33,7 @@ import { countOf } from "@cobblr/platform-contract/plural";
 import { deleteDialogMessage, deletedSentence, restoredSentence } from "../lib/placeDelete";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { capabilitiesQuery, useCan } from "../lib/can";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Where a kind's detail page lives. The placement endpoint answers WHAT is
  *  here; the registry is still how a kind says where to click through to. */
@@ -144,7 +145,7 @@ export function LocationDetailPage() {
       void qc.invalidateQueries({ queryKey: ["location", activeSlug, id] });
       void qc.invalidateQueries({ queryKey: ["locations", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
 
   const remove = useMutation({
@@ -165,7 +166,7 @@ export function LocationDetailPage() {
             toast.success(restoredSentence(back));
             navigate(`/locations/${id}`);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
@@ -175,7 +176,7 @@ export function LocationDetailPage() {
     // itself (api.ts); a toast on top would say the same thing twice.
     onError: (e: unknown) => {
       if (e instanceof ApiError && e.blocked) return;
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
 
@@ -541,7 +542,7 @@ export function LocationDetailPage() {
             try {
               goes = await api.locationWhatGoes(activeSlug, l.id);
             } catch (e) {
-              toast.error(e instanceof ApiError ? e.message : String(e));
+              toast.error(errorSentence(e));
               return;
             }
             const ok = await confirm({
@@ -591,7 +592,7 @@ export function LocationDetailPage() {
                   toast.success(putBackSentence(move, back));
                   if (move.deleted) navigate(`/locations/${move.from.id}`);
                 } catch (e) {
-                  toast.error(e instanceof ApiError ? e.message : String(e));
+                  toast.error(errorSentence(e));
                 }
               },
             });
@@ -677,7 +678,7 @@ function EditLocationModal({
               refresh();
               toast.success(`${saved.name} is back where it was.`);
             } catch (e) {
-              toast.error(e instanceof ApiError ? e.message : String(e));
+              toast.error(errorSentence(e));
             }
           },
         });
@@ -687,7 +688,7 @@ function EditLocationModal({
     onError: (e) => {
       const found = duplicatePlaceOf(e);
       if (found) setDup(found);
-      else toast.error(e instanceof ApiError ? e.message : String(e));
+      else toast.error(errorSentence(e));
     },
   });
 

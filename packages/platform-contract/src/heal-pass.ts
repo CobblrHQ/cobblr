@@ -15,10 +15,12 @@
 // A workspace a visit finds nothing to heal in is not opened again for the
 // life of the process, so after the first clean round a heal costs nothing.
 // The shim's count reaches /healthz (noteHealShim) the moment the round has
-// visited every workspace it meant to. A round with a workspace whose pool
-// never opened is reported when the next round starts, that workspace as a
-// failure. (Reporting only then lost every report on staging, which restarts
-// more often than a round's cadence.)
+// visited every workspace it meant to. A round that did not reach one is
+// reported when the next round starts. (Reporting only then lost every report
+// on staging, which restarts more often than a round's cadence.) A workspace
+// meant to be visited and not read counts as a failure in every report until a
+// visit reads it: the walk stops offering one that keeps failing, and a report
+// without it would say everything was read.
 
 import { platform } from "@cobblr/platform-contract/platform-runtime";
 
@@ -91,11 +93,14 @@ export function registerHealPass(pass: HealPass): void {
    *  as a clean one. */
   const settled = new Map<string, number>();
   const residue = () => [...settled.values()].reduce((a, b) => a + b, 0);
-  // A workspace the round meant to visit and never reached (its pool would
-  // not open) is a failure, not a clean workspace.
-  let round: { found: number; failed: number; todo: number; reached: number } | null = null;
+  /** Meant to be visited and not read since: its pool would not open, its visit
+   *  lock was busy, or the visit threw. */
+  const unread = new Set<string>();
+  let round: { found: number; todo: string[]; reached: Set<string> } | null = null;
   const report = () => {
-    if (round) void platform().health.noteHealShim(pass.shim, round.found + residue(), round.failed + (round.todo - round.reached));
+    if (!round) return;
+    for (const id of round.todo) if (!round.reached.has(id)) unread.add(id);
+    void platform().health.noteHealShim(pass.shim, round.found + residue(), unread.size);
     round = null;
   };
   platform().sweeps.register({
@@ -111,10 +116,10 @@ export function registerHealPass(pass: HealPass): void {
       // reads as a heal that ran.
       const todo = named ? orgIds : orgIds.filter((id) => !settled.has(id));
       if (!todo.length) {
-        void platform().health.noteHealShim(pass.shim, residue(), 0);
+        void platform().health.noteHealShim(pass.shim, residue(), unread.size);
         return [];
       }
-      round = { found: 0, failed: 0, todo: todo.length, reached: 0 };
+      round = { found: 0, todo: [...todo], reached: new Set() };
       return todo;
     },
     visit: async ({ orgId, db }) => {
@@ -122,6 +127,7 @@ export function registerHealPass(pass: HealPass): void {
       try {
         const out = await pass.visit({ orgId, db, since: await since() });
         const found = typeof out === "number" ? out : out.found;
+        unread.delete(orgId);
         if (found === 0) settled.set(orgId, 0);
         else if (typeof out === "object" && out.settled) settled.set(orgId, found);
         else {
@@ -130,12 +136,14 @@ export function registerHealPass(pass: HealPass): void {
         }
         return { found };
       } catch (err) {
-        if (mine) mine.failed++;
+        unread.add(orgId);
+        settled.delete(orgId);
         throw err;
       } finally {
         // The round's last visit reports it; a later round's gate would
         // otherwise be the only door, and a restart closes that one.
-        if (mine && ++mine.reached === mine.todo && round === mine) report();
+        mine?.reached.add(orgId);
+        if (mine && round === mine && mine.todo.every((id) => mine.reached.has(id))) report();
       }
     },
   });

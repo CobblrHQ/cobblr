@@ -59,6 +59,7 @@ import { fieldDay } from "@cobblr/platform-contract/field-day";
 import { PART_NAME_MAX, PART_WARRANTY_DETAILS_MAX } from "../part-limits";
 import { STOCK_MOVES } from "../stock-moves";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
+import { errorSentence } from "@cobblr/platform-web";
 
 // The part-detail body. Rendered inside PartDetailModal (below) — the
 // detail view is a modal over the list now (consistent with machines),
@@ -276,7 +277,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
       void qc.invalidateQueries({ queryKey: ["inventory-parent", id] });
       void qc.invalidateQueries({ queryKey: ["inventory-part", id] });
     },
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // The kinds inside this assortment. Fetched unconditionally (the id is always
@@ -295,7 +296,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
       void qc.invalidateQueries({ queryKey: ["assortment-kinds", orgSlug, id] });
       setAddingKind(false);
     },
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const placeIn = useMutation({
@@ -313,7 +314,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
       void qc.invalidateQueries({ queryKey: ["placement-path"] });
       void qc.invalidateQueries({ queryKey: ["placement-holders"] });
     },
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const edits = useRecordEdits(part.data);
@@ -385,7 +386,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
       void qc.invalidateQueries({ queryKey: ["inventory-parts"] });
       onClose();
     },
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // usePageTitle MUST run on every render — calling a hook after an
@@ -1188,7 +1189,7 @@ function ConsumptionPanel({
       void qc.invalidateQueries({ queryKey: ["inventory-part", partId] });
       void qc.invalidateQueries({ queryKey: ["inventory-parts"] });
     },
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // External tracker (Spoolman) owns the count — per-unit tracking isn't offered
@@ -1577,7 +1578,7 @@ function PerUnitConsumptionPanel({
   const openOne = useMutation({
     mutationFn: () => mintOpenUnit(),
     onSuccess: invalidate,
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // Continue a project onto a fresh skein (§3): mint the next open unit bound to
@@ -1585,7 +1586,7 @@ function PerUnitConsumptionPanel({
   const continueProject = useMutation({
     mutationFn: (target: PickedEntity) => mintOpenUnit(target),
     onSuccess: invalidate,
-    onError: (e: unknown) => toast.error((e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const loading = defs.isLoading || unitsQ.isLoading || (!!capDef && resolved.isLoading);
@@ -1672,7 +1673,7 @@ function PerUnitConsumptionPanel({
           )}
           <span className="text-line dark:text-slate-700">·</span>
           <button
-            onClick={() => stock.setAllocationStatus(b.allocationId, "released").then(invalidate).catch((e: unknown) => toast.error((e as Error).message))}
+            onClick={() => stock.setAllocationStatus(b.allocationId, "released").then(invalidate).catch((e: unknown) => toast.error(errorSentence(e)))}
             className="text-faint hover:text-content"
           >
             done
@@ -1741,7 +1742,7 @@ function OpenUnitCard({
   const balanced = runningBalances(rows, unit.qty);
   const pct = gaugePct(unit.qty, unit.capacity);
   const u = consumedUnit || "";
-  const fail = (e: unknown) => toast.error((e as Error).message);
+  const fail = (e: unknown) => toast.error(errorSentence(e));
 
   // A withdrawal — attributed to the bound project when there is one, so the
   // skein's statement line reads the project's name (§7.4). Goes through the now-

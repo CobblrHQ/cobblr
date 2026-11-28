@@ -9,9 +9,10 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Wrench } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
 import { scanBrokenTarget } from "@cobblr/platform-contract/scan-triage";
-import { api, ApiError, type ScanInboxItem } from "../lib/api";
+import { api, type ScanInboxItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function ScanBrokenMark({ item, onMarked }: { item: ScanInboxItem; onMarked?: () => void }) {
   const { activeSlug } = useActiveOrg();
@@ -32,7 +33,7 @@ export function ScanBrokenMark({ item, onMarked }: { item: ScanInboxItem; onMark
         // UNDO: the unconfirm route refuses once the record it filed changed since (#9420)
         onAction: async () => {
           const back = await api.unconfirmScanItem(activeSlug, item.id).catch((e: unknown) => {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
             return null;
           });
           refresh();
@@ -40,7 +41,7 @@ export function ScanBrokenMark({ item, onMarked }: { item: ScanInboxItem; onMark
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!target) return null;
 

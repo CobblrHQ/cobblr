@@ -14,7 +14,7 @@ import { useId, useState } from "react";
 import { Link, useMatch } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Hammer, Plus, Trash2, X, Wrench, AlertTriangle, Layers, ListOrdered, Check, Circle, ChevronUp, ChevronDown, Clock, History, GitBranch, Search, CornerDownRight, CalendarClock } from "lucide-react";
-import { BuildsApi, BuildsApiError, type BuildSummary, type ComponentRow, type PartOption, type OperationRow, type GenealogyNode } from "./api.js";
+import { BuildsApi, type BuildSummary, type ComponentRow, type PartOption, type OperationRow, type GenealogyNode } from "./api.js";
 import { PickToLight, SegmentedChoice, SubjectLink } from "@cobblr/platform-web";
 import { shortageSentence } from "../shortage.js";
 import { BoardInspection } from "./Inspection.js";
@@ -23,6 +23,7 @@ import { useRunAction, offerUndo } from "@cobblr/platform-web";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { dayLabel } from "@cobblr/platform-contract/day";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const navItems = [{ label: "Builds", path: "/builds", icon: Hammer }];
 
@@ -73,7 +74,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
       void qc.invalidateQueries({ queryKey: ["builds", orgSlug] });
       setOpen(b.id); // jump straight into adding components
     },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const deleteBuild = useMutation({
@@ -82,7 +83,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
       toast.success("Build deleted");
       void qc.invalidateQueries({ queryKey: ["builds", orgSlug] });
     },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -229,12 +230,12 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
   const addComponent = useMutation({
     mutationFn: (c: { part_id: string; quantity: number }) => api.addComponent(buildId, c),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const addSubAssembly = useMutation({
     mutationFn: (c: { sub_assembly_build_id: string; quantity: number }) => api.addSubAssembly(buildId, c),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Through the action, so a component removed by a mistaken tap can be put back with its quantity,
   // optional flag and fitting notes: the action hands back its own inverse (#7982).
@@ -245,7 +246,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
       if (!offerUndo(toast, takeBack, outcome, { entityKind: "builds:build", entityId: buildId }, done)) toast.success(done);
     },
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A part line used up by a print (filament it melts) or back to stock if the print is scrapped (#8758).
   const comeBackChoice = useMutation({
@@ -254,12 +255,12 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
       if (outcome && typeof outcome === "object" && "ok" in outcome && outcome.ok === false) throw new Error(String((outcome as { error?: unknown }).error ?? "Not saved."));
     },
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const stockChoice = useMutation({
     mutationFn: (v: { id: string; use_stock: boolean }) => api.setComponentUseStock(buildId, v.id, v.use_stock),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const doBuild = useMutation({
     mutationFn: (v: { n: number; serial?: string }) => api.build(buildId, v.n, v.serial),
@@ -276,50 +277,50 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
       void qc.invalidateQueries({ queryKey: ["builds-runs", buildId] });
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setField = useMutation({
     mutationFn: (metadata: Record<string, unknown>) => api.updateBuild(buildId, editOf(detail.data?.build, { metadata })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setDetails = useMutation({
     mutationFn: (v: { name: string; description: string | null; notes: string | null }) => api.updateBuild(buildId, editOf(detail.data?.build, v)),
     onSuccess: () => { toast.success("Saved."); invalidate(); },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setOutput = useMutation({
     mutationFn: (name: string) => api.updateBuild(buildId, editOf({ output_part_name: detail.data?.output?.name ?? null }, { output_part_name: name })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const addOperation = useMutation({
     mutationFn: (v: { name: string; est_minutes: number | null }) => api.addOperation(buildId, v),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const updateOperation = useMutation({
     mutationFn: (v: { opId: string; status?: OperationRow["status"]; seq?: number; est_minutes?: number | null }) =>
       api.updateOperation(buildId, v.opId, { status: v.status, seq: v.seq, est_minutes: v.est_minutes }),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const removeOperation = useMutation({
     mutationFn: (opId: string) => api.removeOperation(buildId, opId),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const logTime = useMutation({
     mutationFn: (v: { opId: string; kind: "labor" | "machine" | "setup"; minutes: number }) =>
       api.logTime(buildId, v.opId, { kind: v.kind, minutes: v.minutes }),
     onSuccess: () => { toast.success("Time logged"); invalidate(); },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const logQuantity = useMutation({
     mutationFn: (v: { opId: string; kind: "good" | "scrap" | "rework"; quantity: number; reason?: string }) =>
       api.logQuantity(buildId, v.opId, { kind: v.kind, quantity: v.quantity, reason: v.reason }),
     onSuccess: (_d, v) => { toast.success(`${v.quantity} ${v.kind} logged`); invalidate(); },
-    onError: (e) => toast.error(e instanceof BuildsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const d = detail.data;
@@ -1125,7 +1126,7 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
   const sched = useQuery({ queryKey: ["builds-schedule"], queryFn: () => api.getSchedule() });
 
   const invalidate = () => void qc.invalidateQueries({ queryKey: ["builds-schedule"] });
-  const onErr = (e: unknown) => toast.error(e instanceof BuildsApiError ? e.message : String(e));
+  const onErr = (e: unknown) => toast.error(errorSentence(e));
 
   const addPlanned = useMutation({
     mutationFn: (b: { build_id: string; qty: number; due_date: string | null; resource_label: string | null }) => api.addPlanned(b),

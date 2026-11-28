@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, NumberField } from "@cobblr/platform-web";
 import { api, type DigifabLibraryItem, type LaserPlanRecord, type LaserProfileRecord } from "../../lib/api";
 import { useEnabledModules } from "../../lib/useEnabledModules";
+import { errorSentence } from "@cobblr/platform-web";
 export { LaserDrawing } from "./LaserDrawing";
 const control = "block min-h-11 w-full rounded border border-line bg-surface px-3 py-2";
 const button = "min-h-11 rounded border border-line px-4 py-2 disabled:opacity-50";
@@ -46,7 +47,7 @@ export function LaserLayoutPlanner({ slug, item, onClose }: { slug: string; item
  // Sheets are Inventory's: with it off there are none to ask for, and the read would be refused.
  const inventoryOn = !!useEnabledModules(slug)?.has("inventory");
  const stock = useQuery({ queryKey: ["laser-sheets", slug, selected?.material, selected?.thickness_mm, design.data?.width, design.data?.height, rotate, offset], queryFn: () => api.laserSheets(slug, { material: selected!.material, thickness_mm: selected!.thickness_mm, width_mm: design.data!.width, height_mm: design.data!.height, rotate, offset, outline: true }), enabled: inventoryOn && !!selected && !!design.data });
- const run = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setError(""); try { await work(); } catch (e) { setError(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); } };
+ const run = async (work: () => Promise<void>) => { if (busy) return; setBusy(true); setError(""); try { await work(); } catch (e) { setError(errorSentence(e)); } finally { setBusy(false); } };
  const reset = () => { setPlan(null); setAccepted(false); };
  const preview = async (budget_ms = 3000) => {
   const ask = {library_id:item.id,quantity,sheet_ids:sheets,spacing_mm:spacing,kerf_mm:kerf,rotate,rotation_step:rotationStep,dxf_units:units,budget_ms,allow_flip:allowFlip};

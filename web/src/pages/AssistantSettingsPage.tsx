@@ -11,11 +11,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MarkdownText } from "@cobblr/platform-web";
 import { Check, MessageCircleQuestion, Pencil, Plus, RotateCcw, Trash2, Wand2 } from "lucide-react";
 import { Modal, useConfirm, useToast, usePageTitle, MutationError } from "@cobblr/platform-web";
-import { ApiError, api, type BasicRuleRow, type BasicAnswer, type BasicMissRow, type CommandCandidate } from "../lib/api";
+import { api, type BasicRuleRow, type BasicAnswer, type BasicMissRow, type CommandCandidate } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 export function AssistantSettingsPage() {
   usePageTitle("Assistant");
   const { activeSlug } = useActiveOrg();
@@ -43,7 +44,7 @@ export function AssistantSettingsPage() {
         ? api.updateBasic(activeSlug, r.id, { enabled: !r.enabled })
         : api.createBasic(activeSlug, { builtin_key: r.key, intent: r.intent, keywords: r.keywords, reply: r.reply, enabled: !r.enabled }),
     onSuccess: () => void invalidate(),
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // DELETE resets a built-in to its shipped default, or removes a custom rule.
@@ -53,7 +54,7 @@ export function AssistantSettingsPage() {
       toast.success("Done.");
       void invalidate();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -281,12 +282,12 @@ function Commands({ slug }: { slug: string }) {
       toast.success("Learned. Ask for it and Cobb can do it with no AI.");
       refresh();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
   const toggle = useMutation({
     mutationFn: (v: { id: string; enabled: boolean }) => api.setCommandEnabled(slug, v.id, v.enabled),
     onSuccess: refresh,
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
   const forget = useMutation({
     mutationFn: (id: string) => api.deleteCommand(slug, id),
@@ -294,7 +295,7 @@ function Commands({ slug }: { slug: string }) {
       toast.success("Forgotten.");
       refresh();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const mine = known.data?.items ?? [];
@@ -403,7 +404,7 @@ function Unanswered({ slug, onAnswer }: { slug: string; onAnswer: (m: BasicMissR
   const dismiss = useMutation({
     mutationFn: (id: string) => api.dismissBasicMiss(slug, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["basic-misses", slug] }),
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   // Nothing unanswered is the good state, and an empty box every day is noise.
@@ -500,7 +501,7 @@ function RuleFormModal({
       }
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const keywordsValid = keywordsText.split(/[,\n]/).some((s) => s.trim());

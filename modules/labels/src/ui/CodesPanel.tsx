@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import { useToast, SearchInput } from "@cobblr/platform-web";
 import { useLabels } from "./context";
 import type { CodeGroup } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const BTN = "rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-xs font-medium px-2.5 py-1 transition disabled:opacity-40";
 // A row wraps: its name keeps room to be read, and the controls go under it,
@@ -41,7 +42,7 @@ export function CodesPanel() {
       toast.success("Prefix updated.");
       void qc.invalidateQueries({ queryKey: ["labels-code-groups"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Commit a SUGGESTED list's prefix (create its row) before any print, or opt it
@@ -53,7 +54,7 @@ export function CodesPanel() {
       toast.success(prefix.trim() ? "Code saved." : "List opted out of a code.");
       void qc.invalidateQueries({ queryKey: ["labels-code-groups"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const overlay = useMutation({
@@ -62,7 +63,7 @@ export function CodesPanel() {
       toast.success(on ? "Code will show in the QR. Applies on the next print." : "Code hidden from the QR. Applies on the next print.");
       void qc.invalidateQueries({ queryKey: ["labels-code-groups"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // One card per KIND (Machines, Locations, …), each with its instances nested.

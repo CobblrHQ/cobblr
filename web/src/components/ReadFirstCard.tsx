@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useToast } from "@cobblr/platform-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Entry = { id: string; title: string; body?: string; tip?: string };
 
@@ -16,7 +17,7 @@ export function ReadFirstCard({ slug, entries }: { slug: string; entries: Entry[
   const putAway = (e: Entry, remove: boolean) => {
     if (!e.tip) return;
     if (remove) setGone((g) => new Set(g).add(e.id));
-    api.tipDismissed(e.tip).then(() => (remove ? qc.invalidateQueries({ queryKey: ["attention", slug] }) : undefined)).catch((err: unknown) => toast.error(`That could not be put away: ${err instanceof Error ? err.message : String(err)}`));
+    api.tipDismissed(e.tip).then(() => (remove ? qc.invalidateQueries({ queryKey: ["attention", slug] }) : undefined)).catch((err: unknown) => toast.error(`That could not be put away: ${errorSentence(err)}`));
   };
   const shown = entries.filter((e) => !gone.has(e.id));
   if (!shown.length) return null;

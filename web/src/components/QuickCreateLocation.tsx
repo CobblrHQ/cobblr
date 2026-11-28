@@ -11,8 +11,9 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api, type Location } from "../lib/api";
+import { api, type Location } from "../lib/api";
 import { containerName } from "../lib/container-name";
+import { errorSentence } from "@cobblr/platform-web";
 
 
 // Inline accordion — name + parent + kind, expanded right inside the parent
@@ -68,7 +69,7 @@ export function QuickCreateLocation({
       onCreated(loc);
     },
     onError: (err) => {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     },
   });
 

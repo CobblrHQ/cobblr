@@ -6,7 +6,8 @@ import { AlertTriangle } from "lucide-react";
 import { editOf, useConfirm, useToast } from "@cobblr/platform-web";
 import { jsonbPatchBetween } from "@cobblr/platform-contract/jsonb-merge";
 import { planProblem, repairedPlan } from "@cobblr/platform-contract/plan-clearance";
-import { api, ApiError, type Location } from "../lib/api";
+import { api, type Location } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function DamagedPlanNotice({ slug, place }: { slug: string; place: Location }) {
   const qc = useQueryClient();
@@ -23,7 +24,7 @@ export function DamagedPlanNotice({ slug, place }: { slug: string; place: Locati
       void qc.invalidateQueries({ queryKey: ["core-locations", slug] });
       void qc.invalidateQueries({ queryKey: ["location", slug, place.id] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!problem) return null;
   return (

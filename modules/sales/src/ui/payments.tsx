@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, NumberField, useToast } from "@cobblr/platform-web";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import type { SalesApi, SalesOrderDetail } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 const money = (n: number, currency: string) => formatStoredMoney(n, "amount", { currency }) ?? String(n);
 const METHODS = ["cash", "card", "other"];
@@ -25,12 +26,12 @@ export function PaymentsPanel({ api, order }: { api: SalesApi; order: SalesOrder
   const undo = useMutation({
     mutationFn: (id: string) => api.undoPayment(order.id, id),
     onSuccess: () => { toast.success("Payment taken back."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const payAll = useMutation({
     mutationFn: () => api.recordPayment(order.id, { amount: m!.owed, method: "other" }),
     onSuccess: () => { toast.success("Marked paid."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!m || order.status === "cancelled") return null;
   const currency = m.currency;
@@ -80,9 +81,9 @@ function PaymentForm({ api, order, currency, onClose, onDone }: { api: SalesApi;
       onDone();
       onClose();
       // UNDO: takes back only the payment this run recorded, by its id
-      toast.action("Recorded.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoPayment(order.id, r.payment_id); toast.success("Payment taken back."); } catch (e) { toast.error((e as Error).message); } onDone(); } });
+      toast.action("Recorded.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoPayment(order.id, r.payment_id); toast.success("Payment taken back."); } catch (e) { toast.error(errorSentence(e)); } onDone(); } });
     },
-    onError: (e) => setError((e as Error).message),
+    onError: (e) => setError(errorSentence(e)),
   });
   const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-content dark:border-slate-600";
   return (

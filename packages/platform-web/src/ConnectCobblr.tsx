@@ -2,6 +2,7 @@ import { productName } from "./product-name";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePlatformWeb } from "./context";
+import { errorSentence } from "./MutationError";
 
 export interface OwnConnections {
   items: Array<{id: string; status: string; peer_url: string | null; peer_workspace_name: string | null}>;
@@ -21,7 +22,7 @@ export function ConnectCobblr() {
   async function create() {
     setBusy(true); setFailure("");
     try {const made = await api.connectCobblr!(orgSlug, where); setLink(made.invite_url); await qc.invalidateQueries({queryKey: ["own-connections", orgSlug]});}
-    catch (e) {setFailure((e as Error).message);} finally {setBusy(false);}
+    catch (e) {setFailure(errorSentence(e));} finally {setBusy(false);}
   }
   return <section className="space-y-3 rounded border border-line p-3" data-testid="connect-cobblr">
     <h2 className="font-medium">Connect your other {productName()}</h2>
@@ -30,7 +31,7 @@ export function ConnectCobblr() {
     {destination?.note && <p className="text-sm">{destination.note} You can use a send file instead.</p>}
     <button type="button" disabled={busy || !destination} onClick={() => void create()} className="rounded border border-line px-3 py-2">Make connection link</button>
     {link && <div className="space-y-2"><a href={link} target="_blank" rel="noreferrer" className="text-accent underline">Open on your other {productName()}</a><label className="block text-sm">Connection link<input aria-label="Connection link" readOnly value={link} className="mt-1 w-full rounded border border-line bg-surface p-2" onFocus={(e) => e.target.select()} /></label><button type="button" onClick={() => void qc.invalidateQueries()} className="rounded border border-line px-3 py-2">Refresh after approval</button></div>}
-    {connections.data?.items.map((c) => <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-sm"><span className="min-w-0 flex-1">{c.peer_workspace_name || "Awaiting approval"}{c.peer_url ? ` on ${new URL(c.peer_url).host}` : ""} · {c.status}</span><button type="button" disabled={busy} className="rounded border border-line px-2 py-1" onClick={async () => {setBusy(true);setFailure("");try {await api.revokeOwnConnection!(orgSlug,c.id); await qc.invalidateQueries();} catch(e) {setFailure((e as Error).message);} finally {setBusy(false);}}}>Revoke connection</button></div>)}
+    {connections.data?.items.map((c) => <div key={c.id} className="flex flex-wrap items-center gap-2 border-t border-line pt-2 text-sm"><span className="min-w-0 flex-1">{c.peer_workspace_name || "Awaiting approval"}{c.peer_url ? ` on ${new URL(c.peer_url).host}` : ""} · {c.status}</span><button type="button" disabled={busy} className="rounded border border-line px-2 py-1" onClick={async () => {setBusy(true);setFailure("");try {await api.revokeOwnConnection!(orgSlug,c.id); await qc.invalidateQueries();} catch(e) {setFailure(errorSentence(e));} finally {setBusy(false);}}}>Revoke connection</button></div>)}
     <p className="text-xs text-muted">Revoking stops sends. It keeps both workspaces and the items already sent.</p>
     {(failure || connections.isError) && <p role="alert" className="text-sm text-ember-600 dark:text-ember-400">{failure || (connections.error as Error).message}</p>}
   </section>;

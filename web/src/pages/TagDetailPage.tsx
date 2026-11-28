@@ -21,6 +21,7 @@ import { EditTagModal } from "../components/EditTagModal";
 import { EntityAttachments } from "../components/EntityAttachments";
 import { ContributedDetailPanels, ContributedTagToolbar } from "../panels/registry";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function TagDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -73,7 +74,7 @@ export function TagDetailPage() {
   const setField = useMutation({
     mutationFn: (metadata: Record<string, unknown>) => api.updateTag(activeSlug, tag!.id, editOf(tag, { metadata })),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const pin = useMutation({
     mutationFn: () => api.updateTag(activeSlug, tag!.id, editOf(tag, { pinned: !tag!.pinned })),
@@ -81,7 +82,7 @@ export function TagDetailPage() {
       toast.success(tag!.pinned ? `Unpinned ${tag!.name}` : `Pinned ${tag!.name}`);
       refresh();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: () => api.deleteTag(activeSlug, tag!.id),
@@ -98,7 +99,7 @@ export function TagDetailPage() {
             toast.success(`Put ${back.name} back on ${countOf(back.assignments, "record")}.`);
             navigate(`/tags/${id}`);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
@@ -107,7 +108,7 @@ export function TagDetailPage() {
     // A member refused opens the blocked-action sheet by itself (api.ts).
     onError: (e) => {
       if (e instanceof ApiError && e.blocked) return;
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
 

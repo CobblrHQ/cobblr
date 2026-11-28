@@ -25,6 +25,7 @@ import { RestockPlanChoice } from "./RepurchaseControls";
 import { LocationTreePicker } from "./LocationTreePicker";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { useAlreadyGone } from "../lib/useAlreadyGone";
+import { errorSentence } from "@cobblr/platform-web";
 
 const TZ = (): string | undefined => {
   try {
@@ -158,7 +159,7 @@ export function FileEverythingSheet({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(slug) });
       onFiled?.();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const undoOne = useMutation({
@@ -169,7 +170,7 @@ export function FileEverythingSheet({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(slug) });
       onFiled?.();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const [undoingAll, setUndoingAll] = useState(false);
   const undoAll = async () => {
@@ -183,7 +184,7 @@ export function FileEverythingSheet({
         setUndone((s) => new Set(s).add(id));
         n++;
       } catch (e) {
-        toast.error(e instanceof ApiError ? e.message : String(e));
+        toast.error(errorSentence(e));
       }
     }
     setUndoingAll(false);

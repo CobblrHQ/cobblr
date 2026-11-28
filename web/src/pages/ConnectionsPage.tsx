@@ -26,7 +26,6 @@ import { TestConnectionButton, VerificationBadge, VerificationLine } from "../co
 import { keyRefusedBy, refusalDialog, verificationToast } from "../lib/connection-state";
 import { connectionRemovalPlan } from "../lib/connection-removal";
 import {
-  ApiError,
   api,
   type AiProviderDef,
   CONNECTION_KIND_LABELS,
@@ -37,6 +36,7 @@ import {
   type UserConnectionInput,
 } from "../lib/api";
 import { isEdgeBridgeConnection } from "../lib/useMyEdgeBridge";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Kinds whose connections carry a verification: tested on save and from the
  *  card's Test button. */
@@ -130,7 +130,7 @@ export function ConnectionsPage({ startAdding = false }: { startAdding?: boolean
       toast.success("Connection removed.");
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.connections() });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const removeConnection = async (c: UserConnection) => {
@@ -490,7 +490,7 @@ function ConnectionForm({
               : [];
             await api.setConnectionOrder({ org_id, credential_ids: [credentialId, ...rest] });
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         }
       };
@@ -527,7 +527,7 @@ function ConnectionForm({
     onError: async (e) => {
       const refused = keyRefusedBy(e);
       if (!refused) {
-        toast.error(e instanceof ApiError ? e.message : String(e));
+        toast.error(errorSentence(e));
         return;
       }
       const anyway = await confirm(refusalDialog(refused, isEdit));

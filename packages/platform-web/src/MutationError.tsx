@@ -25,8 +25,17 @@ export function errorSentence(e: unknown): string {
   const status = e && typeof e === "object" && "status" in e ? (e as { status?: unknown }).status : undefined;
   const kept = e && typeof e === "object" && "code" in e && (e as { code?: unknown }).code === "kept_offline";
   if (!kept && (status === 401 || /signature verification|jwt (expired|malformed)|invalid (token|signature)|token expired/i.test(m))) return SIGNED_OUT_SENTENCE;
-  if (!m || /^HTTP \d+$/.test(m)) return "That did not go through. Try again, or ask whoever runs this workspace.";
+  if (!m || /^HTTP \d+$/.test(m) || isDevelopersText(e)) return "That did not go through. Try again, or ask whoever runs this workspace.";
   return m;
+}
+
+/** A browser's refusal or a program's mistake: its text is for developers
+ *  ("TypeError: Cannot read properties of undefined", "NotReadableError: Could
+ *  not start video source"), never a sentence for the person (#9795). A device
+ *  door says it through deviceRefusal instead. */
+function isDevelopersText(e: unknown): boolean {
+  if (typeof DOMException !== "undefined" && e instanceof DOMException) return true;
+  return e instanceof TypeError || e instanceof RangeError || e instanceof ReferenceError || e instanceof SyntaxError;
 }
 
 export function MutationError({

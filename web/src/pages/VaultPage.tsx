@@ -11,6 +11,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
 import { api, type VaultEvent, type VaultFile, type VaultFolder } from "../lib/api";
 import { ReadPersonalDocumentModal } from "../components/PersonalDocumentReader";
+import { errorSentence } from "@cobblr/platform-web";
 
 const btn = "rounded-md border border-line px-3 py-2 text-sm min-h-10 disabled:opacity-50";
 const card = "rounded-xl border border-line bg-surface p-4";
@@ -76,7 +77,7 @@ function FolderList() {
       void qc.invalidateQueries({ queryKey: ["vault-folders", activeSlug] });
       navigate(`/vault/${f.id}`);
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const items = folders.data?.items ?? [];
   return (
@@ -156,7 +157,7 @@ function FolderView({ folderId }: { folderId: string }) {
       if (done) toast.success(done);
       refresh();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(null);
     }
@@ -299,7 +300,7 @@ function OwnerPanel({ folder, onChanged, onDeleted }: { folder: VaultFolder & { 
       toast.success("Saved who can open this folder.");
       onChanged();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div className="space-y-4">
@@ -345,7 +346,7 @@ function OwnerPanel({ folder, onChanged, onDeleted }: { folder: VaultFolder & { 
               toast.success("Renamed.");
               onChanged();
             } catch (err) {
-              toast.error((err as Error).message);
+              toast.error(errorSentence(err));
             }
           }}
         >
@@ -366,7 +367,7 @@ function OwnerPanel({ folder, onChanged, onDeleted }: { folder: VaultFolder & { 
               toast.success(`${folder.name} deleted.`);
               onDeleted();
             } catch (err) {
-              toast.error((err as Error).message);
+              toast.error(errorSentence(err));
             }
           }}
         >

@@ -9,10 +9,11 @@ import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery, useMutation, useMutationState, useQueryClient } from "@tanstack/react-query";
 import { ListChecks, Plus, Trash2, X, RotateCcw, Hand, Pencil, ChevronDown } from "lucide-react";
-import { ListsApi, type ListSummary, type ListItem, ListsApiError, lineQuantity, lineUnit, restockAmount, willDatePhrase } from "./api.js";
+import { ListsApi, type ListSummary, type ListItem, lineQuantity, lineUnit, restockAmount, willDatePhrase } from "./api.js";
 import { RunningLowOffer, useRunningLowKnown } from "./RunningLowOffer.js";
 import { PickToLight, withoutDeletionToasts, pastedListProps } from "@cobblr/platform-web";
 import type { PastedLine } from "@cobblr/platform-contract/pasted-lines";
+import { errorSentence } from "@cobblr/platform-web";
 
 
 /** A line's small icon button: the icon's own size on a wide screen, a
@@ -70,7 +71,7 @@ export function ListsUI({ orgSlug, getToken }: Props) {
       setNewTitle("");
       void qc.invalidateQueries({ queryKey: ["lists", orgSlug] });
     },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const deleteList = useMutation({
@@ -79,7 +80,7 @@ export function ListsUI({ orgSlug, getToken }: Props) {
       toast.success("List deleted");
       void qc.invalidateQueries({ queryKey: ["lists", orgSlug] });
     },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -218,7 +219,7 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
     onSuccess: () => invalidate(),
     onError: (e, { typed }) => {
       setDraft((d) => (d.trim() ? d : typed));
-      toast.error(e instanceof ListsApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
   const addPasted = async (lines: PastedLine[]) => {
@@ -228,7 +229,7 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
       for (const line of lines) made.push((await api.addItem(listId, { title: line.title, ...(line.qty ? { qty: line.qty } : {}) })).id);
       setPasted(null);
     } catch (e) {
-      toast.error(`${made.length} of ${lines.length} added: ${e instanceof ListsApiError ? e.message : String(e)}`);
+      toast.error(`${made.length} of ${lines.length} added: ${errorSentence(e)}`);
       setPasted(lines.slice(made.length));
     } finally {
       setAddingPasted(false);
@@ -240,7 +241,7 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
       try {
         await withoutDeletionToasts(async () => { for (const id of made) await api.removeItem(id); });
         toast.success(made.length === 1 ? "Took the pasted item back." : `Took the ${made.length} pasted items back.`);
-      } catch (e) { toast.error(e instanceof ListsApiError ? e.message : String(e)); }
+      } catch (e) { toast.error(errorSentence(e)); }
       finally { await invalidate(); }
     } });
   };
@@ -261,7 +262,7 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
       if (line.already_bought_by) toast.error(`${line.already_bought_by} already bought this`);
       return Promise.all([qc.invalidateQueries({ queryKey: ["lists-detail", listId] }), qc.invalidateQueries({ queryKey: ["lists"] })]);
     },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A box tapped again before its first tap has saved: what the person last
   // asked for is what shows, and the writes go one after another per line so
@@ -312,13 +313,13 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
   const remove = useMutation({
     mutationFn: (id: string) => api.removeItem(id),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const claim = useMutation({
     mutationFn: ({ id, claimed }: { id: string; claimed: boolean }) => api.claimItem(id, claimed),
     onSuccess: invalidate,
     onError: (e) => {
-      toast.error(e instanceof ListsApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
       return invalidate();
     },
   });
@@ -328,7 +329,7 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
   const rename = useMutation({
     mutationFn: (title: string) => api.updateList(listId, editOf(detail.data, { title })),
     onSuccess: () => { setRenaming(null); invalidate(); },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   type LineEdit = { id: string; title: string; qty: string; note: string; opened: Record<string, unknown> };
   const [editing, setEditing] = useState<LineEdit | null>(null);
@@ -341,22 +342,22 @@ function ListDetailModal({ listId, focusItemId, api, orgSlug, onClose }: { listI
       return Object.keys(edit.body).length ? api.updateItem(e.id, edit) : Promise.resolve(null);
     },
     onSuccess: async () => { await invalidate(); setEditing(null); },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setListField = useMutation({
     mutationFn: (m: Record<string, unknown>) => api.updateList(listId, editOf(detail.data, { metadata: m })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const setItemField = useMutation({
     mutationFn: ({ id, m }: { id: string; m: Record<string, unknown> }) => api.updateItem(id, editOf(detail.data?.items.find((i) => i.id === id), { metadata: m })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const clearDone = useMutation({
     mutationFn: () => api.clearDone(listId),
     onSuccess: (r) => { toast.success(`Cleared ${r.cleared} done`); invalidate(); },
-    onError: (e) => toast.error(e instanceof ListsApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = detail.data?.items ?? [];

@@ -7,13 +7,14 @@ import { EntityPhoto, Lightbox, OnceQuiet, QueryError, SearchInput, ContributedD
 import type { AssemblyOrderView } from "../api/assembly-orders.js";
 import type { BuildsApi } from "./api.js";
 import { useBoardAction } from "./BoardRevisions.js";
+import { errorSentence } from "@cobblr/platform-web";
 export const inspectionButton = "min-h-12 rounded border border-line px-4 py-3 disabled:opacity-50";
 export const inspectionInput = "block w-full rounded border border-line bg-surface p-3";
 export function InspectionCard({ slug, order, api }: { slug: string; order: AssemblyOrderView; api: BuildsApi }) {
  const call = useBoardAction(slug), qc = useQueryClient();
  const resources = useQuery({ queryKey: ["inspection-resources", slug, order.id], queryFn: () => api.inspectionResources(order.id) });
  const [bench, setBench] = useState(order.assembly.inspection_machine?.id ?? ""), [error, setError] = useState("");
- const prepare = useMutation({ mutationFn: async () => { const machine = resources.data?.machines.find(m => m.id === bench); if (!machine) throw new Error("Choose the inspection bench."); await call("builds:prepare-inspection", { order_id: order.id, machine_kind: machine.kind, machine_id: bench }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError((e as Error).message) });
+ const prepare = useMutation({ mutationFn: async () => { const machine = resources.data?.machines.find(m => m.id === bench); if (!machine) throw new Error("Choose the inspection bench."); await call("builds:prepare-inspection", { order_id: order.id, machine_kind: machine.kind, machine_id: bench }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError(errorSentence(e)) });
  return <section className="rounded border border-line p-3 space-y-3"><h3 className="font-semibold">Inspection and finish</h3>
  {resources.isError && <QueryError what="inspection evidence" onRetry={() => void resources.refetch()} />}
  {resources.data && <p>{resources.data.counts.inspected} of {countOf(resources.data.counts.total, "board")} inspected · {resources.data.counts.accepted} passed</p>}
@@ -40,9 +41,9 @@ export function InspectionPhotos({ slug, front, back }: { slug: string; front: s
 }
 export function BoardInspection({ slug, id, api, queueLabel }: { slug: string; id: string; api: BuildsApi; queueLabel: (id: string, description: string) => Promise<void> }) {
  const call = useBoardAction(slug), qc = useQueryClient();
- const fields = useMutation({ mutationFn: async (metadata: Record<string, unknown>) => { await call("builds:update-inspection-metadata", { inspection_id: id, metadata }); await qc.invalidateQueries({ queryKey: ["board-inspection", slug, id] }); }, onError: e => setMessage((e as Error).message) });
+ const fields = useMutation({ mutationFn: async (metadata: Record<string, unknown>) => { await call("builds:update-inspection-metadata", { inspection_id: id, metadata }); await qc.invalidateQueries({ queryKey: ["board-inspection", slug, id] }); }, onError: e => setMessage(errorSentence(e)) });
  const result = useQuery({ queryKey: ["board-inspection", slug, id], queryFn: () => api.inspection(id) }), [message, setMessage] = useState("");
- const label = useMutation({ mutationFn: () => queueLabel(id, result.data?.serial_code || `Board ${result.data?.ordinal}`), onSuccess: () => setMessage("Board QR label queued."), onError: e => setMessage((e as Error).message) });
+ const label = useMutation({ mutationFn: () => queueLabel(id, result.data?.serial_code || `Board ${result.data?.ordinal}`), onSuccess: () => setMessage("Board QR label queued."), onError: e => setMessage(errorSentence(e)) });
  if (result.isError) return <QueryError what="board inspection" onRetry={() => void result.refetch()} />;
  const board = result.data;
  // The board's trace, fields and contributed panels each fill in from their own

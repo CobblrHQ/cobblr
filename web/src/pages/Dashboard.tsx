@@ -23,7 +23,8 @@ import { isSandboxSession } from "../lib/sandbox-session";
 import { BringInBackup } from "../components/BringInBackup";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { RecentActivity } from "../components/RecentActivity";
-import { useMutation, useQueries, useQuery, useQueryClient, useIsFetching } from "@tanstack/react-query";
+import { useFirstAnswersIn } from "../dashboard/useFirstAnswersIn";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpCircle, CheckCircle2, ChevronDown, Compass, Eye, EyeOff, GripVertical, LayoutList, Maximize2, Minimize2, Pin, Sliders, X } from "lucide-react";
 import { countOf, itemNounFor, pluralise } from "@cobblr/platform-contract/plural";
@@ -93,6 +94,7 @@ import { TipLine, pickTip, registeredTips, useRunWithUndo } from "@cobblr/platfo
 import { useTipState } from "../tips/useTipState";
 import "../tips/install-tip";
 import { EmptyTablesLine } from "../components/EmptyTablesLine";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Homepage quick-links: big tap targets for the destinations this workspace
  *  actually uses (Scan Inbox, each instance like "Yarn", the domain modules),
@@ -1201,7 +1203,7 @@ function BundleUpdateRow({
         if (!silent) openModal();
         return;
       }
-      if (!silent) toast.error(e instanceof ApiError ? e.message : (e as Error).message);
+      if (!silent) toast.error(errorSentence(e));
     }
   }
 
@@ -1436,7 +1438,7 @@ function ArrangeableBody({
       setDraft(null);
       toast.success("Dashboard layout saved");
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const startArrange = () => setDraft({ widgets: baseWidgets, sections: baseSections });
@@ -1604,18 +1606,12 @@ function TileGrid({
 }) {
   const [dragTile, setDragTile] = useState<number | null>(null);
   const spanCls = (span: number) => (span === 2 ? "col-span-2" : "");
-  // Settled: the workspace's reads have run and gone quiet once. Until then no
+  // Settled: every read on the page has had its first answer. Until then no
   // tile collapses and the "still empty" line waits, so the grid swaps for the
   // line in one step. Collapsing each tile as its own read answered shrank the
   // grid in steps on a slow phone, and the line's links slid up 63 px under a
   // finger seconds after the page showed them (#9640).
-  const fetching = useIsFetching();
-  const [sawReads, setSawReads] = useState(false);
-  const [settled, setSettled] = useState(false);
-  useEffect(() => {
-    if (fetching > 0) setSawReads(true);
-    else if (sawReads) setSettled(true);
-  }, [fetching, sawReads]);
+  const settled = useFirstAnswersIn();
   // Zero-tile collapse (audit 2026-07-03): empty tiles vanish from the grid
   // and reappear as one quiet "Also enabled" line — a workspace with three
   // empty modules stops burning a tile row on zeros. Arrange mode shows every
@@ -1655,7 +1651,7 @@ function TileGrid({
   if (!editing) {
     const visible = widgets.filter((w) => !w.hidden);
     return (
-      <section>
+      <section aria-busy={settled ? undefined : true}>
         <SectionTitle>at a glance</SectionTitle>
         {visible.length === 0 ? (
           <p className="text-sm text-muted dark:text-slate-400 italic">

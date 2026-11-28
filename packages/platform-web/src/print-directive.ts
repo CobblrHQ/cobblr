@@ -30,6 +30,7 @@ import {
   EdgeBridgeClient,
   httpBridgeTransport,
 } from "@cobblr/platform-contract/edge-bridge-client";
+import { errorSentence } from "./MutationError";
 
 /** What a module asks the platform to put on paper. */
 export interface PrintDirective {
@@ -135,7 +136,7 @@ async function recordAndReturn(
     try {
       await deps.post(directive.record.path, directive.record.body);
     } catch (e) {
-      recordError = e instanceof Error ? e.message : String(e);
+      recordError = errorSentence(e);
     }
   }
   return { printed: true, deviceName, recordError };

@@ -26,6 +26,7 @@ import {
 import { BookOpen, Plus, Pin, PinOff, Trash2, ImagePlus, X } from "lucide-react";
 import { KnowledgeApi, type Entry, type EntryInput, KnowledgeApiError } from "./api.js";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const navItems = [{ label: "Knowledge Base", path: "/knowledge", icon: BookOpen }];
 
@@ -76,13 +77,13 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
       toast.success("Entry deleted");
       void qc.invalidateQueries({ queryKey: key });
     },
-    onError: (e) => toast.error(e instanceof KnowledgeApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const togglePin = useMutation({
     mutationFn: (e: Entry) => api.updateEntry(e.id, editOf(e, { pinned: !e.pinned })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: key }),
-    onError: (e) => toast.error(e instanceof KnowledgeApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // The categories the form offers, and any other one an entry already has: the
@@ -303,7 +304,7 @@ function EntryEditor({
       onChanged();
       toast.success("Image added");
     },
-    onError: (e) => toast.error(e instanceof KnowledgeApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A screenshot, not a photo of something in front of you: the file picker.
   const imagePick = usePhotoPick((files) => files[0] && uploadImage.mutate(files[0]), { camera: false, label: "Add an image" });
@@ -314,7 +315,7 @@ function EntryEditor({
   const setField = useMutation({
     mutationFn: (m: Record<string, unknown>) => api.updateEntry(entry!.id, editOf(entry, { metadata: m })),
     onSuccess: (e) => setFields(e.metadata ?? {}),
-    onError: (e) => toast.error(e instanceof KnowledgeApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const save = useMutation({
@@ -338,7 +339,7 @@ function EntryEditor({
       toast.success(entry ? "Saved" : "Entry created");
       onSaved();
     },
-    onError: (e) => toast.error(e instanceof KnowledgeApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (

@@ -3,10 +3,11 @@ import { laserLayerLabel } from "../../lib/laser-layer-label";
 import { useState, useRef, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { Modal, useToast, FilePreview, EntityPhoto, useImageSrc } from "@cobblr/platform-web";
-import { api, ApiError, type DigifabJobReview, type DigifabLibraryItem } from "../../lib/api";
+import { api, type DigifabJobReview, type DigifabLibraryItem } from "../../lib/api";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 
 import { LaserDrawing } from "./LaserLayout";
+import { errorSentence } from "@cobblr/platform-web";
 
 const text = (value: unknown) => typeof value === "string" || typeof value === "number" ? String(value) : "Not reported";
 const paramsOf = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -103,7 +104,7 @@ export function useJobStartReview(onStarted: () => void) {
       if (stationRequired) setStation(stationRequired);
       else if (review) setPending({ id, review });
       else await otherwise();
-    } catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); }
+    } catch (e) { toast.error(errorSentence(e)); }
     finally { working.current = false; setBusy(false); }
   };
   const start = async () => {
@@ -115,7 +116,7 @@ export function useJobStartReview(onStarted: () => void) {
       toast.success("Start sent, waiting for LightBurn to report running");
       setPending(null);
       onStarted();
-    } catch (e) { toast.error(e instanceof ApiError ? e.message : String(e)); setPending(null); }
+    } catch (e) { toast.error(errorSentence(e)); setPending(null); }
     finally { working.current = false; setBusy(false); }
   };
   return { beforeStart, busy, sheet: station ? <Modal open onClose={() => setStation(null)} title="Approve at the laser's station"><p className="mb-4">The job is queued. Load and confirm its sheet at the laser before Start.</p>{station.deviceId ? <Link className="inline-flex min-h-11 items-center rounded bg-ember-600 text-white px-4 py-2" to={`/station/machine/${station.connectionId}/${encodeURIComponent(station.deviceId)}`}>Open machine station</Link> : <p>Choose this laser as the job's target machine first.</p>}</Modal> : pending ? <LightBurnReview slug={activeSlug} review={pending.review} starting={busy} onStart={() => void start()} onClose={() => { if (!working.current) setPending(null); }} /> : null };

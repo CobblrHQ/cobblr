@@ -9,6 +9,7 @@ import { Plus, X } from "lucide-react";
 import { useToast, SegmentedChoice, QueryError } from "@cobblr/platform-web";
 import { EMPTY_SCOPE, VISIBILITY_NONE, type ScopeDef, type ScopeRule, type VisibilityDef } from "@cobblr/platform-contract/share-scope";
 import { api, type ShareEditMode } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const TOGGLES: Array<{ key: "prices" | "private_notes" | "places"; label: string; hint: string }> = [
   { key: "prices", label: "Prices and costs", hint: "What things cost, sold for or are worth." },
@@ -87,7 +88,7 @@ export function ScopeEditor({ slug, who, onDone, source }: { slug: string; who: 
       for (const k of source.refresh) void qc.invalidateQueries({ queryKey: k });
       onDone();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const kindName = (id: string) => kinds.data?.items.find((k) => k.id === id)?.display_name_plural ?? kinds.data?.items.find((k) => k.id === id)?.display_name ?? id;
   const setRules = (rules: ScopeRule[]) => setScope({ ...scope, rules });

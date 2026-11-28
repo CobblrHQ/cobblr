@@ -14,12 +14,13 @@ import { openAuthedFile } from "../lib/authed-file";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronRight, File as FileIcon, Folder, FolderPlus, Info, Pencil, RotateCcw, Trash2, Upload } from "lucide-react";
-import { api, ApiError, type FileRecord } from "../lib/api";
+import { api, type FileRecord } from "../lib/api";
 import { deleteFileMessage, folderPaths, formatBytes } from "../features/core-files/fileFormat";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { canPreviewFile, FilePreview, FileIntakePanels, Modal, useFileIntake, useFilePreviewRegistry, useToast, useConfirm, usePageTitle, EntityPhoto, SearchInput, usePasteImage, editOf, QueryError } from "@cobblr/platform-web";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 
 const TOP = "top";
 
@@ -64,7 +65,7 @@ export function FilesPage() {
   };
   // The server's own sentence ("This folder still holds 3 files. Move them
   // out first.") is the message.
-  const fail = (err: unknown) => toast.error(err instanceof ApiError ? err.message : (err as Error).message);
+  const fail = (err: unknown) => toast.error(errorSentence(err));
 
   const all = folders.data?.items ?? [];
   const paths = useMemo(() => folderPaths(all), [all]);

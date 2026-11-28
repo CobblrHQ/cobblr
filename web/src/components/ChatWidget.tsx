@@ -1583,6 +1583,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         } catch (e) {
           if (ac.signal.aborted) break;
           attempts++;
+          // failure-text-ok: matched to tell a turn the server no longer has; nothing is shown
           if (/no such turn|404/.test((e as Error).message)) {
             settled = true;
             failFollow("That conversation is no longer running.");

@@ -12,7 +12,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Pencil, RotateCcw, SlidersHorizontal } from "lucide-react";
 import { Modal, NounChoiceButtons, OnceQuiet, nounChoiceHeading, changeWorkspaceShape, useChangeWorkspaceShape, useRunAction, useToast, useConfirm, usePageTitle, NumberInput } from "@cobblr/platform-web";
 import {
-  ApiError,
   api,
   type EntityKindOverride,
 } from "../lib/api";
@@ -27,6 +26,7 @@ import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 export function PresentationPage() {
   usePageTitle("Presentation");
   const { activeSlug } = useActiveOrg();
@@ -66,7 +66,7 @@ export function PresentationPage() {
     onSuccess: () => {
       toast.success("Reset to default.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Build the rendered list of "things in the nav": every instance +
@@ -374,7 +374,7 @@ function PresentationCreateModal({
     onSuccess: () => {
       onSaved();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -515,7 +515,7 @@ function PresentationEditModal({
     onSuccess: () => {
       onSaved();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -619,7 +619,7 @@ function NounPicker({
       toast.success(`Every label now says ${r.noun.plural}.`);
       onChanged();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div className="rounded-lg border border-line dark:border-slate-700 p-3" data-testid="noun-picker">
@@ -903,12 +903,12 @@ function FieldsEditorModal({ entityKind, title, onClose }: { entityKind: string;
     mutationFn: (b: { name: string; display_label?: string | null; hidden?: boolean }) =>
       api.putNativeFieldOverride(activeSlug, { entity_kind: entityKind, ...b }),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const reset = useMutation({
     mutationFn: (name: string) => api.deleteNativeFieldOverride(activeSlug, entityKind, name),
     onSuccess: invalidate,
-    onError: (e: unknown) => toast.error(`Couldn't reset that field: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't reset that field: ${errorSentence(e)}`),
   });
   // "Just the essentials": hide every NATIVE field that isn't part of the
   // universal base, in one click — so a kind that borrows a module's shape (a
@@ -934,7 +934,7 @@ function FieldsEditorModal({ entityKind, title, onClose }: { entityKind: string;
       invalidate();
       toast.success("Trimmed to the essentials - this thing's own fields stay.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const showAllNative = useMutation({
     mutationFn: async () => {
@@ -953,7 +953,7 @@ function FieldsEditorModal({ entityKind, title, onClose }: { entityKind: string;
       invalidate();
       toast.success("All built-in fields shown.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const applyingPreset = essentialsPreset.isPending || showAllNative.isPending;
   return (

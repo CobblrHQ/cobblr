@@ -8,9 +8,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRightLeft, ImagePlus } from "lucide-react";
 import { MoveToInstanceModal, useToast } from "@cobblr/platform-web";
-import { api, ApiError, getToken, type ScanInboxItem, type TrackedMatch } from "../lib/api";
+import { api, getToken, type ScanInboxItem, type TrackedMatch } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { listMismatch, pictureOffer } from "../lib/trackedMatchNudges";
+import { errorSentence } from "@cobblr/platform-web";
 
 const amberPill =
   "inline-flex items-center gap-1 rounded-full border border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-100/60 dark:hover:bg-amber-900/30 px-2.5 py-1 text-xs font-medium disabled:opacity-50";
@@ -40,7 +41,7 @@ export function TrackedMatchNudges({ item, match }: { item: ScanInboxItem; match
       void qc.invalidateQueries({ queryKey: ["scan-tracked", activeSlug] });
       void qc.invalidateQueries();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Compared against where the row goes, as its card says (#3618), never the

@@ -27,6 +27,7 @@ import { FaceFor, FloorPlan } from "../FloorPlan";
 import { PlacingContext, placeAtPoint, type Pin, type Placing } from "./placing";
 import { usePlaceActions, type Undo } from "./usePlaceActions";
 import { SeveralPlacesDialog, type SeveralPlacesAnswer } from "./SeveralPlacesDialog";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** What the toast says once something is put somewhere. A drop on a plan's
  *  bare floor is a pin at that spot, and saying only "is in Kitchen now"
@@ -59,7 +60,7 @@ function fmt(n: number): string {
 }
 
 function errorText(e: unknown): string {
-  return e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e);
+  return e instanceof ApiError ? e.message : errorSentence(e);
 }
 
 interface Press {

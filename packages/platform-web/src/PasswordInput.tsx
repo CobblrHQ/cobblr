@@ -12,6 +12,8 @@
 // so the field is the same size shown or hidden, and its tap target is 44px.
 import React, { forwardRef, useRef, useState, type InputHTMLAttributes } from "react";
 import { Eye, EyeOff } from "lucide-react";
+import { readServerAddress } from "@cobblr/platform-contract/typed-link";
+import { LinkInput, type LinkInputProps } from "./LinkInput";
 
 export interface PasswordInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type"> {
   /** Classes for the wrapper (a flex child's `flex-1`, a width). */
@@ -145,24 +147,20 @@ export const SecretInput = forwardRef<HTMLInputElement, PasswordInputProps & { s
   );
 });
 
-/** The address of a server a connection talks to ("https://parts.local").
- *  A URL field, with the same opt-outs as a secret, so a browser never reads
- *  it as the username half of a login and fills an email into it (#3903). */
-export const AddressInput = forwardRef<HTMLInputElement, Omit<InputHTMLAttributes<HTMLInputElement>, "type"> & { placeholder: string }>(
-  function AddressInput({ name, ...rest }, ref) {
-    // link-typed-ok: a server address the sign-in reads itself, checked by the browser for now; #9708
-    return (
-      <input
-        {...rest}
-        {...NOT_A_LOGIN}
-        ref={ref}
-        type="url"
-        inputMode="url"
-        name={name && !/user|email|login/i.test(name) ? name : "cobblr-server-address"}
-        autoCapitalize="none"
-        autoCorrect="off"
-        spellCheck={false}
-      />
-    );
-  },
-);
+/** The address of a server a connection talks to ("printer.local").
+ *  Typed the way the device's own screen shows it: read by readServerAddress
+ *  (a home-network address gets http://, cobblr-edge:// is kept), with the
+ *  url keyboard (#9792). It carries the same opt-outs as a secret, so a
+ *  browser never reads it as the username half of a login and fills an email
+ *  into it (#3903). The form reads the value again with serverAddressToSave
+ *  where it saves. */
+export function AddressInput({ name, ...rest }: Omit<LinkInputProps, "read"> & { placeholder: string }) {
+  return (
+    <LinkInput
+      {...rest}
+      {...NOT_A_LOGIN}
+      read={readServerAddress}
+      name={name && !/user|email|login/i.test(name) ? name : "cobblr-server-address"}
+    />
+  );
+}

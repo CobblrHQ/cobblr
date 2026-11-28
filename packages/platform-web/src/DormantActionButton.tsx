@@ -15,6 +15,7 @@ import { usePlatformWeb } from "./context";
 import { useToast } from "./ToastContext";
 import { changeWorkspaceShape } from "./workspace-shape";
 import type { PlatformDormantAction } from "./types";
+import { errorSentence } from "./MutationError";
 
 export function DormantActionButton({
   entityKind,
@@ -51,7 +52,7 @@ export function DormantActionButton({
       });
       onTurnedOn(action.id);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }
@@ -62,7 +63,7 @@ export function DormantActionButton({
       await api.askForModule!(orgSlug, action.module_name, action.module_label);
       setOpen(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

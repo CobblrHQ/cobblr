@@ -8,6 +8,7 @@ import { useRunAction, useToast, useUnits } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { useInventory } from "./context";
 import type { NewChoice, NotSeenChoice } from "../recount-reconcile.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 const NOT_SEEN: Array<{ value: NotSeenChoice; label: string }> = [
   { value: "gone", label: "Mark gone" },
@@ -46,12 +47,12 @@ export function RecountFinish({ id, onClose }: { id: string; onClose: () => void
             refresh();
             toast.success("Put everything back as it was.");
           } catch (e) {
-            toast.error(e instanceof Error ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
       void qc.invalidateQueries({ queryKey: ["inventory-recount-plan", orgSlug, id] });
     } finally {
       setBusy(false);

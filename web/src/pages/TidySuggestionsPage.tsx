@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import { usePageTitle, useToast } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function TidySuggestionsPage() {
   usePageTitle("Tidy");
@@ -17,7 +18,7 @@ export function TidySuggestionsPage() {
   const flip = async () => {
     setBusy(true);
     try { await api.setTidySuggestions(activeSlug, !q.data.enabled); await qc.invalidateQueries({ queryKey: ["tidy-settings", activeSlug] }); await qc.invalidateQueries({ queryKey: ["attention", activeSlug] }); }
-    catch (err) { toast.error((err as Error).message); }
+    catch (err) { toast.error(errorSentence(err)); }
     finally { setBusy(false); }
   };
   return <section className="rounded-xl border border-line bg-surface p-4 space-y-3">

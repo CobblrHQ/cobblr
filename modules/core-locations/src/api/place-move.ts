@@ -9,14 +9,18 @@
 // tree lock from its check to its last depth.
 import { sql, type Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
+import { DUPLICATE_SIBLING, duplicateSiblingMoveMessage, rememberDuplicateChoice, restoredName, siblingNamed } from "./siblings.js";
 
 type Db = Kysely<CoreLocationsDB>;
 
 export class PlaceMoveRefused extends Error {
-  readonly code: "cycle" | "invalid_parent";
-  constructor(code: "cycle" | "invalid_parent", message: string) {
+  readonly code: "cycle" | "invalid_parent" | typeof DUPLICATE_SIBLING;
+  /** The place already carrying the name, for a duplicate. */
+  readonly existingId?: string;
+  constructor(code: "cycle" | "invalid_parent" | typeof DUPLICATE_SIBLING, message: string, existingId?: string) {
     super(message);
     this.code = code;
+    this.existingId = existingId;
   }
 }
 
@@ -27,10 +31,24 @@ export async function lockTree(trx: Db): Promise<void> {
 }
 
 /** Put `id` under `parentId` (the top when null) and re-depth everything
- *  inside it, refusing a move that would make a loop. */
-export async function movePlace(db: Db, id: string, parentId: string | null): Promise<void> {
+ *  inside it, refusing a move that would make a loop, or one that would give
+ *  `parentId` two places of one name (siblings.ts), checked under the tree
+ *  lock against the name the place will carry (`asName`, for an edit that
+ *  renames as it moves). Every door moves through here, so a move by drag,
+ *  by Cobb or by a layout cannot make two Shelf 1s where a rename could not
+ *  (#4115). `allowDuplicate` is the person's own say-so. `restore` is an
+ *  Undo's: the place always goes back, and when a place there took its name
+ *  since, it is renamed "(restored)" under the same lock (`renamedFrom`);
+ *  `restoreBeside` names the places going back with it that it may share a
+ *  name with, as it did before. */
+export async function movePlace(
+  db: Db,
+  id: string,
+  parentId: string | null,
+  opts: { asName?: string; allowDuplicate?: boolean; restore?: boolean; restoreBeside?: string[] } = {},
+): Promise<{ renamedFrom?: string }> {
   if (parentId === id) throw new PlaceMoveRefused("cycle", "A place cannot go inside itself.");
-  const move = async (trx: Db) => {
+  const move = async (trx: Db): Promise<{ renamedFrom?: string }> => {
     await lockTree(trx);
     let depth = 0;
     if (parentId) {
@@ -48,15 +66,29 @@ export async function movePlace(db: Db, id: string, parentId: string | null): Pr
       }
       depth = (await trx.selectFrom("core_locations_locations").select("depth").where("id", "=", parentId).executeTakeFirstOrThrow()).depth + 1;
     }
+    let renamed: { name: string; was: string } | null = null;
+    if (opts.restore) {
+      const was = (await trx.selectFrom("core_locations_locations").select("name").where("id", "=", id).executeTakeFirst())?.name;
+      const name = was === undefined ? undefined : await restoredName(trx, parentId, was, id, opts.restoreBeside);
+      if (was !== undefined && name !== undefined && name !== was) renamed = { name, was };
+    } else if (!opts.allowDuplicate) {
+      const name = opts.asName ?? (await trx.selectFrom("core_locations_locations").select("name").where("id", "=", id).executeTakeFirst())?.name;
+      const clash = name ? await siblingNamed(trx, parentId, name, id) : null;
+      if (clash && name) {
+        const into = parentId ? (await trx.selectFrom("core_locations_locations").select("name").where("id", "=", parentId).executeTakeFirst())?.name ?? null : null;
+        throw new PlaceMoveRefused(DUPLICATE_SIBLING, duplicateSiblingMoveMessage(name, into), clash.id);
+      }
+    }
     await trx
       .updateTable("core_locations_locations")
-      .set({ parent_id: parentId, depth, updated_at: new Date() } as never)
+      .set({ parent_id: parentId, depth, ...(renamed ? { name: renamed.name } : {}), updated_at: new Date() } as never)
       .where("id", "=", id)
       .execute();
+    await rememberDuplicateChoice(trx, id, opts.restore ? (opts.restoreBeside?.length ?? 0) > 0 && !renamed : opts.allowDuplicate === true);
     await rebuildDescendantDepths(trx, id);
+    return renamed ? { renamedFrom: renamed.was } : {};
   };
-  if (db.isTransaction) await move(db);
-  else await db.transaction().execute(move);
+  return db.isTransaction ? await move(db) : await db.transaction().execute(move);
 }
 
 /** Rewrite the depth of everything inside `rootId` after it moved. Iterative,

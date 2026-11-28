@@ -23,7 +23,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronLeft, ChevronRight, FileDown, LayoutList, Pencil, Pin, PinOff, Plus, Trash2 } from "lucide-react";
 import { WEEKDAYS, MONTHS, isoLocal, buildMonthGrid, shiftMonth } from "../lib/month-grid";
 import { useMutation } from "@tanstack/react-query";
-import { ApiError, api, type SavedView } from "../lib/api";
+import { api, type SavedView } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { LentChip, SelectBox, rowOpen, rovingRadio, ContributedViewToolbar, stillAsking, useViewToolbarPending, usePlatformWeb, Modal, useTickedRows, useAskCobbAboutSelection, downloadBlob, useToast, useConfirm, usePageTitle, BulkActionBar, BulkSetField, useFlowHost, EntityPhoto, useRunAction, runUndoSteps, undoStepsOf, LOCATION_GROUP_KEY, TILE_GRID, TILE_TITLE, distinctSubtitle, PhoneRecordList, usePhoneLayout, QueryError, NumberInput } from "@cobblr/platform-web";
 import { groupRows, fieldVal, orderedGroups, NO_GROUP, NO_GROUP_LABEL } from "../lib/view-group-key";
@@ -56,6 +56,7 @@ import {
 } from "../components/ViewBuilder";
 import { layoutConfig, tableGroupingValue } from "../lib/view-config";
 import { unappliedSentence } from "@cobblr/platform-contract/view-caveats";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function ViewsPage() {
   usePageTitle("Views");
@@ -74,7 +75,7 @@ export function ViewsPage() {
       void qc.invalidateQueries({ queryKey: ["saved-views", activeSlug] });
       void qc.invalidateQueries({ queryKey: ["dash-views", activeSlug] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const list = useQuery({
@@ -182,7 +183,7 @@ export function ViewsPage() {
                   toast.success("Deleted");
                   void qc.invalidateQueries({ queryKey: ["saved-views", activeSlug] });
                 } catch (err) {
-                  toast.error(`Delete failed: ${(err as Error).message}`);
+                  toast.error(`Delete failed: ${errorSentence(err)}`);
                 }
               }}
               className="inline-flex shrink-0 min-h-11 min-w-11 -my-2 items-center justify-center text-faint hover:text-ember-500"
@@ -284,7 +285,7 @@ function ViewExportButton({ slug, viewId, grouped }: { slug: string; viewId: str
           if (got.complete) toast.success("Spreadsheet downloaded.");
           else toast.info("Downloaded the first 5,000. Narrow the view to get the rest.");
         } catch (err) {
-          toast.error((err as Error).message);
+          toast.error(errorSentence(err));
         } finally {
           setBusy(false);
         }
@@ -1145,13 +1146,13 @@ function VendingRenderer({ items, cfg }: { items: ViewRow[]; cfg: ViewConfig }) 
           try {
             await runUndoSteps((b) => runAction(b, { undo: "is-undo" }), back);
           } catch (e) {
-            toast.error((e as Error).message);
+            toast.error(errorSentence(e));
           }
           setLastAction(null);
         },
       });
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(null);
     }
@@ -1973,7 +1974,7 @@ export function CreateViewModal({
   const create = useMutation({
     mutationFn: (input: Parameters<typeof api.createSavedView>[1]) => api.createSavedView(slug, input),
     onSuccess: (saved) => { toast.success("View saved"); onCreated(saved.id); },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : String(err)),
+    onError: (err) => toast.error(errorSentence(err)),
   });
 
   // The kind's fields (native + custom) drive every picker below.
@@ -2328,7 +2329,7 @@ export function EditViewModal({
             toast.success("Saved");
             onSaved();
           } catch (err) {
-            toast.error(err instanceof ApiError ? err.message : String(err));
+            toast.error(errorSentence(err));
           } finally {
             setBusy(false);
           }
@@ -2363,7 +2364,7 @@ export function EditViewModal({
                   toast.success("Back as the bundle made it.");
                   onSaved();
                 } catch (err) {
-                  toast.error(err instanceof ApiError ? err.message : String(err));
+                  toast.error(errorSentence(err));
                 } finally {
                   setBusy(false);
                 }

@@ -41,6 +41,7 @@ import { resolveDetailPath } from "@cobblr/platform-contract/instance-detail";
 import { ListNearSpellings } from "../components/ListNearSpellings";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 const ENTITY_KIND = "records:record";
 
@@ -376,7 +377,7 @@ export function RecordDetailModal({
       void qc.invalidateQueries({ queryKey: ["record", activeSlug, instance ?? null, recordId] });
       void qc.invalidateQueries({ queryKey: ["records", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   const remove = useMutation({
     mutationFn: () => api.deleteRecord(activeSlug, recordId!, instance),

@@ -49,6 +49,7 @@ import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 // The console content — one routed section at a time. The shell (AdminLayout)
 // owns the operator chrome + the section nav; this just dispatches /admin/:section
@@ -1729,7 +1730,7 @@ function BarcodeReviewSection() {
       toast.success(v.action === "verify" ? "Approved: now the answer for every workspace" : "Rejected");
       void qc.invalidateQueries({ queryKey: ["sa-barcode-corrections"] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   if (q.error) {
@@ -1970,7 +1971,7 @@ function ScanEvalTab() {
       toast.success("Eval case deleted");
       void qc.invalidateQueries({ queryKey: ["sa-scan-eval-cases"] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const routeStr = (c: ScanEvalCase) =>

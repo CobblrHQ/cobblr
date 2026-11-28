@@ -27,6 +27,7 @@ import { QuickCreateLocation } from "./QuickCreateLocation";
 import { ActionDescription, firstActionSentence, OverlayLayer, PopoverLayer, SearchInput, useEscapeToClose, useToast } from "@cobblr/platform-web";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface Props {
   value: string | null;
@@ -135,7 +136,7 @@ export function LocationTreePicker({
       await api.placementPlace(activeSlug, { containee: thing!, container: { kind: h.kind, id: h.id } });
       afterMove();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     }
   };
 
@@ -212,7 +213,7 @@ export function LocationTreePicker({
       try {
         await api.placementRemove(activeSlug, thing);
       } catch (e) {
-        toast.error((e as Error).message);
+        toast.error(errorSentence(e));
         return;
       }
       afterMove();

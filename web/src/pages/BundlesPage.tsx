@@ -20,6 +20,7 @@ import { RemoveBundleDialog } from "../components/RemoveBundleDialog";
 import { RegistryItemModal, type RegistryItem } from "../components/RegistryItemModal";
 import { FieldPack, LabeledField, changeWorkspaceShape, downloadBlob, fieldNeed, Modal, useConfirm, useToast, usePageTitle, SearchInput } from "@cobblr/platform-web";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
+import { errorSentence } from "@cobblr/platform-web";
 
 // Third-party source index URLs (the HACS "add a custom repository" list).
 // Instance-wide persistence is a small follow-up; for now they live in the
@@ -142,7 +143,7 @@ export function BundlesPage() {
     },
     onError: (e: unknown) => {
       setOk(null);
-      const msg = e instanceof ApiError ? e.message : (e as Error).message;
+      const msg = errorSentence(e);
       setErr(msg);
       toast.error(msg);
     },
@@ -157,7 +158,7 @@ export function BundlesPage() {
         // 404-is: a-module-off: installing a driver needs the Digital Fabrication module on
         e instanceof ApiError && e.status === 404
           ? "Enable the Digital Fabrication module first (Configuration → Modules)."
-          : e instanceof ApiError ? e.message : (e as Error).message,
+          : errorSentence(e),
       ),
   });
 
@@ -172,7 +173,7 @@ export function BundlesPage() {
   const installModule = useMutation({
     mutationFn: (m: RegistryModuleEntry) => api.sandboxInstall({ name: m.name, version: m.version }),
     onSuccess: (_r, m) => toast.success(`Installed module ${m.name} v${m.version}.`),
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : (e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
   // Notarised-open consent gate: a module Cobblr hasn't vouched for needs
   // an explicit OK before install. The sandbox + capabilities still bound
@@ -207,7 +208,7 @@ export function BundlesPage() {
       toast.success(`Installed the ${r.name} renderer (.${r.exts.join(", .")}).`);
       void qc.invalidateQueries({ queryKey: ["installed-renderers", slug] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : (e as Error).message),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
   const uninstallRenderer = useMutation({
     mutationFn: (name: string) => api.uninstallRenderer(slug, name),
@@ -786,7 +787,7 @@ function ExportBundleModal({
         });
       } catch (e) {
         if (cancelled) return;
-        setErr(e instanceof ApiError ? e.message : (e as Error).message);
+        setErr(errorSentence(e));
       } finally {
         if (!cancelled) setLoading(false);
       }

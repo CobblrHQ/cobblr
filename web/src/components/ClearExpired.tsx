@@ -9,6 +9,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useConfirm, useRunAction, useToast } from "@cobblr/platform-web";
 import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Plan = { cleared: number; units: number; records: Array<{ id: string; name: string; units: number }> };
 type Ended = "used" | "spoiled";
@@ -50,7 +51,7 @@ export function useClearExpired(slug: string, kind: string, actionId: string | u
     try {
       plan = await lookAtClearing(slug, kind, actionId, scope);
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
       return [];
     }
     if (plan.cleared === 0) {
@@ -79,7 +80,7 @@ export function useClearExpired(slug: string, kind: string, actionId: string | u
       if (result.skipped?.length) toast.error(`${items(result.skipped.length)} could not be changed and stay as they were.`);
       return (result.records ?? []).map((r) => r.id);
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
       return [];
     }
   };

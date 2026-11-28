@@ -8,10 +8,11 @@ import { useNavigate } from "react-router-dom";
 import { changeWorkspaceShape, useToast } from "@cobblr/platform-web";
 import { appCatalog, type AppEntry } from "@cobblr/platform-contract/app-catalog";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
-import { api, ApiError } from "./api";
+import { api } from "./api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { readNavHidden, setInSidebar } from "./nav-order";
 import { raiseBlockedAction } from "./blocked-action";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The sidebar's per-device hide list, live: the nav writes it and announces
  *  the change, so a "Show in sidebar" here and a hide there stay in step. */
@@ -60,14 +61,14 @@ export function useModuleDoor() {
       toast.success(`${app.label} is on`);
       navigate(app.route);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const ask = useMutation({
     mutationFn: async (app: AppEntry) => {
       const { blocked } = await api.describeBlockedAction(activeSlug, [{ kind: "module", key: app.name }], `Using ${app.label}`);
       raiseBlockedAction({ blocked, refused: null, subject: `Turn on ${app.label}` });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const showInSidebar = (app: AppEntry) => {
     setInSidebar(activeSlug, [app.key, app.name], true);

@@ -15,6 +15,7 @@ import { OnceQuiet, FieldPack, LabeledField, NumberField, SecretInput, fieldNeed
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api, ApiError, type AutomationEmailSettings } from "../lib/api";
 import { EMAIL_PROVIDER_FIELDS, EMAIL_SECRET_KEYS } from "../lib/email-provider-fields";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Form = Record<string, string>;
 
@@ -70,7 +71,7 @@ export function OutboundEmailPage() {
     void qc.invalidateQueries({ queryKey: ["outbound-email", slug] });
     void qc.invalidateQueries({ queryKey: ["outbound-email-log", slug] });
   };
-  const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+  const errorText = (e: unknown) => (errorSentence(e));
   const save = useMutation({
     mutationFn: () => api.saveOutboundEmail(slug, toBody(form)),
     onSuccess: () => { toast.success("Saved. Send yourself a test to see it arrive."); invalidate(); },
@@ -240,7 +241,7 @@ function TextMessagesSection({ slug }: { slug: string }) {
     void qc.invalidateQueries({ queryKey: ["outbound-sms", slug] });
     void qc.invalidateQueries({ queryKey: ["automation-email", slug] });
   };
-  const errorText = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
+  const errorText = (e: unknown) => (errorSentence(e));
   const save = useMutation({
     mutationFn: () => api.saveOutboundSms(slug, { account_sid: sid.trim(), from_number: from.trim(), ...(token.trim() ? { auth_token: token.trim() } : {}) }),
     onSuccess: () => { setToken(""); toast.success("Saved. Text yourself a test to see it arrive."); invalidate(); },

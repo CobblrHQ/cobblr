@@ -1,8 +1,9 @@
 // The state of a saved key on its row, and the button that checks it again.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, type ConnectionVerification } from "../lib/api";
+import { type ConnectionVerification } from "../lib/api";
 import { verificationBadge, verificationLine, verificationToast } from "../lib/connection-state";
+import { errorSentence } from "@cobblr/platform-web";
 
 const TONE: Record<"ok" | "bad" | "warn" | "muted", string> = {
   ok: "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-900",
@@ -60,7 +61,7 @@ export function TestConnectionButton({
       toast[t.kind](t.message);
       for (const key of invalidate) void qc.invalidateQueries({ queryKey: key });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <button

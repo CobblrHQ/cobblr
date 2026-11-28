@@ -24,6 +24,7 @@ import { canCarryNote, offersClarifier } from "./field-note";
 import { refreshAfterAction, runUndoSteps, undoStepsOf, useRunAction } from "./run-action";
 import { useQueryClient } from "@tanstack/react-query";
 import type { UsedValueBody } from "./types";
+import { errorSentence } from "./MutationError";
 
 const key = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
 
@@ -125,7 +126,7 @@ export function ChoiceField({ def, kind, value, onCommit, note, onCommitNote, de
       });
     } catch (err) {
       // The value is written; only remembering it failed. Say so, keep the value.
-      toast.error(`Saved, but "${v}" could not be remembered as a choice: ${(err as Error).message}`);
+      toast.error(`Saved, but "${v}" could not be remembered as a choice: ${errorSentence(err)}`);
     }
   };
 

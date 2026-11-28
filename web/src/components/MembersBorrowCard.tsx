@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { runUndoSteps, undoStepsOf, useRunAction, useToast } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The one-time question to an older workspace's owner: may members lend and return things? */
 export function MembersBorrowCard({ slug, label }: { slug: string; label: string }) {
@@ -17,7 +18,7 @@ export function MembersBorrowCard({ slug, label }: { slug: string; label: string
       await refresh();
       if (on) toast.action("Members can now lend and return things.", { actionLabel: "Undo", duration: 8000, onAction: async () => { await runUndoSteps((b) => run(b, { undo: "is-undo" }), undoStepsOf(result.undo)); await refresh(); } });
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setBusy(false);
     }

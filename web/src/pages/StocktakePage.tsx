@@ -5,9 +5,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "react-router-dom";
 import { usePageTitle, useRunAction, useToast, useUnits } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { QueryError } from "../components/QueryError";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function StocktakePage() {
   const { id = "" } = useParams();
@@ -31,7 +32,7 @@ export function StocktakePage() {
       void qc.invalidateQueries({ queryKey: ["stocktake", activeSlug, id] });
       toast.success(`Put ${t.label} back as it was.`);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
 

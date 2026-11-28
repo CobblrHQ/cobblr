@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SearchInput, SecretInput, useToast, WorkspaceLink, NumberInput } from "@cobblr/platform-web";
+import { LinkInput, SearchInput, SecretInput, useToast, WorkspaceLink, NumberInput } from "@cobblr/platform-web";
 import type { DeviceConnectionPublic } from "@cobblr/platform-contract";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 import { api, type SearchHit } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useDetailRoute } from "../lib/useDetailRoute";
@@ -19,14 +20,13 @@ export function ESPHomeDevices() {
   const [bridge, setBridge] = useState("");
   const [token, setToken] = useState("");
   const connections = useQuery({ queryKey: ["esphome", slug], queryFn: () => api.esphomeConnections(slug) });
-  const add = useMutation({ mutationFn: () => api.addESPHome(slug, { label, base_url: address, bridge, ...(token ? { api_key: token } : {}) }), onSuccess: () => { setLabel(""); setToken(""); void qc.invalidateQueries({ queryKey: ["esphome", slug] }); void qc.invalidateQueries({ queryKey: ["place-light-connections", slug] }); }, onError: e => toast.error(e.message) });
+  const add = useMutation({ mutationFn: () => { const link = readTypedLink(address); if (!link.ok) throw new Error(link.reason); return api.addESPHome(slug, { label, base_url: link.url ?? "", bridge, ...(token ? { api_key: token } : {}) }); }, onSuccess: () => { setLabel(""); setToken(""); void qc.invalidateQueries({ queryKey: ["esphome", slug] }); void qc.invalidateQueries({ queryKey: ["place-light-connections", slug] }); }, onError: e => toast.error(e.message) });
   return <section className="space-y-4">
     <h2 className="text-[10px] uppercase tracking-widest text-accent">ESPHome devices</h2>
     <p className="text-sm text-muted">Use lights, sensors and switches without Home Assistant. Install an ESPHome driver on your bridge. Its native API key stays in the bridge configuration.</p>
     <form className="space-y-3 max-w-xl" onSubmit={e => { e.preventDefault(); add.mutate(); }}>
       <label className="block text-sm">Name<input className={field} value={label} onChange={e => setLabel(e.target.value)} required /></label>
-      {/* link-typed-ok: a bridge instance address checked by the browser for now; #9708 */}
-      <label className="block text-sm">Bridge instance address<input className={field} value={address} onChange={e => setAddress(e.target.value)} type="url" required /></label>
+      <label className="block text-sm">Bridge instance address<LinkInput className={field} value={address} onValue={setAddress} required /></label>
       <label className="block text-sm">Bridge name<input className={field} value={bridge} onChange={e => setBridge(e.target.value)} placeholder="Leave empty for the default bridge" /></label>
       <label className="block text-sm">Bridge access token<SecretInput value={token} onChange={e => setToken(e.target.value)} placeholder="Only if this bridge instance requires one" /></label>
       <button className={button} type="submit" disabled={add.isPending}>Add ESPHome device</button>

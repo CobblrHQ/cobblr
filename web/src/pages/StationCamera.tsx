@@ -21,7 +21,8 @@
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 import { SwitchCamera } from "lucide-react";
 import type { StationLens } from "@cobblr/platform-contract/station-screen";
-import { acquireScannerStream, NoCameraHere, SCAN_ATTEMPT_DELAY_MS } from "../lib/barcodeScanner";
+import { acquireScannerStream, SCAN_ATTEMPT_DELAY_MS } from "../lib/barcodeScanner";
+import { deviceRefusal } from "@cobblr/platform-web";
 
 const LENS_KEY = (slug: string, address: string) => `cobblr.station.lens.${slug}/${address}`;
 
@@ -110,14 +111,8 @@ export function StationCamera({ lens, onCode, onFlip, held: kept }: { lens: Stat
         };
         tick();
       } catch (e) {
-        // failure-copy: the browser's own camera error (NotAllowed / no camera), caught here.
-        setError(
-          e instanceof NoCameraHere
-            ? e.message
-            : e instanceof Error && /denied|NotAllowed/i.test(`${e.name} ${e.message}`)
-              ? "The camera is blocked for this site. Allow it in the browser's settings, then reopen the station."
-              : "The camera could not start.",
-        );
+        // failure-copy: the browser's own camera error, said by the one device reader (#9795).
+        setError(deviceRefusal(e, "camera") ?? "");
       }
     })();
     return () => {

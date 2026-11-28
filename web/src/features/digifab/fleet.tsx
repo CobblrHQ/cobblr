@@ -51,6 +51,8 @@ import { HourRateEditor } from "./HourRate";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 export type LinkableMachine = { id: string; name: string; instLabel: string | null; image: string | null };
 
 /** A print history row is reprintable unless it's the task-derived kind. */
@@ -122,7 +124,7 @@ export function CreateConnectionModal({
       api.createDigifabConnection(activeSlug, {
         type,
         label: label.trim(),
-        base_url: baseUrl.trim(),
+        base_url: serverAddressToSave(baseUrl),
         ...(type === "mock"
           ? {}
           : authMode === "api_key"
@@ -133,7 +135,7 @@ export function CreateConnectionModal({
       toast.success("Connection added");
       onCreated((conn as { id?: string } | undefined)?.id);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
@@ -185,7 +187,7 @@ export function CreateConnectionModal({
         </label>
         <label className="block">
           <span className={lbl}>Base URL</span>
-          <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://farm.local:4000" className={field} />
+          <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://farm.local:4000" className={field} />
           {needsBridge(baseUrl, { hosted }) && (
             <span className="block mt-1 space-y-1">
               <HomeNetworkHint address={baseUrl} hosted={hosted} />
@@ -1339,18 +1341,18 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       invalidateFleet();
       void qc.invalidateQueries({ queryKey: ["digifab-jobs", slug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const camera = useMutation({
     mutationFn: (url: string | null) => api.setDigifabDeviceCamera(slug, connId, d.id, url),
     onSuccess: () => { setCamOpen(false); toast.success("Camera updated"); invalidateFleet(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const ctrl = useMutation({
     mutationFn: (action: "pause" | "resume") =>
       action === "pause" ? api.pauseDigifabJob(slug, d.active_job!.id) : api.resumeDigifabJob(slug, d.active_job!.id),
     onSuccess: (_r, action) => { toast.success(action === "pause" ? "Paused" : "Resumed"); invalidateFleet(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const confirmStop = useConfirm();
   const stop = useMutation({
@@ -1360,12 +1362,12 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       toast[o.tone](o.text);
       invalidateFleet();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const relay = useMutation({
     mutationFn: (enabled: boolean) => api.setDigifabDeviceSnapshotRelay(slug, connId, d.id, enabled),
     onSuccess: (_r, enabled) => { toast.success(enabled ? "Snapshot relay on" : "Snapshot relay off"); invalidateFleet(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // FDMM-signature interaction: drag a Library file onto the tile → queue + send
   // it to THIS printer (confirm-gated; a drop must never silently start a print).
@@ -1377,7 +1379,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       return api.sendDigifabJob(slug, job.id);
     },
     onSuccess: () => { toast.success(`Sent to ${d.name}, printing`); invalidateFleet(); void qc.invalidateQueries({ queryKey: ["digifab-jobs", slug] }); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault();

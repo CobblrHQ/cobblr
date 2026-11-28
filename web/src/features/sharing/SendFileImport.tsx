@@ -5,6 +5,7 @@ import { SendPreviewCards, downloadBlob, useToast } from "@cobblr/platform-web";
 import type { SendFile, SendReceipt } from "@cobblr/platform-contract/send-file";
 import { api } from "../../lib/api";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Preview = Awaited<ReturnType<typeof api.importSendFile>>;
 function saveReceipt(receipt: SendReceipt) {downloadBlob(new Blob([JSON.stringify(receipt)],{type: "application/json"}),`cobblr-${receipt.phase === "undone" ? "return" : "confirmation"}-${receipt.file_id}.json`);}
@@ -30,7 +31,7 @@ export function SendFileImport({slug, file, onImported, onReset}: {slug: string;
     try {
       if (packet) {setPreview(await api.importSendFile(slug,{...args(),dry_run: true})); setRequestId(randomId());}
       else {const receipt = file as SendReceipt; setReceiptPreview(await (receipt.phase === "undone" ? api.restoreSendFileSource : api.confirmSendFile)(slug,receipt,true));}
-    } catch (err) {setFailure((err as Error).message);} finally {setBusy(false);}
+    } catch (err) {setFailure(errorSentence(err));} finally {setBusy(false);}
   }
   async function confirm() {
     setBusy(true); setFailure("");
@@ -38,7 +39,7 @@ export function SendFileImport({slug, file, onImported, onReset}: {slug: string;
       if (packet) {const r = await api.importSendFile(slug,{...args(),request_id: requestId}); setResult({summary: r.summary!,import_id: r.import_id,receipt: r.receipt});}
       else {const receipt = file as SendReceipt; setResult(await (receipt.phase === "undone" ? api.restoreSendFileSource : api.confirmSendFile)(slug,receipt));}
       onImported();
-    } catch (err) {setFailure((err as Error).message);} finally {setBusy(false);}
+    } catch (err) {setFailure(errorSentence(err));} finally {setBusy(false);}
   }
   return <div className="space-y-3" data-testid="send-file-import" aria-busy={busy}>
     <p className="font-medium">{packet ? `Send file from ${packet.source.name}` : (file as SendReceipt).phase === "undone" ? "Restore a file Move's source" : "Confirm a file import"}</p>
@@ -52,7 +53,7 @@ export function SendFileImport({slug, file, onImported, onReset}: {slug: string;
     {!result && !packet && <><p>This file says the {receiptFile.phase === "undone" ? "import was undone" : "items were imported"} in {receiptFile.target.name} ({receiptFile.target.instance}) by {receiptFile.target.person}.</p>{receiptPreview && <p role="status">{receiptPreview.summary}</p>}</>}
     {!result && <div className="flex flex-wrap gap-2"><button type="button" disabled={busy} onClick={() => void check()} className="rounded border border-line px-3 py-2">Preview {packet ? "import" : "confirmation"}</button>{(preview || receiptPreview) && <button type="button" disabled={busy || !!preview?.blocked?.length || !!(preview?.items.some((i) => i.duplicate) && !duplicate)} onClick={() => void confirm()} className="rounded bg-cobble-600 px-3 py-2 text-white">{packet ? "Import items" : receiptFile.phase === "undone" ? "Restore source here" : "Confirm import here"}</button>}</div>}
     {preview?.blocked?.map((b) => <p key={b} role="alert" className="text-ember-600 dark:text-ember-400">{b}</p>)}
-    {result && <><p role="status">{result.summary}</p><div className="flex flex-wrap gap-2">{result.receipt && <button type="button" onClick={() => saveReceipt(result.receipt!)} className="rounded border border-line px-3 py-2">Download {result.receipt.phase === "undone" ? "return" : "confirmation"} file</button>}{result.import_id && result.receipt?.phase !== "undone" && <button type="button" disabled={busy} className="rounded border border-line px-3 py-2" onClick={async () => {setBusy(true);setFailure("");try {const r = await api.undoSendFileImport(slug,result.import_id!);setResult({...result,...r});onImported();toast.success(r.summary);} catch (err) {setFailure((err as Error).message);} finally {setBusy(false);}}}>Undo import here</button>}</div>{packet?.mode === "move" && result.receipt && <p>Take the {result.receipt.phase === "undone" ? "return file to restore the source separately" : "confirmation file to finish the Move"} on the source {productName()} through Import.</p>}</>}
+    {result && <><p role="status">{result.summary}</p><div className="flex flex-wrap gap-2">{result.receipt && <button type="button" onClick={() => saveReceipt(result.receipt!)} className="rounded border border-line px-3 py-2">Download {result.receipt.phase === "undone" ? "return" : "confirmation"} file</button>}{result.import_id && result.receipt?.phase !== "undone" && <button type="button" disabled={busy} className="rounded border border-line px-3 py-2" onClick={async () => {setBusy(true);setFailure("");try {const r = await api.undoSendFileImport(slug,result.import_id!);setResult({...result,...r});onImported();toast.success(r.summary);} catch (err) {setFailure(errorSentence(err));} finally {setBusy(false);}}}>Undo import here</button>}</div>{packet?.mode === "move" && result.receipt && <p>Take the {result.receipt.phase === "undone" ? "return file to restore the source separately" : "confirmation file to finish the Move"} on the source {productName()} through Import.</p>}</>}
     {failure && <p role="alert" className="text-ember-600 dark:text-ember-400">{failure}</p>}
     <button type="button" disabled={busy} onClick={onReset} className="text-accent underline">Choose another file</button>
   </div>;

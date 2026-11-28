@@ -14,6 +14,7 @@ import { CncRuntimeConfirmation } from "./CncRuntimeConfirmation";
 import { CncPreflight } from "./CncPreflight";
 import { jobDisplayName } from "./jobDisplayName";
 import { EDITED_FROM_ARG } from "@cobblr/platform-contract/edited-from";
+import { errorSentence } from "@cobblr/platform-web";
 const button="min-h-12 rounded border border-line px-4 py-3 text-base disabled:opacity-50";
 export function CncStation({slug,connectionId,deviceId}:{slug:string;connectionId:string;deviceId:string}) {
   const setsUp = useRoleAtLeast(ADMIN_TIER);
@@ -36,14 +37,14 @@ export function CncStation({slug,connectionId,deviceId}:{slug:string;connectionI
  useEffect(()=>{reviewEpoch.current++;setReview(null);setRecovery(null);setError("");},[context]);
  useEffect(()=>{let stopped=false;let lock:WakeLockSentinel|undefined;const acquire=async()=>{if(document.visibilityState!=="visible"||!navigator.wakeLock||(lock&&!lock.released))return;try{const next=await navigator.wakeLock.request("screen");if(stopped)await next.release();else lock=next;}catch{}};void acquire();document.addEventListener("visibilitychange",acquire);return()=>{stopped=true;document.removeEventListener("visibilitychange",acquire);void lock?.release();};},[]);
  const perform=async<T,>(work:()=>Promise<T>):Promise<T>=>{if(working.current)throw new Error("Wait for the current station operation.");working.current=true;setBusy(true);setError("");try{return await work();}finally{working.current=false;setBusy(false);}};
- const run=async(work:()=>Promise<void>)=>{if(working.current)return;try{await perform(work);}catch(e){setError(e instanceof Error?e.message:String(e));}};
+ const run=async(work:()=>Promise<void>)=>{if(working.current)return;try{await perform(work);}catch(e){setError(errorSentence(e));}};
  const recordOutcome=async(outcome:"good"|"scrapped",toolSeconds?:Record<string,number>)=>{
   if(!job||q.data?.attention?.job_id!==job.id||context!==currentContext.current)throw new Error("The job changed. Record the current piece's outcome.");
   try{await api.markDigifabDeviceReady(slug,connectionId,deviceId,outcome,undefined,{jobId:job.id,toolSeconds});}
   catch(e){if(e instanceof ApiError&&e.code==="runtime_confirmation_required"){const parsed=CncRuntimeRecoverySchema.safeParse(e.details);if(parsed.success)setRecovery({jobId:job.id,outcome,value:parsed.data});}throw e;}
   setRecovery(null);await q.refetch();
  };
- const control=async(id:string)=>{if(id==="stop"){reviewEpoch.current++;setReview(null);}try{await api.runDigifabControl(slug,connectionId,deviceId,id,{});await q.refetch();}catch(e){setError(e instanceof Error?e.message:String(e));}};
+ const control=async(id:string)=>{if(id==="stop"){reviewEpoch.current++;setReview(null);}try{await api.runDigifabControl(slug,connectionId,deviceId,id,{});await q.refetch();}catch(e){setError(errorSentence(e));}};
  const currentReview=review?.context===context?review.value:null;
  const machine=CncMachineSchema.safeParse(currentReview?.project.machine);
  const program=currentReview?.project.program as CncProgramSummary|undefined;

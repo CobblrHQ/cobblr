@@ -5,9 +5,10 @@
 // (#6527).
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ScanInboxItem } from "./api";
+import { api, type ScanInboxItem } from "./api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "./scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function useUndoSplit(opts: { onDone?: (parent: ScanInboxItem) => void } = {}) {
   const { activeSlug } = useActiveOrg();
@@ -26,12 +27,12 @@ export function useUndoSplit(opts: { onDone?: (parent: ScanInboxItem) => void } 
             await api.redoSplitScanItem(activeSlug, r.parent.id);
             toast.success(`Split again into ${r.discarded}.`);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
           await refresh();
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 }

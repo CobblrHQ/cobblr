@@ -38,6 +38,8 @@ import {
   isWebSerialAvailable, NO_WEB_SERIAL, pairSerialPrinter, identifySerialPrinter,
 } from "./serial-printer.js";
 import { explainPairingFailure } from "./pairing-errors.js";
+import { deviceRefusal } from "./device-refusal";
+import { errorSentence } from "./MutationError";
 import { discoverLocalPrinters, LOCAL_BRIDGE_URL, printerDisplayName, type DiscoveredPrinter } from "./bridge-printer.js";
 import { allowLocalAccess } from "./local-network.js";
 import { isBleDecoy } from "./bluetooth-label";
@@ -236,12 +238,11 @@ export function ConnectPrinterModal(props: ConnectPrinterModalProps) {
       onConnected?.(`Label printer (${widthMm} × ${heightMm} mm roll)`);
       close();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (/No port selected|cancell?ed/i.test(msg)) return;
+      if (deviceRefusal(e, "serial") === null) return;
       // The serial door failing is the single most common way this flow ends on
       // macOS, and the reason is a browser bug. Route, do not dead-end.
-      const { message, remedy } = explainPairingFailure(e);
-      setError(remedy === "none" ? msg : message);
+      const { message, remedy } = explainPairingFailure(e, "serial");
+      setError(message);
       if (remedy === "bridge") setOfferBridge(true);
     } finally {
       setBusy(false);
@@ -268,7 +269,7 @@ export function ConnectPrinterModal(props: ConnectPrinterModalProps) {
       onConnected?.(name);
       close();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

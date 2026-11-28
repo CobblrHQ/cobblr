@@ -8,9 +8,10 @@ import { useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePageTitle, useToast, useConfirm, SecretInput } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { iconForName } from "../lib/panel-icons";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface PanelSummary {
   id: string;
@@ -107,7 +108,7 @@ export function HostedPanelPage() {
         void qc.invalidateQueries({ queryKey: ["hosted-panel", activeSlug, panelId] });
       }
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const Icon = iconForName(summary?.icon);

@@ -8,7 +8,7 @@
 // rotate. Closes on the first read.
 
 import { useEffect, useRef, useState } from "react";
-import { Modal } from "@cobblr/platform-web";
+import { Modal, deviceRefusal } from "@cobblr/platform-web";
 import { acquireScannerStream, SCAN_ATTEMPT_DELAY_MS } from "../lib/barcodeScanner";
 
 export function ScanOneSheet({ open, title, hint, onCode, onClose }: { open: boolean; title: string; hint?: string; onCode: (code: string) => void; onClose: () => void }) {
@@ -55,8 +55,8 @@ export function ScanOneSheet({ open, title, hint, onCode, onClose }: { open: boo
         };
         tick();
       } catch (e) {
-        // failure-copy: the browser's own camera error (NotAllowed / denied), caught here.
-        setError(e instanceof Error && /denied|NotAllowed/i.test(`${e.name} ${e.message}`) ? "The camera is blocked for this site. Allow it in the browser's settings." : "The camera could not start.");
+        // failure-copy: the browser's own camera error, said by the one device reader (#9795).
+        setError(deviceRefusal(e, "camera") ?? "");
       }
     })();
     return () => {

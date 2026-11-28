@@ -15,6 +15,7 @@ import { countOf } from "@cobblr/platform-contract/plural";
 import { relativeTime, runUndoSteps, undoStepsOf, usePageTitle, useRunAction, useToast } from "@cobblr/platform-web";
 import { api, type ShareEditItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { errorSentence } from "@cobblr/platform-web";
 
 const shown = (v: string | null) => (v === null || v === "" ? "(empty)" : v);
 
@@ -62,7 +63,7 @@ export function SuggestionsPage() {
       } : undefined);
       await qc.invalidateQueries({ queryKey: key });
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }
@@ -77,7 +78,7 @@ export function SuggestionsPage() {
       toast.success(res.summary ?? "Done.");
       await qc.invalidateQueries({ queryKey: key });
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

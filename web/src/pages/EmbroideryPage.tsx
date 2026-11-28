@@ -7,6 +7,7 @@ import { NumberField, OnceQuiet, SearchInput, usePageTitle, useRunAction, Number
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import { useCan } from "../lib/can";
+import { errorSentence } from "@cobblr/platform-web";
 const button =
   "inline-flex min-h-11 items-center justify-center rounded border border-line px-4 py-2 disabled:opacity-50";
 const control =
@@ -108,7 +109,7 @@ const freshConfig = (): Config => ({
   filename_prefix: "EMB",
   asset_ref: null,
 });
-const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const message = (e: unknown) => (errorSentence(e));
 export function EmbroideryPreview({ summary }: { summary: Summary }) {
   const width = Math.max(1, summary.width_mm),
     height = Math.max(1, summary.height_mm);

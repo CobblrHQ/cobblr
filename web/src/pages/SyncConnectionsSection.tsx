@@ -8,7 +8,7 @@ import { useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, JsonField, useToast, useConfirm, SecretInput, AddressInput } from "@cobblr/platform-web";
-import { api, ApiError, type SyncConnectorDef, type SyncConnection, type SyncSourceDef, type ImportPlanItem, type ModuleInstance } from "../lib/api";
+import { api, type SyncConnectorDef, type SyncConnection, type SyncSourceDef, type ImportPlanItem, type ModuleInstance } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { BridgePicker } from "../components/BridgePicker";
 import { HomeNetworkHint } from "../components/HomeNetworkHint";
@@ -17,6 +17,8 @@ import { needsBridge } from "@cobblr/platform-contract/address-reach";
 import { SettingsSection } from "../components/SettingsSection";
 import { SyncAsks, SyncRuleSelect } from "../components/SyncAsks";
 import { CONFLICT_POLICY_LABELS } from "@cobblr/platform-contract/sync-merge";
+import { errorSentence } from "@cobblr/platform-web";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 
 type PlanAction = "create" | "update" | "link" | "unchanged" | "delete" | "ask";
 const ACTION_LABEL: Record<PlanAction, string> = {
@@ -417,7 +419,7 @@ function SourceRow({
       onChange();
       void qc.invalidateQueries({ queryKey: ["sync-connection", activeSlug] }); // open connections re-offer types
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const uninstall = useMutation({
     mutationFn: () => api.uninstallSyncSource(activeSlug, source.source_id),
@@ -425,7 +427,7 @@ function SourceRow({
       onChange();
       toast.success(`Removed "${source.name}".`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const removeSection = async (s: Section) => {
@@ -564,7 +566,7 @@ function InstallSourceModal({
   const install = useMutation({
     mutationFn: () => api.installSyncSource(activeSlug, manifest as Record<string, unknown>),
     onSuccess: onInstalled,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <Modal open onClose={onClose} title={editing ? "Edit source JSON" : "Install a sync source"} size="md">
@@ -766,12 +768,12 @@ function ArchivedConnectionRow({ conn, onChange }: { conn: SyncConnection; onCha
       toast.success(`"${conn.label}" re-activated and back in the list. Re-enable a sync to resume mirroring.`);
       onChange();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: () => api.deleteSyncConnection(activeSlug, conn.id),
     onSuccess: () => { toast.success("Connection removed"); onChange(); },
-    onError: (e: unknown) => toast.error(`Couldn't delete that connection: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that connection: ${errorSentence(e)}`),
   });
   return (
     <li className="flex items-center gap-2 rounded border border-line/50 dark:border-slate-700/50 bg-surface/50 dark:bg-slate-800/30 px-2.5 py-1.5">
@@ -816,7 +818,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
   const save = useMutation({
     mutationFn: () => api.updateSyncConnection(activeSlug, conn.id, {
       label: name.trim(), enabled: connectionEnabled,
-      ...(baseUrl.trim() !== conn.config.base_url ? { base_url: baseUrl.trim() } : {}),
+      ...(baseUrl.trim() !== conn.config.base_url ? { base_url: serverAddressToSave(baseUrl) } : {}),
       ...(Object.keys(credentials).length ? { credentials } : {}),
     }),
     onSuccess: () => {
@@ -840,13 +842,13 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
   const test = useMutation({
     mutationFn: () => api.testSyncConnection(activeSlug, conn.id),
     onSuccess: (r) => (r.ok ? toast.success("Connection OK") : toast.error(r.error ?? "Test failed")),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const configure = useMutation({
     mutationFn: (v: { entityType: string; enabled: boolean }) =>
       api.configureSync(activeSlug, conn.id, v.entityType, { enabled: v.enabled }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["sync-connection", activeSlug, conn.id] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const run = useMutation({
     mutationFn: (entityType: string) => api.runSync(activeSlug, conn.id, entityType),
@@ -858,7 +860,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
       } else toast.error(r.error ?? "Sync failed");
       void qc.invalidateQueries({ queryKey: ["sync-connection", activeSlug, conn.id] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: () => api.deleteSyncConnection(activeSlug, conn.id),
@@ -866,7 +868,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
       toast.success("Connection removed");
       onChange();
     },
-    onError: (e: unknown) => toast.error(`Couldn't delete that connection: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that connection: ${errorSentence(e)}`),
   });
   const archive = useMutation({
     mutationFn: () => api.archiveSyncConnection(activeSlug, conn.id),
@@ -874,7 +876,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
       toast.success("Archived - moved to history. Un-archive anytime to resume.");
       onChange();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // First-import preview/approve flow (per entity type).
@@ -894,7 +896,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
         void qc.invalidateQueries({ queryKey: ["sync-connection", activeSlug, conn.id] });
       } else toast.error(r.error ?? "Import failed");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const previewLabel = detail?.entity_types?.find((t) => t.key === previewKey)?.label ?? previewKey ?? "";
   // A live (already-imported) type previews-then-syncs; a new one previews-then-imports.
@@ -943,8 +945,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
         <Modal open title="Edit connection" onClose={() => setEditing(false)}>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
             <label className="block">Connection name<input required value={name} onChange={(e) => setName(e.target.value)} className="input" /></label>
-            {/* link-typed-ok: a sync provider's base URL is pasted whole from its docs; to review under #9708 */}
-            {!!definition?.config.base_url && <label className="block">Base URL<input type="url" required value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="input" /></label>}
+            {!!definition?.config.base_url && <label className="block">Base URL<AddressInput required value={baseUrl} onValue={setBaseUrl} className="input" placeholder="https://…" /></label>}
             <label className="flex items-center gap-2"><input type="checkbox" checked={connectionEnabled} onChange={(e) => setConnectionEnabled(e.target.checked)} />Keep this connection active</label>
             {definition && Object.keys(definition.credentials).length > 0 && <p className="text-sm text-muted">Leave all credentials blank to keep them. To replace them, enter every credential.</p>}
             {definition && Object.entries(definition.credentials).map(([key, field]) => (
@@ -1168,14 +1169,14 @@ function AddSyncConnectionModal({
       api.createSyncConnection(activeSlug, {
         connector_id: connectorId,
         label: label.trim() || (def?.label ?? "Connection"),
-        ...(baseUrl.trim() ? { base_url: baseUrl.trim() } : {}),
+        ...(baseUrl.trim() ? { base_url: serverAddressToSave(baseUrl) } : {}),
         credentials: creds,
         transport,
         bridge: transport === "edge" && bridge && bridge.trim() ? bridge.trim() : null,
         ...(Object.keys(targetInstances).length ? { target_instances: targetInstances } : {}),
       }),
     onSuccess: onCreated,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -1205,7 +1206,7 @@ function AddSyncConnectionModal({
           <label key={key} className="block">
             <span className="block text-[10px] uppercase tracking-widest text-faint mb-1">{cfg.label}</span>
             {key === "base_url" ? (
-              <AddressInput value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} className="input font-mono" placeholder={cfg.placeholder ?? "https://…"} />
+              <AddressInput value={baseUrl} onValue={setBaseUrl} className="input font-mono" placeholder={cfg.placeholder ?? "https://…"} />
             ) : (
               <input value="" readOnly className="input font-mono" placeholder={cfg.placeholder} />
             )}

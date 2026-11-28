@@ -16,10 +16,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, SearchInput, useToast, useRunAction, WorkspaceLink } from "@cobblr/platform-web";
-import { api, ApiError, type DigifabLoaded, type PlatformEntityKind, type PlatformResolvedEntity } from "../../lib/api";
+import { api, type DigifabLoaded, type PlatformEntityKind, type PlatformResolvedEntity } from "../../lib/api";
 import { resolveScannedThing, useScanTarget, type ScannedThing } from "../../lib/scanTarget";
 import { ScanOneSheet } from "../../components/ScanOneSheet";
 import type { EntityDetailPanelCtx } from "../../panels/types";
+import { errorSentence } from "@cobblr/platform-web";
 
 const SLOT_CHOICES = [1, 2, 3, 4, 5, 6, 8, 12, 16];
 
@@ -74,7 +75,7 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
       set(out);
       toast.success(out.to?.title ? `Back to ${out.to.title}.` : "Taken off the printer.");
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
 
@@ -88,7 +89,7 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
     try {
       toast.success(await load(thing, slot || undefined));
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
 
@@ -111,7 +112,7 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
           try {
             toast.success(await load({ kind: t.kind, id: t.id, label: t.title }, slot));
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         }}
         onScan={() => {
@@ -156,7 +157,7 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
               try {
                 set(await api.digifabSetSlots(slug, machineId, Number(e.target.value)));
               } catch (err) {
-                toast.error(err instanceof ApiError ? err.message : String(err));
+                toast.error(errorSentence(err));
               }
             }}
           >

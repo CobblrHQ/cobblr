@@ -16,7 +16,6 @@ import {
 } from "lucide-react";
 import { Modal, useConfirm, useToast, usePageTitle, QueryError, NumberInput } from "@cobblr/platform-web";
 import {
-  ApiError,
   api,
   type EntityTemplate,
 } from "../lib/api";
@@ -24,6 +23,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { kindOptionLabels } from "../lib/kind-option-labels";
 import { defaultsFields, readDefault, writeDefault, type DefaultsField } from "../lib/template-defaults";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function TemplatesPage() {
   usePageTitle("Templates");
@@ -46,7 +46,7 @@ export function TemplatesPage() {
       toast.success("Template deleted.");
       void qc.invalidateQueries({ queryKey: ["templates", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   const items = list.data?.items ?? [];
@@ -254,7 +254,7 @@ function TemplateFormModal({
       onClose();
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : String(e)),
+      toast.error(errorSentence(e)),
   });
 
   // The Advanced box: valid JSON takes over the values, and the save button waits while it is not.
@@ -273,7 +273,7 @@ function TemplateFormModal({
         setDefaultsErr(null);
       }
     } catch (e) {
-      setDefaultsErr((e as Error).message);
+      setDefaultsErr(errorSentence(e));
     }
   }
   function onFieldChange(f: DefaultsField, raw: unknown) {

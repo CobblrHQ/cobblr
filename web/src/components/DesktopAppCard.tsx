@@ -26,6 +26,7 @@ import { Laptop, Bluetooth, Loader2 } from "lucide-react";
  *  docs/architecture/edge-bridge-relay.md. */
 const APP = "http://127.0.0.1:8079";
 import { localFetch, allowLocalAccess, MutationError } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface DesktopApp {
   app: string;
@@ -150,7 +151,7 @@ export function DesktopAppCard() {
         } catch (e) {
           // A refused connect is an ANSWER, not a transport failure — same shape
           // the HTTP surface returns, so the UI below needs no second branch.
-          return { ok: false, error: String(e) } satisfies Res;
+          return { ok: false, error: errorSentence(e) } satisfies Res;
         }
       }
       const r = await localFetch(`${APP}/app/probe`, {

@@ -59,6 +59,7 @@ import { PrinterConfigModal } from "./PrinterConfigModal";
 import { queueToolbarMode, canRevertToStock, resolvePrintTarget } from "./queue-toolbar";
 import { downloadLabelsAsPng } from "./downloadPng";
 import { planLabelPngs } from "./save-png-plan";
+import { errorSentence } from "@cobblr/platform-web";
 
 const PAPER_LS = "cobblr:label-paper";
 const SIZE_LS = "cobblr:label-size";
@@ -802,7 +803,7 @@ export function QueuePage() {
           try {
             await api.recordPrinted(sentFrom(res.printed));
           } catch (e) {
-            recordError = e instanceof Error ? e.message : String(e);
+            recordError = errorSentence(e);
           }
         }
         // Snapshots of the rows that PRINTED (and were therefore cleared from the
@@ -890,7 +891,7 @@ export function QueuePage() {
     onError: (e) => {
       setBtProgress(null);
       // The queue is held (nothing recorded), so a failed dispatch is one tap to retry.
-      toast.action((e as Error).message, { actionLabel: "Reprint", onAction: () => sendToPrinter.mutate() });
+      toast.action(errorSentence(e), { actionLabel: "Reprint", onAction: () => sendToPrinter.mutate() });
     },
     // Clear the Live-box count pip (the network path sets it; BLE self-clears).
     onSettled: () => setPrintProgress(null),

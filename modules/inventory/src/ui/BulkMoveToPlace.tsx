@@ -9,6 +9,7 @@ import { countOf } from "@cobblr/platform-contract";
 import { useInventory } from "./context";
 import { placeOfRow, putPart, type PartPlace } from "./move-part";
 import type { Location } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface Row {
   id: string;
@@ -72,7 +73,7 @@ function MoveBody({ rows, close, onMoved, listMove }: { rows: Row[]; close: () =
         await putPart(api, row.id, dest, from);
         moved.push({ id: row.id, from });
       } catch (e) {
-        failure = (e as Error).message;
+        failure = errorSentence(e);
         break;
       }
     }

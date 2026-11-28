@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ScanLine } from "lucide-react";
 import { useRunAction, useToast, type TagToolbarCtx } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function RecountTagControl({ ctx }: { ctx: TagToolbarCtx }) {
   const navigate = useNavigate();
@@ -21,7 +22,7 @@ export function RecountTagControl({ ctx }: { ctx: TagToolbarCtx }) {
       const id = (res.result as { data?: { recount_id?: string } } | null)?.data?.recount_id;
       if (id) navigate(`${ctx.collection ? `/instances/${ctx.collection}` : "/inventory"}/recounts/${id}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

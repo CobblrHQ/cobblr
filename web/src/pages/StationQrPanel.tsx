@@ -10,6 +10,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { api, type StationRecordAction } from "../lib/api";
 import type { StationSettings } from "@cobblr/platform-contract/station-screen";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The address a printed label opens: the station, marked as from the label,
  *  with the key when anyone may use it. */
@@ -78,7 +79,7 @@ export function StationQrPanel({ slug, address, label, draft, set }: {
       await qc.invalidateQueries({ queryKey: ["station-qr", slug, address] });
       await printLabel(stationQrUrl(window.location.origin, slug, address, key), `${label}: scan to use`);
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }
@@ -90,7 +91,7 @@ export function StationQrPanel({ slug, address, label, draft, set }: {
       await api.stopStationQr(slug, address);
       await qc.invalidateQueries({ queryKey: ["station-qr", slug, address] });
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

@@ -9,6 +9,7 @@ import { Link } from "react-router-dom";
 import { Lock } from "lucide-react";
 import { useLater, useToast, type EntityDetailPanelCtx } from "@cobblr/platform-web";
 import { api } from "../../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function RecordVaultDocuments({ ctx }: { ctx: EntityDetailPanelCtx }) {
   const headingId = useId();
@@ -31,7 +32,7 @@ export function RecordVaultDocuments({ ctx }: { ctx: EntityDetailPanelCtx }) {
       window.open(url, "_blank", "noopener");
       later.after(`revoke-${id}`, 60_000, () => URL.revokeObjectURL(url));
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(null);
     }

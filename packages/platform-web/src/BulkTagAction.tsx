@@ -4,6 +4,7 @@
 import { useState } from "react";
 import { Tag as TagIcon } from "lucide-react";
 import { FooterActionPopover } from "./FooterActionPopover";
+import { errorSentence } from "./MutationError";
 
 export function BulkTagAction({
   count,
@@ -38,7 +39,7 @@ function TagForm({ count, placeholder, onTag, close }: { count: number; placehol
           await onTag(name.trim());
           close();
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }

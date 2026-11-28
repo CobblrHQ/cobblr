@@ -1,7 +1,8 @@
 import { countOf } from "@cobblr/platform-contract/plural";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { JsonField, Modal, NumberField, useConfirm, useToast, useSentWords } from "@cobblr/platform-web";
+import { JsonField, LinkInput, Modal, NumberField, useConfirm, useToast, useSentWords } from "@cobblr/platform-web";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 import { api } from "../lib/api";
 
 const field = "input w-full";
@@ -52,10 +53,11 @@ export function AccountNoticeControl({ workspaces = [] }: { workspaces?: Array<{
   const toast = useToast();
   const confirm = useConfirm();
   const ids = [...words(orgs), ...words(users)];
-  const valid = ids.length > 0 && ids.every((id) => uuid.test(id)) && subject.trim() && message.trim();
+  const typedLink = readTypedLink(link);
+  const valid = typedLink.ok && ids.length > 0 && ids.every((id) => uuid.test(id)) && subject.trim() && message.trim();
   const noticeSent = useSentWords(`${subject}\n${message}`);
   const send = useMutation({
-    mutationFn: () => api.sendAccountNotice({ org_ids: words(orgs), user_ids: words(users), subject: subject.trim(), message: message.trim(), ...(link.trim() ? { link_url: link.trim() } : {}) }),
+    mutationFn: () => api.sendAccountNotice({ org_ids: words(orgs), user_ids: words(users), subject: subject.trim(), message: message.trim(), ...(typedLink.ok && typedLink.url ? { link_url: typedLink.url } : {}) }),
     onSuccess: (r) => { toast.success(`Notice sent to ${countOf(r.recipients, "recipient")}; ${r.emailed} emailed.`); if (!noticeSent.landed()) return; setOpen(false); setMessage(""); },
     onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't send notice"),
   });
@@ -71,8 +73,7 @@ export function AccountNoticeControl({ workspaces = [] }: { workspaces?: Array<{
         <label className="block">User IDs<textarea value={users} onChange={(e) => setUsers(e.target.value)} className={field} /></label>
         <label className="block">Subject<input required maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} className={field} /></label>
         <label className="block">Message<textarea required maxLength={4000} value={message} onChange={(e) => setMessage(e.target.value)} className={field} /></label>
-        {/* link-typed-ok: an operator's link checked by the browser for now; #9708 */}
-        <label className="block">Link<input type="url" value={link} onChange={(e) => setLink(e.target.value)} className={field} /></label>
+        <label className="block">Link<LinkInput value={link} onValue={setLink} className={field} /></label>
         <button type="submit" className={primary} disabled={send.isPending || !valid}>Send notice</button>
       </form>
     </Modal>}

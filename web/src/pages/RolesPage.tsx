@@ -16,6 +16,7 @@ import { ApiError, api, type CustomRole } from "../lib/api";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function RolesPage({ embedded = false }: { embedded?: boolean } = {}) {
   usePageTitle("Custom roles");
@@ -58,7 +59,7 @@ export function RolesPage({ embedded = false }: { embedded?: boolean } = {}) {
       void qc.invalidateQueries({ queryKey: ["permissions-matrix", activeSlug] });
       void qc.invalidateQueries({ queryKey: ["custom-roles", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't change that role: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't change that role: ${errorSentence(e)}`),
   });
 
   const roles = rolesQ.data?.items ?? [];

@@ -11,8 +11,9 @@ import { useMutation } from "@tanstack/react-query";
 import { KeyRound, Loader2 } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
 import type { ApprovalRemedy } from "@cobblr/platform-contract/blocked-action";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { raiseBlockedAction } from "../lib/blocked-action";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function AskForItButton({
   slug,
@@ -37,7 +38,7 @@ export function AskForItButton({
       const { blocked } = await api.describeBlockedAction(slug, remedies, doing);
       raiseBlockedAction({ blocked, refused: null, subject });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <button

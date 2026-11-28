@@ -6,10 +6,11 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ServiceCapabilityView } from "../lib/api";
+import { api, type ServiceCapabilityView } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { movedOwnService, policyChoices, serviceSourceWords } from "../lib/service-order";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
+import { errorSentence } from "@cobblr/platform-web";
 
 const EFFECT_WORDS: Record<string, string> = {
   none: "changes nothing outside the service",
@@ -70,7 +71,7 @@ function ServiceChain({
 }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const onError = (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e));
+  const onError = (e: unknown) => toast.error(errorSentence(e));
   const move = useMutation({
     mutationFn: async (next: string[]) => {
       if (orgId) await api.setConnectionOrder({ org_id: orgId, credential_ids: next, capability: c.id });

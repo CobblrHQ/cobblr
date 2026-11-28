@@ -19,7 +19,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { CheckCircle2, HelpCircle, ExternalLink, MapPin, X } from "lucide-react";
 import { rovingRadio, useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ScanInboxItem, type TrackedMatch } from "../lib/api";
+import { api, type ScanInboxItem, type TrackedMatch } from "../lib/api";
 import { useTrackedMatchList } from "../lib/useTrackedMatchList";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useBestTrackedMatch } from "./RepurchaseControls";
@@ -46,6 +46,7 @@ import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { fieldKindOf } from "@cobblr/platform-contract/kind-label";
 import { useKindLabels } from "../lib/useKindLabels";
+import { errorSentence } from "@cobblr/platform-web";
 /** "license_plate" → "License plate" — a friendly label for a raw field key
  *  (no field-def lookup needed for a quick merge preview). */
 function humanizeField(key: string): string {
@@ -243,7 +244,7 @@ export function TrackedMatchBanner({
       void qc.invalidateQueries({ queryKey: ["scan-tracked", activeSlug, item.id] });
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // "Not the same" is kept on the row, so the pill, +1 more and File all
@@ -254,7 +255,7 @@ export function TrackedMatchBanner({
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
     onError: (e) => {
       setDismissed(false);
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
 
@@ -280,7 +281,7 @@ export function TrackedMatchBanner({
       );
       onAttached?.(r, vars.m, vars.mode);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Move mode: exactly one EXACT barcode match + an active bin → move it,

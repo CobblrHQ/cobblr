@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import { Modal, relativeTime, useToast, useConfirm, usePageTitle, SecretInput } from "@cobblr/platform-web";
 import {
-  ApiError,
   api,
   type IntegrationConnector,
   type IntegrationConnectorDef,
@@ -41,6 +40,7 @@ import { MigrateInSection } from "../components/MigrateInSection";
 import { FEED_SCROLL } from "../lib/feed";
 import { IntegrationCallRow } from "../components/IntegrationCallRow";
 import { SettingsSection } from "../components/SettingsSection";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function IntegrationsPage() {
   usePageTitle("Integrations");
@@ -85,7 +85,7 @@ export function IntegrationsPage() {
       void qc.invalidateQueries({ queryKey: ["integrations-calls", activeSlug] });
     },
     onError: (e) => {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
       void qc.invalidateQueries({ queryKey: ["integrations-calls", activeSlug] });
     },
   });
@@ -356,7 +356,7 @@ function ConnectorRow({
     mutationFn: () => api.testConnector(activeSlug, connector.id),
     onSuccess: (r) =>
       r.ok ? toast.success("Test passed.") : toast.error(r.error ?? "Test failed."),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const delM = useMutation({
     mutationFn: () => api.deleteConnector(activeSlug, connector.id),
@@ -364,7 +364,7 @@ function ConnectorRow({
       toast.success("Connector deleted.");
       void qc.invalidateQueries({ queryKey: ["integrations-connectors", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const toggleM = useMutation({
     mutationFn: () =>
@@ -373,7 +373,7 @@ function ConnectorRow({
       toast.success(connector.enabled ? "Disabled." : "Enabled.");
       void qc.invalidateQueries({ queryKey: ["integrations-connectors", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -462,7 +462,7 @@ function InboundTokenRow({ token }: { token: InboundToken }) {
       toast.success("Token revoked.");
       void qc.invalidateQueries({ queryKey: ["integrations-inbound-tokens", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const deleteM = useMutation({
     mutationFn: () => api.deleteInboundToken(activeSlug, token.id),
@@ -470,7 +470,7 @@ function InboundTokenRow({ token }: { token: InboundToken }) {
       toast.success("Token deleted.");
       void qc.invalidateQueries({ queryKey: ["integrations-inbound-tokens", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -562,7 +562,7 @@ function ConnectorAddModal({
       void qc.invalidateQueries({ queryKey: ["integrations-connectors", activeSlug] });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -661,7 +661,7 @@ function ConnectorEditModal({
       void qc.invalidateQueries({ queryKey: ["integrations-connectors", activeSlug] });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -752,7 +752,7 @@ function ConnectorInvokeModal({
       setResult(r);
       toast.success(r.queued ? (r.because === "pace" ? "Waiting its turn, it will send shortly." : "The first try failed, it will try again.") : `Invoked in ${r.ms}ms.`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -854,7 +854,7 @@ function InboundTokenAddModal({
       void qc.invalidateQueries({ queryKey: ["integrations-inbound-tokens", activeSlug] });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (

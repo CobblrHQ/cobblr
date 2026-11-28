@@ -11,6 +11,7 @@
 // 2026-05-25-audit.md S4 (bulk-print parity).
 
 import { getToken } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface QueueLabelInput {
   slug: string;
@@ -108,7 +109,7 @@ export async function queueLabelsBulk(
       ok++;
     } catch (err) {
       fail++;
-      if (errors.length < 3) errors.push((err as Error).message);
+      if (errors.length < 3) errors.push(errorSentence(err));
     }
   }
   return { ok, fail, errors };

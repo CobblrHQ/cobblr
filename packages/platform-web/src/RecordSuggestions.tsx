@@ -17,6 +17,7 @@ import { usePlatformWeb } from "./context";
 import { runUndoSteps, undoStepsOf, useRunAction } from "./run-action";
 import { useToast } from "./ToastContext";
 import type { SuggestedEdit } from "./types";
+import { errorSentence } from "./MutationError";
 
 const shown = (v: string | null) => (v === null || v === "" ? "(empty)" : v);
 
@@ -58,7 +59,7 @@ export function RecordSuggestions({ kind, id, onChanged }: { kind: string; id: s
       await q.refetch();
       onChanged?.();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

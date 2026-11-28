@@ -25,9 +25,10 @@ import { useId, useState } from "react";
 import { REPLY_ACTION_ID, REPLY_MAX } from "@cobblr/platform-contract/notifications";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { relativeTime, runUndoSteps, undoStepsOf, useRunAction } from "@cobblr/platform-web";
-import { api, ApiError, type CrossOrgNotificationEntry } from "../lib/api";
+import { api, type CrossOrgNotificationEntry } from "../lib/api";
 import { notificationKeys } from "../lib/notification-keys";
 import { repeatsMessage } from "../lib/notification-lines";
+import { errorSentence } from "@cobblr/platform-web";
 
 const STYLES = {
   primary:
@@ -103,7 +104,7 @@ export function NotificationActionButtons({ n }: { n: CrossOrgNotificationEntry 
       setUndos((u) => (r.undo?.length ? { ...u, [vars.rowKey]: r.undo } : u));
       void qc.invalidateQueries({ queryKey: notificationKeys.all() });
     },
-    onError: (e) => setError(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => setError(errorSentence(e)),
   });
 
   /** An Undo that went through: the question is open again, here and for the next read. */

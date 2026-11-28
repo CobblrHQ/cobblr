@@ -4,6 +4,7 @@ import { useSearchParams } from "react-router-dom";
 import { useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Deleted = { id: string; kind: string; entity_id: string; name: string; source: string; deleted_by: string | null; deleted_at: string; purge_after: string; can_delete_forever: boolean };
 type Page = { items: Deleted[]; hasMore: boolean };
@@ -29,7 +30,7 @@ export function RecentlyDeletedPage() {
       await api.request(forever ? "DELETE" : "POST", `/orgs/${activeSlug}/deleted-records/${row.id}${forever ? "" : "/restore"}`);
       await qc.invalidateQueries();
       toast.success(forever ? "Deleted forever." : `${row.name} restored.`);
-    } catch (err) { toast.error((err as Error).message); }
+    } catch (err) { toast.error(errorSentence(err)); }
     finally { setBusy(null); }
   };
   const rows = (query.data?.pages.flatMap((p) => p.items) ?? []);

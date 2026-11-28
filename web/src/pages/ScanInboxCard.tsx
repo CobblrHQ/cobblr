@@ -150,6 +150,7 @@ import { formatUnitPrice } from "@cobblr/platform-contract/money";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { PAST_SHELF_LIFE, useAlreadyGone } from "../lib/useAlreadyGone";
+import { errorSentence } from "@cobblr/platform-web";
 // ── scan-drives-screen (Phase 1) ─────────────────────────────────────────────
 
 /** True when the item never got a real identity — no name, or the AI's
@@ -256,7 +257,7 @@ function CorrectNameInline({
       toast.success("Fixed - thanks, that sharpens future scans of this barcode.");
       onDone();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div className="mt-1 flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
@@ -337,7 +338,7 @@ function MakeBinSheet({
       );
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const busy = create.isPending;
   return (
@@ -678,7 +679,7 @@ export function InboxCard({
     },
     onMutate: (k) => setDestKey(k),
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // A ROUTE CAN GO STALE WHILE IT SITS IN THE INBOX.
@@ -919,7 +920,7 @@ export function InboxCard({
     },
     // The only mutation in this file that had no onError: a failed discard
     // showed nothing, the card stayed put, and the user tapped again.
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Apply the photo cross-check's identification as the name (one tap). The
   // rename PATCH reports the correction to the Barcode Intelligence DB, so the
@@ -930,14 +931,14 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success(`Renamed to "${photoSuggestedName}". Fix reported to the barcode DB.`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Adjust the pending item's quantity in place (e.g. an over-counted dedup) —
   // a PATCH that keeps it in the inbox; no commit.
   const qtyPatch = useMutation({
     mutationFn: (q: number) => api.updateScanItem(activeSlug, item.id, { quantity: q }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A barcode rerun resolves inline server-side (so its toast can assert the
   // result). A PHOTO rerun is fire-and-forget now: the vision+match runs detached
@@ -1032,7 +1033,7 @@ export function InboxCard({
         void qc.invalidateQueries({ queryKey: ["instances", activeSlug] });
       }
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // "+1 more": the resolver said this is another of a thing the workspace
   // counts, and named the record. Filed through the attach endpoint, the
@@ -1059,7 +1060,7 @@ export function InboxCard({
             : `Added one more to ${r.entity_title}`,
       );
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A match on a record the workspace counts: the scan changes that count
   // (ScanCountBlock), on the card's own line and in the open banner.
@@ -1103,7 +1104,7 @@ export function InboxCard({
         refused: null,
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Put back what the last re-run overwrote (the row snapshots it before running).
   const undoRerun = useMutation({
@@ -1112,7 +1113,7 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success(it.suggested_name ? `Back to “${it.suggested_name}”` : "Previous lookup restored");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // "Put back" on a History entry and Undo on the toast that announced a
   // rewrite: the row as that step found it, every field (#6100).
@@ -1122,7 +1123,7 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success(it.suggested_name ? `Back to “${it.suggested_name}”` : "Put back as it was");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // "Read as a receipt": the identify step routes a photographed receipt on its
   // own verdict; when it misses, this sends the photo to the same receipt
@@ -1165,7 +1166,7 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success("Matches checked again.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const rerun = useMutation({
     mutationFn: (vars?: {
@@ -1236,7 +1237,7 @@ export function InboxCard({
     },
     onError: (e) => {
       setReading(false);
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
   // "This is good — lock it in": verify the current listing into the shared
@@ -1247,7 +1248,7 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success("Locked into the barcode database - future scans of this code get this listing.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Clear the local pulse once the server stamps a newer ai_suggested_at (the
   // identify finished — named or a "couldn't identify" note); cap it so a dropped
@@ -1416,7 +1417,7 @@ export function InboxCard({
       toast.success("Catalog photo updated");
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Revert is undo over a STACK, so the control lives as long as there is any
   // earlier image, and it names the one press lands on. The rule is pure and
@@ -1430,7 +1431,7 @@ export function InboxCard({
     mutationFn: (action: "revert" | "use_own_photo" | "use_screenshot_crop") =>
       api.scanCatalogAction(activeSlug, item.id, action),
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // The crop door for "use as catalog": the route has cropped the identify
@@ -1449,7 +1450,7 @@ export function InboxCard({
       toast.success("Cut again from the group photo");
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const cropCatalog = useMutation({
     mutationFn: (box: { x: number; y: number; w: number; h: number }) =>
@@ -1459,12 +1460,12 @@ export function InboxCard({
       toast.success("Cropped - that is the catalog image now");
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // ── image ops (scan-parity-final-mile.md Epic B) ────────────────────
   const invalidateInbox = () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
-  const onErr = (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e));
+  const onErr = (e: unknown) => toast.error(errorSentence(e));
   const rotate = useMutation({
     mutationFn: () => api.rotateScanPhoto(activeSlug, item.id, 90),
     onSuccess: invalidateInbox,
@@ -4486,7 +4487,7 @@ function PhotoOptions({
       toast.success("Catalog photo updated");
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A picture pasted into the search box. Uploaded and made the catalog image,
   // the same destination a picked web result reaches - a screenshot on your
@@ -4502,7 +4503,7 @@ function PhotoOptions({
       toast.success("Catalog photo set from your clipboard");
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // "✨ Pick best (AI)": a vision model ranks the options for the product-only,
   // correct-colour, no-people shot; on a pick we highlight its tile, show the
@@ -4532,7 +4533,7 @@ function PhotoOptions({
         toast.info(r.reason || "AI couldn't pick a photo.");
       }
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Report the fetched candidates up so the card's ONE lightbox can fold them
   // into its filmstrip (open from the catalog image → see the web options too).
@@ -5410,7 +5411,7 @@ function ConfirmForm({
     mutationFn: (locId: string | null) =>
       api.updateScanItem(activeSlug, item.id, { target_location_id: locId }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const offerGone = useAlreadyGone(activeSlug);
@@ -5468,7 +5469,7 @@ function ConfirmForm({
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === PAST_SHELF_LIFE) offerGone([item.id]);
-      else toast.error(e instanceof ApiError ? e.message : String(e));
+      else toast.error(errorSentence(e));
     },
   });
 

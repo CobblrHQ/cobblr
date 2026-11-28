@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 export function DirectLaserControls({slug,connectionId,deviceId,status,state,atStation=false,onAccepted}:{slug:string;connectionId:string;deviceId:string;status?:string;state?:string;atStation?:boolean;onAccepted?:()=>void}) {
  const qc=useQueryClient(),[error,setError]=useState("");
  const request=useMutation({mutationKey:["direct-laser-control",slug,connectionId,deviceId],mutationFn:async(id:string)=>{
@@ -11,7 +12,7 @@ export function DirectLaserControls({slug,connectionId,deviceId,status,state,atS
  const control=async(id:string)=>{
   setError("");
   try{await request.mutateAsync(id);}
-  catch(e){setError(e instanceof Error?e.message:String(e));}
+  catch(e){setError(errorSentence(e));}
  };
  const active = ["sent", "printing", "running", "paused"].includes((status || state || "").toLowerCase());
  const paused = (status || state || "").toLowerCase() === "paused";

@@ -14,6 +14,7 @@ import { OnceQuiet, SegmentedChoice, usePageTitle, useToast } from "@cobblr/plat
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ContributedConfigSections } from "../panels/registry";
 import { api, ApiError, type NotificationAudienceKind, type NotificationAudienceMode, type NotificationDefaultChannel, type WorkspaceMember } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const MODES: Array<{ mode: NotificationAudienceMode; label: string }> = [
   { mode: "all", label: "Everyone" },
@@ -149,7 +150,7 @@ function KindRow({ slug, kind, members }: { slug: string; kind: NotificationAudi
       toast.success(`${kind.label}: saved`);
       void qc.invalidateQueries({ queryKey: ["notification-audiences", slug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const choose = (m: NotificationAudienceMode) => {
     setMode(m);

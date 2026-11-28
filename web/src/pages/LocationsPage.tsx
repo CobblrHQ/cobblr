@@ -65,6 +65,7 @@ import {
 } from "../lib/tree-fold";
 import { bottomUpDisplayOrder, isStackedNoun } from "../lib/stacking";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 
 // The tree model + (position, then natural name) sort live in the shared
 // buildLocationForest — the SAME viewer the Labels browser uses, so the two
@@ -171,7 +172,7 @@ export function LocationsPage() {
         goes.things += g.things;
       }
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
       return;
     }
     const total = tops.length + goes.places;
@@ -209,7 +210,7 @@ export function LocationsPage() {
             tickAgain();
             toast.success(back.length === 1 ? restoredSentence(back[0]!) : `Put ${countOf(back.length, "place")} back.`);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
@@ -332,7 +333,7 @@ export function LocationsPage() {
     },
     onError: (err, _ids, ctx) => {
       if (ctx?.prev) qc.setQueryData(["core-locations", activeSlug], ctx.prev);
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ["core-locations", activeSlug] }),
   });
@@ -1466,7 +1467,7 @@ export function LocationFormModal({
       }
       const found = duplicatePlaceOf(err);
       if (found) setDup(found);
-      else toast.error(err instanceof ApiError ? err.message : String(err));
+      else toast.error(errorSentence(err));
     } finally {
       setSaving(false);
     }

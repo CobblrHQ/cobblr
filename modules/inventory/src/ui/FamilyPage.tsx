@@ -26,6 +26,7 @@ import { valuesAnswer } from "@cobblr/platform-contract/measure";
 import { InventoryProvider, useInventory } from "./context";
 import { BulkMoveToPlace } from "./BulkMoveToPlace";
 import type { FamilyPayload, FamilyThing, FamilyType } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 type View = "all" | "material" | "colour" | "low";
 
@@ -70,7 +71,7 @@ function ThingRow({ t, childInstance, childPath, place, highlighted, named, noun
       toast.success(`Removed that ${noun}.`);
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const ref = useRef<HTMLLIElement>(null);
   useEffect(() => {
@@ -109,7 +110,7 @@ function ThingRow({ t, childInstance, childPath, place, highlighted, named, noun
                 disabled={t.qty <= 0}
                 onClick={() => {
                   close();
-                  void change(-t.qty).catch((e: unknown) => toast.error(e instanceof Error ? e.message : String(e)));
+                  void change(-t.qty).catch((e: unknown) => toast.error(errorSentence(e)));
                 }}
               >
                 Mark empty
@@ -215,7 +216,7 @@ function ToConfirm({ type, noun }: { type: FamilyType; noun: string }) {
       await api.patchPartMetadata(type.id, { spools_to_confirm: null });
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["inventory-family"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!(n > 0) || !mayEdit) return null;
   return (
@@ -254,7 +255,7 @@ function AddForm({ data, initialType, onDone }: { data: FamilyPayload; initialTy
       void qc.invalidateQueries({ queryKey: ["inventory-family"] });
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const ready = typeId === "__new" ? newName.trim().length > 0 : typeId !== "";
   const submit = (e: FormEvent) => {

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface CredentialCheck {
   state: "idle" | "checking" | "ok" | "warning" | "bad";
@@ -73,7 +74,7 @@ export function useCredentialCheck(scope: CredentialScope, providerId: string) {
           if (mine !== seq.current) return;
           setCheck({
             state: "bad",
-            message: e instanceof ApiError ? e.message : String(e),
+            message: errorSentence(e),
             models: [],
           });
         }

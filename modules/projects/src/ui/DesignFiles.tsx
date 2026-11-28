@@ -18,6 +18,7 @@ import { useProjects } from "./context";
 import type { PatternPhotoState } from "./api";
 import { patternNeedsKey } from "./PatternNeeds";
 import { isImageAttachment, recordPhotos, recordPhotoUrl, type RecordMainPhoto } from "@cobblr/platform-contract/record-photos";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface AttachmentRow {
   id: string;
@@ -133,7 +134,7 @@ export function DesignFiles({ designId }: { designId: string }) {
     },
     // A lost connection is the kept file's own note to say (below).
     onError: (e) => {
-      if (!lostConnection(e)) toast.error((e as Error).message);
+      if (!lostConnection(e)) toast.error(errorSentence(e));
     },
   });
   // A photo or pattern added offline is kept on the device and sent when the
@@ -152,7 +153,7 @@ export function DesignFiles({ designId }: { designId: string }) {
       void qc.invalidateQueries({ queryKey: filesKey });
       void qc.invalidateQueries({ queryKey: patternKey });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const usePhoto = useMutation({
@@ -166,7 +167,7 @@ export function DesignFiles({ designId }: { designId: string }) {
         toast.info(r.reason ?? "Couldn't use that image.");
       }
     },
-    onError: (e) => toast.error(`Couldn't use that image: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't use that image: ${errorSentence(e)}`),
   });
 
   // A pull that failed says why and offers the explicit re-run (#5475); it
@@ -177,7 +178,7 @@ export function DesignFiles({ designId }: { designId: string }) {
       void qc.invalidateQueries({ queryKey: patternKey });
       void qc.invalidateQueries({ queryKey: filesKey });
     },
-    onError: (e) => toast.error(`Couldn't read the pattern again: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't read the pattern again: ${errorSentence(e)}`),
   });
 
   const state = pattern.data;

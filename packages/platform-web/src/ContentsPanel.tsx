@@ -26,6 +26,7 @@ import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import type { PlatformResolvedEntity } from "./types";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { takeOutUndoBody } from "./take-out-undo";
+import { errorSentence } from "./MutationError";
 
 type GetToken = () => string | null;
 
@@ -214,7 +215,7 @@ export function ContentsPanel({
       void qc.invalidateQueries({ queryKey: ["contents-word", slug, kindForWord] });
       toast.success(r?.word ? `Every one of these now says ${r.word}` : "Back to the default word");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const contents = useQuery(q);
@@ -307,7 +308,7 @@ export function ContentsPanel({
         duration: 8000,
       });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Take a part out: back where it came from (it joins the spares kept
@@ -336,7 +337,7 @@ export function ContentsPanel({
         duration: 8000,
       });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Create a brand-new containee (a mug you don't have a record for yet) and place
@@ -359,7 +360,7 @@ export function ContentsPanel({
       setAdding(false);
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const remove = useMutation({
@@ -371,7 +372,7 @@ export function ContentsPanel({
       toast.success("Removed");
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (

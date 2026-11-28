@@ -13,6 +13,7 @@
 
 import { productName } from "@cobblr/platform-web";
 import { numericOverride } from "./barcodeScanner";
+import { errorSentence } from "@cobblr/platform-web";
 
 const DIAG_KEY = "cobblr.scan-diag";
 
@@ -252,7 +253,7 @@ export async function collectCameraFacts(track: MediaStreamTrack | null): Promis
         const after = (track.getSettings?.() ?? {}) as { focusMode?: string };
         focus = `accepted (focusMode now: ${after.focusMode ?? "unreported"})`;
       } catch (e) {
-        focus = `REJECTED: ${(e as Error).name}: ${(e as Error).message}`;
+        focus = `REJECTED: ${(e as Error).name}: ${errorSentence(e)}`;
       }
     }
   }

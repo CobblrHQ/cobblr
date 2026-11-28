@@ -10,6 +10,7 @@ import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { listInviteScope } from "@cobblr/platform-contract/share-scope";
 import { api } from "../lib/api";
 import { InviteForm } from "../components/ShareInviteForm";
+import { errorSentence } from "@cobblr/platform-web";
 
 const heading = "text-[10px] uppercase tracking-widest text-accent";
 
@@ -46,7 +47,7 @@ export function ListShareFlow({ args, onClose }: { args: Record<string, unknown>
       if (!result?.ok) throw new Error(result?.error ?? "That did not go through.");
       setMessage(result.summary ?? "Shared.");
       await qc.invalidateQueries({ queryKey: ["record-shares", orgSlug] });
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setError(errorSentence(e)); }
     finally { setBusy(false); }
   };
   if (list.data?.can_share === false && !(picks.length && targets.length)) return null;

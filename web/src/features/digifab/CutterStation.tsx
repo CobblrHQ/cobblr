@@ -11,6 +11,7 @@ import {Modal,usePageTitle, NumberField, NumberInput } from "@cobblr/platform-we
 import type {CutterProfile} from "@cobblr/platform-contract/cutter-program";
 import {api,type DigifabJobReview} from "../../lib/api";
 import {MAIN_ID,SkipToContent} from "../../components/a11y/shell-landmarks";
+import { errorSentence } from "@cobblr/platform-web";
 const button="min-h-12 rounded border border-line px-4 py-3 disabled:opacity-50";
 const input="block w-full min-h-12 rounded border border-line bg-surface px-3 py-2";
 const initial:CutterProfile={material:"Vinyl",material_type:"vinyl",speed:5,force:15,blade_depth:2,passes:1,blade_offset_mm:0.25};
@@ -41,9 +42,9 @@ export function CutterStation({slug,connectionId,deviceId}:{slug:string;connecti
  const latest=useRef(context);latest.current=context;
  useEffect(()=>{setCredential(readCredential());setReview(null);setProfile(initial);setEditing("");setProfileOpen(false);setDrawing("");setRoll("");setMapping({});},[key]);
  useEffect(()=>{setReview(null);setChecks({});setIdle(false);setBladeUp(false);setUsed(saved?.report?String(saved.report.used_length_m):job?.status==="completed"?String(saved?.plan.used_length_m??""):"");},[context]);
- const run=async(work:()=>Promise<void>)=>{if(working.current)return;working.current=true;setBusy(true);setError("");try{await work();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{working.current=false;setBusy(false);}};
+ const run=async(work:()=>Promise<void>)=>{if(working.current)return;working.current=true;setBusy(true);setError("");try{await work();}catch(e){setError(errorSentence(e));}finally{working.current=false;setBusy(false);}};
  const control=async(operation:"stop"|"pause"|"resume"|"frame"|"confirm-idle")=>{const result=await api.cutterControl(slug,{connection_id:connectionId,device_id:deviceId,operation,job_id:job?.id,file_id:review?.value.fileId,project_hash:review?.value.projectHash,station_token:credential?.token,idle_confirmed:idle,blade_up_confirmed:bladeUp});setNotice(result.detail||"");await q.refetch();await fleet.refetch();};
- const stop=()=>{setReview(null);void control("stop").catch(e=>setError(e instanceof Error?e.message:String(e)));};
+ const stop=()=>{setReview(null);void control("stop").catch(e=>setError(errorSentence(e)));};
  const terminal=job && ["completed","cancelled","failed"].includes(job.status);
  const currentReview=review?.context===context?review.value:null;
  const selectedRoll=q.data?.stock.items.find(r=>r.id===roll);

@@ -132,6 +132,7 @@ export type PushTurnOnResult = { ok: true; id: string } | { ok: false; why: Push
 /** How long the page waits for its service worker before saying so. */
 export const WORKER_WAIT_MS = 10_000;
 
+// failure-text-ok: pushTurnOnProblem shows it only after its own sentence and next step, as what the browser said
 const errorText = (err: unknown) => (err instanceof Error ? (err.name && err.name !== "Error" ? `${err.name}: ${err.message}` : err.message) : String(err));
 
 /** Ask (this must run from a tap: iOS refuses otherwise), subscribe this

@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { downloadBlob, fieldPackControlClass, headerButton, NumberField, useCan, useConfirm, useFieldDraft, usePasteImage, useToast } from "@cobblr/platform-web";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { orderWriteKey, type SalesApi, type DocumentRow } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function OrderDocuments({ api, orderId, disabled }: { api: SalesApi; orderId: string; disabled: boolean }) {
   const qc = useQueryClient();
@@ -16,13 +17,13 @@ export function OrderDocuments({ api, orderId, disabled }: { api: SalesApi; orde
   const download = async (kind: "quote" | "invoice") => {
     setDownloading(true);
     try { downloadBlob(await api.documentPdf(orderId, kind), `${kind}-${orderId}.pdf`); }
-    catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    catch (e) { toast.error(errorSentence(e)); }
     finally { setDownloading(false); }
   };
   const sent = useMutation({
     mutationFn: ({ doc, to }: { doc: DocumentRow; to: string }) => api.sendDocument(orderId, doc.kind, doc.revision, to),
     onSuccess: r => { toast.success(r.status === "sent" ? `Sent to ${r.to}` : "This address cannot receive mail, so nothing was sent."); void qc.invalidateQueries({ queryKey: ["sales-order-history", orderId] }); },
-    onError: e => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: e => toast.error(errorSentence(e)),
   });
   const open = (kind: "quote" | "invoice") => {
     if (kind === "invoice" && documents.some(d => d.kind === kind)) void download(kind);
@@ -70,7 +71,7 @@ function DocumentForm({ api, orderId, kind, disabled, previous, shopName, onCanc
   const create = useMutation({
     mutationFn: () => api.prepareDocument(orderId, { kind, shop_name: name.draft, deadline: deadline.draft || null, tax_rate: Number(tax.draft), logo_file_id: logoFileId }),
     onSuccess: () => onSaved(kind),
-    onError: e => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: e => toast.error(errorSentence(e)),
   });
   const busy = disabled || create.isPending || uploading;
   const logoArea = useRef<HTMLFormElement>(null);
@@ -79,7 +80,7 @@ function DocumentForm({ api, orderId, kind, disabled, previous, shopName, onCanc
     if (!["image/png", "image/jpeg"].includes(file.type)) { toast.error("Choose a PNG or JPEG logo."); return; }
     setUploading(true);
     try { setLogoFileId((await api.uploadLogo(file)).id); }
-    catch (error) { toast.error(error instanceof Error ? error.message : String(error)); }
+    catch (error) { toast.error(errorSentence(error)); }
     finally { setUploading(false); }
   }
   usePasteImage(logoArea, { enabled: !busy, accept: "image/png,image/jpeg", onFiles: files => { if (files[0]) void uploadLogo(files[0]); } });

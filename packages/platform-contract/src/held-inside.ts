@@ -41,3 +41,17 @@ export async function heldWords(orgId: string, held: readonly HeldThing[]): Prom
   const name = String(snap?.name ?? snap?.title ?? "something");
   return held.length === 1 ? name : `${name} and ${held.length - 1} more`;
 }
+
+/** What a machine's delete of a record answers when something is kept in it:
+ *  it was not deleted (#4115). Callers that hold or report a refusal look for
+ *  this rather than a message. */
+export class HeldInsideError extends Error {
+  readonly code = "held_inside";
+  constructor(what: string) {
+    super(`${what} has things kept in it, so it was not deleted`);
+  }
+}
+
+export function isHeldInside(err: unknown): err is HeldInsideError {
+  return (err as { code?: unknown } | null)?.code === "held_inside";
+}

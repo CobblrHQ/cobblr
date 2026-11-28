@@ -8,6 +8,7 @@ import {api,type DigifabJobReview} from "../../lib/api";
 import {useEnabledModules} from "../../lib/useEnabledModules";
 import {MAIN_ID,SkipToContent} from "../../components/a11y/shell-landmarks";
 import {LargeFormatStock} from "./LargeFormatStock";
+import { errorSentence } from "@cobblr/platform-web";
 const button="min-h-12 rounded border border-line px-4 py-3 disabled:opacity-50";
 const input="block w-full min-h-12 rounded border border-line bg-surface px-3 py-2";
 export function LargeFormatStation({slug,connectionId,deviceId}:{slug:string;connectionId:string;deviceId:string}) {
@@ -40,10 +41,10 @@ export function LargeFormatStation({slug,connectionId,deviceId}:{slug:string;con
   void acquire();document.addEventListener("visibilitychange",acquire);return()=>{stopped=true;document.removeEventListener("visibilitychange",acquire);void lock?.release();};
  },[]);
  const changed=async()=>{await q.refetch();await stock.refetch();await history.refetch();await queries.invalidateQueries({queryKey:["large-format-stock-links",slug,`digifab:${connectionId}:${deviceId}`]});};
- const refresh=async()=>{if(refreshing.current)return;refreshing.current=true;try{const result=await api.refreshLargeFormat(slug,b);setPrinter(result.device);await q.refetch();await fleet.refetch();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{refreshing.current=false;}};
+ const refresh=async()=>{if(refreshing.current)return;refreshing.current=true;try{const result=await api.refreshLargeFormat(slug,b);setPrinter(result.device);await q.refetch();await fleet.refetch();}catch(e){setError(errorSentence(e));}finally{refreshing.current=false;}};
  useEffect(()=>{void refresh();},[slug,connectionId,deviceId]);
- const run=async(work:()=>Promise<unknown>)=>{if(working.current)return;working.current=true;setBusy(true);setError("");try{await work();await changed();}catch(e){setError(e instanceof Error?e.message:String(e));}finally{working.current=false;setBusy(false);}};
- const stop=async()=>{reviewEpoch.current++;setReview(null);try{const result=await api.stopLargeFormat(slug,b);setNotice(result.detail||"Stop requested. Wait for the printer to confirm it stopped.");await changed();}catch(e){setError(e instanceof Error?e.message:String(e));}};
+ const run=async(work:()=>Promise<unknown>)=>{if(working.current)return;working.current=true;setBusy(true);setError("");try{await work();await changed();}catch(e){setError(errorSentence(e));}finally{working.current=false;setBusy(false);}};
+ const stop=async()=>{reviewEpoch.current++;setReview(null);try{const result=await api.stopLargeFormat(slug,b);setNotice(result.detail||"Stop requested. Wait for the printer to confirm it stopped.");await changed();}catch(e){setError(errorSentence(e));}};
  const upload=async(file:File)=>{const saved=await api.uploadDigifabLibrary(slug,file);setLibraryId(saved.id);await library.refetch();};
  const selected=library.data?.items.find(i=>i.id===libraryId),rollId=stock.data?.loaded.find(i=>i.slot==="stock")?.part_id;
  const currentReview=review?.context===context?review.value:null,terminal=job&&["completed","failed","cancelled"].includes(job.status);

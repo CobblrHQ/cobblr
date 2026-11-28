@@ -23,13 +23,14 @@ import { deferredPiece } from "../lib/lazy-preload";
 const NotificationActionButtons = deferredPiece(() => import("./NotificationActionButtons").then((m) => ({ default: m.NotificationActionButtons })));
 const BellPushRow = deferredPiece(() => import("./BellPushRow").then((m) => ({ default: m.BellPushRow })));
 import { MarkdownText } from "@cobblr/platform-web";
-import { api, ApiError, type CrossOrgNotificationEntry } from "../lib/api";
+import { api, type CrossOrgNotificationEntry } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { SidePanel } from "./SidePanel";
 import { notificationKeys } from "../lib/notification-keys";
 import { repeatsMessage } from "../lib/notification-lines";
 import { useNotificationStream } from "../hooks/useNotificationStream";
 import { MutationError } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Mode = "dropdown" | "sidebar";
 const MODE_KEY = "cobblr.notif.mode";
@@ -188,7 +189,7 @@ export function NotificationsBell({ panelOnly = false, asRow = false }: { panelO
     onError: (e) => {
       // An expired or revoked invite has to SAY so. Silence here would be the
       // same complaint this fixes, one layer down.
-      setAnswerError(e instanceof ApiError ? e.message : String(e));
+      setAnswerError(errorSentence(e));
     },
   });
 

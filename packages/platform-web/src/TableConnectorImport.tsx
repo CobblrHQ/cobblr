@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import type { ConnectorImportDecl } from "@cobblr/platform-contract";
 import { Modal } from "./Modal";
 import { SecretInput } from "./PasswordInput";
+import { errorSentence } from "./MutationError";
 
 interface ConnectorDef {
   id: string;
@@ -105,7 +106,7 @@ export function TableConnectorImport({
         );
         outcomes.push({ section, table, ok: r.ok !== false, result: r.result, error: r.error });
       } catch (e) {
-        outcomes.push({ section, table, ok: false, error: (e as Error).message });
+        outcomes.push({ section, table, ok: false, error: errorSentence(e) });
       }
     }
     setMessage(importSummary(outcomes, (n) => names[n] ?? n));
@@ -141,7 +142,7 @@ export function TableConnectorImport({
         else setPhase("keys");
       } catch (e) {
         if (!live) return;
-        setMessage((e as Error).message);
+        setMessage(errorSentence(e));
         setPhase("error");
       }
     })();
@@ -177,7 +178,7 @@ export function TableConnectorImport({
       }
       await runImports(conn.id, tables);
     } catch (e) {
-      setMessage((e as Error).message);
+      setMessage(errorSentence(e));
       setPhase("keys");
     }
   };

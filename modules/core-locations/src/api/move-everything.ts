@@ -22,6 +22,7 @@ import type { Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
 import { deletePlace, restoreDeletedPlace } from "./place-delete.js";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
+import { siblingNamed, type RenamedBack } from "./siblings.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 const LOCATION = "core-locations:location";
@@ -71,9 +72,9 @@ async function isInside(db: Db, id: string, ancestor: string): Promise<boolean> 
   return false;
 }
 
-async function reparent(db: Db, id: string, parentId: string | null): Promise<void> {
+async function reparent(db: Db, id: string, parentId: string | null, opts: { allowDuplicate?: boolean; restore?: boolean; restoreBeside?: string[] } = {}): Promise<{ renamedFrom?: string }> {
   try {
-    await movePlace(db, id, parentId);
+    return await movePlace(db, id, parentId, opts);
   } catch (e) {
     if (e instanceof PlaceMoveRefused) throw new MoveRefused(e.message);
     throw e;
@@ -105,13 +106,23 @@ async function readMove(db: Db, orgId: string, fromId: string, toRef: string | {
   }
   if (!to) throw new MoveRefused("The place to move them to is not there any more.");
   const children = places
-    ? await db.selectFrom("core_locations_locations").select("id").where("parent_id", "=", fromId).execute()
+    ? await db.selectFrom("core_locations_locations").select(["id", "name"]).where("parent_id", "=", fromId).execute()
     : [];
   if (holder && children.length) {
     throw new MoveRefused(`${to.name} is not a place, so the places in ${from.name} cannot move into it.`);
   }
   if (!holder && places && (await isInside(db, toId, fromId))) {
     throw new MoveRefused(`${to.name} is inside ${from.name}, so the places in ${from.name} cannot move into it.`);
+  }
+  // Asked before anything moves, so a merge is never left half done: two
+  // places of one name cannot end up in one place (#4115).
+  if (!holder && children.length) {
+    const moving = await db.selectFrom("core_locations_locations").select(["id", "name"]).where("parent_id", "=", fromId).execute();
+    for (const k of moving) {
+      if (await siblingNamed(db, toId, k.name, k.id)) {
+        throw new MoveRefused(`${to.name} already has something called "${k.name}", so the one in ${from.name} cannot move into it. Rename one of them first.`);
+      }
+    }
   }
   const container = holder ?? { kind: LOCATION, id: toId };
   const contents = await platform().placement.contents({ orgId, container: { kind: LOCATION, id: fromId } });
@@ -157,9 +168,16 @@ export async function moveEverything(
     things.push({ kind: t.kind, id: t.id, slot: t.slot ?? null, position: t.position ?? null });
   }
 
+  // Places that stood side by side under one name before the move (a pair
+  // kept on purpose) go together, as they were; the check above already
+  // refused a name the place they go to has. Without this the second of a
+  // pair was refused after the first had moved, and the merge stopped
+  // halfway (#4115).
+  const nameKey = (n: string) => n.trim().toLowerCase();
+  const shared = new Set(children.map((k) => nameKey(k.name)).filter((n, i, all) => all.indexOf(n) !== i));
   const moved: string[] = [];
   for (const k of children) {
-    await reparent(db, k.id, toId);
+    await reparent(db, k.id, toId, shared.has(nameKey(k.name)) ? { allowDuplicate: true } : {});
     moved.push(k.id);
   }
 
@@ -210,20 +228,29 @@ export async function putBackEverything(
   orgId: string,
   move: MoveResult,
   userId?: string | null,
-): Promise<{ things: number; places: number; leftWhereTheyAre: number }> {
+): Promise<{ things: number; places: number; leftWhereTheyAre: number; renamed: RenamedBack[] }> {
   const db = await dbOf(orgId);
   if (move.deleted && !(await restoreDeletedPlace(orgId, move.from.id))) {
     throw new MoveRefused(`${move.from.name} cannot be put back any more.`);
   }
   let places = 0;
   let leftWhereTheyAre = 0;
+  const renamed: RenamedBack[] = [];
   for (const id of move.places) {
-    const row = await db.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst();
+    const row = await db.selectFrom("core_locations_locations").select(["parent_id", "name"]).where("id", "=", id).executeTakeFirst();
     if (row?.parent_id !== move.to.id) {
       leftWhereTheyAre++;
       continue;
     }
-    await reparent(db, id, move.from.id);
+    // An Undo puts each place back where it was; a place made there since
+    // keeps its name, and this one comes back as "(restored)" (#4115). The
+    // places of this move went together and come back together, so a pair
+    // kept on purpose sits side by side again as it did.
+    const back = await reparent(db, id, move.from.id, { restore: true, restoreBeside: move.places.filter((p) => p !== id) });
+    if (back.renamedFrom) {
+      const now = await db.selectFrom("core_locations_locations").select("name").where("id", "=", id).executeTakeFirstOrThrow();
+      renamed.push({ from: back.renamedFrom, to: now.name });
+    }
     places++;
   }
   let things = 0;
@@ -247,7 +274,7 @@ export async function putBackEverything(
   }
   void platform().events.emit("core-locations.location.updated", { orgId, locationId: move.from.id });
   if (!move.to.kind || move.to.kind === LOCATION) void platform().events.emit("core-locations.location.updated", { orgId, locationId: move.to.id });
-  return { things, places, leftWhereTheyAre };
+  return { things, places, leftWhereTheyAre, renamed };
 }
 
 /** A move result as sent back by a client or an action's stored result: the

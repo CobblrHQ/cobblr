@@ -347,6 +347,8 @@ export function closePrinter(session: PrinterSession): void {
 // pickCellLayout in modules/labels/src/label-sizes.ts, pinned by sizes.test.ts.
 export { captionBox, labelLayoutFor, type CaptionBox, type LabelLayout } from "@cobblr/platform-contract/label-geometry";
 import { captionBox, labelLayoutFor, MARGIN_FRAC } from "@cobblr/platform-contract/label-geometry";
+import { errorSentence } from "./MutationError";
+import { deviceRefusal } from "./device-refusal";
 
 /** The caption font size that best FILLS a text box: a short name ("Office") prints
  *  large, a long one ("2019 Honda Civic") shrinks and wraps to fit (up to maxLines).
@@ -745,7 +747,7 @@ async function runTiled(
       done += chunk.length;
       chunk.forEach((c) => okItems.add(c.item));
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
+      const msg = deviceRefusal(e, "bluetooth") ?? errorSentence(e);
       chunk.forEach((c) => badItems.set(c.item, msg)); // whole sheet failed
     }
   }
@@ -796,7 +798,7 @@ export async function printBatchOverBluetooth(
           await printToSession(session, item, settings);
           done++;
         } catch (e) {
-          failed.push({ item, error: e instanceof Error ? e.message : String(e) });
+          failed.push({ item, error: deviceRefusal(e, "bluetooth") ?? errorSentence(e) });
           break;                              // don't retry the same row's copies
         }
       }

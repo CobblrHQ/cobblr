@@ -11,7 +11,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { EntityPhoto, Modal, OnceQuiet, SearchInput, useImageSrc, usePageTitle, useRunAction } from "@cobblr/platform-web";
 import { MAIN_ID, SkipToContent } from "../components/a11y/shell-landmarks";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { api, ApiError, type DigifabJobReview, type LaserMaterialTag } from "../lib/api";
+import { api, type DigifabJobReview, type LaserMaterialTag } from "../lib/api";
 import { resolveScannedThing, useScanTarget } from "../lib/scanTarget";
 import { GlobalScanWedge } from "../components/GlobalScanWedge";
 import { ScanOneSheet } from "../components/ScanOneSheet";
@@ -29,9 +29,10 @@ import {StationInstall} from "../features/digifab/StationInstall";
 import {keepStationScreenAwake} from "../lib/station-screen";
 import { useCan, useRoleAtLeast } from "../lib/can";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
+import { errorSentence } from "@cobblr/platform-web";
 
 const button = "inline-flex items-center justify-center min-h-12 rounded border border-line px-4 py-3 text-base disabled:opacity-50";
-const errorText = (e: unknown) => e instanceof ApiError ? e.message : String(e);
+const errorText = (e: unknown) => errorSentence(e);
 
 export function MachineStationPage() {
   const { activeSlug: slug } = useActiveOrg();

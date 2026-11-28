@@ -32,22 +32,75 @@ export async function siblingNamed(
   db: Kysely<CoreLocationsDB>,
   parentId: string | null,
   name: string,
-  exceptId?: string,
+  except?: string | string[],
 ): Promise<SiblingRow | null> {
   let q = db
     .selectFrom("core_locations_locations")
     .select(["id", "name"])
     .where(sql<boolean>`lower(btrim(name)) = lower(btrim(${name}))`);
   q = parentId === null ? q.where("parent_id", "is", null) : q.where("parent_id", "=", parentId);
-  if (exceptId) q = q.where("id", "!=", exceptId);
+  const skip = (Array.isArray(except) ? except : except ? [except] : []).filter(Boolean);
+  if (skip.length) q = q.where("id", "not in", skip);
   const row = await q.executeTakeFirst();
   return row ?? null;
 }
 
+/** The name a place an Undo puts back under `parentId` comes back with: its
+ *  own, unless a place made or moved there since carries it, and then
+ *  "Shelf 1 (restored)", then "(restored 2)". `beside` are places that stood
+ *  there with it under one name before (a pair kept on purpose, going back
+ *  together), which it may sit beside again. Undo always brings the place
+ *  back, with its id, so its label still finds it; it never makes two of one
+ *  name to do it (#4115). */
+export async function restoredName(db: Kysely<CoreLocationsDB>, parentId: string | null, was: string, selfId: string, beside: string[] = []): Promise<string> {
+  let name = was;
+  for (let n = 1; await siblingNamed(db, parentId, name, [selfId, ...beside]); n++) name = n === 1 ? `${was} (restored)` : `${was} (restored ${n})`;
+  return name;
+}
+
+/** A place an Undo put back under a new name, said the way the page's
+ *  delete Undo says it. */
+export interface RenamedBack {
+  from: string;
+  to: string;
+}
+
+export function renamedBackSentence(renamed: RenamedBack[]): string {
+  return renamed.map((r) => ` ${r.from} came back as ${r.to}, since another ${r.from} is there now.`).join("");
+}
+
 export const DUPLICATE_SIBLING = "duplicate_sibling";
+
+/** Store on the row whether its name, where it now is, is one the person kept
+ *  beside another on purpose (migrations/0008). Called after every write that
+ *  passed the name rule: `kept` is that write's allow_duplicate (or an Undo's),
+ *  and then the row is marked only if it really has a namesake. A write
+ *  without it passed the check, so the row is the only one of its name and
+ *  the mark comes off. Nothing else sets it, so a unique index over the rows
+ *  without it holds every duplicate nobody chose. */
+export async function rememberDuplicateChoice(db: Kysely<CoreLocationsDB>, id: string, kept: boolean): Promise<void> {
+  if (!kept) {
+    await db.updateTable("core_locations_locations").set({ duplicate_ok: false }).where("id", "=", id).where("duplicate_ok", "=", true).execute();
+    return;
+  }
+  await sql`
+    update core_locations_locations l set duplicate_ok = exists (
+      select 1 from core_locations_locations s
+      where s.id <> l.id and s.parent_id is not distinct from l.parent_id and lower(btrim(s.name)) = lower(btrim(l.name))
+    )
+    where l.id = ${id}
+  `.execute(db);
+}
 
 /** Said the same way wherever it is refused, because an assistant reads this
  *  string and repeats it to the person who asked. */
+/** A move refused for the name, in words a person reads on a toast too (the
+ *  floor plan's drag shows it as it is): it was not moved, never "created". */
+export function duplicateSiblingMoveMessage(name: string, placeName: string | null): string {
+  const where = placeName ? `"${placeName}"` : "The top level";
+  return `${where} already has something called "${name.trim()}", so it was not moved there. Rename one of them first.`;
+}
+
 export function duplicateSiblingMessage(name: string, placeName: string | null): string {
   const where = placeName ? `"${placeName}"` : "the top level";
   return `${where} already has something called "${name.trim()}", so nothing was created. If you really want a second one, ask again with allow_duplicate.`;

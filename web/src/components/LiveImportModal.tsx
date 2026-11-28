@@ -23,6 +23,8 @@ import { liveImportBlocker } from "../lib/bridge-choice";
 import { HomeNetworkHint } from "./HomeNetworkHint";
 import { useHosted } from "../lib/useHosted";
 import { needsBridge } from "@cobblr/platform-contract/address-reach";
+import { errorSentence } from "@cobblr/platform-web";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 
 export interface LiveImportSection {
   /** The manifest entity-type key. */
@@ -112,7 +114,7 @@ export function LiveImportModal({ source, open, onClose }: { source: LiveImportS
       // Reuse a live connection to the same URL if one exists (so a repeat
       // import doesn't pile up duplicates); otherwise create one.
       setStatus(`Connecting to ${source.name}…`);
-      const base = url.trim().replace(/\/+$/, "");
+      const base = serverAddressToSave(url).replace(/\/+$/, "");
       const existing = (await api.listSyncConnections(slug)).items.find(
         (c) => c.connector_id === source.connectorId && !c.archived_at && (c.config.base_url ?? "").replace(/\/+$/, "") === base,
       );
@@ -166,7 +168,7 @@ export function LiveImportModal({ source, open, onClose }: { source: LiveImportS
       // A brand-new connection that couldn't even connect is noise — drop it so a
       // bad URL doesn't leave an orphan in Live sync. A reused one stays.
       if (createdId) { try { await api.deleteSyncConnection(slug, createdId); } catch { /* quiet: cleanup of an orphan; the import's own failure is said below */ } }
-      setError(e instanceof ApiError ? e.message : e instanceof Error ? e.message : String(e));
+      setError(e instanceof ApiError ? e.message : errorSentence(e));
       setPhase("form");
     }
   }
@@ -204,7 +206,7 @@ export function LiveImportModal({ source, open, onClose }: { source: LiveImportS
               <span className="block text-[11px] font-medium text-content dark:text-mortar-200 mb-1">{source.addressLabel}</span>
               <AddressInput
                 value={url}
-                onChange={(e) => setUrl(e.target.value)}
+                onValue={setUrl}
                 className="input font-mono"
                 placeholder={source.addressPlaceholder}
               />

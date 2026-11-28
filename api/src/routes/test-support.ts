@@ -21,7 +21,7 @@ import { type ApplyPoint, mirrorApplyHoldReached, setMirrorApplyHoldForTests } f
 import * as notifications from "../platform/notifications.js";
 import { registerHandler } from "../platform/actions.js";
 import { issueUndos } from "../platform/issued-undos.js";
-import { ActionRefusal, PLATFORM_OWNER } from "@cobblr/platform-contract";
+import { ActionRefusal, PLATFORM_OWNER, platform } from "@cobblr/platform-contract";
 import { meta, metaPool } from "../db/meta.js";
 import { getTenantDb, tenantPoolStats } from "../db/tenant.js";
 import { poolCounts } from "../db/pool-stats.js";
@@ -461,13 +461,60 @@ testSupportRouter.post("/test-support/fault", async (req, res, next) => {
   try {
     const { slug, name, times } = (req.body ?? {}) as { slug?: string; name?: string; times?: number };
     const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
-    if (!o || typeof name !== "string" || typeof times !== "number") {
-      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace, a fault name and times required" } });
+    const { pause: wantsPause, release: wantsRelease } = (req.body ?? {}) as { pause?: boolean; release?: boolean };
+    if (!o || typeof name !== "string" || (typeof times !== "number" && !wantsPause && !wantsRelease)) {
+      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace, a fault name and times (or pause / release) required" } });
       return;
     }
-    const { armTestFault } = await import("@cobblr/platform-contract/test-faults");
-    armTestFault(name, o.id, times);
+    const faults = await import("@cobblr/platform-contract/test-faults");
+    const { pause, release } = (req.body ?? {}) as { pause?: boolean; release?: boolean };
+    if (release) faults.releaseTestPause(name, o.id);
+    else if (pause) faults.armTestPause(name, o.id);
+    else faults.armTestFault(name, o.id, times ?? 1);
     res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+// Wait until a paused point has been reached (#4115). Body: { slug, name }.
+testSupportRouter.post("/test-support/fault-reached", async (req, res, next) => {
+  try {
+    const { slug, name } = (req.body ?? {}) as { slug?: string; name?: string };
+    const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
+    if (!o || typeof name !== "string") {
+      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace and a fault name required" } });
+      return;
+    }
+    const { testPauseReached } = await import("@cobblr/platform-contract/test-faults");
+    await Promise.race([testPauseReached(name, o.id), new Promise((r) => setTimeout(r, 30_000))]);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+// A machine's delete of one record, through its kind's writer, with no check of
+// its own: what any new automated caller does (#4115). Body: { slug, kind, id }.
+testSupportRouter.post("/test-support/machine-delete", async (req, res, next) => {
+  try {
+    const { slug, kind, id } = (req.body ?? {}) as { slug?: string; kind?: string; id?: string };
+    const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
+    if (!o || typeof kind !== "string" || typeof id !== "string") {
+      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace, a kind and an id required" } });
+      return;
+    }
+    const writer = await platform().entities.getWriter(o.id, kind);
+    if (!writer) {
+      res.status(404).json({ error: { code: "no_writer", message: `no writer for ${kind}` } });
+      return;
+    }
+    try {
+      await writer.delete(o.id, id);
+      res.json({ deleted: true });
+    } catch (err) {
+      const { isHeldInside } = await import("@cobblr/platform-contract/held-inside");
+      if (!isHeldInside(err)) throw err;
+      res.json({ deleted: false, refused: (err as Error).message });
+    }
   } catch (err) {
     next(err);
   }

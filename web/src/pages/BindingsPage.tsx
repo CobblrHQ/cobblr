@@ -19,6 +19,7 @@ import { FEED_SCROLL } from "../lib/feed";
 import { WireComposer } from "../components/WireComposer";
 import { WireGraph } from "../components/WireGraph";
 import { ErrorBoundary } from "../components/ErrorBoundary";
+import { errorSentence } from "@cobblr/platform-web";
 
 const WIRE_PREFILL_KEYS = ["kind", "event", "change", "below", "record", "record_name", "category", "tag", "view"];
 
@@ -60,7 +61,7 @@ export function BindingsPage() {
       toast.info(`Wire ${b.enabled ? "disabled" : "enabled"}.`);
       void qc.invalidateQueries({ queryKey: ["bindings", slug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't switch that wire: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't switch that wire: ${errorSentence(e)}`),
   });
 
   return (

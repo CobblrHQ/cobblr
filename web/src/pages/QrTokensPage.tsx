@@ -10,7 +10,8 @@ import { Copy, ExternalLink, QrCode, Ban, Globe, Download } from "lucide-react";
 import { ApiError, api, type QrToken } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
-import { useConfirm, useToast, usePageTitle, downloadBlob, EntityChip, WorkspaceLink, QueryError } from "@cobblr/platform-web";
+import { LinkInput, useConfirm, useToast, usePageTitle, downloadBlob, EntityChip, WorkspaceLink, QueryError } from "@cobblr/platform-web";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 
 /** The kind an action label's token names: the label itself, not a record. */
 const ACTION_LABEL_KIND = "labels:action-label";
@@ -78,7 +79,9 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
     onError: (e: unknown) =>
       toast.error(e instanceof ApiError ? e.message : "Enter a full URL like https://…"),
   });
-  const baseDirty = baseDraft.trim().replace(/\/+$/, "") !== savedBase;
+  const typedBase = readTypedLink(baseDraft);
+  const baseToSave = typedBase.ok ? (typedBase.url ?? "").replace(/\/+$/, "") : null;
+  const baseDirty = baseToSave !== null && baseToSave !== savedBase;
 
   const items = list.data?.items ?? [];
   const active = items.filter((t) => status(t) === "active").length;
@@ -163,13 +166,10 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
           <Globe size={12} /> Label base URL
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {/* link-typed-ok: the label base URL checked by the browser for now; to read through readTypedLink, #9708 */}
-          <input
-            type="url"
-            inputMode="url"
+          <LinkInput
             placeholder={window.location.origin}
             value={baseDraft}
-            onChange={(e) => setBaseDraft(e.target.value)}
+            onValue={setBaseDraft}
             disabled={!isAdmin || saveBase.isPending}
             className="flex-1 min-w-[220px] font-mono text-xs px-2.5 py-1.5 rounded border border-line dark:border-slate-700 bg-surface dark:bg-slate-950 text-content dark:text-mortar-100 disabled:opacity-60"
           />
@@ -177,7 +177,7 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
             <>
               <button
                 type="button"
-                onClick={() => baseDirty && saveBase.mutate(baseDraft)}
+                onClick={() => baseDirty && baseToSave !== null && saveBase.mutate(baseToSave)}
                 disabled={!baseDirty || saveBase.isPending}
                 className="text-xs px-2.5 py-1.5 rounded bg-cobble-600 text-white disabled:opacity-40 hover:bg-cobble-700 transition"
               >

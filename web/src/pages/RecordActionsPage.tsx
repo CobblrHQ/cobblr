@@ -6,6 +6,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api, type PlatformEntityKind } from "../lib/api";
 import { arrangePanels, type RecordPanelLayout } from "@cobblr/platform-contract/record-panel-layout";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function RecordActionsPage() {
   usePageTitle("Record actions and panels");
@@ -73,7 +74,7 @@ function PanelArrangement({ kind, kinds }: { kind: string; kinds: PlatformEntity
         setDraft(result.data!.before); setRevision(back.data!.revision);
         await qc.invalidateQueries({ queryKey: ["record-panel-layout", activeSlug] });
       } });
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { toast.error(errorSentence(e)); } finally { setBusy(false); }
   };
   return <section className="space-y-3" data-testid="record-panels">
     <h2 className="text-sm font-semibold text-content">Panels</h2>
@@ -138,7 +139,7 @@ function LayoutEditor({ kind }: { kind: string }) {
         await qc.invalidateQueries({ queryKey: ["platform-actions", activeSlug, kind] });
         await qc.invalidateQueries({ queryKey: ["record-action-layout", activeSlug, kind] });
       } });
-    } catch (e) { toast.error((e as Error).message); } finally { setBusy(false); }
+    } catch (e) { toast.error(errorSentence(e)); } finally { setBusy(false); }
   };
   return <div className="space-y-6">
     <section className="space-y-3"><h2 className="text-sm font-semibold text-content">Groups</h2>{ordered.map((g, index) => <div key={g.id} className="flex items-center gap-2">

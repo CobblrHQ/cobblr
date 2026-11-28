@@ -19,6 +19,7 @@ import { usePlatformWeb } from "./context";
 import { Modal } from "./Modal";
 import { useToast } from "./ToastContext";
 import { runUndoSteps, undoStepsOf, useRunAction, type RunOptions } from "./run-action";
+import { errorSentence } from "./MutationError";
 
 const REASONS = ["repair", "borrowed"] as const;
 const REPAIR = /repair|fix|servic/i;
@@ -92,7 +93,7 @@ export function RecordLoan({ kind, id, className }: { kind: string; id: string; 
               const { said, offered } = await run("platform:return", { expected_loans: { [id]: loan } });
               if (!offered) toast.success(said);
             } catch (e) {
-              toast.error((e as Error).message);
+              toast.error(errorSentence(e));
             } finally {
               setBusy(false);
             }
@@ -147,7 +148,7 @@ export function RecordLoan({ kind, id, className }: { kind: string; id: string; 
                   try {
                     await runUndoSteps((b) => runAction(b, { undo: "is-undo" }), back);
                   } catch (e) {
-                    toast.error((e as Error).message);
+                    toast.error(errorSentence(e));
                   }
                 },
               } : undefined);
@@ -180,7 +181,7 @@ function LendForm({ people, onCancel, onSave }: { people: Array<{ id: string; na
           const person = people.find((p) => p.name.trim().toLowerCase() === holder.trim().toLowerCase());
           await onSave({ holder: holder.trim(), ...(person ? { holder_id: person.id } : {}), since, ...(reason.trim() ? { reason: reason.trim() } : {}), ...(due ? { due_back: due } : {}), ...(note.trim() ? { note: note.trim() } : {}) });
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }
@@ -258,7 +259,7 @@ function ReturnForm({ holder, onCancel, onSave }: { holder: string; onCancel: ()
         try {
           await onSave({ ...(repaired ? { repaired: repaired === "yes" } : {}), ...(repaired === "yes" && work.trim() ? { work: work.trim() } : {}) });
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }

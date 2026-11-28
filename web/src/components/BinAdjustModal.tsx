@@ -12,8 +12,9 @@ import { useMutation } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { ExternalLink, PackagePlus } from "lucide-react";
 import { Modal, useImageSrc, useToast, EntityPhoto, undoStepsOf, useRunIssuedUndo } from "@cobblr/platform-web";
-import { api, ApiError, type TrackedMatch } from "../lib/api";
+import { api, type TrackedMatch } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function BinAdjustModal({
   locationId,
@@ -94,7 +95,7 @@ export function BinAdjustModal({
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const apply = () => {
     if (!pending || adjust.isPending) return;

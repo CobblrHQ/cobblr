@@ -24,7 +24,7 @@
 import { productName } from "@cobblr/platform-web";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { useEffect, useMemo, useState } from "react";
-import { CredentialFields } from "../components/CredentialFields";
+import { CredentialFields, credentialsToSave } from "../components/CredentialFields";
 import { ProviderSetupSteps } from "../components/ProviderSetupSteps";
 import { AiCallModel } from "../components/AiCallModel";
 import { redirectNote } from "@cobblr/platform-contract/ai-models";
@@ -37,7 +37,6 @@ import { capabilityLabel } from "../lib/ai-capability-labels";
 import { connectionsNotUsedIn, routesWith } from "../lib/unused-connections";
 import type { ConnRoute, ConnectionVerification, UserConnection } from "../lib/api";
 import {
-  ApiError,
   api,
   type AiProvider,
   type AiProviderDef,
@@ -57,6 +56,7 @@ import { ModelChoiceOptions } from "../components/ModelChoiceOptions";
 import { PayloadView, usageLine } from "../components/PayloadView";
 import { FEED_SCROLL, FEED_SCROLL_INNER } from "../lib/feed";
 import { NO_AI_HERE } from "@cobblr/platform-contract/no-ai-words";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function AiPage() {
   usePageTitle("AI");
@@ -363,7 +363,7 @@ function ProviderRow({
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.providers(activeSlug) });
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.capabilityDefaults(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const toggleM = useMutation({
     mutationFn: () =>
@@ -372,7 +372,7 @@ function ProviderRow({
       toast.success(provider.enabled ? "Disabled." : "Enabled.");
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.providers(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -463,7 +463,7 @@ function ProviderAddModal({
       api.createAiProvider(activeSlug, {
         provider_id: pickedId,
         label: label.trim() || picked?.label || pickedId,
-        credentials: creds,
+        credentials: picked ? credentialsToSave(picked.credentials, creds) : creds,
         monthly_budget_cents: budget,
         ...(confirmUnverified ? { confirm_unverified: true } : {}),
       }),
@@ -481,7 +481,7 @@ function ProviderAddModal({
     onError: async (e) => {
       const refused = keyRefusedBy(e);
       if (!refused) {
-        toast.error(e instanceof ApiError ? e.message : String(e));
+        toast.error(errorSentence(e));
         return;
       }
       const anyway = await confirm(refusalDialog(refused, false));
@@ -594,7 +594,7 @@ function ProviderEditModal({
     mutationFn: async (confirmUnverified?: boolean) =>
       api.updateAiProvider(activeSlug, provider.id, {
         label: label.trim() || provider.label,
-        credentials: updateCreds ? creds : undefined,
+        credentials: updateCreds ? (def ? credentialsToSave(def.credentials, creds) : creds) : undefined,
         monthly_budget_cents: budget,
         ...(confirmUnverified ? { confirm_unverified: true } : {}),
       }),
@@ -608,7 +608,7 @@ function ProviderEditModal({
     onError: async (e) => {
       const refused = keyRefusedBy(e);
       if (!refused) {
-        toast.error(e instanceof ApiError ? e.message : String(e));
+        toast.error(errorSentence(e));
         return;
       }
       const anyway = await confirm(refusalDialog(refused, true));
@@ -773,7 +773,7 @@ export function CapabilityDefaultModal({
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.capabilityDefaults(activeSlug) });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const clearM = useMutation({
     mutationFn: () => api.deleteAiCapabilityDefault(activeSlug, capability),
@@ -782,7 +782,7 @@ export function CapabilityDefaultModal({
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.capabilityDefaults(activeSlug) });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const aiStatus = useAiStatus();
@@ -981,7 +981,7 @@ function AiAvailabilityBanner({ onAdd }: { onAdd?: () => void }) {
       void qc.invalidateQueries({ queryKey: ["ai-settings", activeSlug] });
       void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.status(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!status) return null;
 
@@ -1298,7 +1298,7 @@ function SharedAiRows({ slug, items }: { slug: string; items: WorkspaceAiOffer[]
   const activate = useMutation({
     mutationFn: (cid: string | null) => api.setActiveAiShare(slug, cid),
     onSuccess: onItems,
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const approve = useMutation({
     mutationFn: (cid: string) => api.approveAiShare(slug, cid),
@@ -1306,7 +1306,7 @@ function SharedAiRows({ slug, items }: { slug: string; items: WorkspaceAiOffer[]
       onItems(r);
       toast.success("Approved - this AI now powers the workspace.");
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const reject = useMutation({
     mutationFn: (cid: string) => api.rejectAiShare(slug, cid),
@@ -1314,7 +1314,7 @@ function SharedAiRows({ slug, items }: { slug: string; items: WorkspaceAiOffer[]
       onItems(r);
       toast.success("Offer declined.");
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   if (items.length === 0) return null;

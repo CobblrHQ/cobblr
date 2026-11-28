@@ -19,6 +19,7 @@ import { ShareWhatEditor } from "./ShareWhatEditor";
 import { ShareEditsList } from "./ShareEditsList";
 import { InviteForm } from "../components/ShareInviteForm";
 import { PublicPagesSection } from "./PublicPagesSection";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function SharingPage() {
   usePageTitle("Sharing");
@@ -39,14 +40,14 @@ export function SharingPage() {
       else toast.success(r.sent ? `Sent ${r.sent} change${r.sent === 1 ? "" : "s"}.` : "Up to date.");
       void qc.invalidateQueries({ queryKey: key });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const end = useMutation({
     mutationFn: (id: string) => api.revokeShareLink(activeSlug, id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: key });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const inShare = list.data?.kind === "share";
@@ -232,7 +233,7 @@ function ViewAsButton({ link }: { link: ShareLinkItem }) {
           else window.location.href = url;
         } catch (e) {
           tab?.close();
-          toast.error((e as Error).message);
+          toast.error(errorSentence(e));
         } finally {
           setBusy(false);
         }
@@ -266,7 +267,7 @@ function HandedOver({ slug }: { slug: string }) {
       toast.success(v.what === "undo" ? "Send undone." : v.what === "withdraw" ? "Withdrawn." : "Sent back.");
       void qc.invalidateQueries();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const items = list.data?.items ?? [];
   return (
@@ -283,9 +284,9 @@ function HandedOver({ slug }: { slug: string }) {
               <span className="text-xs text-muted">
                 {o.direction === "out" ? "to" : "from"} {o.peer_name ?? "them"} · {o.send_file?.state === "exported" ? "downloaded, source kept" : o.send_mode && o.status === "taken" ? (o.send_mode === "copy" ? "copied" : "sent") : STATE_WORDS[o.status]} · {relativeTime(o.taken_at ?? o.created_at)}
               </span>
-              {o.send_file?.can_download && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {if (o.send_file!.transport === "file-export") await api.downloadSendFile(slug,o.send_file!.id); else await api.downloadSendFileReceipt(slug,o.send_file!.id,o.send_file!.state === "undone" ? "undone" : "imported");} catch (e) {toast.error((e as Error).message);}}}>Download {o.send_file.transport === "file-export" ? "send file" : o.send_file.state === "undone" ? "return file" : "confirmation"}</button>}
-              {o.send_file?.can_undo && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {const r = await api.undoSendFileImport(slug,o.send_file!.id);toast.success(r.summary);void qc.invalidateQueries();} catch (e) {toast.error((e as Error).message);}}}>Undo import here</button>}
-              {(o.send_file?.can_remote_undo || o.send_file?.can_restore) && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {const r = await api.undoSend(slug,o.send_file!.id,o.send_file!.can_restore);toast.success(r.summary || "Send undone.");void qc.invalidateQueries();} catch(e) {toast.error((e as Error).message);}}}>{o.send_file.can_restore ? "Restore source here" : "Undo import there"}</button>}
+              {o.send_file?.can_download && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {if (o.send_file!.transport === "file-export") await api.downloadSendFile(slug,o.send_file!.id); else await api.downloadSendFileReceipt(slug,o.send_file!.id,o.send_file!.state === "undone" ? "undone" : "imported");} catch (e) {toast.error(errorSentence(e));}}}>Download {o.send_file.transport === "file-export" ? "send file" : o.send_file.state === "undone" ? "return file" : "confirmation"}</button>}
+              {o.send_file?.can_undo && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {const r = await api.undoSendFileImport(slug,o.send_file!.id);toast.success(r.summary);void qc.invalidateQueries();} catch (e) {toast.error(errorSentence(e));}}}>Undo import here</button>}
+              {(o.send_file?.can_remote_undo || o.send_file?.can_restore) && <button type="button" className="rounded border border-line px-2 py-1 text-xs" onClick={async () => {try {const r = await api.undoSend(slug,o.send_file!.id,o.send_file!.can_restore);toast.success(r.summary || "Send undone.");void qc.invalidateQueries();} catch(e) {toast.error(errorSentence(e));}}}>{o.send_file.can_restore ? "Restore source here" : "Undo import there"}</button>}
               {o.can_undo && <button type="button" disabled={act.isPending} onClick={() => act.mutate({ id: o.id, what: "undo" })} className="rounded border border-line px-2 py-1 text-xs">Undo send</button>}
               {o.can_withdraw && (
                 <button type="button" onClick={() => act.mutate({ id: o.id, what: "withdraw" })} disabled={act.isPending} className="rounded border border-line px-2 py-1 text-xs text-muted hover:text-accent dark:border-slate-600">

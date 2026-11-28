@@ -13,6 +13,7 @@ import { Sparkles } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
 import { api, type WorkspaceAiOffer } from "../lib/api";
 import { usePendingAiShares } from "../lib/usePendingAiShares";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function PendingAiShareCallout({ slug, role }: { slug: string; role: string }) {
   const isOwner = role === "owner";
@@ -34,7 +35,7 @@ export function PendingAiShareCallout({ slug, role }: { slug: string; role: stri
       onItems(r);
       toast.success("Approved - this AI now powers the workspace.");
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const reject = useMutation({
     mutationFn: (cid: string) => api.rejectAiShare(slug, cid),
@@ -42,7 +43,7 @@ export function PendingAiShareCallout({ slug, role }: { slug: string; role: stri
       onItems(r);
       toast.success("Offer declined.");
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   if (!isOwner || pending.length === 0) return null;

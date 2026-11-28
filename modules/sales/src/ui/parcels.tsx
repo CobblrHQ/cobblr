@@ -7,6 +7,7 @@ import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Code, useToast } from "@cobblr/platform-web";
 import type { SalesApi, SalesOrderDetail } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function ParcelsPanel({ api, order }: { api: SalesApi; order: SalesOrderDetail }) {
   const qc = useQueryClient();
@@ -24,12 +25,12 @@ export function ParcelsPanel({ api, order }: { api: SalesApi; order: SalesOrderD
   const record = useMutation({
     mutationFn: () => api.addParcel(order.id, { tracking_number: fresh.trim() || null }),
     onSuccess: (r) => { setFresh(""); toast.success(r.shipped ? "Parcel recorded. The order is shipped." : "Parcel recorded. The rest of the order is still open."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const track = useMutation({
     mutationFn: (parcelId: string) => api.setParcelTracking(order.id, parcelId, typed.trim()),
     onSuccess: () => { setTyped(""); setAdding(null); toast.success("Tracking number saved."); refresh(); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (order.status === "cancelled" || (parcels.length === 0 && waiting.length === 0)) return null;
   return (

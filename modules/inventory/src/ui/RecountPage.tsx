@@ -13,6 +13,7 @@ import { countOf } from "@cobblr/platform-contract/plural";
 import { useInventory } from "./context";
 import { placeChoices } from "./BulkMoveToPlace";
 import { RecountFinish } from "./RecountFinish";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Answer =
   | { kind: "matched"; title: string }
@@ -75,7 +76,7 @@ export function RecountPage() {
       setText("");
       void qc.invalidateQueries({ queryKey: ["inventory-recount", orgSlug, id] });
     } catch (e) {
-      setAnswer({ kind: "refused", reason: e instanceof Error ? e.message : String(e) });
+      setAnswer({ kind: "refused", reason: errorSentence(e) });
     } finally {
       setBusy(false);
     }
@@ -87,7 +88,7 @@ export function RecountPage() {
       void qc.invalidateQueries({ queryKey: ["inventory-recount", orgSlug, id] });
       toast.success(`Took ${title} back out.`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
   const readLabel = async (file: File) => {
@@ -99,7 +100,7 @@ export function RecountPage() {
       setText(words);
       await scan({ text: words });
     } catch (e) {
-      setAnswer({ kind: "refused", reason: e instanceof Error ? e.message : String(e) });
+      setAnswer({ kind: "refused", reason: errorSentence(e) });
     } finally {
       setReading(false);
     }
@@ -117,7 +118,7 @@ export function RecountPage() {
       }
       toast.success(`Queued ${countOf(done, "label")} to print. The next recount can scan them.`);
     } catch (e) {
-      toast.error(`${done ? `Queued ${countOf(done, "label")}, then: ` : ""}${e instanceof Error ? e.message : String(e)}`);
+      toast.error(`${done ? `Queued ${countOf(done, "label")}, then: ` : ""}${errorSentence(e)}`);
     } finally {
       setPrinting(false);
     }
@@ -129,7 +130,7 @@ export function RecountPage() {
       void qc.invalidateQueries({ queryKey: ["inventory-recount", orgSlug, id] });
       toast.success("Put everything back as it was.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
   const choosePlace = (c: PlaceChoice) => {
@@ -353,7 +354,7 @@ export function RecountButton({ categoryId, viewId, className }: { categoryId?: 
       const id = (res.result as { data?: { recount_id?: string } } | null)?.data?.recount_id;
       if (id) navigate(`${basePath}/recounts/${id}`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

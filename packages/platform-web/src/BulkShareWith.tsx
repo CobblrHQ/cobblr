@@ -12,6 +12,7 @@ import { useFlowHost, usePlatformWeb } from "./context";
 import { FooterActionPopover } from "./FooterActionPopover";
 import { undoStepsOf, useRunAction } from "./run-action";
 import { useToast } from "./ToastContext";
+import { errorSentence } from "./MutationError";
 
 export function BulkShareWith({ kind, ids, noun = "thing", onDone }: { kind: string; ids: string[]; noun?: string; onDone?: () => void }) {
   const { api, orgSlug, role } = usePlatformWeb();
@@ -65,7 +66,7 @@ export function BulkShareWith({ kind, ids, noun = "thing", onDone }: { kind: str
                 close();
                 onDone?.();
               } catch (e) {
-                toast.error((e as Error).message);
+                toast.error(errorSentence(e));
               } finally {
                 setBusy(false);
               }

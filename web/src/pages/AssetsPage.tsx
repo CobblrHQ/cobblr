@@ -54,6 +54,7 @@ import { ListNearSpellings } from "../components/ListNearSpellings";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 const ENTITY_KIND = "assets:asset";
 
@@ -250,7 +251,7 @@ export function AssetsPage({
       setSelected(new Set());
       void qc.invalidateQueries({ queryKey: ["assets", activeSlug] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   function toggleRow(id: string, checked: boolean) {
     setSelected((s) => {
@@ -283,7 +284,7 @@ export function AssetsPage({
       setSelected(new Set());
       void qc.invalidateQueries({ queryKey: ["assets", activeSlug] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const asking = useStillAsking(list, fieldDefs, orgModules, assetInstances, savedViews);
@@ -733,7 +734,7 @@ export function AssetDetailModal({
       void qc.invalidateQueries({ queryKey: ["asset", activeSlug, instance ?? null, assetId] });
       void qc.invalidateQueries({ queryKey: ["assets", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   const remove = useMutation({
     mutationFn: () => api.deleteAsset(activeSlug, assetId!, instance),

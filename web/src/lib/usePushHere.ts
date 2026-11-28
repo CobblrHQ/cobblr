@@ -7,6 +7,7 @@ import { useToast } from "@cobblr/platform-web";
 import { ApiError, api } from "./api";
 import { installRoute, readInstallEnv } from "./install-app";
 import { pushReadiness, pushTurnOnProblem, readPushEnv, thisDeviceId, turnOffPushHere, turnOnPushHere, type PushTurnOnFailure } from "./push-device";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const PUSH_QUERY_KEY = ["me-push"] as const;
 
@@ -35,7 +36,7 @@ export function usePushHere() {
       } else setProblem({ why: r.why, message: r.why === "no-key" ? (q.data?.unavailable ?? undefined) : r.message });
       refresh();
     },
-    onError: (e) => setProblem({ why: "not-saved", message: e instanceof Error ? e.message : String(e) }),
+    onError: (e) => setProblem({ why: "not-saved", message: errorSentence(e) }),
   });
 
   /** Stop pushes to a device; this one is unsubscribed in the browser too. */

@@ -15,7 +15,8 @@ import { useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PackageCheck } from "lucide-react";
 import { Modal, useToast } from "@cobblr/platform-web";
-import { api, ApiError, type UnconfirmedReceiptLine } from "../lib/api";
+import { api, type UnconfirmedReceiptLine } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const key = (slug: string) => ["purchases-unconfirmed", slug] as const;
 
@@ -60,7 +61,7 @@ function UnconfirmedReceiptsModal({ slug, items, onClose }: { slug: string; item
       void qc.invalidateQueries({ queryKey: key(slug) });
       if (v.decision === "add") toast.success("Added to stock");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // Close on its own once the last one is settled.
   useEffect(() => {

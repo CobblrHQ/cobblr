@@ -13,6 +13,7 @@ import { registerPlaceParent } from "./place-parent.js";
 import { registerPlacesOffTheTreeHeal } from "../heal-places-off-the-tree.js";
 import { registerUnreadablePlacesHeal } from "../heal-unreadable-places.js";
 import { registerPlansWrittenAsTextHeal } from "../heal-plans-written-as-text.js";
+import { registerDuplicateNamesHeal } from "../heal-duplicate-names.js";
 import { lightsRouter } from "./lights.js";
 import { planDraftsRouter, registerPlanDraftHandlers } from "./plan-drafts.js";
 import { floorplanFileRouter, registerFloorplanFileHandlers } from "./floorplan-file.js";
@@ -51,5 +52,6 @@ registerPlaceParent();
 registerPlacesOffTheTreeHeal();
 registerUnreadablePlacesHeal();
 registerPlansWrittenAsTextHeal();
+registerDuplicateNamesHeal();
 
 export default router;

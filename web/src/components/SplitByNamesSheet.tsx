@@ -5,7 +5,8 @@
 // names says what it saw, and nothing is added.
 import { useState } from "react";
 import { Modal } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function SplitByNamesSheet({ slug, itemId, onDone, onClose }: { slug: string; itemId: string; onDone: (count: number) => void; onClose: () => void }) {
   const [text, setText] = useState("");
@@ -24,7 +25,7 @@ export function SplitByNamesSheet({ slug, itemId, onDone, onClose }: { slug: str
             const r = await api.splitScanItemByNames(slug, itemId, names);
             onDone(r.items.length);
           } catch (err) {
-            setError(err instanceof ApiError ? err.message : String(err));
+            setError(errorSentence(err));
           } finally {
             setBusy(false);
           }

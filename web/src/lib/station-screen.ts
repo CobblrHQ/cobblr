@@ -4,6 +4,7 @@
 import { classifyScanPayload } from "./scanPayload";
 import { REPEAT_WINDOW_MS, type StationStockOp } from "@cobblr/platform-contract/station-screen";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** What one scan on a station is: a Cobblr label (its record opens), a code
  *  (looked up, then handed to the intake when nobody has it), or nothing a
@@ -89,7 +90,7 @@ export async function flushQueue(
       await send(m);
     } catch (e) {
       if (unreachable(e)) return { waiting: q.slice(i), refused };
-      refused.push({ move: m, why: e instanceof Error ? e.message : String(e) });
+      refused.push({ move: m, why: errorSentence(e) });
     }
   }
   return { waiting: [], refused };

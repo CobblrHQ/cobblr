@@ -19,6 +19,7 @@ import type { BatteryReading } from "@cobblr/thermal-print";
  *  the bridge documents this default everywhere it is installed. */
 export const LOCAL_BRIDGE_URL = "http://127.0.0.1:8077";
 import { localFetch } from "./local-network.js";
+import { errorSentence } from "./MutationError";
 
 /** Bridge driver kinds that ARE label printers.
  *
@@ -222,6 +223,6 @@ export async function testLocalBridge(
     const status = await client.command("status").catch(() => ({ ok: false, detail: undefined as string | undefined }));
     return { ok: true, ...(deviceName ? { deviceName } : {}), ...(status.detail ? { detail: status.detail } : {}) };
   } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    return { ok: false, error: errorSentence(e) };
   }
 }

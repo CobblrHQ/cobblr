@@ -8,10 +8,11 @@ import { dayHere } from "@cobblr/platform-contract/day";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, Check, Clock, Plus, X } from "lucide-react";
-import { ApiError, api, type WorkspaceLinkItem } from "../lib/api";
+import { api, type WorkspaceLinkItem } from "../lib/api";
 import { Modal, useToast, useConfirm, usePageTitle, NumberInput } from "@cobblr/platform-web";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import { ORG_ROLES, type OrgRoleName } from "@cobblr/platform-contract/org-roles";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function LinksPage() {
   usePageTitle("Workspace links");
@@ -31,7 +32,7 @@ export function LinksPage() {
       toast.success("Link accepted");
       void qc.invalidateQueries({ queryKey: ["workspace-links"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const revoke = useMutation({
@@ -40,7 +41,7 @@ export function LinksPage() {
       toast.success("Link revoked");
       void qc.invalidateQueries({ queryKey: ["workspace-links"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = list.data?.items ?? [];
@@ -274,7 +275,7 @@ function EditExpiryModal({
       void qc.invalidateQueries({ queryKey: ["workspace-links"] });
       onClose();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     } finally {
       setBusy(false);
     }
@@ -414,7 +415,7 @@ function CreateLinkModal({
             toast.success("Link created");
             onCreated();
           } catch (err) {
-            toast.error(err instanceof ApiError ? err.message : String(err));
+            toast.error(errorSentence(err));
           }
         }}
         className="space-y-3"

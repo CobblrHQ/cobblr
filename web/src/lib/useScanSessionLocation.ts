@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import { api } from "./api";
 import { scanInboxKeys } from "./scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 type InboxPage = Awaited<ReturnType<typeof api.listScanInbox>>;
 
@@ -16,7 +17,7 @@ export function useScanSessionLocation(slug: string) {
           const row = await api.updateScanItem(slug, id, { target_location_id: locationId });
           saved.set(id, row.target_location_id);
         } catch (e) {
-          lastErr = e instanceof Error ? e.message : String(e);
+          lastErr = errorSentence(e);
         }
       }
       // Keep the acknowledged choice even if the following refresh fails.

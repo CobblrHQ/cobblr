@@ -21,6 +21,7 @@ import { hasOwnLayout, readRect, type FpBound, type FpRect } from "../lib/floorp
 import { footprintAt, nameUnder, outerSizeOf, reorderTo, shelfFitLine, shelfRow, sizeFieldNames, type ShelfRow } from "../lib/planFit";
 import { LOCATION_KIND } from "../lib/placeItems";
 import { placesOf, type PlaceableRecord } from "../lib/placeableRecords";
+import { errorSentence } from "@cobblr/platform-web";
 
 const pct = (v: number, total: number) => `${(v / total) * 100}%`;
 
@@ -259,7 +260,7 @@ export function SizedThingBox({
         },
       });
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
 
@@ -452,7 +453,7 @@ export function AddSizesDialog({
       toast.success(todo.length === 1 ? `Saved the size of ${todo[0]!.name}` : `Saved ${todo.length} sizes`);
       onClose();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

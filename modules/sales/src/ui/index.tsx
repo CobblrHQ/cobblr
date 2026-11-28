@@ -28,6 +28,7 @@ import { fieldCurrency, formatStoredMoney, formatUnitPrice, linesTotalWords, par
 import { PickToLight, useUnits } from "@cobblr/platform-web";
 import type { LineAvailability } from "../availability.js";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const navItems = [{ label: "Sales", path: "/sales", icon: ShoppingCart }];
 
@@ -111,7 +112,7 @@ export function SalesUI({ orgSlug, getToken }: Props) {
     try {
       downloadBlob(await api.accountingCsv({ q, status, month }), `sales-for-accountant-${month || "all"}.csv`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setExportingFile(false);
     }
@@ -120,7 +121,7 @@ export function SalesUI({ orgSlug, getToken }: Props) {
   const del = useMutation({
     mutationFn: (id: string) => api.deleteOrder(id),
     onSuccess: () => { toast.success("Order deleted"); void qc.invalidateQueries({ queryKey: ["sales-orders", orgSlug] }); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -211,12 +212,12 @@ function SalesSettingsModal({ api, onClose }: { api: SalesApi; onClose: () => vo
   const set = useMutation({
     mutationFn: (on: boolean) => api.setFollowParcels(on),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["sales-follow-parcels"] }),
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const closeDelivered = useMutation({
     mutationFn: (on: boolean) => api.setCloseDelivered(on),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["sales-follow-parcels"] }),
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const check = useMutation({
     mutationFn: () => api.checkParcelsNow(),
@@ -225,7 +226,7 @@ function SalesSettingsModal({ api, onClose }: { api: SalesApi; onClose: () => vo
       void qc.invalidateQueries({ queryKey: ["sales-follow-parcels"] });
       void qc.invalidateQueries({ queryKey: ["sales-orders"] });
     },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const f = follow.data;
   return (
@@ -319,7 +320,7 @@ export function NewOrderModal({ api, orgSlug, onClose, onCreated, getToken }: { 
   const create = useMutation({
     mutationFn: () => api.createOrder({ customer_id: customerId, customer_name: customerName.trim() || null, order_number: orderNumber.trim() || null }),
     onSuccess: (o) => { draft.clear(); toast.success("Order created"); void qc.invalidateQueries({ queryKey: ["sales-orders", orgSlug] }); onCreated(o.id); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -368,7 +369,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     try {
       const order = await api.getOrder(orderId);
       downloadBlob(new Blob([invoiceCsv({ ...order, ...(order.money ? { money: order.money } : {}) }, currency)], { type: "text/csv;charset=utf-8" }), `invoice-${order.id}.csv`);
-    } catch (e) { toast.error(e instanceof Error ? e.message : String(e)); }
+    } catch (e) { toast.error(errorSentence(e)); }
     finally { setExporting(false); }
   };
   const detail = useQuery({ queryKey: ["sales-order", orderId], queryFn: () => api.getOrder(orderId) });
@@ -384,7 +385,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     // Judged against the order as this page shows it (#7925).
     mutationFn: (patch: Partial<SalesOrder>) => edits(patch, (e) => api.updateOrder(orderId, e)),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const [waitingLines, setWaitingLines] = useState(() => api.waitingLines(orderId));
   useEffect(() => {
@@ -396,19 +397,19 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     mutationKey: orderWriteKey(orderId),
     mutationFn: (b: { part_id: string | null; description: string | null; qty: number; unit_price: number | null }) => api.addItem(orderId, { ...b, metadata: { currency: fieldCurrency(detail.data?.metadata, "total", currency) } }),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const removeItem = useMutation({
     mutationKey: orderWriteKey(orderId),
     mutationFn: (itemId: string) => api.removeItem(orderId, itemId),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const updateItem = useMutation({
     mutationKey: orderWriteKey(orderId),
     mutationFn: (m: { itemId: string; body: { qty?: number; unit_price?: number | null } }) => api.updateItem(orderId, m.itemId, editOf(detail.data?.items.find((it) => it.id === m.itemId), m.body)),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const confirm = useConfirm();
   // A short order is refused with a sentence and its doors (make more, ship
@@ -425,7 +426,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     },
     onError: (e) => {
       if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: e.message, doors: e.doors });
-      else toast.error(e instanceof SalesApiError ? e.message : String(e));
+      else toast.error(errorSentence(e));
     },
   });
 
@@ -449,7 +450,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     },
     onError: (e) => {
       if (e instanceof SalesApiError && e.code === "ask_returned") setAskReturned(e.message);
-      else toast.error(e instanceof SalesApiError ? e.message : String(e));
+      else toast.error(errorSentence(e));
     },
   });
   // "Make this": a work order for the line's part, made for this order.
@@ -469,14 +470,14 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
         return;
       }
       if (e instanceof SalesApiError) setMakeRefusal({ message: e.message, doors: e.doors });
-      else toast.error(String(e));
+      else toast.error(errorSentence(e));
     },
   });
   const d = detail.data;
   const reopen = useMutation({
     mutationFn: () => api.undoDeliveryClose(orderId),
     onSuccess: () => { invalidate(); toast.success("Order reopened. It will stay open until you close it."); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const fulfilled = d ? ["fulfilled", "shipped", "closed"].includes(d.status) : false;
   const shippable = d ? !["shipped", "closed", "cancelled"].includes(d.status) && d.items.length > 0 : false;
@@ -983,7 +984,7 @@ export function ShipDialog({ api, orderId, onClose, onShipped }: { api: SalesApi
     },
     onError: (e) => {
       if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: e.message, doors: e.doors });
-      else toast.error(e instanceof SalesApiError ? e.message : String(e));
+      else toast.error(errorSentence(e));
     },
   });
   const copy = async () => {
@@ -1246,7 +1247,7 @@ function CustomerPicker({ api, customerId, customerName, onChange }: { api: Sale
   const create = useMutation({
     mutationFn: (name: string) => api.createCustomer({ name }),
     onSuccess: (c) => { toast.success("Customer added"); void qc.invalidateQueries({ queryKey: ["sales-customers"] }); setCreating(false); setNewName(""); onChange(c.id, c.name); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   if (creating) {
@@ -1311,7 +1312,7 @@ function CustomersModal({ api, initialEditing, onClose }: { api: SalesApi; initi
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteCustomer(id),
     onSuccess: () => { toast.success("Customer deleted"); invalidate(); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (
@@ -1376,7 +1377,7 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
       return customer ? api.updateCustomer(customer.id, editOf(customer, body)) : api.createCustomer(body);
     },
     onSuccess: () => { toast.success(customer ? "Customer updated" : "Customer added"); onDone(); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // A field a bundle or a person adds to customers saves on its own, as it is
   // edited, like every other sheet's; the form's Save is for the fields above.
@@ -1384,7 +1385,7 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
   const setField = useMutation({
     mutationFn: (m: { name: string; value: unknown }) => api.updateCustomer(customer!.id, editOf({ metadata: fields }, { metadata: { [m.name]: m.value } })),
     onSuccess: (c) => { setFields(c.metadata ?? {}); void qc.invalidateQueries({ queryKey: ["sales-customers"] }); },
-    onError: (e) => toast.error(e instanceof SalesApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <form className="rounded-lg border border-line dark:border-slate-700 p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save.mutate(); }}>

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import { api, subscribeDeletedRecord } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function DeletedRecordUndo() {
   const toast = useToast();
@@ -16,7 +17,7 @@ export function DeletedRecordUndo() {
       try {
         await restore({ slug, id });
         toast.success("Restored.");
-      } catch (err) { toast.error((err as Error).message); }
+      } catch (err) { toast.error(errorSentence(err)); }
     } });
   }), [toast, restore]);
   return null;

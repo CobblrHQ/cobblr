@@ -22,6 +22,7 @@ import { renderLabelBitmap, encodeForPrinter, type BluetoothPrinterSettings, typ
 import { effectiveFootprint } from "./bluetooth-label.js";
 import { setPrintProgress } from "./print-progress.js";
 import { mmToDots, parseMediaReading, parseBatteryReply, type BatteryReading } from "@cobblr/thermal-print";
+import { errorSentence } from "./MutationError";
 
 // Web Serial is not in TypeScript's DOM lib, so declare the slice we use — the
 // same approach ble.ts takes for Web Bluetooth.
@@ -110,6 +111,7 @@ async function ensureOpen(port: SerialPortLike): Promise<void> {
   } catch (e) {
     // Same condition, lost race: another handler opened it between the check
     // and the call. Still not a failure.
+    // failure-text-ok: matched for "already open", which is not a failure; nothing is shown
     if (/already open/i.test(e instanceof Error ? e.message : String(e))) return;
     throw e;
   }
@@ -186,7 +188,7 @@ export async function printOneOverSerial(
     // power-cycled. Saying so beats a second silent failure.
     await releaseHeldSerialPrinter();
     throw new Error(
-      `${e instanceof Error ? e.message : String(e)}. The printer stopped responding. ` +
+      `${errorSentence(e)}. The printer stopped responding. ` +
       `Switch it off and on again before retrying; reconnecting alone usually is not enough.`,
     );
   }
@@ -231,7 +233,7 @@ export async function printBatchOverSerial(
       }
       printed.push(item);
     } catch (e) {
-      failed.push({ item, error: e instanceof Error ? e.message : String(e) });
+      failed.push({ item, error: errorSentence(e) });
     }
   }
   setPrintProgress(null);

@@ -10,7 +10,7 @@ import { useRef, useState } from "react";
 import { openAuthedFile } from "../lib/authed-file";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, Plus, Star, Tag as TagIcon, Trash2, Upload, X } from "lucide-react";
-import { ApiError, api, type PaperworkConflict, type TagRecord, getToken } from "../lib/api";
+import { api, type PaperworkConflict, type TagRecord, getToken } from "../lib/api";
 import { PaperworkConflicts, paperworkNoun, useAnnouncePaperwork } from "./PaperworkConflicts";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { Modal, useToast, useConfirm, EntityPhoto, usePasteImage, SelectableTile, PhotoSourceBadge, undoStepsOf, useRunIssuedUndo, KeptPhotoNote, lostConnection, useKeptPhotos } from "@cobblr/platform-web";
@@ -20,6 +20,7 @@ import { FilePreview, DocThumb, canPreviewFile, useFilePreviewRegistry } from "@
 import { ImageLightbox } from "./ImageLightbox";
 import { DiscussionPreview } from "./DiscussionTab";
 import { LinksSection } from "../features/links/LinksSection";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface Props {
   /** Entity kind id, e.g. "inventory:part". */
@@ -131,7 +132,7 @@ export function TagsSection({
         queryKey: ["tag-attachments", activeSlug, sourceType, sourceId],
       });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = attached.data?.items ?? [];
@@ -256,7 +257,7 @@ function TagPickerModal({
       toast.success("Tagged");
       onAttached();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     }
   }
 
@@ -452,7 +453,7 @@ export function FilesSection({
     },
     // A lost connection is the kept file's own note to say (below).
     onError: (e) => {
-      if (!lostConnection(e)) toast.error(`Upload failed: ${(e as Error).message}`);
+      if (!lostConnection(e)) toast.error(`Upload failed: ${errorSentence(e)}`);
     },
   });
   // A file added offline is kept on the device and sent when the connection
@@ -482,7 +483,7 @@ export function FilesSection({
         queryKey: ["file-attachments", activeSlug, sourceType, sourceId],
       });
     },
-    onError: (e) => toast.error(`Couldn't remove that file: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't remove that file: ${errorSentence(e)}`),
   });
 
   async function uploadFiles(files: File[]) {
@@ -543,7 +544,7 @@ export function FilesSection({
         },
       });
     },
-    onError: (e) => toast.error(`Couldn't change the main photo: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't change the main photo: ${errorSentence(e)}`),
   });
   function refreshRecord() {
     onRecordChanged?.();

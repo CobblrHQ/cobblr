@@ -15,6 +15,7 @@ import { ReminderControls } from "../features/core-maintenance/renewals";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { dayLabel, dayStoredHere } from "@cobblr/platform-contract/day";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Kind = "scheduled" | "history" | "all";
 
@@ -56,7 +57,7 @@ export function MaintenancePage() {
       toast.success("Deleted");
       invalidate();
     },
-    onError: (e: unknown) => toast.error(`Couldn't delete that: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that: ${errorSentence(e)}`),
   });
 
   const items = list.data?.items ?? [];

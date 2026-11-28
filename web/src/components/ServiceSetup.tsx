@@ -20,6 +20,8 @@ import { useMutation } from "@tanstack/react-query";
 import { ApiError, api, type ServicePreview } from "../lib/api";
 import { useMyEdgeBridge } from "../lib/useMyEdgeBridge";
 import { rovingRadio, AddressInput, SecretInput } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 
 /** What each effect means, in words a person reads before trusting it. */
 export const EFFECT_WORDS: Record<ServicePreview["capabilities"][number]["effect"], { label: string; tone: string }> = {
@@ -65,7 +67,7 @@ export function ServiceSetup({
 
   const where = { base_url: creds.base_url ?? "", transit: creds.transit ?? "" };
   const read = useMutation({
-    mutationFn: () => api.previewConnection({ provider_id: "service", credentials: where }),
+    mutationFn: () => api.previewConnection({ provider_id: "service", credentials: { ...where, base_url: serverAddressToSave(where.base_url) } }),
     onSuccess: (r) => {
       setProblem(null);
       setPreview(r.preview);
@@ -74,13 +76,13 @@ export function ServiceSetup({
     onError: (e) => {
       setPreview(null);
       const fields = e instanceof ApiError && Array.isArray((e.details as unknown[] | undefined)) ? (e.details as Array<{ path: string; message: string }>) : [];
-      setProblem({ message: e instanceof ApiError ? e.message : String(e), fields });
+      setProblem({ message: errorSentence(e), fields });
     },
   });
   const probe = useMutation({
-    mutationFn: () => api.testConnection({ provider_id: "service", kind: "service", credentials: { ...where, secret: creds.secret ?? "" } }),
+    mutationFn: () => api.testConnection({ provider_id: "service", kind: "service", credentials: { ...where, base_url: serverAddressToSave(where.base_url), secret: creds.secret ?? "" } }),
     onSuccess: (r) => setTest(r.ok ? { ok: true, warning: r.warning?.trim(), message: r.warning?.trim() || r.note || "It answered." } : { ok: false, message: r.error ?? "It did not answer." }),
-    onError: (e) => setTest({ ok: false, message: e instanceof ApiError ? e.message : String(e) }),
+    onError: (e) => setTest({ ok: false, message: errorSentence(e) }),
   });
 
   const change = (key: string, value: string) => {
@@ -128,7 +130,7 @@ export function ServiceSetup({
         </div>
         <AddressInput
           value={creds.base_url ?? ""}
-          onChange={(e) => change("base_url", e.target.value)}
+          onValue={(v) => change("base_url", v)}
           placeholder={viaBridge ? "http://192.168.1.20:8080" : "https://slicer.example.org"}
           aria-label={viaBridge ? "Its address on your network" : "Its address"}
           className={INPUT}

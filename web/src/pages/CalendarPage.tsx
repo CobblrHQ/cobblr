@@ -18,6 +18,7 @@ import { AddressView, usePageTitle, useOnceQuiet, useToast, stillAsking } from "
 import { WEEKDAYS, MONTHS, isoLocal as iso, buildMonthGrid, shiftMonth } from "../lib/month-grid";
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { dayLabel } from "@cobblr/platform-contract/day";
+import { errorSentence } from "@cobblr/platform-web";
 
 // Coarse colour per source/category.
 const CAT_STYLE: Record<string, string> = {
@@ -270,7 +271,7 @@ function WarrantyReminders({ slug }: { slug: string }) {
   const save = useMutation({
     mutationFn: (enabled: boolean) => api.setWarrantyReminders(slug, enabled),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["warranty-reminders", slug] }); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   // The reminders route reads the same list (api/src/routes/calendar.ts).
   const canEdit = useRoleAtLeast(CALENDAR_FEED_MANAGERS);
@@ -297,12 +298,12 @@ function SubscribeBar({ slug }: { slug: string }) {
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => api.setCalendarFeed(slug, enabled),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["calendar-feed", slug] }); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const rotate = useMutation({
     mutationFn: () => api.rotateCalendarFeed(slug),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["calendar-feed", slug] }); toast.success("New feed URL - the old one stopped working."); },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const enabled = feed.data?.enabled ?? false;

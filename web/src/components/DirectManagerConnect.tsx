@@ -13,6 +13,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ApiError, api, type DigifabConnection, type DigifabDevice } from "../lib/api";
 import { useHosted } from "../lib/useHosted";
 import { HomeNetworkHint } from "./HomeNetworkHint";
+import { errorSentence } from "@cobblr/platform-web";
 
 
 export function DirectManagerConnect({
@@ -90,7 +91,7 @@ export function DirectManagerConnect({
       else toast.error(`Created, but ${productName()} couldn't reach it - check the address is right and on the network.`);
       onConnected(conn, devices);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   return (

@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Share } from "lucide-react";
 import { SegmentedChoice } from "@cobblr/platform-web";
 import { api, type ShareInviteMade } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const WHERE_KEY = "cobblr.share.where";
 
@@ -59,7 +60,7 @@ export function InviteForm({ slug, onDone, collection }: { slug: string; onDone:
             setEmail("");
             onDone(r);
           } catch (err) {
-            setError((err as Error).message);
+            setError(errorSentence(err));
           } finally {
             setBusy(false);
           }

@@ -27,7 +27,8 @@
 // A visit that throws fails that workspace for that pass and the walk goes
 // on; a workspace whose pool cannot open (a full Postgres) is logged once per
 // round and every due pass sees it as backlog, so it is visited again after
-// drainMs rather than a full cadence later.
+// drainMs rather than a full cadence later. A workspace whose visit lock is
+// busy is skipped with a line naming it and the passes that missed it.
 //
 // lint:tenant-sweep-registered refuses a new bare loop over the workspaces
 // reaching tenants.getDb / withDb outside this file, so the next pass is a
@@ -522,6 +523,8 @@ export async function walkWith(
       }
       if (!lock) {
         for (const s of here) s.result.skipped = true;
+        // The only miss that is not a failure, and a heal still counts the workspace as unread.
+        console.log(`[tenant-sweeps] workspace ${orgId} skipped: visit lock busy (${here.map((s) => s.pass.name).join(", ")})`);
         return;
       }
       try {

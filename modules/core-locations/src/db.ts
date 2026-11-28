@@ -17,6 +17,8 @@ export interface LocationsTable {
   description: string | null;
   notes: string | null;
   image_path: string | null;
+  /** migrations/0008: the person kept this name beside another of it on purpose. */
+  duplicate_ok: Generated<boolean>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }

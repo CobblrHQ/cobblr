@@ -27,7 +27,7 @@ import { sessionUser, tenantContext, type CoreLocationsDB } from "../db.js";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
 import { deletePlace } from "./place-delete.js";
 import { sameJson } from "./same-json.js";
-import { siblingNamed } from "./siblings.js";
+import { renamedBackSentence, siblingNamed, type RenamedBack } from "./siblings.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
 const LOCATION = "core-locations:location";
@@ -97,7 +97,9 @@ export interface ApplyResult {
   room: { id: string; name: string };
   created: Array<{ key: string; id: string; name: string }>;
   // after: what the apply left (#9423); an apply recorded before it has none.
-  moved: Array<{ id: string; name: string; before: { parent_id: string | null; floorplan: unknown }; after?: { parent_id: string | null; floorplan: unknown } }>;
+  // before.duplicate_ok: its name was one kept beside another on purpose
+  // there, so an Undo puts it back beside it as it was.
+  moved: Array<{ id: string; name: string; before: { parent_id: string | null; floorplan: unknown; duplicate_ok?: boolean }; after?: { parent_id: string | null; floorplan: unknown } }>;
   things: Array<{
     kind: string;
     id: string;
@@ -209,9 +211,9 @@ export async function deleteDraft(orgId: string, id: string): Promise<boolean> {
   return Number(r.numDeletedRows) > 0;
 }
 
-async function reparent(db: Db, id: string, parentId: string | null): Promise<void> {
+async function reparent(db: Db, id: string, parentId: string | null, opts: { allowDuplicate?: boolean; restore?: boolean } = {}): Promise<{ renamedFrom?: string }> {
   try {
-    await movePlace(db, id, parentId);
+    return await movePlace(db, id, parentId, opts);
   } catch (e) {
     if (e instanceof PlaceMoveRefused) throw new DraftRefused(e.message);
     throw e;
@@ -283,7 +285,7 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
     if (ref.startsWith(PLANNED) && !planned.has(ref.slice(PLANNED.length))) throw new DraftRefused(`The layout names a planned place that is not in it (${ref}).`);
   }
   const rows = realIds.size
-    ? await db.selectFrom("core_locations_locations").select(["id", "name", "parent_id", "metadata", "depth"]).where("id", "in", [...realIds]).execute()
+    ? await db.selectFrom("core_locations_locations").select(["id", "name", "parent_id", "metadata", "depth", "duplicate_ok"]).where("id", "in", [...realIds]).execute()
     : [];
   const byId = new Map(rows.map((r) => [r.id, r]));
   const missing = [...realIds].filter((x) => !byId.has(x));
@@ -343,7 +345,7 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
     // Places that move.
     for (const [locId, m] of Object.entries(body.moves)) {
       const cur = byId.get(locId)!;
-      const before = { parent_id: cur.parent_id, floorplan: (cur.metadata as { floorplan?: unknown } | null)?.floorplan ?? null };
+      const before = { parent_id: cur.parent_id, floorplan: (cur.metadata as { floorplan?: unknown } | null)?.floorplan ?? null, duplicate_ok: cur.duplicate_ok };
       const to = m.parent_id !== undefined ? resolve(m.parent_id) : null;
       const reparents = !!to && to !== cur.parent_id;
       const fp = floorplanOf(cur.metadata);
@@ -455,8 +457,9 @@ async function revertApplied(
   applied: Pick<ApplyResult, "created" | "moved" | "things">,
   userId: string | null,
   via: string,
-): Promise<{ things: number; places: number; deleted: number; leftWhereTheyAre: number }> {
+): Promise<{ things: number; places: number; deleted: number; leftWhereTheyAre: number; renamed: RenamedBack[] }> {
   let things = 0;
+  const renamed: RenamedBack[] = [];
   let leftWhereTheyAre = 0;
   for (const t of [...applied.things].reverse()) {
     const ref = { kind: t.kind, id: t.id };
@@ -490,7 +493,16 @@ async function revertApplied(
       leftWhereTheyAre++;
       continue;
     }
-    if (cur.parent_id !== m.before.parent_id) await reparent(db, m.id, m.before.parent_id);
+    // An Undo puts each rack back where it was. A rack made or moved there
+    // since keeps its name and this one comes back as "(restored)", unless
+    // its name was one kept there beside another on purpose (#4115).
+    if (cur.parent_id !== m.before.parent_id) {
+      const back = await reparent(db, m.id, m.before.parent_id, m.before.duplicate_ok ? { allowDuplicate: true } : { restore: true });
+      if (back.renamedFrom) {
+        const now = await db.selectFrom("core_locations_locations").select("name").where("id", "=", m.id).executeTakeFirstOrThrow();
+        renamed.push({ from: back.renamedFrom, to: now.name });
+      }
+    }
     await setFloorplan(db, m.id, (m.before.floorplan as Record<string, unknown> | null) ?? null);
     places++;
   }
@@ -502,7 +514,7 @@ async function revertApplied(
     if (gone === "places_inside" || gone === "things_inside") leftWhereTheyAre++;
     else if (gone) deleted++;
   }
-  return { things, places, deleted, leftWhereTheyAre };
+  return { things, places, deleted, leftWhereTheyAre, renamed };
 }
 
 /** Undo an apply: each thing still where it put it goes back, each place
@@ -512,13 +524,13 @@ export async function undoApply(
   orgId: string,
   id: string,
   userId: string | null,
-): Promise<{ things: number; places: number; deleted: number; leftWhereTheyAre: number; note: string }> {
+): Promise<{ things: number; places: number; deleted: number; leftWhereTheyAre: number; renamed: RenamedBack[]; note: string }> {
   const db = await dbOf(orgId);
   const row = await db.selectFrom("core_locations_plan_drafts").select(["id", "name", "applied", "applied_at"]).where("id", "=", id).executeTakeFirst();
   if (!row) throw new DraftRefused("There is no such layout.");
   const applied = row.applied as ApplyResult | null;
   if (!row.applied_at || !applied) throw new DraftRefused(`${row.name} has not been applied.`);
-  const { things, places, deleted, leftWhereTheyAre } = await revertApplied(orgId, db, applied, userId, "Undo");
+  const { things, places, deleted, leftWhereTheyAre, renamed } = await revertApplied(orgId, db, applied, userId, "Undo");
   await db.updateTable("core_locations_plan_drafts").set({ applied_at: null, applied: null, updated_at: new Date() } as never).where("id", "=", id).execute();
   await platform().activity.log({
     orgId,
@@ -533,8 +545,9 @@ export async function undoApply(
     (places ? `, ${plural(places, "place", "places")}` : "") +
     (deleted ? `, and took away ${plural(deleted, "planned place", "planned places")}` : "") +
     "." +
-    (leftWhereTheyAre ? ` ${plural(leftWhereTheyAre, "thing", "things")} moved again since, so ${leftWhereTheyAre === 1 ? "it stays" : "they stay"} where ${leftWhereTheyAre === 1 ? "it is" : "they are"}.` : "");
-  return { things, places, deleted, leftWhereTheyAre, note };
+    (leftWhereTheyAre ? ` ${plural(leftWhereTheyAre, "thing", "things")} moved again since, so ${leftWhereTheyAre === 1 ? "it stays" : "they stay"} where ${leftWhereTheyAre === 1 ? "it is" : "they are"}.` : "") +
+    renamedBackSentence(renamed);
+  return { things, places, deleted, leftWhereTheyAre, renamed, note };
 }
 
 /** The room as the draft would make it, in words and numbers, for the

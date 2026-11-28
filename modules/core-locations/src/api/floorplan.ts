@@ -72,6 +72,26 @@ export const ChildPlacement = z.object({
   wall_mounted: z.boolean().optional(),
 });
 
+const nameKey = (name: string) => name.trim().toLowerCase();
+
+/** A model can name one zone twice ("Workbench", then "workbench"). Each would
+ *  become a place, and one room cannot hold two places of one name; the
+ *  first is kept, so the preview shows what Apply makes. */
+function oneZonePerName<Z extends { name: string }>(zones: Z[]): Z[] {
+  const seen = new Set<string>();
+  return zones.filter((z) => !seen.has(nameKey(z.name)) && !!seen.add(nameKey(z.name)));
+}
+
+/** Each zone of a draft and the room's child it lands on: one already there
+ *  of its name, or none, which Apply makes. */
+export function planZones<Z extends { name: string }>(
+  children: Array<{ id: string; name: string }>,
+  zones: Z[],
+): Array<{ zone: Z; existingId: string | null }> {
+  const byName = new Map(children.map((c) => [nameKey(c.name), c.id] as const));
+  return oneZonePerName(zones).map((zone) => ({ zone, existingId: byName.get(nameKey(zone.name)) ?? null }));
+}
+
 /** What the seed model must return. Zones are REGIONS (invisible on the
  *  day-to-day view; faint toggleable labels; drop-targets for reparenting).
  *  Placements are the FURNITURE the description names (racks, toolboxes,
@@ -87,7 +107,8 @@ export const SeedDraft = z.object({
       }),
     )
     .max(24)
-    .default([]),
+    .default([])
+    .transform(oneZonePerName),
   placements: z
     .array(
       z.object({
@@ -286,10 +307,10 @@ floorplanRouter.post(
       .select(["id", "name", "metadata"])
       .where("parent_id", "=", id)
       .execute();
-    const byName = new Map(children.map((c) => [c.name.trim().toLowerCase(), c] as const));
+    const childById = new Map(children.map((c) => [c.id, c] as const));
     const zoneIds: Array<{ name: string; id: string; created: boolean }> = [];
-    for (const zone of draft.zones) {
-      const existing = byName.get(zone.name.trim().toLowerCase());
+    for (const { zone, existingId } of planZones(children, draft.zones)) {
+      const existing = existingId ? childById.get(existingId) : undefined;
       if (existing) {
         await db
           .updateTable("core_locations_locations")

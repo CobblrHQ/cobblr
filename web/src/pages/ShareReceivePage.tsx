@@ -21,6 +21,7 @@ import { addSharedProducts, addedSharedMessage } from "../lib/sharedProducts";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 // @ts-expect-error a plain JS module shared with the service worker
 import { SHARE_CACHE, SHARE_PAYLOAD } from "../sw/sw-logic.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface ReceivedShare {
   title: string;
@@ -137,7 +138,7 @@ async function addEach(slug: string, share: ReceivedShare): Promise<ShareOutcome
       await api.scanBarcode(slug, { source_kind: "photo", image_file_id: rec.id });
       added++;
     } catch (e) {
-      photoError = e instanceof Error ? e.message : String(e);
+      photoError = errorSentence(e);
       failedFiles.push(i);
     }
   }

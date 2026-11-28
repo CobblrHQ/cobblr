@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRunAction, useToast } from "@cobblr/platform-web";
 import { centsFromAmount, formatMoney } from "@cobblr/platform-contract/money";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** What an hour of a printer, or of every printer in a pool, costs: added to
  *  each finished print's filament when the print is priced. Empty removes it. */
@@ -24,7 +25,7 @@ export function HourRateEditor({ slug, target, current }: { slug: string; target
       void qc.invalidateQueries({ queryKey: ["digifab-fleet", slug] });
       void qc.invalidateQueries({ queryKey: ["digifab-pools", slug] });
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

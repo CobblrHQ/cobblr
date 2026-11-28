@@ -12,6 +12,7 @@ import { sayLoan } from "@cobblr/platform-contract/loan";
 import { countOf } from "@cobblr/platform-contract/plural";
 import type { StocktakeItem, StocktakeScope } from "../stocktake.js";
 import type { InventoryApi } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** "Keep 6, mark 31 gone": what pressing the button will do. */
 export function stocktakeSentence(keep: number, gone: number): string {
@@ -81,7 +82,7 @@ export function WhatsStillHereSheet({ api, slug, scope, label: initialLabel, fix
     const kind = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
     return kind ? (kind === "inventory:part" ? "inventory" : kind.split(":")[0]!) : null;
   }, [items]);
-  const say = (e: unknown) => setError(e instanceof Error ? e.message : String(e));
+  const say = (e: unknown) => setError(errorSentence(e));
 
   const readPhoto = async (file: File) => {
     if (!placeId) return;
@@ -196,7 +197,7 @@ export function WhatsStillHereSheet({ api, slug, scope, label: initialLabel, fix
             refresh();
             toast.success(`Put ${label} back as it was.`);
           } catch (e) {
-            toast.error(e instanceof Error ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });

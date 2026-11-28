@@ -9,6 +9,7 @@ import { useMutation } from "@tanstack/react-query";
 import { Modal, useToast, PasswordInput } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
 import { api, ApiError } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The door that did not exist (#3276): a person could delete their workspace
  *  and never their account. Confirmed with the password; refused with the
@@ -46,7 +47,7 @@ export function DeleteAccountSection() {
         return;
       }
       if (pw === "" && e instanceof ApiError && e.code === "bad_current_password") return;
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
     onSettled: () => setProbing(false),
   });

@@ -12,10 +12,11 @@ import {
   type ScanCountSessionMode,
   type ScanCountReason,
 } from "@cobblr/platform-contract/scan-count";
-import { api, ApiError, type TrackedMatch } from "../lib/api";
+import { api, type TrackedMatch } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useMatchAmount } from "../lib/useMatchAmount";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface ScanCountDone {
   entity_title: string;
@@ -78,7 +79,7 @@ export function useScanCountSave(itemId: string, match: TrackedMatch, onDone?: (
       // PRESS-ARGS: Undo runs the action's own steps, each carrying its arguments.
       if (!offerUndo(toast, (b) => runAction(api, qc, activeSlug, b), outcome, body, `${title} is on the shopping list`)) toast.success(`${title} is on the shopping list`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
   const save = useMutation({
@@ -114,7 +115,7 @@ export function useScanCountSave(itemId: string, match: TrackedMatch, onDone?: (
               void qc.invalidateQueries({ queryKey: ["scan-tracked", activeSlug, itemId] });
               toast.success(restored.note ?? `Undid the change to ${r.entity_title}`);
             } catch (e) {
-              toast.error(e instanceof Error ? e.message : String(e));
+              toast.error(errorSentence(e));
             }
           },
         });
@@ -123,7 +124,7 @@ export function useScanCountSave(itemId: string, match: TrackedMatch, onDone?: (
       }
       onDone?.(r, match);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return save;
 }

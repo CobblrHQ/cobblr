@@ -6,10 +6,11 @@ import { useEffect } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, X } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { canTryPictureAgain, dropPending, markTakenBack, tryPictureAgain, usePendingPictures, type PendingPicture } from "../lib/pendingPictures";
 import { forgetShot } from "../lib/keptShots";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 const STAGE_WORDS = {
   uploading: "Uploading…",
@@ -48,12 +49,12 @@ export function ScanPendingPictures({ slug, rowIds }: { slug: string; rowIds: Re
         duration: 10000,
         // UNDO: restores the scan this run removed; a removed scan cannot be edited since
         onAction: () => {
-          if (r.item_id) void api.restoreScanItem(slug, r.item_id).then(refresh).catch((e) => toast.error(e instanceof ApiError ? e.message : String(e)));
+          if (r.item_id) void api.restoreScanItem(slug, r.item_id).then(refresh).catch((e) => toast.error(errorSentence(e)));
           else door?.again();
         },
       });
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     }
   };
 

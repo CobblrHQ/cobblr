@@ -46,7 +46,8 @@ import {
 import { api, ApiError, getToken, type Location, type ScanInboxItem, type OrgMembership, type StationRecordAction } from "../lib/api";
 import { askBeforePress, pressAnswersToArgs } from "@cobblr/platform-contract/action-args";
 import { useBarcodeWedge } from "../lib/useBarcodeWedge";
-import { AskBeforeRun, DragInput, OverlayLayer, readTypedNumber, useEscapeToClose, useLater, SegmentedChoice, type Asking, WorkspaceLink } from "@cobblr/platform-web";
+import { AskBeforeRun, DragInput, LinkInput, OverlayLayer, readTypedNumber, useEscapeToClose, useLater, SegmentedChoice, type Asking, WorkspaceLink } from "@cobblr/platform-web";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 import { MAIN_ID, SkipToContent } from "../components/a11y/shell-landmarks";
 import { LocationChipPicker } from "../components/LocationChipPicker";
 import { LocationTreePicker } from "../components/LocationTreePicker";
@@ -66,8 +67,9 @@ import {
 } from "../lib/station-screen";
 import { lastStation, readStationToken, rememberStation, saveStationToken, subscribeStationTokenRefused, readStationQrToken, saveStationQrToken, setStationCrewToken, setStationTokenOverride, subscribeStationCrewRefused } from "../lib/station-token";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { errorSentence } from "@cobblr/platform-web";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errText = (e: unknown) => (errorSentence(e));
 /** A request that never reached the server (no network), as opposed to one
  *  the server answered with a no. */
 const unreachable = (e: unknown) => !(e instanceof ApiError) || e.status === 0 || e.status >= 502;
@@ -1393,13 +1395,18 @@ function SettingsSheet(props: {
   const set = <K extends keyof StationSettings>(k: K, v: StationSettings[K]) => setDraft((d) => ({ ...d, [k]: v }));
   const recounts = useQuery({ queryKey: ["open-recounts", props.slug], queryFn: () => api.openRecounts(props.slug).then((r) => r.items), retry: false, enabled: unlocked });
   const save = async () => {
+    const backLink = readTypedLink(draft.back_url ?? "");
+    if (!backLink.ok) {
+      setError(backLink.reason);
+      return;
+    }
     setSaving(true);
     setError("");
     try {
       // GATED-BY: Station draws SettingsSheet only when canConfigure: useRoleAtLeast(ADMIN_TIER) (setsUp), or the station tablet itself, which the route lets through on the owner PIN
       await api.saveStationScreen(props.slug, props.address, {
         label,
-        settings: draft,
+        settings: { ...draft, back_url: backLink.url },
         ...(props.device ? { pin } : newPin ? { new_pin: newPin } : {}),
       });
       props.onSaved();
@@ -1531,11 +1538,9 @@ function SettingsSheet(props: {
             <p className="mt-1 text-sm text-muted">For a tablet with no scanner. Each tablet can flip its own camera.</p>
           </Field>
           <Field label="A dashboard this station opens from">
-            {/* link-typed-ok: a dashboard link checked by the browser for now; to read through readTypedLink, #9708 */}
-            <input
-              type="url"
+            <LinkInput
               value={draft.back_url ?? ""}
-              onChange={(e) => set("back_url", e.target.value.trim() || null)}
+              onValue={(text) => set("back_url", text.trim() || null)}
               placeholder="https://homeassistant.local:8123/lovelace/kitchen"
               className="mb-2 w-full rounded-xl border border-line px-3 py-2 dark:border-slate-600 dark:bg-slate-800"
               aria-label="Dashboard address"

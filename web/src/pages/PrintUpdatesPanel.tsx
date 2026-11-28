@@ -7,6 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Send, Bell, X, Copy } from "lucide-react";
 import { Modal, useToast, NumberField, SecretInput, NumberInput } from "@cobblr/platform-web";
 import { api, ApiError, type DigifabChannel, type DigifabRule, type DigifabCadence, type DigifabStep } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const lbl = "text-[10px] uppercase tracking-widest text-faint";
 const field = "px-2 py-1 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900 w-full";
@@ -120,7 +121,7 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
   const del = useMutation({
     mutationFn: (id: string) => api.deleteDigifabChannel(slug, id),
     onSuccess: () => { toast.success("Channel removed"); inval(); },
-    onError: (e: unknown) => toast.error(`Couldn't delete that channel: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that channel: ${errorSentence(e)}`),
   });
   const test = useMutation({
     mutationFn: (id: string) => api.testDigifabChannel(slug, id),
@@ -222,7 +223,7 @@ function RuleEditor({
   const del = useMutation({
     mutationFn: () => api.deleteDigifabRule(slug, rule!.id),
     onSuccess: onDeleted,
-    onError: (e: unknown) => toast.error(`Couldn't delete that rule: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that rule: ${errorSentence(e)}`),
   });
   // Fire a real update right now against the chosen printer's live telemetry.
   const testFire = useMutation({

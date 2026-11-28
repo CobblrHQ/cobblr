@@ -9,9 +9,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Scissors } from "lucide-react";
 import { NumberStepper, useToast } from "@cobblr/platform-web";
 import { lineReceivedSentence, lineUnitsOf, lineUnitsSentence, lineUnitsSwitchLabel } from "@cobblr/platform-contract/line-units";
-import { api, ApiError, type ScanInboxItem } from "../lib/api";
+import { api, type ScanInboxItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 // A finger's target on a phone, like the Split into button beside them (#6527).
 const pill = "inline-flex min-h-11 items-center gap-1 rounded-full border border-line dark:border-slate-700 px-3 py-1 text-xs font-medium text-content dark:text-mortar-100 hover:bg-subtle disabled:opacity-50";
@@ -26,7 +27,7 @@ function useRowMutation<T>(fn: () => Promise<T>, done?: (r: T) => void) {
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       done?.(r);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 }
 
@@ -195,7 +196,7 @@ export function OrderLineScanIn({ itemId }: { itemId: string }) {
       return api.scanTheItems(activeSlug, slots.line_id);
     },
     onSuccess: (r) => navigate(`/scan?batch=${r.batch_id}`),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <button type="button" className={pill} disabled={start.isPending} onClick={() => start.mutate()} data-testid="order-line-scan-in">

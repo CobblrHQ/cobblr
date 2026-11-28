@@ -278,6 +278,7 @@ function PickStep(props: {
       <div className="flex flex-col gap-2 sm:flex-row">
         <label className="flex min-w-0 flex-1 items-center gap-2 rounded-lg border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 px-3 py-2">
           <Link2 size={15} className="shrink-0 text-faint" />
+          {/* link-typed-ok: only a Google Sheets link is read here, by looksLikeSheetsLink, and the button waits for one */}
           <input
             value={link}
             onChange={(e) => setLink(e.target.value)}

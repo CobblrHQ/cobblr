@@ -5,6 +5,7 @@ import { runUndoSteps, undoStepsOf, useRunAction, useToast } from "@cobblr/platf
 import type { TidyCandidate } from "@cobblr/platform-contract";
 import { api } from "../lib/api";
 import { useBundleDetail } from "./useBundleDetail";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function TidySuggestionCard({ slug, suggestion }: { slug: string; suggestion: { id: string; candidate: TidyCandidate } }) {
   const { id, candidate: c } = suggestion;
@@ -17,7 +18,7 @@ export function TidySuggestionCard({ slug, suggestion }: { slug: string; suggest
   const decide = async (decision: "later" | "never" | "done") => {
     setBusy(true);
     try { await api.decideTidySuggestion(slug, id, decision); await refresh(); }
-    catch (err) { toast.error((err as Error).message); }
+    catch (err) { toast.error(errorSentence(err)); }
     finally { setBusy(false); }
   };
   const hasAction = !!c.action.action_id || !!c.action.steps?.length;
@@ -38,7 +39,7 @@ export function TidySuggestionCard({ slug, suggestion }: { slug: string; suggest
     } catch (err) {
       try { await runUndoSteps((b) => run(b, { undo: "is-undo" }), undoStepsOf(undo)); }
       catch (rollback) { toast.error(`Some moves could not be undone: ${(rollback as Error).message}`); }
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     }
     finally { setBusy(false); }
   };

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Modal, useConfirm, useChangeWorkspaceShape, useRunAction, useToast } from "@cobblr/platform-web";
 import { api, type ModuleInstance } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const button = "min-h-11 rounded-md border border-line px-3 py-2 text-sm disabled:opacity-50";
 const field = "block w-full rounded-md border border-line bg-surface p-2 text-sm";
@@ -25,7 +26,7 @@ export function ListOrganisation({ slug, instance, siblings }: { slug: string; i
       await work();
       setOpen(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

@@ -11,6 +11,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, downloadBlob, useToast } from "@cobblr/platform-web";
 import { FLOORPLAN_PROMPT, problemSentence, readFloorplanFile, type FloorplanContainerT, type FloorplanRoomT } from "@cobblr/platform-contract/floorplan-format";
 import { ApiError, api, type FloorplanImportResult } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const pct = (v: number, total: number) => `${(v / total) * 100}%`;
 
@@ -73,7 +74,7 @@ export function ImportPlanDialog({ slug, onClose }: { slug: string; onClose: () 
     api
       .floorplanImport(slug, plan, true)
       .then((r) => live && setPreview(r))
-      .catch((e) => live && setPreviewError(e instanceof ApiError ? e.message : String(e)));
+      .catch((e) => live && setPreviewError(errorSentence(e)));
     return () => {
       live = false;
     };
@@ -204,7 +205,7 @@ export function PlanFileButtons({ slug, exportId, exportName }: { slug: string; 
               const file = await api.floorplanExport(slug, exportId);
               downloadBlob(new Blob([JSON.stringify(file, null, 2)], { type: "application/json" }), `${(exportName ?? "plan").replace(/[^\w-]+/g, "-")}.cobblr-floorplan.json`);
             } catch (e) {
-              toast.error(e instanceof ApiError ? e.message : String(e));
+              toast.error(errorSentence(e));
             }
           }}
         >

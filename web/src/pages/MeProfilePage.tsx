@@ -21,7 +21,7 @@ import { Link } from "react-router-dom";
 import { KeyRound, Languages, Lock, Monitor, Moon, Sun, Unlock, UserCog , PanelLeft} from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { thisPushEndpoint } from "../lib/push-device";
 import { accountSections } from "../lib/account-nav";
 import { useTheme } from "../theme/ThemeContext";
@@ -42,6 +42,7 @@ import {
   formatTitleVariants,
   type TitleFormat,
 } from "@cobblr/platform-contract/display-identity";
+import { errorSentence } from "@cobblr/platform-web";
 
 function AccountHead({ title, blurb }: { title: string; blurb?: string }) {
   return (
@@ -226,7 +227,7 @@ function UsernameSection({ initial, hasEmail, onSaved }: { initial: string; hasE
   const save = useMutation({
     mutationFn: (username: string | null) => api.updateMe({ username }),
     onSuccess: (_d, username) => onSaved(username),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const cleaned = name.trim().toLowerCase();
   const dirty = cleaned !== initial;
@@ -285,7 +286,7 @@ function DisplayNameSection({
   const save = useMutation({
     mutationFn: (display_name: string) => api.updateMe({ display_name }),
     onSuccess: onSaved,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const dirty = name.trim() !== initial && name.trim().length > 0;
   return (
@@ -434,7 +435,7 @@ function TitleFormatSection() {
   const save = useMutation({
     mutationFn: (title_pref: TitleFormat) => api.setTitlePref(title_pref === DEFAULT_TITLE_FORMAT ? null : title_pref),
     onSuccess: () => void refreshMe(),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-5 space-y-3">
@@ -557,12 +558,12 @@ function PasswordSection({ onChanged }: { onChanged: () => void }) {
       setConfirm("");
       setStillWork(res?.api_tokens?.count ? res.api_tokens : null);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const signOutAll = useMutation({
     mutationFn: async () => api.signOutEverywhere(await thisPushEndpoint()),
     onSuccess: () => toast.success("Signed out of all other devices. This one stays signed in."),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const tooShort = next.length > 0 && next.length < 8;
   const mismatch = confirm.length > 0 && confirm !== next;

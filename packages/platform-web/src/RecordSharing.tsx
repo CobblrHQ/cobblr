@@ -15,6 +15,7 @@ import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { useFlowHost, usePlatformWeb } from "./context";
 import { useRunAction } from "./run-action";
 import { useToast } from "./ToastContext";
+import { errorSentence } from "./MutationError";
 
 export function RecordSharing({ kind, id, className }: { kind: string; id: string; className?: string }) {
   const { api, orgSlug, role } = usePlatformWeb();
@@ -54,7 +55,7 @@ export function RecordSharing({ kind, id, className }: { kind: string; id: strin
       setChoosing(false);
       await q.refetch();
     } catch (e) {
-      toast.error((e as Error).message);
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }

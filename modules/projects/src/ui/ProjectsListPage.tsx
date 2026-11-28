@@ -20,6 +20,7 @@ import { withArticle } from "@cobblr/platform-contract/plural";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 type SavedViewLite = {
   id: string;
@@ -123,7 +124,7 @@ export function ProjectsListPage() {
       setNewMeta({});
       setCreating(false);
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   function submit(e: FormEvent) {
@@ -184,7 +185,7 @@ export function ProjectsListPage() {
       setSelected(new Set());
       void qc.invalidateQueries({ queryKey: ["projects-list"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   function toggleRow(id: string, checked: boolean) {
     setSelected((s) => {

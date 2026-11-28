@@ -55,6 +55,7 @@ const SERVER_OWNED: Record<string, string> = {
   position:
     "sibling order is set by dragging in the tree (POST /reorder with the sibling ids in order), not by updating a location",
   depth: "depth follows parent_id and is recomputed on every move",
+  duplicate_ok: "it is set by keeping a name another place beside it has (allow_duplicate), not on its own",
 };
 
 /** 400 naming any server-owned field in the body, or null to carry on. */
@@ -250,6 +251,8 @@ locationsRouter.post(
           description: parsed.data.description ?? null,
           notes: parsed.data.notes ?? null,
           image_path: parsed.data.image_path ?? null,
+          // A second of a name, kept on purpose, is stored as that choice (siblings.ts).
+          duplicate_ok: parsed.data.allow_duplicate === true && !!(await siblingNamed(trx, parsed.data.parent_id ?? null, parsed.data.name)),
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -350,7 +353,11 @@ locationsRouter.patch(
     let updated;
     try {
       updated = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
-        if (parsed.data.parent_id !== undefined) await movePlace(trx, id, parsed.data.parent_id);
+        if (parsed.data.parent_id !== undefined) await movePlace(trx, id, parsed.data.parent_id, { asName: parsed.data.name, allowDuplicate: parsed.data.allow_duplicate === true });
+        if (parsed.data.name !== undefined) {
+          const at = (await trx.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
+          patch.duplicate_ok = parsed.data.allow_duplicate === true && !!(await siblingNamed(trx, at, parsed.data.name, id));
+        }
         const updated = await trx
           .updateTable("core_locations_locations")
           .set(patch)
@@ -371,6 +378,10 @@ locationsRouter.patch(
       });
     } catch (e) {
       if (!(e instanceof PlaceMoveRefused)) throw e;
+      if (e.code === DUPLICATE_SIBLING) {
+        res.status(409).json({ error: { code: e.code, message: e.message, existing_id: e.existingId, details: { existing_id: e.existingId } } });
+        return;
+      }
       res.status(400).json({ error: { code: e.code, message: e.message } });
       return;
     }
@@ -424,7 +435,7 @@ locationsRouter.delete(
       if (!(await requireCapability(req, res, "core-locations:delete-with-places-inside"))) return;
       gone = await deletePlace(ctx.org.id, id, sessionUser(req).id);
     }
-    if (gone === "places_inside" || gone === "things_inside") return;
+    if (gone === "places_inside" || gone === "things_inside" || gone === "held_inside") return;
     if (!gone) {
       res.status(404).json({ error: { code: "not_found", message: "location not found" } });
       return;

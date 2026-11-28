@@ -13,6 +13,7 @@ import { useInventory } from "./context";
 import { cutoutPlainBackground } from "./remove-background";
 import { isCoverFile } from "./gallery-cover";
 import { recordPhotos, recordPhotoUrl, type RecordMainPhoto, type RecordPhoto } from "@cobblr/platform-contract/record-photos";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface AttachmentRow {
   id: string;
@@ -89,7 +90,7 @@ export function PartGallery({ partId, coverImagePath, onSetCover }: Props) {
     },
     // A lost connection is the kept photo's own note to say (below).
     onError: (e) => {
-      if (!lostConnection(e)) toast.error(`Upload failed: ${(e as Error).message}`);
+      if (!lostConnection(e)) toast.error(`Upload failed: ${errorSentence(e)}`);
     },
   });
   // A photo added offline is kept on the device and sent when the connection
@@ -140,7 +141,7 @@ export function PartGallery({ partId, coverImagePath, onSetCover }: Props) {
       toast.success("Background removed - cut-out set as the cover.");
       void qc.invalidateQueries({ queryKey: ["part-gallery", orgSlug, partId] });
     } catch (e) {
-      toast.error(`Cut-out failed: ${(e as Error).message}`);
+      toast.error(`Cut-out failed: ${errorSentence(e)}`);
     } finally {
       setCutting(null);
     }

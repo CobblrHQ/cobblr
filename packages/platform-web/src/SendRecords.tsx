@@ -10,6 +10,7 @@ import { SendPreviewCards } from "./SendPreviewCards";
 import { NounChoiceButtons } from "./NounChoice";
 import { ConnectCobblr } from "./ConnectCobblr";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { errorSentence } from "./MutationError";
 
 export interface WorkspaceSendRequest {
   entity_kind: string; ids: string[]; target_org: string; connection_id?: string; collection?: string | null; mode: "copy" | "move";
@@ -58,7 +59,7 @@ export function SendRecords({ kind, ids, record = false, onDone, onOpenChange }:
   async function check() {
     setBusy(true); setFailure("");
     try { setRequestId(randomId()); if (toFile) setFilePreview(await api.previewSendFile!(orgSlug, {entity_kind: kind, ids, mode})); else setPreview(await api.previewSend!(orgSlug, request())); }
-    catch (err) { setFailure((err as Error).message); }
+    catch (err) { setFailure(errorSentence(err)); }
     finally { setBusy(false); }
   }
   async function send() {
@@ -66,13 +67,13 @@ export function SendRecords({ kind, ids, record = false, onDone, onOpenChange }:
     try {
       const r = await api.sendRecords!(orgSlug, { ...request(), request_id: requestId });
       setSent(r); await qc.invalidateQueries(); toast.success(r.summary);
-    } catch (err) { setFailure((err as Error).message); }
+    } catch (err) { setFailure(errorSentence(err)); }
     finally { setBusy(false); }
   }
   async function download() {
     setBusy(true); setFailure("");
     try {const r = await api.exportSendFile!(orgSlug,{entity_kind: kind,ids,mode,request_id: requestId}); await api.downloadSendFile!(orgSlug,r.id); setFileSent(r); toast.success(r.summary);}
-    catch (err) {setFailure((err as Error).message);} finally {setBusy(false);}
+    catch (err) {setFailure(errorSentence(err));} finally {setBusy(false);}
   }
   if (!api.sendTargets || !api.sendRecords) return null;
   const button = <button type="button" data-testid={record ? "record-send-workspace" : "bulk-send-workspace"} onClick={() => { onOpenChange?.(true); setOpen(true); setPreview(null); setSent(null); setFilePreview(null); setFileSent(null); }} className="inline-flex items-center gap-1 rounded border border-line px-2 py-1.5 text-xs text-content hover:border-accent"><Send size={12} /><span className="fc-bar-words">{label}</span></button>;
@@ -87,7 +88,7 @@ export function SendRecords({ kind, ids, record = false, onDone, onOpenChange }:
             if (sent.connected && !sent.restore_available) setSent({...sent, summary: result.summary || "Import undone there.", restore_available: result.restore_available, undone: true});
             else {setSent(null); setPreview(null);}
             await qc.invalidateQueries(); toast.success(result.summary || "Send undone. The source is back as it was.");
-          } catch (err) { setFailure((err as Error).message); } finally { setBusy(false); }
+          } catch (err) { setFailure(errorSentence(err)); } finally { setBusy(false); }
         }} className="rounded border border-line px-3 py-2" hidden={sent.undone && !sent.restore_available}>{sent.restore_available ? "Restore source here" : sent.connected ? "Undo import there" : "Undo send"}</button></div> : <>
           <label className="block text-sm">Workspace<select aria-label="Workspace" value={target} onChange={(e) => { setTarget(e.target.value); setCollection(""); setPreview(null); setFilePreview(null); }} className="mt-1 w-full rounded border border-line bg-surface p-2 text-base"><option value="">Choose a workspace</option>{api.exportSendFile && <option value="file">To another {productName()} (send file)</option>}{targets.data?.targets.map((t) => <option key={t.connection_id || t.id} value={t.connection_id || t.id}>{t.name}{t.host ? ` on ${t.host}` : ""}</option>)}</select></label>
           <button type="button" className="text-sm text-accent underline" onClick={() => setConnecting(!connecting)}>Connect your other {productName()}</button>

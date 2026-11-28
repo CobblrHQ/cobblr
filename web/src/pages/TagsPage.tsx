@@ -14,6 +14,7 @@ import { useHideEmpty } from "../lib/useHideEmpty";
 import { EditTagModal } from "../components/EditTagModal";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 
 
@@ -131,7 +132,7 @@ export function TagsPage() {
             refresh();
             toast.success(`Put ${back.name} back on ${back.assignments} ${back.assignments === 1 ? "record" : "records"}.`);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });
@@ -139,7 +140,7 @@ export function TagsPage() {
     // A member refused opens the blocked-action sheet by itself (api.ts).
     onError: (e: unknown) => {
       if (e instanceof ApiError && e.blocked) return;
-      toast.error(`Couldn't delete that tag: ${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`Couldn't delete that tag: ${errorSentence(e)}`);
     },
   });
 
@@ -151,7 +152,7 @@ export function TagsPage() {
       // Every chip row shows ranked tags, so a pin changes them all.
       void qc.invalidateQueries({ queryKey: ["tag-attachments"] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const allItems = list.data?.items ?? [];
@@ -322,7 +323,7 @@ function CreateTagModal({
             toast.success("Tag created");
             onCreated();
           } catch (err) {
-            const msg = err instanceof ApiError ? err.message : String(err);
+            const msg = errorSentence(err);
             toast.error(msg);
           }
         }}

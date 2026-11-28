@@ -6,10 +6,11 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Modal, usePageTitle } from "@cobblr/platform-web";
 import { MAIN_ID, SkipToContent } from "../../components/a11y/shell-landmarks";
-import { api, ApiError, type DigifabJobReview } from "../../lib/api";
+import { api, type DigifabJobReview } from "../../lib/api";
 import { ToolTemperatures } from "./ToolTemperatures";
 import {StationInstall} from "./StationInstall";
 import {keepStationScreenAwake} from "../../lib/station-screen";
+import { errorSentence } from "@cobblr/platform-web";
 
 const button = "min-h-12 rounded border border-line px-4 py-3 text-base disabled:opacity-50";
 export function PrintStation({ slug, connectionId, deviceId }: { slug: string; connectionId: string; deviceId: string }) {
@@ -41,7 +42,7 @@ export function PrintStation({ slug, connectionId, deviceId }: { slug: string; c
   const operation = useMutation({ mutationFn: async (work: () => Promise<void>) => {
     if (working.current) return;
     working.current = true; setBusy(true); setError("");
-    try { await work(); } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); } finally { working.current = false; setBusy(false); }
+    try { await work(); } catch (e) { setError(errorSentence(e)); } finally { working.current = false; setBusy(false); }
   } });
   const run = (work: () => Promise<void>) => operation.mutateAsync(work);
   const currentReview = review?.context === context ? review.value : null;

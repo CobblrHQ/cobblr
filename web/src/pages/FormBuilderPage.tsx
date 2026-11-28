@@ -21,6 +21,7 @@ import { GripVertical, Trash2, FolderPlus, Loader2, Check } from "lucide-react";
 import { api, ApiError, type FieldSection, type PlatformFieldDef } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useToast, usePageTitle, useStillAsking, QueryError } from "@cobblr/platform-web";
+import { errorSentence } from "@cobblr/platform-web";
 
 export type Item =
   | { kind: "section"; id: string; name: string }
@@ -155,7 +156,7 @@ export function FormBuilderPage({ embedded = false }: { embedded?: boolean } = {
       void qc.invalidateQueries({ queryKey: ["form-builder-sections", slug, kind] });
       void qc.invalidateQueries({ queryKey: ["form-builder-defs", slug, kind] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't delete that section: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that section: ${errorSentence(e)}`),
   });
 
   const save = useMutation({

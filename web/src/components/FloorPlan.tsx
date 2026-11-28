@@ -66,6 +66,7 @@ import { GapReadout, PlanFlagList, PlanSymbols } from "./PlanSymbols";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 type PlaceOutline = { key: string; label: string; colour: string | null; border: string; swatch: string; tagId?: string };
 
 function outlineFor(loc: Location, attachments: TagAttachment[], tags: TagRecord[]): PlaceOutline | null {
@@ -573,7 +574,7 @@ function PlanFor({
       void qc.invalidateQueries({ queryKey: ["kind-list", slug] });
       toast.success(`${dir === "undo" ? "Undone" : "Redone"}: ${step.label}`);
     } catch (e) {
-      toast.error(`Could not ${dir} that: ${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`Could not ${dir} that: ${errorSentence(e)}`);
     }
   };
   const runHistoryRef = useRef(runHistory);
@@ -630,7 +631,7 @@ function PlanFor({
     onError: (e, p, ctx) => {
       settleMeta(`place:${p.id}`, p.metadata);
       if (ctx?.before) patchCached(p.id, ctx.before as Record<string, unknown>);
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
     onSettled: () => {
       // Once nothing else is in flight, read the list again for anything
@@ -704,7 +705,7 @@ function PlanFor({
   const rename = useMutation({
     mutationFn: (p: { id: string; name: string; was: string }) => api.updateLocation(slug, p.id, editOf({ name: p.was }, { name: p.name })),
     onSuccess: invalidate,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const reparent = useMutation({
@@ -714,7 +715,7 @@ function PlanFor({
       toast.success(`Moved into ${p.label}`);
       invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Entity writes resolve the kind's manifest-declared update endpoint from
@@ -775,7 +776,7 @@ function PlanFor({
       if (ctx?.was) patchEntityCached(p.ent, ctx.was);
       // A refused write may mean someone moved it since: show where it is now.
       void qc.invalidateQueries({ queryKey: ["kind-list", slug] });
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
   const entKey = (ent: PlanEntity) => `${ent.kind}:${ent.id}`;
@@ -1060,7 +1061,7 @@ function PlanFor({
       invalidate();
       setSel({ type: "item", id: made.id });
     } catch (e) {
-      toast.error(`Could not add the closet: ${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`Could not add the closet: ${errorSentence(e)}`);
     }
   };
 
@@ -2682,7 +2683,7 @@ function SeedModal({
   const preview = useMutation({
     mutationFn: () => api.seedFloorplan(slug, room.id, text, true),
     onSuccess: (r) => setDraft(r.draft),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const apply = useMutation({
     // The server writes the whole draft in one go, so the step is what the
@@ -2701,7 +2702,7 @@ function SeedModal({
       onApplied();
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const busy = preview.isPending || apply.isPending;
   return (
@@ -2799,7 +2800,7 @@ function CreateOnPlanModal({
     onError: (e) => {
       // What was made before it stopped is still one step to take back.
       noteMade();
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
       onCreated();
     },
   });
@@ -2882,7 +2883,7 @@ function NewFloorModal({
       void qc.invalidateQueries({ queryKey: ["core-locations", slug] });
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <RecordFormModal open onClose={onClose} title={`New floor in ${room.name}`}>
@@ -2990,7 +2991,7 @@ function DrawersModal({
       onClose();
     } catch (e) {
       onStep({ label, changes });
-      toast.error(`Stopped after ${progress ?? 0} of ${rects.length}: ${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`Stopped after ${progress ?? 0} of ${rects.length}: ${errorSentence(e)}`);
       onCreated();
       setProgress(null);
     }

@@ -2,6 +2,17 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-11-28
+
+### Fixes
+- A floor plan drafted from a description no longer makes two zones of one name in a room when the draft names one twice ("Workbench" and "workbench"). Each name is made once, and the preview shows the same zones Apply makes.
+- When you keep a second place with the same name on purpose ("Keep this name anyway"), Cobblr now remembers that you chose it. Places that already share a name are kept as they are, and none are renamed. A spreadsheet of places matched on your own column (not the name) can no longer put two places of one name side by side. The preview names the row so you can rename one in the file.
+- A place you put something into while an import was being undone, or while a sync was removing it, is kept with what you put there. Before, a shelf added in that moment could be deleted along with the room.
+- Moving everything out of a place that holds two places of one name you kept on purpose (two Bins side by side) no longer stops halfway with some of it moved and no Undo. Both go together, and Undo puts them back side by side under their own names.
+- Moving a place into one that already has a place of the same name is refused with a message, so a rack never ends up with two Shelf 1s. This holds for a drag, a move Cobb makes, a layout, and moving everything from one place into another. Rename one of them first, or, in the place's edit form, choose "Keep this name anyway" if you want two on purpose.
+- Undoing a place delete after you made a new place of the same name there no longer leaves two places with one name side by side. The one you brought back returns as "Shelf 1 (restored)", with everything that was in it, and the message says so.
+- Undoing Move everything, or an applied layout, after you made a new place of the same name where a shelf or rack goes back, no longer leaves two places with one name side by side. The one that goes back returns as "Shelf 1 (restored)", and the message says so. A name you kept beside another on purpose comes back as it was.
+
 ## 2026-11-27
 
 ### Fixes

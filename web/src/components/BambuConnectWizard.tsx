@@ -11,7 +11,8 @@ import { Printer } from "lucide-react";
 import { BambuPrinterPicker } from "./BambuPrinterPicker";
 import { useToast, SecretInput } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { ApiError, api, type BambuDiscoveredDevice, type DigifabConnection, type BambuLoginResponse } from "../lib/api";
+import { api, type BambuDiscoveredDevice, type DigifabConnection, type BambuLoginResponse } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const REGIONS = ["North America", "Europe", "Asia Pacific", "China", "Other"];
 
@@ -36,7 +37,7 @@ export function BambuConnectWizard({
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
   const lbl = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
-  const err = (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e));
+  const err = (e: unknown) => toast.error(errorSentence(e));
   const arrive = (r: Extract<BambuLoginResponse, { status: "ready" }>) => { setDevices(r.devices); setStep("review"); };
 
   const login = useMutation({

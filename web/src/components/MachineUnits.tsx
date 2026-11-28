@@ -8,7 +8,8 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api, type Machine, type MachineUnitMove } from "../lib/api";
+import { api, type Machine, type MachineUnitMove } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const pill =
   "inline-flex items-center gap-1 px-2 py-1 rounded-full text-xs border border-line dark:border-slate-600 text-muted hover:border-cobble-500 hover:text-accent transition disabled:opacity-50";
@@ -32,7 +33,7 @@ export function MachineUnits({
     void qc.invalidateQueries({ queryKey: ["machine", slug] });
     void qc.invalidateQueries({ queryKey: ["machines", slug] });
   };
-  const failed = (e: unknown) => toast.error(e instanceof ApiError ? e.message : String(e));
+  const failed = (e: unknown) => toast.error(errorSentence(e));
   const moved = (what: string) => (r: MachineUnitMove) => {
     toast.success(`${what}. The group now counts ${r.parent_quantity}.`);
     refresh();

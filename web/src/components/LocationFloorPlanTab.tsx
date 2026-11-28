@@ -7,12 +7,13 @@ import { RecordFormModal, useToast } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Boxes, MapPin, Plus } from "lucide-react";
-import { ApiError, api, type Location } from "../lib/api";
+import { api, type Location } from "../lib/api";
 import { withBound } from "../lib/floorplanGeometry";
 import { parseLength, type LengthUnit } from "../lib/lengthUnits";
 import { useSelectedSpace } from "./placeItems/useSelectedSpace";
 import { FloorPlan } from "./FloorPlan";
 import { PlanFileButtons } from "./ImportPlanDialog";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Spaces worth a chip: every root AREA (a room/region), plus every CONTAINER
  *  that is either standalone (no parent) or has a layout of its own (a tool
@@ -51,7 +52,7 @@ function RoomForm({ slug, onMade }: { slug: string; onMade: (loc: Location) => v
       toast.success(`${name.trim()} is drawn. Add what stands in it next.`);
       onMade(loc as Location);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const field = "min-w-0 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-2 py-1.5 text-sm text-content dark:text-slate-200";
   return (

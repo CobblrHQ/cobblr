@@ -30,7 +30,8 @@ import { mergeMeta } from "../../services/metadata.js";
 import { FILED_SEEN_KEY, SENDING_BACK_EXPIRES_MS, SENDING_BACK_KEY, SENT_BACK_KEY, actOf, sentBackRefusal } from "../../services/who-did-it.js";
 import { FILED_BY_KEY, scanFilingRefusal } from "@cobblr/platform-contract/scan-recovery";
 import { newPlaceAt } from "../../services/tracked-stamp.js";
-import { heldInside, heldWords } from "@cobblr/platform-contract/held-inside";
+import { heldInside, heldWords, isHeldInside } from "@cobblr/platform-contract/held-inside";
+import { testPauseHere } from "@cobblr/platform-contract/test-faults";
 import { matchQuery, scanPlaceOf, trackedMatchFor, type TrackedMatchStamp } from "../../services/tracked-stamp.js";
 import { filingDestination } from "../../services/destination.js";
 import { evidencedFill } from "@cobblr/platform-contract/scan-evidence";
@@ -469,8 +470,16 @@ attachRouter.post(
         if (attached.mode === NEW_BIN && held.length) {
           note = `The bin stays: ${await heldWords(ctx.org.id, held)} ${held.length === 1 ? "is" : "are"} kept in it now.`;
         } else if (attached.mode === NEW_BIN) {
-          const gone = writer?.delete ? await writer.delete(ctx.org.id, attached.id).then(() => true).catch(() => false) : false;
+          // Filed into between the look above and this delete: the writer
+          // refuses it under its lock, and the bin stays. Telling the person
+          // to delete it from Locations would empty it (#4115).
+          let refused = false;
+          await testPauseHere("core-scan.send-back-before-bin-delete", ctx.org.id);
+          const gone = writer?.delete
+            ? await writer.delete(ctx.org.id, attached.id).then(() => true).catch((err: unknown) => { refused = isHeldInside(err); return false; })
+            : false;
           if (gone) entityDeleted = true;
+          else if (refused) note = "The bin stays: something was put in it just now.";
           else note = "The bin it made couldn't be removed automatically. Delete it from Locations.";
         } else if (writer && before) {
           await writer.update(ctx.org.id, attached.id, { metadata: before.metadata ?? {}, description: before.description ?? null, image_path: before.image_path ?? null })

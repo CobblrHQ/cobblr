@@ -13,6 +13,7 @@ import { fieldControl } from "./fieldControl";
 import type { BulkFieldOption, PlatformFieldDef } from "./types";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "./MutationError";
 interface Ref { kind: string; id: string }
 interface Result { ok?: boolean; error?: string; summary?: string; data?: { done: unknown[]; failed: Array<Ref & { title: string; error: string }> } }
 
@@ -67,7 +68,7 @@ function SetFieldForm({ records, fields, close, onDone }: { records: Ref[]; fiel
           }
         } });
         if (skipped.length === 0) { close(); onDone?.(); }
-      } catch (err) { setError((err as Error).message); }
+      } catch (err) { setError(errorSentence(err)); }
       finally { setBusy(false); }
     }}>
       {fields.length === 0 ? <p className="text-sm">These records have no writable fields in common.</p> : <>

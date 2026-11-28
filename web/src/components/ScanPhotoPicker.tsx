@@ -22,7 +22,7 @@
 
 import { forwardRef, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { usePasteImage, useToast } from "@cobblr/platform-web";
+import { errorSentence, usePasteImage, useToast } from "@cobblr/platform-web";
 import { api, ApiError } from "../lib/api";
 import { resolveSessionBatch } from "../lib/scanSession";
 import { classifyFiles } from "../pages/omniIntake";
@@ -175,7 +175,7 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
             void api
               .scanBarcode(slug, { source_kind: "photo", image_file_id: fileId, scan_batch_id: capture.batchId ?? undefined, allow_duplicate: true })
               .then(() => invalidate())
-              .catch((e) => toast.error(e instanceof ApiError ? e.message : String(e)));
+              .catch((e) => toast.error(errorSentence(e)));
           },
         });
         return "gone";
@@ -201,7 +201,7 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
       // What the try settled is kept with it, so the next try sends the same.
       void keepShot(slug, capture);
       updatePending(slug, key, { stage: "failed" });
-      toast.error(`${capture.file.name}: ${e instanceof ApiError ? e.message : String(e)}`);
+      toast.error(`${capture.file.name}: ${errorSentence(e)}`);
       throw e;
     }
   }
@@ -333,7 +333,7 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
       await importReceiptFile(rec.id, false);
     } catch (e) {
       if (isPersonalDocument(e)) return;
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setUploading(false);
     }

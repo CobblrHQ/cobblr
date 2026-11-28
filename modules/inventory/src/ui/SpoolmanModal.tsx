@@ -3,6 +3,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, useCan, useRoleAtLeast, useToast, QueryError } from "@cobblr/platform-web";
 import { useInventory } from "./context";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function SpoolmanModal({
   instance,
@@ -33,7 +34,7 @@ export function SpoolmanModal({
       toast.success("Spoolman connected");
       invalidate();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const sync = useMutation({
     mutationFn: (id: string) => api.syncSpoolman(id, instance, authority || undefined),
@@ -42,7 +43,7 @@ export function SpoolmanModal({
       onSynced();
       invalidate();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteSpoolman(id),
@@ -50,7 +51,7 @@ export function SpoolmanModal({
       toast.success("Removed");
       invalidate();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";

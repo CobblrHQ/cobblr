@@ -34,6 +34,7 @@ import { OrderPageStatus } from "../features/purchases/orderPageStatus";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { errorSentence } from "@cobblr/platform-web";
 
 function fmtOrderDate(d: string | null): string | null {
   if (!d) return null;
@@ -339,7 +340,7 @@ export function PurchasesPage() {
       setSelected(new Set());
       void qcP.invalidateQueries({ queryKey: ["orders", activeSlug] });
     },
-    onError: (e) => toastP.error((e as Error).message),
+    onError: (e) => toastP.error(errorSentence(e)),
   });
   function toggleRow(id: string, checked: boolean) {
     setSelected((s) => {
@@ -715,7 +716,7 @@ function OrderDetailModal({ orderId, onClose }: { orderId: string | null; onClos
       void qc.invalidateQueries({ queryKey: ["order", activeSlug, orderId] });
       void qc.invalidateQueries({ queryKey: ["orders", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   // Native-field presentation (relabel + show/hide via bundle/config); no-op
   // until an override exists. Same pattern as AssetsPage.
@@ -1417,7 +1418,7 @@ function VendorDetailPane({
       void vendor.refetch();
       onChanged();
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   const back = (
     <button onClick={onBack} className="text-xs text-muted hover:text-accent inline-flex items-center gap-1">

@@ -17,12 +17,13 @@ import { Link as RouterLink } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Plus, X } from "lucide-react";
 import { Modal, useConfirm, useToast, SearchInput } from "@cobblr/platform-web";
-import { ApiError, api } from "../../lib/api";
+import { api } from "../../lib/api";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { useDetailRoute } from "../../lib/useDetailRoute";
 import { useKindLabels } from "../../lib/useKindLabels";
 import { SearchIncomplete } from "../../components/SearchIncomplete";
 import { LIBRARY_LINK_REL } from "@cobblr/platform-contract/library";
+import { errorSentence } from "@cobblr/platform-web";
 
 type Offered = { kind: string; label: string; to: string[]; reverse: boolean };
 type Words = Record<string, { label: string; inverse: string; date_summary?: LinkDateSummary }>;
@@ -83,7 +84,7 @@ export function LinksSection({
       refresh();
       toast.success("Link removed");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const dialog = open && (
@@ -244,7 +245,7 @@ function LinkDialog({
       onLinked();
       onClose();
     },
-    onError: (e) => setRefusal(e instanceof ApiError || e instanceof Error ? e.message : String(e)),
+    onError: (e) => setRefusal(errorSentence(e)),
   });
 
   const chip = (active: boolean) =>

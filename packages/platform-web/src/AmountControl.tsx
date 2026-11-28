@@ -13,6 +13,7 @@ import { readTypedNumber } from "./TypeableNumber";
 import { useUnits } from "./useUnits";
 import { usedInUnit } from "./units";
 import { countWordsFor, wordForCount, type CountWords } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "./MutationError";
 
 function fmt(n: number, fractionDigits: number): string {
   return Number.isInteger(n) ? String(n) : String(parseFloat(n.toFixed(fractionDigits)));
@@ -67,7 +68,7 @@ export function AmountControl({
       setTyping(false);
       setAmount("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

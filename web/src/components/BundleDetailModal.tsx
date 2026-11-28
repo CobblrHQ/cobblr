@@ -40,6 +40,7 @@ import { doorLeadsSomewhere } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { chosenNoun, fillNoun } from "@cobblr/platform-contract/kind-label";
+import { errorSentence } from "@cobblr/platform-web";
 
 interface InstalledMode {
   mode: "installed";
@@ -325,7 +326,7 @@ export function BundleDetailModal(props: Props) {
       // confirm prompts (enable-modules / replace-conflicting) — don't also
       // surface them as a raw error toast.
       if (e instanceof ApiError && (e.code === "needs_enable" || e.code === "field_def_collision")) return;
-      toast.error(e instanceof ApiError ? e.message : (e as Error).message);
+      toast.error(errorSentence(e));
       // The server may have finished what the answer never reached us for (a
       // proxy that dropped it): read the list again rather than trust the
       // screen, so an install that happened shows as installed.

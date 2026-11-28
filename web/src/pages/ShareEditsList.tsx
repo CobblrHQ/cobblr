@@ -6,6 +6,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { relativeTime, useToast } from "@cobblr/platform-web";
 import { api, type ShareEditItem } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const STATUS_WORDS: Record<ShareEditItem["status"], string> = {
   pending: "waiting for you",
@@ -30,7 +31,7 @@ export function ShareEditsList({ slug, linkId, who }: { slug: string; linkId: st
       void qc.invalidateQueries({ queryKey: key });
       void qc.invalidateQueries({ queryKey: ["share-links", slug] });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const items = list.data?.items ?? [];
   if (list.isLoading) return <p className="text-sm text-muted">Loading…</p>;

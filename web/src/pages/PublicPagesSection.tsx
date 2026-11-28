@@ -15,6 +15,7 @@ import { jsonbPatchBetween } from "@cobblr/platform-contract/jsonb-merge";
 import { EMPTY_SCOPE, VISIBILITY_NONE, type VisibilityDef } from "@cobblr/platform-contract/share-scope";
 import { api, type PublicPageItem } from "../lib/api";
 import { ScopeEditor } from "./ShareWhatEditor";
+import { errorSentence } from "@cobblr/platform-web";
 
 const DETAIL: Array<{ key: "prices" | "private_notes" | "places"; label: string }> = [
   { key: "prices", label: "Prices" },
@@ -43,7 +44,7 @@ export function PublicPagesSection({ slug }: { slug: string }) {
       setEditing({ ...made, scope: EMPTY_SCOPE, visibility: VISIBILITY_NONE, layout: "gallery", links: [] });
       void qc.invalidateQueries({ queryKey: key });
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const pages = list.data?.items ?? [];
   return (
@@ -122,7 +123,7 @@ function PublicPageRow({ slug, page, onEdit }: { slug: string; page: PublicPageI
       toast.success(v.what === "revoke" ? "That link no longer works." : v.what === "regenerate" ? "New address made; the old one no longer works." : "Page deleted.");
       void refresh();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const btn = "rounded border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent dark:border-slate-600";
   return (
@@ -301,7 +302,7 @@ function PageLookForm({
         try {
           await onSave(jsonbPatchBetween(before, values) as Partial<typeof values>);
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }
@@ -409,7 +410,7 @@ function PageSettingsForm({ slug, page, onCancel, onSave }: { slug: string; page
           if ("public_until" in patch) patch.public_until = until ? new Date(until).toISOString() : null;
           await onSave(patch);
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }
@@ -488,7 +489,7 @@ function NewLinkForm({ page, onCancel, onMake }: { page: PublicPageItem; onCance
         try {
           await onMake({ label: label.trim(), ...(own ? { visibility: vis } : {}), expires_at: until ? new Date(until).toISOString() : null });
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }

@@ -4,6 +4,7 @@ import { useCallback, useState } from "react";
 import { useToast, type TipState } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
 import { api } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function useTipState(): { state: TipState; loaded: boolean; onShown: (id: string) => void; onDismiss: (id: string, where: "person" | "device") => void } {
   const { user } = useAuth();
@@ -27,7 +28,7 @@ export function useTipState(): { state: TipState; loaded: boolean; onShown: (id:
     const at = new Date().toISOString();
     setLocal((s) => ({ ...s, dismissed: { ...s.dismissed, [id]: at } }));
     // Final means kept: a dismissal the account did not take would come back.
-    api.tipDismissed(id).catch((e: unknown) => toast.error(`That tip could not be put away: ${e instanceof Error ? e.message : String(e)}`));
+    api.tipDismissed(id).catch((e: unknown) => toast.error(`That tip could not be put away: ${errorSentence(e)}`));
   }, [toast]);
   // Absent tips on a loaded account is an older server: nothing recorded yet.
   return { state, loaded: !!user, onShown, onDismiss };

@@ -18,7 +18,7 @@ import { BackdropLayer, EntityPhoto, PopoverLayer, useCloseOnPageScroll, useEsca
 import { MetaParts } from "./MetaParts";
 import { formatStoredMoney, moneyStorageOf } from "@cobblr/platform-contract/money";
 import { alikeParts, titleWords, type AlikeField, type AlikeParts } from "@cobblr/platform-contract/split-line";
-import { api, ApiError, type ScanInboxItem, type ScanMenuEntry } from "../lib/api";
+import { api, type ScanInboxItem, type ScanMenuEntry } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { destinationChoices, entryKey } from "../lib/scanDestination";
@@ -28,6 +28,7 @@ import { itemEnriching } from "../pages/scan-status";
 import { DestinationPicker } from "./DestinationPicker";
 import { currentPicture, leadYours, rowPictures } from "../lib/rowPictures";
 import type { SplitParent } from "../lib/splitLayout";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Where a part goes and the values it would be filed with (its card's
  *  destination, scanFileAll.ts destinationCandidateOf). */
@@ -145,7 +146,7 @@ export function SplitLineGroup({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       if (label) toast.success(`All ${waiting.length} now go to ${label}`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const noun = parts.length === 1 ? "part" : "parts";
   const price = summary?.line_total != null ? formatStoredMoney(summary.line_total, "amount", { currency: summary.currency }) : null;
@@ -238,7 +239,7 @@ export function SplitLineGroup({
                   try {
                     await onAddAll(waiting.map((p) => p.id));
                   } catch (e) {
-                    toast.error(e instanceof ApiError ? e.message : String(e));
+                    toast.error(errorSentence(e));
                   } finally {
                     setAdding(false);
                   }
@@ -345,7 +346,7 @@ export function SplitLineGroup({
                       try {
                         await onAddAll([p.id]);
                       } catch (e) {
-                        toast.error(e instanceof ApiError ? e.message : String(e));
+                        toast.error(errorSentence(e));
                       } finally {
                         setAdding(false);
                       }

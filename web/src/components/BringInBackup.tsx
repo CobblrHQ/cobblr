@@ -3,6 +3,8 @@
 // settings (#4217). Upload the .zip, or paste the link from a sandbox's email.
 import { useState } from "react";
 import { Upload } from "lucide-react";
+import { LinkInput } from "@cobblr/platform-web";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 import { ApiError, api } from "../lib/api";
 
 export function BringInBackup({ slug }: { slug: string }) {
@@ -28,11 +30,12 @@ export function BringInBackup({ slug }: { slug: string }) {
     }
   }
   async function fromLink() {
-    if (!link.trim() || busy) return;
+    const typed = readTypedLink(link);
+    if (!typed.ok || !typed.url || busy) return;
     setBusy(true);
     setError(null);
     try {
-      await api.restoreFromLink(slug, link.trim(), { replace: true });
+      await api.restoreFromLink(slug, typed.url, { replace: true });
       done();
     } catch (err) {
       fail(err);
@@ -51,17 +54,15 @@ export function BringInBackup({ slug }: { slug: string }) {
           <input type="file" accept=".zip,application/zip" className="sr-only" onChange={(e) => void fromFile(e.target.files?.[0])} data-testid="bring-file" />
         </label>
         <form
-          className="flex w-full min-w-0 flex-1 items-center gap-2"
+          className="flex w-full min-w-0 flex-1 flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault();
             void fromLink();
           }}
         >
-          {/* link-typed-ok: the browser checks this sandbox link for now; to read through readTypedLink, #9708 */}
-          <input
-            type="url"
+          <LinkInput
             value={link}
-            onChange={(e) => setLink(e.target.value)}
+            onValue={setLink}
             placeholder="or paste the link from the email"
             aria-label="Link to a sandbox's file"
             className="input h-9 min-w-0 flex-1"

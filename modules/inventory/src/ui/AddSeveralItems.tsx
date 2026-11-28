@@ -3,6 +3,7 @@ import { Modal, useRunAction, useToast } from "@cobblr/platform-web";
 import { useQueryClient } from "@tanstack/react-query";
 import { useInventory } from "./context";
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function AddSeveralItems({ onClose }: { onClose: () => void }) {
   const { instance, qtyUnit, nounWords } = useInventory();
@@ -28,7 +29,7 @@ export function AddSeveralItems({ onClose }: { onClose: () => void }) {
       onClose();
       setNames("");
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

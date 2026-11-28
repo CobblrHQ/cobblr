@@ -10,11 +10,13 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { Library, Plus, Trash2 } from "lucide-react";
-import { Modal, useToast, useConfirm, usePageTitle } from "@cobblr/platform-web";
-import { ApiError, api, type Catalog } from "../lib/api";
+import { LinkInput, Modal, useToast, useConfirm, usePageTitle } from "@cobblr/platform-web";
+import { readTypedLink } from "@cobblr/platform-contract/typed-link";
+import { api, type Catalog } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 export function CatalogsPage() {
   usePageTitle("Catalogs");
   const { activeSlug } = useActiveOrg();
@@ -36,7 +38,7 @@ export function CatalogsPage() {
       void qc.invalidateQueries({ queryKey: ["core-catalogs", activeSlug] });
     },
     onError: (err) => {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     },
   });
 
@@ -188,17 +190,18 @@ function CreateCatalogModal({
       <form
         onSubmit={async (e: FormEvent) => {
           e.preventDefault();
-          if (!name.trim()) return;
+          const source = readTypedLink(sourceUrl);
+          if (!name.trim() || !source.ok) return;
           try {
             await api.createCatalog(slug, {
               name: name.trim(),
               description: description.trim() || null,
-              source_url: sourceUrl.trim() || null,
+              source_url: source.url,
             });
             toast.success("Catalog created");
             onCreated();
           } catch (err) {
-            toast.error(err instanceof ApiError ? err.message : String(err));
+            toast.error(errorSentence(err));
           }
         }}
         className="space-y-3"
@@ -231,11 +234,9 @@ function CreateCatalogModal({
           <span className="block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1">
             Source URL (optional)
           </span>
-          {/* link-typed-ok: the browser checks a catalog's source link for now; to read through readTypedLink, #9708 */}
-          <input
-            type="url"
+          <LinkInput
             value={sourceUrl}
-            onChange={(e) => setSourceUrl(e.target.value)}
+            onValue={setSourceUrl}
             placeholder="https://rebrickable.com/downloads/"
             className="w-full px-2 py-1 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900"
           />

@@ -9,7 +9,8 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Modal, usePageTitle } from "@cobblr/platform-web";
 import { MAIN_ID, SkipToContent } from "../../components/a11y/shell-landmarks";
-import { api, ApiError, type DigifabJobReview } from "../../lib/api";
+import { api, type DigifabJobReview } from "../../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 const button = "min-h-12 rounded border border-line px-4 py-3 text-base disabled:opacity-50";
 export function ResinStation({ slug, connectionId, deviceId }: { slug: string; connectionId: string; deviceId: string }) {
@@ -40,24 +41,24 @@ export function ResinStation({ slug, connectionId, deviceId }: { slug: string; c
   const operation = useMutation({ mutationFn: async (work: () => Promise<void>) => {
     if (working.current) return;
     working.current = true; setBusy(true); setError("");
-    try { await work(); } catch (e) { setError(e instanceof ApiError ? e.message : String(e)); } finally { working.current = false; setBusy(false); }
+    try { await work(); } catch (e) { setError(errorSentence(e)); } finally { working.current = false; setBusy(false); }
   } });
   const run = (work: () => Promise<void>) => operation.mutateAsync(work);
   const control = useMutation({ mutationFn: async (operation: "stop" | "pause" | "resume") => {
     await api.runDigifabControl(slug, connectionId, deviceId, operation);
     await q.refetch();
-  }, onError: e => setError(e instanceof ApiError ? e.message : String(e)) });
+  }, onError: e => setError(errorSentence(e)) });
   const stop = useMutation({ mutationFn: async () => {
     setReview(null);
     await api.runDigifabControl(slug, connectionId, deviceId, "stop");
     await q.refetch();
-  }, onError: e => setError(e instanceof ApiError ? e.message : String(e)) });
+  }, onError: e => setError(errorSentence(e)) });
   const controls = <div className="flex flex-wrap gap-3"><button className={button} disabled={control.isPending || !job || !["sent", "printing", "paused"].includes(job.status)} onClick={() => control.mutate(job?.status === "paused" ? "resume" : "pause")}>{job?.status === "paused" ? "Resume print" : "Pause print"}</button><button className={`${button} border-red-500`} disabled={stop.isPending} onClick={() => stop.mutate()}>Stop print</button></div>;
   const metadata = q.data?.library?.metadata;
   const sliced = <dl className="grid grid-cols-2 gap-2"><dt>Resin needed</dt><dd>{metadata?.resin_ml != null ? `${metadata.resin_ml} ml` : "Not available in this sliced file"}</dd><dt>Layers</dt><dd>{metadata?.layers ?? "Not available"}</dd><dt>Estimated print time</dt><dd>{metadata?.estimated_sec ? `${Math.ceil(metadata.estimated_sec / 60)} minutes` : "Not available"}</dd></dl>;
   const postprocess = useMutation({ mutationFn: async ({ jobId, step }: { jobId: string; step: "wash" | "cure" }) => {
     await api.finishResinPostprocess(slug, jobId, step); await q.refetch();
-  }, onError: e => setError(e instanceof ApiError ? e.message : String(e)) });
+  }, onError: e => setError(errorSentence(e)) });
   const currentReview = review?.context === context ? review.value : null;
   return <><SkipToContent /><main id={MAIN_ID} tabIndex={-1} data-testid="machine-station" className="min-h-screen max-w-5xl mx-auto bg-surface text-content p-4 sm:p-6 space-y-5 pl-[max(1rem,var(--inset-left))] pr-[max(1rem,var(--inset-right))] sm:pl-[max(1.5rem,var(--inset-left))] sm:pr-[max(1.5rem,var(--inset-right))]">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><h1 className="text-2xl font-semibold">Resin station</h1><p className="break-words text-muted">{device?.name || "Resin printer"}</p></div><Link className={button} to="/digifab">Exit to the fleet</Link></header>

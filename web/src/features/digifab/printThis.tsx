@@ -13,11 +13,12 @@ import { useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, EntityPhoto, NumberField, useToast } from "@cobblr/platform-web";
 import { Printer } from "lucide-react";
-import { api, ApiError, type MakeStepRecord } from "../../lib/api";
+import { api, type MakeStepRecord } from "../../lib/api";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import type { EntityDetailPanelCtx } from "../../panels/types";
 import { PrintBatchCard } from "./PrintBatchCard";
+import { errorSentence } from "@cobblr/platform-web";
 
 const MATERIALS = ["PLA", "PETG", "ABS", "ASA", "TPU", "PA", "PC"];
 
@@ -26,7 +27,7 @@ export function isPrintable(filename: string): boolean {
   return /\.(stl|step|stp|3mf|gcode|bgcode|gco)$/i.test(filename);
 }
 
-const message = (err: unknown) => (err instanceof ApiError ? err.message : (err as Error).message);
+const message = (err: unknown) => (errorSentence(err));
 
 /** Ask for the material (and colour), then start Print this and open the Make. */
 export function PrintThisDialog({ fileId, makeId, what, initialQuantity = 1, onClose }: { fileId?: string; makeId?: string; what: string; initialQuantity?: number; onClose: () => void }) {

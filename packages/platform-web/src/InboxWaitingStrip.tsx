@@ -13,6 +13,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePlatformWeb } from "./context";
 import { useToast } from "./ToastContext";
 import { EntityPhoto } from "./EntityPhoto";
+import { errorSentence } from "./MutationError";
 
 export function InboxWaitingStrip({ destination, q }: { destination: string; q: string }) {
   const { api, orgSlug } = usePlatformWeb();
@@ -37,7 +38,7 @@ export function InboxWaitingStrip({ destination, q }: { destination: string; q: 
       // The collection's own list gains the record, and the strip loses it.
       void qc.invalidateQueries();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = found.data?.items ?? [];

@@ -4,7 +4,8 @@
 // paste anywhere on the inbox and the share target (/scan/share) all add
 // through here, so the three can never keep the title differently.
 import type { SharedProduct } from "@cobblr/platform-contract/shared-text";
-import { api, ApiError } from "./api";
+import { api } from "./api";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface AddedShared {
   ok: number;
@@ -35,7 +36,7 @@ export async function addSharedProducts(
       });
       ok++;
     } catch (e) {
-      lastError = e instanceof ApiError ? e.message : String(e);
+      lastError = errorSentence(e);
       failed.push(p);
     }
   }

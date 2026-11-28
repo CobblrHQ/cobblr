@@ -8,8 +8,9 @@ import { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { downloadBlob, relativeTime, useToast } from "@cobblr/platform-web";
-import { ApiError, api, type MailboxCheck, type MailboxCheckItem, type MailboxCheckList } from "../lib/api";
+import { api, type MailboxCheck, type MailboxCheckItem, type MailboxCheckList } from "../lib/api";
 import { mailboxCheckWords, verdictWord } from "./mailboxCheckWords";
+import { errorSentence } from "@cobblr/platform-web";
 
 const LISTS: Array<{ id: MailboxCheckList; label: string; hint: string }> = [
   { id: "misses", label: "Likely misses", hint: "Gmail calls these purchases, and the rules did not file them." },
@@ -33,12 +34,12 @@ export function MailboxCheckPage() {
   const start = useMutation({
     mutationFn: () => api.startMailboxCheck(id, { after: after || null, before: before || null }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["mailbox-check", id] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const stop = useMutation({
     mutationFn: () => api.stopMailboxCheck(id, check!.id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["mailbox-check", id] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const words = check ? mailboxCheckWords(check) : null;
 
@@ -128,7 +129,7 @@ function Review({ id, check }: { id: string; check: MailboxCheck }) {
       toast.success(out.remembered_for ? `Remembered: mail from ${out.remembered_for} ${isOrder ? "is" : "isn't"} an order.` : "Saved.");
       void qc.invalidateQueries({ queryKey: ["mailbox-check-items", check.id] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const exportMarked = async () => {
     const out = await api.markedMailboxCheckItems(id, check.id);

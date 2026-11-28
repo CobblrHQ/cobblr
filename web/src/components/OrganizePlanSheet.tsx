@@ -40,6 +40,7 @@ import { organizeApplyToast } from "../lib/organizeApplyToast";
 import { useAiStatus, AiOffNotice } from "./AiStatusNotice";
 import { planErrorView } from "./organizePlanError";
 import { filingSummary, splitForFiling, type FilingFailure } from "./organizeFiling";
+import { errorSentence } from "@cobblr/platform-web";
 
 // Unaccepted tweaks per plan (splits, renames, overrides, the typed hint),
 // keyed by plan_id — the server's draft cache returns the SAME plan on
@@ -519,7 +520,7 @@ export function SortingPlanView({
       try {
         fetched.set(id, await api.getScanItem(slug, id));
       } catch (e) {
-        failed.push({ id, error: e instanceof Error ? e.message : String(e) });
+        failed.push({ id, error: errorSentence(e) });
       }
     }
     const second = splitForFiling(first.needsFetch.filter((id) => fetched.has(id)), fetched, excluded);
@@ -559,7 +560,7 @@ export function SortingPlanView({
         });
         filed.push(id);
       } catch (e) {
-        failed.push({ id, error: e instanceof Error ? e.message : String(e) });
+        failed.push({ id, error: errorSentence(e) });
       }
     }
     setReadyBusy(null);

@@ -10,6 +10,7 @@
 import { useEffect, useState } from "react";
 import { NumberStepper } from "./NumberStepper";
 import { AmountControl } from "./AmountControl";
+import { errorSentence } from "./MutationError";
 
 export function StockStepper({
   qty,
@@ -56,7 +57,7 @@ function CountStepper({ qty, onStep, label, size }: { qty: number; onStep: (delt
     try {
       setShown(await onStep(delta));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

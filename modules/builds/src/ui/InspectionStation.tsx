@@ -7,6 +7,7 @@ import { NumberField, QueryError, useConfirm, usePageTitle, useStationWakeLock, 
 import { useBoardAction } from "./BoardRevisions.js";
 import { InspectionPhotos, inspectionButton as button, inspectionInput as input } from "./Inspection.js";
 import type { BuildsApi } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 export function InspectionStation({ slug, machineId, orderId, api }: { slug: string; machineId: string; orderId: string; api: BuildsApi }) {
  usePageTitle("Inspection station");
  const setsUp = useRoleAtLeast(ADMIN_TIER), mayRevoke = useCan("digifab:revoke-station"); const call = useBoardAction(slug), confirm = useConfirm(), qc = useQueryClient();
@@ -22,7 +23,7 @@ export function InspectionStation({ slug, machineId, orderId, api }: { slug: str
  const shownFront = front ?? current?.front_file_id ?? "", shownBack = back ?? current?.back_file_id ?? "";
  const area = useRef<HTMLFormElement>(null), [photoSide, setPhotoSide] = useState<"Front" | "Back">("Front");
  useEffect(() => { setFront(null); setBack(null); setStatus(current?.status === "pass" ? "pass" : "fail"); setDefects(current?.defects ?? []); setNotes(current?.notes ?? ""); setSerial(current?.serial_code ?? ""); setTested(false); }, [current?.id, current?.revision, ordinal]);
- const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["inspection-resources", slug, orderId] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, orderId] }); }, onError: e => setError((e as Error).message) });
+ const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["inspection-resources", slug, orderId] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, orderId] }); }, onError: e => setError(errorSentence(e)) });
  usePasteImage(area, { accept: "image/jpeg,image/png,image/webp", enabled: !!credential && !operation.isPending && !order.data?.assembly.finish_intent, onFiles: files => { const file = files[0]; if (file) operation.mutate(async () => { const out = await api.uploadBoardFile(file); (photoSide === "Front" ? setFront : setBack)(out.id); }); } });
  const bench = order.data?.assembly.inspection_machine, belongs = bench?.id === machineId;
  const locked = !!order.data?.assembly.finish_intent || order.data?.assembly.state === "tested";

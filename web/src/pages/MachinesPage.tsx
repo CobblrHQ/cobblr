@@ -74,6 +74,7 @@ import { readRecordLoan } from "@cobblr/platform-contract/loan";
 import { ListNearSpellings } from "../components/ListNearSpellings";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
+import { errorSentence } from "@cobblr/platform-web";
 
 const ENTITY_KIND = "machines:machine";
 
@@ -390,7 +391,7 @@ export function MachinesPage({
       setSelected(new Set());
       void qcM.invalidateQueries({ queryKey: ["machines", activeSlug] });
     },
-    onError: (e) => toastM.error((e as Error).message),
+    onError: (e) => toastM.error(errorSentence(e)),
   });
   function toggleRow(id: string, checked: boolean) {
     setSelected((s) => {
@@ -416,7 +417,7 @@ export function MachinesPage({
       setSelected(new Set());
       void qcM.invalidateQueries({ queryKey: ["machines", activeSlug] });
     },
-    onError: (e) => toastM.error((e as Error).message),
+    onError: (e) => toastM.error(errorSentence(e)),
   });
 
   return (
@@ -889,7 +890,7 @@ function SaveViewModal({
       toast.success(`Saved view “${v.name}”`);
       onSaved(v);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   if (!open) return null;
@@ -1221,7 +1222,7 @@ export function MachineDetailModal({
       void qc.invalidateQueries({ queryKey: ["machine", activeSlug, machineId] });
       void qc.invalidateQueries({ queryKey: ["machines", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't save that change: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   // The machine ROW is always `machines:machine` (attachments, actions, native
   // fields), but a bundle ships its custom field defs (hotend, firmware, …) and
@@ -1787,7 +1788,7 @@ export function NewMachineModal({
           await api.createDigifabLink(activeSlug, { connection_id: directConn.id, remote_device_id: directDeviceId, remote_device_name: dev?.name ?? null, machine_id: m.id, machine_label: name.trim() });
         }
       } catch (e) {
-        toast.error(`${capitalise(noun ?? words.device)} created, but linking failed: ${e instanceof ApiError ? e.message : String(e)}`);
+        toast.error(`${capitalise(noun ?? words.device)} created, but linking failed: ${errorSentence(e)}`);
       }
       return m;
     },

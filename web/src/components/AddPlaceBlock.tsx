@@ -11,6 +11,7 @@ import { api, ApiError } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { addedPlaceSentence } from "../lib/scan-place-words";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function AddPlaceBlock({
   itemId,
@@ -37,7 +38,7 @@ export function AddPlaceBlock({
       toast.success(addedPlaceSentence(r.entity_title || merge.title, r.added_place ?? { location_name: null, qty: scanned }));
       onDone?.();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div data-testid="add-place" className="flex flex-wrap items-center gap-2 text-xs" onClick={(e) => e.stopPropagation()}>

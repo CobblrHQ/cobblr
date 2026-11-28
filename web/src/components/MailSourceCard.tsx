@@ -12,7 +12,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Mail, RefreshCw } from "lucide-react";
 import { relativeTime, useToast } from "@cobblr/platform-web";
-import { ApiError, api, type AiProviderDef, type MailSourceView, type UserConnection } from "../lib/api";
+import { api, type AiProviderDef, type MailSourceView, type UserConnection } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** The platform's own list, spelled for a person. Mirrors STORE_SENDER_DOMAINS
  *  on the server by family, not by domain, since "amazon.co.uk" beside
@@ -38,7 +39,7 @@ export function OAuthConnectPanel({
     onSuccess: ({ url }) => {
       window.location.assign(url);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div className="space-y-3">
@@ -110,12 +111,12 @@ export function MailSourceRow({ connection, orgName }: { connection: UserConnect
       }
       void qc.invalidateQueries({ queryKey: ["mail-sources"] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const reconnect = useMutation({
     mutationFn: () => api.startOAuthConnect(provider?.connect?.start ?? "/me/mail-sources/gmail/start", me?.org_ids[0] ?? ""),
     onSuccess: ({ url }) => window.location.assign(url),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   if (!me) return null;
   const st = me.state;

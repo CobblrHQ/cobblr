@@ -1,4 +1,5 @@
 // Turning a browser pairing failure into something a person can act on.
+import { deviceRefusal } from "./device-refusal";
 //
 // The case that motivated this: a TYPONOS PM240 is a Bluetooth CLASSIC printer.
 // Paired in macOS it shows up in Chrome's chooser, and picking it throws
@@ -44,7 +45,8 @@ const NOT_FOUND = /No Services found|NotFoundError.*services/i;
  *  another one does. */
 const SERIAL_OPEN_FAILED = /Failed to open serial port|open.*on .?SerialPort/i;
 
-export function explainPairingFailure(e: unknown): PairingFailure {
+export function explainPairingFailure(e: unknown, door: "bluetooth" | "serial" = "bluetooth"): PairingFailure {
+  // failure-text-ok: the raw text is matched for a known signature below and never shown; deviceRefusal words the rest
   const raw = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
 
   // A cancelled chooser is a normal outcome; callers drop it rather than shout.
@@ -78,5 +80,6 @@ export function explainPairingFailure(e: unknown): PairingFailure {
     };
   }
 
-  return { message: raw, remedy: "none" };
+  // Anything else is said by the one device reader, never as the browser's own text (#9795).
+  return { message: deviceRefusal(e, door) ?? "", remedy: "none" };
 }

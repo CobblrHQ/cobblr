@@ -17,7 +17,7 @@ import { SearchInput, editOf, stillAsking, useConfirm, usePageTitle, useToast } 
 import { EMPTY_PLAN_DRAFT, PLANNED_PREFIX, bodyAsApplied, draftSummary, plannedRack, renamePlannedRack, type PlanDraftBody } from "@cobblr/platform-contract/plan-draft";
 import { parseOuterSize } from "@cobblr/platform-contract/outer-size";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { ApiError, api, type PlanDraft } from "../lib/api";
+import { api, type PlanDraft } from "../lib/api";
 import { useLayoutBoard } from "../lib/useLayoutBoard";
 import { reorderTo, shelfRow } from "../lib/planFit";
 import type { Board } from "../lib/layoutBoard";
@@ -31,6 +31,7 @@ import { formatLength, parseLength } from "../lib/lengthUnits";
 import type { Location } from "../lib/api";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { errorSentence } from "@cobblr/platform-web";
 
 const countOf = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -152,7 +153,7 @@ export function PlanLayoutPage() {
     },
     onError: (e) => {
       setSaveFailed(true);
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
     onSettled: (_r, _e, v) => {
       // A newer change waited for this save: send it now, so an older body
@@ -218,12 +219,12 @@ export function PlanLayoutPage() {
       void qc.invalidateQueries({ queryKey: ["plan-drafts", slug, roomId] });
       pick(d.id, null);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const rename = useMutation({
     mutationFn: (name: string) => api.planDraftUpdate(slug, draft!.id, { name }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["plan-drafts", slug, roomId] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const discard = useMutation({
     mutationFn: (d: PlanDraft) => api.planDraftDelete(slug, d.id),
@@ -231,7 +232,7 @@ export function PlanLayoutPage() {
       void qc.invalidateQueries({ queryKey: ["plan-drafts", slug, roomId] });
       pick(null, null);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const refreshRoom = () => {
     void qc.invalidateQueries({ queryKey: ["plan-drafts", slug, roomId] });
@@ -245,7 +246,7 @@ export function PlanLayoutPage() {
       refreshRoom();
       toast.success(r.note);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const apply = useMutation({
     // The body confirmed goes with it: the server applies it only if it is
@@ -260,7 +261,7 @@ export function PlanLayoutPage() {
     // with Undo (#6369): either way the room is read again.
     onError: (e) => {
       refreshRoom();
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     },
   });
 
@@ -561,7 +562,7 @@ function AisleCheck({ slug, room }: { slug: string; room: Location }) {
       return api.updateLocation(slug, room.id, editOf(room, { metadata: jsonbPatchBetween(room.metadata, metadata) }));
     },
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["core-locations", slug] }),
-    onError: (e) => toast.error(`Could not change the aisle check: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e) => toast.error(`Could not change the aisle check: ${errorSentence(e)}`),
   });
   if (!bound) return null;
   return (

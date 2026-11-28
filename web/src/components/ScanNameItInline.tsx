@@ -5,8 +5,9 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ScanInboxItem } from "../lib/api";
+import { api, type ScanInboxItem } from "../lib/api";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Inline "name it yourself" for a scan that couldn't be auto-identified (a bare
  *  photo with no vision provider). Naming it triggers a server re-match, so the
@@ -39,7 +40,7 @@ export function ScanNameItInline({
       toast.success("Got it - finding the right table…");
       onNamed?.(row);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <div className="mt-1.5" onClick={(e) => e.stopPropagation()}>

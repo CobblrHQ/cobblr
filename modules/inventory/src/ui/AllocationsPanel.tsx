@@ -11,6 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInventory } from "./context";
 import type { AllocationStatus } from "./api";
 import { withArticle } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function AllocationsPanel({ partId }: { partId: string }) {
   const { api } = useInventory();
@@ -114,7 +115,7 @@ function ReserveForm({ partId }: { partId: string }) {
       setError(null);
     },
     onError: (e: unknown) => {
-      setError((e as Error).message);
+      setError(errorSentence(e));
     },
   });
 

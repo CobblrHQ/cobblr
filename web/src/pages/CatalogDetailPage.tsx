@@ -10,11 +10,12 @@ import { ContributedDetailPanels } from "../panels/registry";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Download, Library, Upload } from "lucide-react";
 import { BackToTop, CustomFieldsPanel, Modal, useToast, usePageTitle, SearchInput, QueryError } from "@cobblr/platform-web";
-import { ApiError, api, type CatalogEntry, type CatalogSchema } from "../lib/api";
+import { api, type CatalogEntry, type CatalogSchema } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { CatalogFieldValue, NoImage } from "../components/CatalogFieldValue";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 export function CatalogDetailPage() {
   const { activeSlug } = useActiveOrg();
   const { id } = useParams<{ id: string }>();
@@ -50,7 +51,7 @@ export function CatalogDetailPage() {
   const setField = useMutation({
     mutationFn: (metadata: Record<string, unknown>) => api.updateCatalog(activeSlug, id!, editOf(catalogQ.data, { metadata })),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["core-catalog", activeSlug, id] }),
-    onError: (e) => toast.error(`Couldn't save that change: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e) => toast.error(`Couldn't save that change: ${errorSentence(e)}`),
   });
   const PAGE_SIZE = 60;
   const entriesQ = useInfiniteQuery({
@@ -383,7 +384,7 @@ function ImportCsvModal({
       onDone();
     },
     onError: (err) => {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     },
   });
 

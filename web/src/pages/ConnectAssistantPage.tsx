@@ -10,6 +10,7 @@ import { StatusRow, useLater, useToast, usePageTitle } from "@cobblr/platform-we
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import { assistantClients, mcpEndpoint } from "../lib/assistant-connect";
+import { errorSentence } from "@cobblr/platform-web";
 
 const SECTION = "rounded-lg border border-line dark:border-slate-600 p-4";
 
@@ -40,7 +41,7 @@ export function ConnectAssistantPage() {
         expires_at: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
       }),
     onSuccess: (r) => setToken(r.token),
-    onError: (e) => toast.error(`Couldn't create a token: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't create a token: ${errorSentence(e)}`),
   });
 
   if (!slug) return <div className="text-sm text-faint">No active workspace.</div>;
@@ -153,7 +154,7 @@ function ConnectedApps() {
       toast.success(`Disconnected. It can no longer reach ${productName()}.`);
       void qc.invalidateQueries({ queryKey: ["oauth-grants"] });
     },
-    onError: (e) => toast.error(`Couldn't disconnect it: ${(e as Error).message}`),
+    onError: (e) => toast.error(`Couldn't disconnect it: ${errorSentence(e)}`),
   });
   const items = grants.data?.items ?? [];
   return (

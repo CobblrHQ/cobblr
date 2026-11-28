@@ -37,6 +37,7 @@ import { pointAtInNav } from "../lib/navPointer";
 import { announceJustFiled } from "../lib/justFiled";
 import { installMadeTheTable, installToastLine } from "../lib/installSummary";
 import { useDetailRoute, useListRoute } from "../lib/useDetailRoute";
+import { errorSentence } from "@cobblr/platform-web";
 
 export interface CameraScanTarget {
   into: string | null;
@@ -308,7 +309,7 @@ export function ScanResultModal({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       onClose("handled");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Paired-scan: the scanned product IS the active bin. One tap writes the
@@ -323,7 +324,7 @@ export function ScanResultModal({
       onBinMade?.({ id: r.location_id, name: r.location_name }, r.item);
       onClose("handled");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const intoBin = useMutation({
     mutationFn: () => api.confirmScanIntoLocation(activeSlug, item!.id, scanAreaId ?? undefined),
@@ -333,7 +334,7 @@ export function ScanResultModal({
       void qc.invalidateQueries({ queryKey: ["locations", activeSlug] });
       onClose("handled");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Tap a strip tile → that shot becomes the item's display photo. The same
@@ -345,7 +346,7 @@ export function ScanResultModal({
       setItem(fresh);
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // ONE TAP FROM SCAN TO FILED (#3789). Opened from the plain camera there
@@ -414,7 +415,7 @@ export function ScanResultModal({
         toast.success(`Filed in ${label}.`);
       }
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const discard = useMutation({
@@ -423,7 +424,7 @@ export function ScanResultModal({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       onClose("handled");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // The viewfinder frame captured AT the scan moment, as a LOCAL object URL —

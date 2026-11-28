@@ -1,3 +1,4 @@
+import { deviceRefusal } from "./device-refusal";
 export interface NfcRecord {
   recordType: string;
   data: DataView;
@@ -31,10 +32,5 @@ export function nfcUrl(records: readonly NfcRecord[]): string | null {
 }
 
 export function nfcFailure(error: unknown): string {
-  if (error && typeof error === "object" && "name" in error) {
-    if (error.name === "NotAllowedError") return "Allow NFC access in Chrome, then try again.";
-    if (error.name === "NotSupportedError") return "Turn on NFC on your phone and use a writable NFC tag.";
-    if (error.name === "NotReadableError") return "Could not read the tag. Hold it still near your phone and try again.";
-  }
-  return "Could not use the tag. Check that NFC is on and the tag is writable, then try again.";
+  return deviceRefusal(error, "nfc") ?? "";
 }

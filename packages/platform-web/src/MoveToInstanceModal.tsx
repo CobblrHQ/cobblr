@@ -16,6 +16,7 @@ import { useEffect, useState } from "react";
 import { Modal } from "./Modal";
 import { carryFieldNames, moveDestinations, type InstanceOption } from "./move-destinations";
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "./MutationError";
 
 type CarryField = { name: string; display_label: string; type: string; count: number };
 
@@ -168,7 +169,7 @@ export function MoveToInstancePanel({
       onMoved(res.moved.length, label, undo);
       onClose();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

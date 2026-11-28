@@ -6,9 +6,10 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type PersonalDocumentsReaderView } from "../lib/api";
+import { api, type PersonalDocumentsReaderView } from "../lib/api";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { errorSentence } from "@cobblr/platform-web";
 
 const LOCAL = "local";
 
@@ -44,7 +45,7 @@ export function PersonalDocumentsReader() {
       setPicked(null);
       setAgreed(false);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const v = view.data;
   if (!v) return null;

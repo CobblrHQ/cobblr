@@ -18,6 +18,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, QueryError } from "@cobblr/platform-web";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import { useKindLabels } from "../lib/useKindLabels";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** What a surface shows, in the words the Publish form offers it by. */
 const SOURCE_WORDS: Record<string, string> = { view: "Saved view", collection: "Collection", app: "App" };
@@ -44,7 +45,7 @@ export function SurfacesPage() {
       toast.success("Surface turned off. Its link no longer opens.");
       void qc.invalidateQueries({ queryKey: ["surfaces", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(`Couldn't revoke that: ${e instanceof ApiError ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't revoke that: ${errorSentence(e)}`),
   });
 
   const items = list.data?.items ?? [];
@@ -621,7 +622,7 @@ function CreateSurfaceModal({
             toast.info("Public URL copied to clipboard");
             onCreated();
           } catch (err) {
-            const msg = err instanceof ApiError ? err.message : String(err);
+            const msg = errorSentence(err);
             toast.error(msg);
           }
         }}

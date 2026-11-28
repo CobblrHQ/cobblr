@@ -22,6 +22,7 @@ import type { BlockedAction } from "@cobblr/platform-contract/blocked-action";
 import { api, ApiError, type ApprovalRequestView } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { clearBlockedAction, settleBlockedAction, subscribeBlockedAction, type RaisedBlock } from "../lib/blocked-action";
+import { errorSentence } from "@cobblr/platform-web";
 
 const PRIMARY = "inline-flex items-center gap-1.5 rounded-md bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white px-3 py-1.5 text-sm font-medium";
 const SECONDARY = "rounded-md border border-line dark:border-slate-600 px-3 py-1.5 text-sm";
@@ -87,7 +88,7 @@ function TurnOnSheet({ raised, onClose }: { raised: RaisedBlock; onClose: () => 
         await api.request(raised.refused.method, raised.refused.path, raised.refused.body ?? undefined);
         return { finished: true as const };
       } catch (e) {
-        return { finished: false as const, message: e instanceof Error ? e.message : String(e) };
+        return { finished: false as const, message: errorSentence(e) };
       }
     },
     onSuccess: (r) => {
@@ -103,7 +104,7 @@ function TurnOnSheet({ raised, onClose }: { raised: RaisedBlock; onClose: () => 
       else toast.success(`${names} is on. Do it again from here.`);
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   return (
     <Modal
@@ -157,7 +158,7 @@ function AskSheet({ raised, onClose }: { raised: RaisedBlock; onClose: () => voi
         route: location.pathname,
       }),
     onSuccess: (r) => setAsked(r.request),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const withdraw = useMutation({
     mutationFn: (id: string) => api.withdrawApprovalRequest(activeSlug, id),
@@ -165,7 +166,7 @@ function AskSheet({ raised, onClose }: { raised: RaisedBlock; onClose: () => voi
       toast.info("Request withdrawn.");
       onClose();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // Already waiting on the same thing: say so, offer to take it back.
@@ -298,7 +299,7 @@ function ResumeSheet({ requestId }: { requestId: string }) {
         await api.request(r.resume.method, r.resume.path, r.resume.body ?? undefined);
         outcome = { ok: true };
       } catch (e) {
-        outcome = { ok: false, status: e instanceof ApiError ? e.status : undefined, message: e instanceof Error ? e.message : String(e) };
+        outcome = { ok: false, status: e instanceof ApiError ? e.status : undefined, message: errorSentence(e) };
       }
       await api.completeApprovalRequest(activeSlug, requestId, outcome).catch(() => undefined);
       return outcome;
@@ -322,7 +323,7 @@ function ResumeSheet({ requestId }: { requestId: string }) {
         // A yes taken back between opening this and pressing Finish: read the
         // request again, so the sheet offers asking again instead of a dead end.
         void qc.invalidateQueries({ queryKey: ["approval-request", activeSlug, requestId] });
-      } else toast.error(e instanceof ApiError ? e.message : String(e));
+      } else toast.error(errorSentence(e));
     },
   });
   const again = useMutation({
@@ -332,7 +333,7 @@ function ResumeSheet({ requestId }: { requestId: string }) {
       void qc.invalidateQueries({ queryKey: ["approval-requests", activeSlug] });
       leave();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   if (dismissed) return null;

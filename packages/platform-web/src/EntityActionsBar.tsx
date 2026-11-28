@@ -28,6 +28,7 @@ import { RecordSendBack } from "./RecordSendBack";
 import { RecordSuggestions } from "./RecordSuggestions";
 import { RecordShareNote } from "./RecordShareNote";
 import type { PlatformAction, PlatformActionBinding } from "./types";
+import { errorSentence } from "./MutationError";
 
 interface Props {
   /** What this record is called, for the "ask Cobb about it" chip. Without it
@@ -113,7 +114,7 @@ export function EntityActionsBar({ entityKind, entityId, entityLabel, className,
     try {
       await api.setRecordActionPin!(orgSlug, entityKind, item.id, pinned);
       await qc.invalidateQueries({ queryKey: ["platform-actions", orgSlug, entityKind] });
-    } catch (e) { toast.error((e as Error).message); }
+    } catch (e) { toast.error(errorSentence(e)); }
   };
   const entry = (item: RecordActionDescriptor, primary = false) => (
     <div key={item.id} className={primary ? "flex items-center gap-1" : "rounded-lg p-2 hover:bg-subtle"}>

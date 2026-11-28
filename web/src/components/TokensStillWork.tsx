@@ -1,6 +1,7 @@
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, ApiError, type TokensStillWorking } from "../lib/api";
+import { api, type TokensStillWorking } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** After a new password: sessions ended, API tokens did not. Says which still work and offers to end them; leaving
  *  them is the default, since a bridge or an automation may depend on one. */
@@ -10,7 +11,7 @@ export function TokensStillWork({ tokens, onDone }: { tokens: TokensStillWorking
   const end = useMutation({
     mutationFn: () => api.endMyApiTokens(),
     onSuccess: (r) => setSaid(r.message),
-    onError: (e) => setFailed(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => setFailed(errorSentence(e)),
   });
   return (
     <div data-testid="tokens-still-work" className="rounded-lg border border-line dark:border-slate-700 bg-subtle dark:bg-slate-800 p-3 space-y-2 text-sm text-content dark:text-slate-200">

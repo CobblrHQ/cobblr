@@ -11,9 +11,10 @@ import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Library, ArrowLeft } from "lucide-react";
 import { useToast, usePageTitle, SearchInput, QueryError } from "@cobblr/platform-web";
-import { ApiError, api, type CatalogEntry, type Catalog } from "../lib/api";
+import { api, type CatalogEntry, type Catalog } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { recordHref } from "@cobblr/platform-contract/instance-detail";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function CatalogMatchPage() {
   usePageTitle("Match to catalog");
@@ -92,7 +93,7 @@ export function CatalogMatchPage() {
       });
     },
     onError: (err) => {
-      toast.error(err instanceof ApiError ? err.message : String(err));
+      toast.error(errorSentence(err));
     },
   });
 

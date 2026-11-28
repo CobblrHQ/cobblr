@@ -11,7 +11,7 @@ import { Link } from "react-router-dom";
 import { isEdgeManagerUrl, edgeInstanceOf } from "@cobblr/platform-contract/edge-bridge-client";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Printer as PrinterIcon, Wifi, Send, Pencil, Star, Bluetooth, Activity } from "lucide-react";
-import { ApiError, api, type Printer, type PrinterInput } from "../lib/api";
+import { api, type Printer, type PrinterInput } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useEnabledModules } from "../lib/useEnabledModules";
 import { Modal, useToast, useConfirm, usePageTitle, printLabelOverBluetooth, connectPrinter, closePrinter, isWebBluetoothAvailable, NO_WEB_BLUETOOTH, readSerialPrinterStatus, ConnectPrinterModal, setPrinterStatus, clearPrinterStatus, type SerialPrinterIdentity, type BluetoothPrinterSettings, isLocalBridgePrinter, testLocalBridge, printerDisplayName, describeReportedMedia, usePrinterStatus, PrinterReadout, allowLocalAccess, SecretInput, AddressInput } from "@cobblr/platform-web";
@@ -19,6 +19,8 @@ import { mmToDots, dotsToMm, mmToInch, thermalFootprint, matchProfile, type Feed
 
 import { EdgeConnectField, type EdgeConnectValue } from "../components/EdgeConnectField";
 import { PrinterStatusChip } from "../components/PrinterStatusChip";
+import { errorSentence } from "@cobblr/platform-web";
+import { readServerAddress, serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 
 /** UTF-8-safe base64 — btoa() alone throws on non-Latin1 chars (em dash, etc.). */
 function toBase64(s: string): string {
@@ -66,7 +68,7 @@ export function PrintPage({ embedded = false }: { embedded?: boolean } = {}) {
       );
       toast.success(`Test label printed to ${r.deviceName} (${r.bytes} bytes)`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBtBusy(null);
     }
@@ -102,7 +104,7 @@ export function PrintPage({ embedded = false }: { embedded?: boolean } = {}) {
       // and battery are the answer to the question someone is actually asking.
       toast.success(r.detail ? `Connected: ${r.detail}` : "Connected");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const printTest = useMutation({
@@ -115,7 +117,7 @@ export function PrintPage({ embedded = false }: { embedded?: boolean } = {}) {
         job_name: "cobblr-test",
       }),
     onSuccess: (r) => toast.success(`Sent: job ${r.jobId} (${r.state})`),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const del = useMutation({
@@ -124,7 +126,7 @@ export function PrintPage({ embedded = false }: { embedded?: boolean } = {}) {
       toast.success("Printer removed");
       void invalidate();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const items = list.data?.items ?? [];
@@ -280,7 +282,7 @@ export function PrintPage({ embedded = false }: { embedded?: boolean } = {}) {
                       });
                     } catch (e) {
                       setSerialStatus((s) => { const n = { ...s }; delete n[p.id]; return n; });
-                      toast.error(e instanceof Error ? e.message : String(e));
+                      toast.error(errorSentence(e));
                     }
                   }}
                   disabled={serialStatus[p.id] === "reading"}
@@ -484,8 +486,9 @@ function PrinterModal({
    *  print. Unauthenticated on purpose: the root is not token-gated, so
    *  discovery works before you have pasted the token. */
   async function findInstances(): Promise<void> {
-    const base = brLocalUrl.trim().replace(/\/+$/, "");
-    if (!base) return;
+    const typed = readServerAddress(brLocalUrl);
+    if (!typed.ok || !typed.url) return;
+    const base = typed.url.replace(/\/+$/, "");
     setBrFinding(true);
     try {
       const res = await fetch(`${base}/`, { headers: { accept: "application/json" } });
@@ -609,7 +612,7 @@ function PrinterModal({
       }
       toast.success(`Detected ${detected.label}. Review and save.`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setDetecting(false);
     }
@@ -676,7 +679,7 @@ function PrinterModal({
                 ? {
                     bridge: {
                       instance: brInstance.trim() || undefined,
-                      bridgeUrl: brLocalUrl.trim() || undefined,
+                      bridgeUrl: brLocalUrl.trim() ? serverAddressToSave(brLocalUrl) : undefined,
                       token: brToken.trim() || undefined,
                       bridgeName: brName.trim() || undefined,
                       widthDots: mmToDots(Number(brWidthMm) || 40),
@@ -694,7 +697,7 @@ function PrinterModal({
       toast.success(printer ? "Printer saved" : "Printer added");
       onSaved();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : String(e));
+      toast.error(errorSentence(e));
     } finally {
       setBusy(false);
     }
@@ -906,7 +909,7 @@ function PrinterModal({
             <div className="grid grid-cols-2 gap-2">
               <label className="block">
                 <div className="text-xs text-muted mb-1">Bridge address (optional)</div>
-                <AddressInput className={field + " font-mono"} value={brLocalUrl} onChange={(e) => { setBrLocalUrl(e.target.value); setBrFound(null); }} placeholder="http://127.0.0.1:8077 or http://<host>:8077" />
+                <AddressInput className={field + " font-mono"} value={brLocalUrl} onValue={(v) => { setBrLocalUrl(v); setBrFound(null); }} placeholder="http://127.0.0.1:8077 or http://<host>:8077" />
               </label>
               <label className="block">
                 <div className="text-xs text-muted mb-1">Bridge token (optional)</div>

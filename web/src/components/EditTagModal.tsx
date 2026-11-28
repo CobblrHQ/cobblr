@@ -4,6 +4,7 @@ import { fieldNeed, FieldPack, RecordFormModal, DragInput, useConfirm, useToast,
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { ApiError, api, type TagRecord } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 
 function descendantIds(tags: TagRecord[], rootId: string): Set<string> {
   const out = new Set<string>();
@@ -83,7 +84,7 @@ export function EditTagModal({
             toast.success(`Put ${back.name} back on ${back.assignments} ${back.assignments === 1 ? "record" : "records"}.`);
             onUndone?.(tag.id);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : String(e));
+            toast.error(errorSentence(e));
           }
         },
       });

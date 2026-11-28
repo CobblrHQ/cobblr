@@ -325,6 +325,51 @@ function writesNothingNew(p: PlannedRow, ref: ParentRef, planned: PlannedRow[], 
   return Object.entries(p.metadata).every(([key, value]) => same(value, held.metadata?.[key]));
 }
 
+/** One place holds one of a name (siblings.ts). A file matched by a key names
+ *  its places by that key, so two of its rows can put two Shelf 1s in one
+ *  rack, or move or rename a place onto a neighbour's name. Such a row is
+ *  refused before anything lands, the way the page refuses it: the commit
+ *  writes no duplicate nobody chose (#4115). A row that leaves its place where
+ *  and as it is never is, so an import touching one of two old Shelf 1s still
+ *  goes through. */
+function oneOfANameInEachPlace(planned: PlannedRow[], refs: ParentRef[], holding: Map<string, ExistingPlace>): void {
+  const slot = (parent: string | null, name: string) => `${parent ?? ""}\u0000${name.trim().toLowerCase()}`;
+  const parentOf = (i: number): string | null => {
+    const p = planned[i]!;
+    const ref = refs[i] ?? null;
+    if (!p.parent) return p.id ? (holding.get(p.id)?.parent_id ?? null) : null;
+    if (!ref) return null;
+    return "existing" in ref ? ref.existing : (planned[ref.row]!.id ?? `row:${ref.row}`);
+  };
+  const parentName = (i: number): string | null => {
+    const ref = refs[i] ?? null;
+    if (!planned[i]!.parent) {
+      const at = planned[i]!.id ? holding.get(planned[i]!.id!)?.parent_id : null;
+      return at ? (holding.get(at)?.name ?? null) : null;
+    }
+    if (!ref) return null;
+    return "existing" in ref ? (holding.get(ref.existing)?.name ?? null) : planned[ref.row]!.name;
+  };
+  const inFile = new Set(planned.map((p) => p.id).filter((id): id is string => !!id));
+  const taken = new Set<string>();
+  for (const e of holding.values()) if (!inFile.has(e.id)) taken.add(slot(e.parent_id, e.name));
+  const moving: number[] = [];
+  planned.forEach((p, i) => {
+    const held = p.id ? holding.get(p.id) : undefined;
+    const here = slot(parentOf(i), p.name);
+    if (held && here === slot(held.parent_id, held.name)) taken.add(here);
+    else moving.push(i);
+  });
+  for (const i of moving) {
+    const p = planned[i]!;
+    const here = slot(parentOf(i), p.name);
+    if (taken.has(here)) {
+      const into = parentName(i);
+      p.error ??= `${into ? `"${into}"` : "The top level"} would hold two places called "${p.name.trim()}". Rename one of them in the file`;
+    } else taken.add(here);
+  }
+}
+
 /** Order parents before children, and gather what blocks the commit. */
 function finish(planned: PlannedRow[], refs: ParentRef[], rows: ImportRow[], existing: ExistingPlace[]): ImportPlan {
   const holding = new Map(existing.map((e) => [e.id, e]));
@@ -347,6 +392,7 @@ function finish(planned: PlannedRow[], refs: ParentRef[], rows: ImportRow[], exi
     const held = p.id ? holding.get(p.id) : undefined;
     if (held && !p.error && writesNothingNew(p, refs[i] ?? null, planned, held)) p.action = "unchanged";
   });
+  oneOfANameInEachPlace(planned, refs, holding);
   const order: number[] = [];
   const state = new Map<number, "doing" | "done">();
   const visit = (i: number) => {

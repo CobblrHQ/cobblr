@@ -10,6 +10,7 @@
 import { useEffect, useId, useState } from "react";
 import { useLater } from "./use-later";
 import { Validator } from "@cfworker/json-schema";
+import { errorSentence } from "./MutationError";
 
 // An INTERPRETING validator, never a compiling one. Ajv builds each schema into
 // code with new Function, which the app's Content-Security-Policy refuses once
@@ -38,7 +39,7 @@ export function evaluateJson(
   try {
     parsed = JSON.parse(t);
   } catch (e) {
-    return { value: undefined, valid: false, errors: [`Invalid JSON: ${(e as Error).message}`] };
+    return { value: undefined, valid: false, errors: [`Invalid JSON: ${errorSentence(e)}`] };
   }
   if (opts.schema) {
     let result: { valid: boolean; errors: Array<{ instanceLocation: string; error: string }> } | null;

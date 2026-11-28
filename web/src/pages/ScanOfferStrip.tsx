@@ -12,6 +12,7 @@ import { useToast } from "@cobblr/platform-web";
 import { readInboxOffer } from "@cobblr/platform-contract/share-offer";
 import { api, type ScanInboxItem } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function ScanOfferStrip({ item, slug }: { item: ScanInboxItem; slug: string }) {
   const qc = useQueryClient();
@@ -40,7 +41,7 @@ export function ScanOfferStrip({ item, slug }: { item: ScanInboxItem; slug: stri
       toast.success(d === "taken" ? (inShare && into ? `Taken. It is in ${own.find((o) => o.id === into)?.name ?? "your workspace"}'s inbox.` : `Taken. ${from} is told.`) : d === "passed" ? `Passed. ${from} is told.` : "Left for later.");
       refresh();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const offerBack = useMutation({
     mutationFn: () => api.offerScansToSharer(slug, [item.id]),
@@ -48,13 +49,13 @@ export function ScanOfferStrip({ item, slug }: { item: ScanInboxItem; slug: stri
       toast.success(`Offered to ${sharer.data?.items[0]?.peer_name ?? "them"}.`);
       refresh();
     },
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const resolveSend = useMutation({
     mutationFn: (body: {send_drop_unmapped?: boolean; send_unplaced?: boolean}) => api.updateScanItem(slug, item.id, body),
     onSuccess: refresh,
-    onError: (e) => toast.error((e as Error).message),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const box = "flex flex-wrap items-center gap-2 rounded-lg border border-line bg-subtle px-3 py-2 text-sm text-content dark:border-slate-600";
   const btn = "rounded border border-line px-2 py-1 text-xs text-muted hover:border-accent hover:text-accent disabled:opacity-60 dark:border-slate-600";

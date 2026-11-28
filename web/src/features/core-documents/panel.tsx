@@ -19,6 +19,7 @@ import { SearchInput, relativeTime, useConfirm, useToast, type EntityDetailPanel
 import { api, fetchAuthBlobUrl, type DocumentFindSystem, type DocumentRow, type RecordDocuments } from "../../lib/api";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { errorSentence } from "@cobblr/platform-web";
 
 const key = (slug: string, kind: string, id: string) => ["record-documents", slug, kind, id];
 /** How often an open record looks again for items a library pushed. */
@@ -58,7 +59,7 @@ export function DocumentsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
   });
   const refresh = () => void qc.invalidateQueries({ queryKey: key(activeSlug, kind, ctx.entityId) });
   const refreshHistory = () => void qc.invalidateQueries({ queryKey: ["record-history", activeSlug, kind, ctx.entityId] });
-  const fail = (e: unknown) => toast.error(e instanceof Error ? e.message : String(e));
+  const fail = (e: unknown) => toast.error(errorSentence(e));
   const identity = useRef({ id: ctx.entityId, title: ctx.entityTitle });
 
   useEffect(() => {
@@ -359,7 +360,7 @@ function InstantSetup({ slug, setup }: { slug: string; setup: RecordDocuments["s
   const make = useMutation({
     mutationFn: () => api.createInboundToken(slug, { connector_id: ITEM_ADDED_DOOR, label: `New items from ${setup.library}` }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["inbound-tokens", slug] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const door = tokens.data?.items.find((t) => t.connector_id === ITEM_ADDED_DOOR && t.enabled);
   const url = door ? `${window.location.origin}/api/v1/integrations/${door.connector_id}/${door.token}/webhook` : null;

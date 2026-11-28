@@ -11,6 +11,7 @@ import { api } from "../lib/api";
 import { FEATURED_BUNDLES, type FeaturedBundle } from "../lib/featured-bundles";
 import { worksWithSuggestions, worksWithTipId } from "../lib/works-with";
 import { useTipState } from "../tips/useTipState";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function WorksWith({ module, orgSlug }: { module: string; orgSlug: string }) {
   const qc = useQueryClient();
@@ -38,7 +39,7 @@ export function WorksWith({ module, orgSlug }: { module: string; orgSlug: string
     onSuccess: (_r, b) => {
       toast.success(`${b.manifest.name} installed`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   // It sits under the page it is about, so it also waits for that page to

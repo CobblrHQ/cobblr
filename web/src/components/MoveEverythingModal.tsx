@@ -4,8 +4,9 @@
 import { useState } from "react";
 import { Modal } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
-import { ApiError, api, type Location, type PlaceHolder, type PlaceMove } from "../lib/api";
+import { api, type Location, type PlaceHolder, type PlaceMove } from "../lib/api";
 import { LocationTreePicker } from "./LocationTreePicker";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** Whether a move changed nothing: no thing or place moved and nothing was
  *  deleted, so it has nothing to undo. */
@@ -27,7 +28,10 @@ export function movedSentence(m: PlaceMove, placesLeft = 0): string {
 }
 
 /** What the toast says once Undo has put it back. */
-export function putBackSentence(m: PlaceMove, back: { things: number; places: number; leftWhereTheyAre: number }): string {
+export function putBackSentence(
+  m: PlaceMove,
+  back: { things: number; places: number; leftWhereTheyAre: number; renamed?: Array<{ from: string; to: string }> },
+): string {
   const left = back.leftWhereTheyAre
     ? ` ${countOf(back.leftWhereTheyAre, "thing")} ${back.leftWhereTheyAre === 1 ? "was" : "were"} moved again since, so ${back.leftWhereTheyAre === 1 ? "it stays" : "they stay"} where ${back.leftWhereTheyAre === 1 ? "it is" : "they are"}.`
     : "";
@@ -37,7 +41,9 @@ export function putBackSentence(m: PlaceMove, back: { things: number; places: nu
     : restored.length
       ? `Put ${restored.join(" and ")} back in ${m.from.name}.`
       : `Nothing was put back in ${m.from.name}.`;
-  return `${putBack}${left}`;
+  // A place made there since took its name, so it came back as "(restored)" (#4115).
+  const renamed = (back.renamed ?? []).map((r) => ` ${r.from} came back as ${r.to}, since another ${r.from} is there now.`).join("");
+  return `${putBack}${left}${renamed}`;
 }
 
 export function MoveEverythingModal({
@@ -76,7 +82,7 @@ export function MoveEverythingModal({
         ),
       );
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : String(e));
+      setError(errorSentence(e));
     } finally {
       setBusy(false);
     }

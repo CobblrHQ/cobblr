@@ -15,8 +15,9 @@ import { MutationError, NumberStepper, useToast } from "@cobblr/platform-web";
 import { DEFAULT_STATION_ADDRESS, isStationAddress, normalizeStationCode } from "@cobblr/platform-contract/station-screen";
 import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { errorSentence } from "@cobblr/platform-web";
 
-const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const errText = (e: unknown) => (errorSentence(e));
 
 export function StationDevicesPanel() {
   const { activeSlug: slug } = useActiveOrg();

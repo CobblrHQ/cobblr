@@ -15,6 +15,7 @@ import { Modal, useToast, useConfirm, QueryError } from "@cobblr/platform-web";
 import { api, ApiError } from "../lib/api";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { errorSentence } from "@cobblr/platform-web";
 type Preview = Awaited<ReturnType<typeof api.scanImportPreview>>;
 type Summary = Awaited<ReturnType<typeof api.scanImport>>;
 
@@ -55,7 +56,7 @@ export function ScanImportModal({ slug, open, onClose, onImported }: {
       toast.success(`Import undone. ${countOf(r.items_removed, "item")} removed, ${countOf(r.items_restored, "item")} restored.`);
       if (summary?.run_id === id) setSummary(null);
     } catch (e) {
-      setUndoError(e instanceof Error ? e.message : String(e));
+      setUndoError(errorSentence(e));
     } finally {
       setUndoing(null);
     }

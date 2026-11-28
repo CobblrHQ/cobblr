@@ -20,6 +20,7 @@ import { useDetailRoute } from "../lib/useDetailRoute";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { STALE_DAYS } from "@cobblr/platform-contract/day";
 import { useClearExpired } from "./ClearExpired";
+import { errorSentence } from "@cobblr/platform-web";
 // The merge sheet loads when it is opened (#4945).
 const DuplicateRecordsSheet = lazy(() => import("../pages/DuplicateRecordsSheet").then((m) => ({ default: m.DuplicateRecordsSheet })));
 
@@ -102,7 +103,7 @@ export function DatedCard({ slug, card }: { slug: string; card: DatedCardModel }
         },
       });
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setBusy(null);
     }
@@ -128,7 +129,7 @@ export function DatedCard({ slug, card }: { slug: string; card: DatedCardModel }
         },
       });
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setBusy(null);
     }

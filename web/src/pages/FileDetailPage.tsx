@@ -16,6 +16,7 @@ import { folderPaths, formatBytes, deleteFileMessage } from "../features/core-fi
 import { ContributedDetailPanels } from "../panels/registry";
 import { ImageLightbox } from "../components/ImageLightbox";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { errorSentence } from "@cobblr/platform-web";
 
 export function FileDetailPage() {
   const { id = "" } = useParams<{ id: string }>();
@@ -41,7 +42,7 @@ export function FileDetailPage() {
 
   const paths = useMemo(() => folderPaths(folders.data?.items ?? []), [folders.data]);
   const pathLabel = (folderId: string | null | undefined) => (folderId ? (paths.get(folderId) ?? []).map((f) => f.name).join(" / ") || "a folder" : "Top level");
-  const fail = (err: unknown) => toast.error(err instanceof ApiError ? err.message : (err as Error).message);
+  const fail = (err: unknown) => toast.error(errorSentence(err));
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: ["file", activeSlug, id] });
     void qc.invalidateQueries({ queryKey: ["files", activeSlug] });

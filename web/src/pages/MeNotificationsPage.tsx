@@ -21,6 +21,7 @@ import { Code, useStillAsking, useConfirm, useToast, usePageTitle } from "@cobbl
 import { notificationKeys } from "../lib/notification-keys";
 import { PUSH_QUERY_KEY } from "../lib/usePushHere";
 import { repeatsMessage } from "../lib/notification-lines";
+import { errorSentence } from "@cobblr/platform-web";
 
 const PAGE = 50;
 
@@ -54,17 +55,17 @@ export function MeNotificationsPage() {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: notificationKeys.all() });
     },
-    onError: (e: unknown) => toast.error(`Couldn't mark that read: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't mark that read: ${errorSentence(e)}`),
   });
   const markUnread = useMutation({
     mutationFn: (id: string) => api.meMarkNotificationUnread(id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: notificationKeys.all() }),
-    onError: (e: unknown) => toast.error(`Couldn't mark that unread: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't mark that unread: ${errorSentence(e)}`),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.meDeleteNotification(id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: notificationKeys.all() }),
-    onError: (e: unknown) => toast.error(`Couldn't delete that: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't delete that: ${errorSentence(e)}`),
   });
   const clearRead = useMutation({
     mutationFn: () => api.meClearReadNotifications(),
@@ -72,7 +73,7 @@ export function MeNotificationsPage() {
       toast.success(count === 1 ? "Deleted 1 read notification" : `Deleted ${count} read notifications`);
       void qc.invalidateQueries({ queryKey: notificationKeys.all() });
     },
-    onError: (e: unknown) => toast.error(`Couldn't clear them: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't clear them: ${errorSentence(e)}`),
   });
   const markAll = useMutation({
     mutationFn: async () => {
@@ -84,7 +85,7 @@ export function MeNotificationsPage() {
       toast.success(`Marked ${count} read`);
       void qc.invalidateQueries({ queryKey: notificationKeys.all() });
     },
-    onError: (e: unknown) => toast.error(`Couldn't mark them read: ${e instanceof Error ? e.message : String(e)}`),
+    onError: (e: unknown) => toast.error(`Couldn't mark them read: ${errorSentence(e)}`),
   });
 
   const items = q.data?.pages.flatMap((p) => p.items) ?? [];

@@ -29,6 +29,7 @@ import { Modal } from "./Modal";
 import { MoneyInput } from "./MoneyInput";
 import { useToast } from "./ToastContext";
 import { runUndoSteps, undoStepsOf, useRunAction, type RunOptions } from "./run-action";
+import { errorSentence } from "./MutationError";
 
 const money = (n: number) => formatMoney(centsFromAmount(n));
 const PRICED: ReadonlySet<Disposition> = new Set(["sold", "traded"]);
@@ -109,7 +110,7 @@ export function RecordDisposition({
               const { blocked, told } = e as { blocked?: BlockedAction; told?: boolean };
               if (told) return;
               if (blocked && api.raiseBlocked) api.raiseBlocked(blocked);
-              else toast.error((e as Error).message);
+              else toast.error(errorSentence(e));
             } finally {
               setBusy(false);
             }
@@ -141,7 +142,7 @@ export function RecordDisposition({
                 await shares.refetch();
                 changed();
               } catch (e) {
-                toast.error((e as Error).message);
+                toast.error(errorSentence(e));
               } finally {
                 setBusy(false);
               }
@@ -207,7 +208,7 @@ export function RecordDisposition({
                   try {
                     await runUndoSteps((b) => runAction(b, { undo: "is-undo" }), back);
                   } catch (e) {
-                    toast.error((e as Error).message);
+                    toast.error(errorSentence(e));
                   }
                   changed();
                 },
@@ -236,7 +237,7 @@ function GiveForm({ targets, onCancel, onGive }: { targets: Array<{ link_id: str
         try {
           await onGive(to);
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }
@@ -289,7 +290,7 @@ function GoneForm({ onCancel, onSave }: { onCancel: () => void; onSave: (args: R
         try {
           await onSave({ how, on, ...(PRICED.has(how) && price !== null ? { price } : {}), ...(to.trim() ? { to } : {}), ...(note.trim() ? { note } : {}) });
         } catch (err) {
-          setError((err as Error).message);
+          setError(errorSentence(err));
         } finally {
           setBusy(false);
         }

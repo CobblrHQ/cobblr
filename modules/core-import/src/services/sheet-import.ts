@@ -16,7 +16,8 @@
 // quietly taking their edit away with the import. Asked again with `force`,
 // it goes through with those too.
 
-import { heldInside } from "@cobblr/platform-contract/held-inside";
+import { heldInside, isHeldInside } from "@cobblr/platform-contract/held-inside";
+import { testPauseHere } from "@cobblr/platform-contract/test-faults";
 import { createHash } from "node:crypto";
 import { sql } from "kysely";
 import { fieldTypeTakesUnit, platform, SYSTEM_VIEWER } from "@cobblr/platform-contract";
@@ -876,7 +877,16 @@ export async function undoRun(orgId: string, db: ImportDb, lb: Loopback, runId: 
             hold(s, "nothing can remove it");
             break;
           }
-          await writer.delete(orgId, id);
+          await testPauseHere("core-import.undo-place-before-delete", orgId);
+          // The look above was not under the tree lock: the writer refuses a
+          // place filled since, under it, and that is the same hold (#4115).
+          try {
+            await writer.delete(orgId, id);
+          } catch (err) {
+            if (!isHeldInside(err)) throw err;
+            hold(s, "things are kept there now");
+            break;
+          }
           await done(s.id);
           break;
         }

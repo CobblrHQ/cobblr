@@ -1,4 +1,5 @@
-import { heldInside, type HeldThing } from "@cobblr/platform-contract/held-inside";
+import { heldInside, isHeldInside, type HeldThing } from "@cobblr/platform-contract/held-inside";
+import { registerDeleteOrigin } from "@cobblr/platform-contract/delete-origins";
 import { shareChildrenFor } from "./share-children.js";
 import { isOwnLink } from "./share-sync.js";
 // The mirror: what the owner shares, copied into the share space, kept in step
@@ -441,6 +442,17 @@ export async function copyOf(orgId: string, kind: string, ref: string): Promise<
   return all.items[0]?.id ?? null;
 }
 
+// What a share link made, by each copy's own origin reference: a delete it
+// asks for may take its copies with the record, nothing else (#4115).
+registerDeleteOrigin("share", async (orgId, linkId, things) => {
+  const mine: string[] = [];
+  for (const t of things) {
+    const meta = ((await platform().entities.snapshot(orgId, t.kind, t.id).catch(() => null))?.metadata ?? {}) as Record<string, unknown>;
+    if (String(meta[ORIGIN_REF_KEY] ?? "").startsWith(`${linkId}/`)) mine.push(t.id);
+  }
+  return mine;
+});
+
 /** What the receiving workspace's people put in a copy: everything a delete of
  *  it would take, less the share's own copies (they carry their origin). */
 async function theirsInside(orgId: string, kind: string, id: string): Promise<HeldThing[]> {
@@ -799,7 +811,9 @@ export function registerShareMirrorOps(): void {
     // The copy is this workspace's to fill: one its people have put things in
     // stays, with them, and only stops mirroring (#9775). Copies inside it
     // (a shared shelf under a shared rack) are the share's, not theirs.
-    if (!(await theirsInside(link.org_id, origin.kind, id)).length) await w?.delete(link.org_id, id);
+    if (!(await theirsInside(link.org_id, origin.kind, id)).length) {
+      await w?.delete(link.org_id, id, { origin: { kind: "share", id: link.id } }).catch((err: unknown) => { if (!isHeldInside(err)) throw err; });
+    }
     await meta.deleteFrom("share_copy_base").where("link_id", "=", link.id).where("origin_kind", "=", origin.kind).where("origin_id", "=", origin.id).execute();
   });
 }

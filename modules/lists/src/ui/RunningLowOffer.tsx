@@ -12,6 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ShoppingCart } from "lucide-react";
 import { useStillAsking, usePlatformWeb, useToast, type PlatformWire } from "@cobblr/platform-web";
 import type { ListSummary } from "./api.js";
+import { errorSentence } from "@cobblr/platform-web";
 
 export const RUNNING_LOW_EVENT = "inventory.stock.low";
 const ADD_ITEM = "lists:add-item";
@@ -53,12 +54,12 @@ export function RunningLowOffer({ lists }: { lists: ListSummary[] }) {
       void qc.invalidateQueries({ queryKey: ["wires", orgSlug] });
       toast.success("Things running low will go on that list.");
     },
-    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
   const turnOff = useMutation({
     mutationFn: (id: string) => api.deleteWire!(orgSlug, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["wires", orgSlug] }),
-    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : String(e)),
+    onError: (e: unknown) => toast.error(errorSentence(e)),
   });
 
   if (!can || !events.data?.items.some((e) => e.event === RUNNING_LOW_EVENT) || !wires.data) return null;

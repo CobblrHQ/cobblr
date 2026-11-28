@@ -10,7 +10,7 @@
 import { useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api, ApiError, type WorkspaceAiOrder } from "../lib/api";
+import { api, type WorkspaceAiOrder } from "../lib/api";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { AI_JOB_GROUPS, WHO_ANSWERS_ANCHOR, chainSummary, chainWarnings, sectionWarnings, type AiChainAnswer, type AiJobGroup } from "../lib/ai-chain";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
@@ -18,6 +18,7 @@ import { useToast } from "@cobblr/platform-web";
 import { ServicesInOrder } from "./ServicesInOrder";
 import { JobRow } from "./YourAiDefaults";
 import { PersonalDocumentsReader, usePersonalDocumentsReader } from "./PersonalDocumentsReader";
+import { errorSentence } from "@cobblr/platform-web";
 
 export { WHO_ANSWERS_ANCHOR } from "../lib/ai-chain";
 
@@ -49,12 +50,12 @@ export function WhoAnswersSection() {
         ? api.setWorkspaceAiOrder(activeSlug, job, steps.map((s) => ({ connection: s.credential_id, model: s.model })))
         : api.clearWorkspaceAiOrder(activeSlug, job),
     onSuccess: settle,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const relist = useMutation({
     mutationFn: () => api.getWorkspaceAiOrder(activeSlug, true),
     onSuccess: (next) => qc.setQueryData(aiAvailabilityKeys.workspaceOrder(activeSlug), next),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : String(e)),
+    onError: (e) => toast.error(errorSentence(e)),
   });
 
   const reader = usePersonalDocumentsReader();

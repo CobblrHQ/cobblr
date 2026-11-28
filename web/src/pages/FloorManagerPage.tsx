@@ -12,10 +12,11 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { MAIN_ID, SkipToContent } from "../components/a11y/shell-landmarks";
 import { LaserDrawing } from "../features/digifab/LaserLayout";
 import { api, type MaterialDispatch } from "../lib/api";
+import { errorSentence } from "@cobblr/platform-web";
 const button = "inline-flex min-h-11 items-center justify-center rounded border border-line px-4 py-2 disabled:opacity-50";
 const control = "block min-h-11 w-full rounded border border-line bg-surface px-3 py-2";
 const panel = "min-w-0 rounded-lg border border-line bg-surface p-4 space-y-3";
-const errorText = (e: unknown) => e instanceof Error ? e.message : String(e);
+const errorText = (e: unknown) => errorSentence(e);
 export function FloorManagerPage({ screen = false }: { screen?: boolean }) {
  const { activeSlug: slug } = useActiveOrg();
  usePageTitle("Floor manager");

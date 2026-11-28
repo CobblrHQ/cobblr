@@ -7,13 +7,14 @@
 
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 import { LocationCreate, LocationUpdate } from "./location-fields.js";
-import { duplicateSiblingMessage, siblingNamed } from "./siblings.js";
+import { DUPLICATE_SIBLING, duplicateSiblingMessage, siblingNamed } from "./siblings.js";
 import { DuplicateRecordError, findRowIdByKey, imageId, platform, restoreRow, snapshotRow, snapshotRowTree, restoreRowTree } from "@cobblr/platform-contract";
 import { storedPicture } from "@cobblr/platform-contract/image-reference";
 import { sql, type Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
 import { deletePlace, restoreDeletedPlace, withDescendants } from "./place-delete.js";
-import { movePlace } from "./place-move.js";
+import { HeldInsideError } from "@cobblr/platform-contract/held-inside";
+import { movePlace, PlaceMoveRefused } from "./place-move.js";
 
 let registered = false;
 
@@ -74,6 +75,7 @@ export function registerLocationsWriter(): void {
           description: asStr(given.description),
           notes: asStr(given.notes),
           image_path: storedPicture(given.image_path),
+          duplicate_ok: given.allow_duplicate === true && !!(await siblingNamed(db, asStr(fields.parent_id), given.name)),
         })
         .returning("id")
         .executeTakeFirstOrThrow();
@@ -95,6 +97,7 @@ export function registerLocationsWriter(): void {
       const SERVER_OWNED: Record<string, string> = {
         position: "sibling order is set by dragging in the tree (the reorder endpoint), not by updating a location",
         depth: "depth follows parent_id and is recomputed on every move",
+        duplicate_ok: "it is set by keeping a name another place beside it has (allow_duplicate), not on its own",
       };
       const refused = Object.keys(fields).filter((k) => k in SERVER_OWNED);
       if (refused.length > 0) {
@@ -129,7 +132,19 @@ export function registerLocationsWriter(): void {
       }
       // A move goes through the one seam that refuses a loop (place-move.ts);
       // the throw reaches the assistant, which says why the room stayed put.
-      if (fields.parent_id !== undefined) await movePlace(db, id, asStr(fields.parent_id));
+      if (fields.parent_id !== undefined) {
+        try {
+          await movePlace(db, id, asStr(fields.parent_id), { asName: given.name, allowDuplicate: given.allow_duplicate === true });
+        } catch (e) {
+          // The page's 409, said to the assistant, which then says the shelf is there.
+          if (e instanceof PlaceMoveRefused && e.code === DUPLICATE_SIBLING) throw new DuplicateRecordError(e.message, e.existingId ?? "");
+          throw e;
+        }
+      }
+      if (given.name !== undefined) {
+        const at = (await db.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
+        patch.duplicate_ok = given.allow_duplicate === true && !!(await siblingNamed(db, at, given.name, id));
+      }
       await db
         .updateTable("core_locations_locations")
         .set(patch as never)
@@ -138,8 +153,12 @@ export function registerLocationsWriter(): void {
       void platform().events.emit("core-locations.location.updated", { orgId, locationId: id });
     },
 
-    async delete(orgId, id) {
-      await deletePlace(orgId, id, null);
+    async delete(orgId, id, opts) {
+      // Every delete through here is code's, not a person's (#4115): a place
+      // with anything inside it but what the caller made is refused under
+      // the tree lock, never emptied.
+      const gone = await deletePlace(orgId, id, null, undefined, false, false, { origin: opts?.origin });
+      if (gone === "held_inside") throw new HeldInsideError("This place");
     },
 
     /** Put the row back exactly as it was, id and all (EntityWriter.restore).

@@ -43,6 +43,7 @@ import { unappliedSentence } from "@cobblr/platform-contract/view-caveats";
 import { PART_FIELD_LABELS } from "../part-field-labels";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { errorSentence } from "@cobblr/platform-web";
 
 /** One of this module's lists, as `GET /instances?module=inventory` describes it. */
 interface SiblingList {
@@ -285,7 +286,7 @@ export function PartsListPage() {
       if (got.secretsOmitted) toast.info("Secret fields were left out.");
       toast.success("CSV downloaded.");
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setExporting(false);
     }
@@ -423,7 +424,7 @@ export function PartsListPage() {
       setSelected(new Set());
       void qc.invalidateQueries({ queryKey: ["inventory-parts"] });
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     }
   }
 

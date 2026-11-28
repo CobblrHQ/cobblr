@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 import { CredentialInput } from "./CredentialInput";
 import { useCredentialCheck, type CredentialScope } from "./useCredentialCheck";
 import { groupModels, displayModel } from "../lib/modelGroups";
@@ -17,6 +18,15 @@ export interface CredentialFieldDef {
  *  shipped as a copy-paste — the paste recovery, the visible-while-typing key — landed
  *  on some of them and was missed on the rest, every time, and /me/connections is the
  *  one that got missed. One implementation is the only version of that fix that holds. */
+/** The credentials a form sends: each address field read as a server address
+ *  (#9792), so "localhost:11434" typed on a phone saves as http://localhost:11434;
+ *  a refused one throws its sentence for the save to show. */
+export function credentialsToSave(fields: Record<string, CredentialFieldDef>, creds: Record<string, string>): Record<string, string> {
+  const out = { ...creds };
+  for (const [key, d] of Object.entries(fields)) if (d.format === "uri" && out[key]?.trim()) out[key] = serverAddressToSave(out[key]);
+  return out;
+}
+
 export function CredentialFields({
   fields,
   creds,

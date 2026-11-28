@@ -8,6 +8,7 @@ import { downloadBlob } from "./download-blob";
 import { useToast } from "./ToastContext";
 import { Modal } from "./Modal";
 import { headerButton } from "./CollectionHeader";
+import { errorSentence } from "./MutationError";
 
 export function ExportCsvButton({ kind, q }: { kind: string; q?: string }) {
   const { api, orgSlug, role } = usePlatformWeb();
@@ -27,7 +28,7 @@ export function ExportCsvButton({ kind, q }: { kind: string; q?: string }) {
       if (got.complete) toast.success("Spreadsheet downloaded.");
       else toast.info("Downloaded the first 5,000. Narrow the list with search to get the rest.");
     } catch (err) {
-      toast.error((err as Error).message);
+      toast.error(errorSentence(err));
     } finally {
       setBusy(false);
     }

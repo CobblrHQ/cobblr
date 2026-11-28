@@ -103,7 +103,7 @@ export async function capture<T>(orgId: string, kind: string, id: string, work: 
 
 export function deletionWriter(kind: string, writer: EntityWriter): EntityWriter {
   return Object.assign(Object.create(writer) as EntityWriter, {
-    delete: async (orgId: string, id: string) => { await captureDelete(orgId, kind, id, () => writer.delete(orgId, id)); },
+    delete: async (orgId: string, id: string, opts?: { origin?: { kind: string; id: string } }) => { await captureDelete(orgId, kind, id, () => writer.delete(orgId, id, opts)); },
   });
 }
 
