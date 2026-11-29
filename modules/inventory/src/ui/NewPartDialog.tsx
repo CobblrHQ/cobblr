@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import type { RenewalReceiptDraft } from "@cobblr/platform-contract/record-creation";
 import { moneyStorageOf } from "@cobblr/platform-contract/money";
 import { CreateDraftNote, EntityThumb, LocationPicker, useCreateDraft, useNewRecordBarcode, RecordFormModal, useToast, useMoneyCurrency, ColourInput, MoneyInput, AddressPicker, fieldInputText, missingRequired, usePasteImage, isKeptOffline, KEPT_SENTENCE, NumberInput } from "@cobblr/platform-web";
@@ -163,13 +164,13 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
     try {
       const draft = await api.renewalDraft(source, entityKind, receiptDraft);
       setReceipt(draft); setName(draft.name); setMeta(m => ({ ...m, ...draft.fields }));
-    } catch (e) { setError(e instanceof Error ? e.message : "Couldn't draft from this receipt"); }
+    } catch (e) { setError(errorSentence(e, "Couldn't draft from this receipt")); }
     finally { setReadingReceipt(false); }
   }
   async function uploadAndDraft(file: File) {
     setReadingReceipt(true); setError(null);
     try { const uploaded = await api.uploadReceipt(file); await readReceipt({ file_id: uploaded.id }); }
-    catch (err) { setError(err instanceof Error ? err.message : "Couldn't read the receipt"); }
+    catch (err) { setError(errorSentence(err, "Couldn't read the receipt")); }
     finally { setReadingReceipt(false); }
   }
   usePasteImage(receiptArea, { enabled: !!receiptDraft && !readingReceipt, accept: "image/*,application/pdf,text/plain,text/csv", onFiles: files => { if (files[0]) void uploadAndDraft(files[0]); } });
@@ -278,7 +279,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
     } catch (e) {
       // Non-fatal: the part was created, and opens. The label they asked for
       // did not queue, so say it, or they wait at the printer for nothing.
-      toast.error(`${displayName} was created, but its label did not queue. ${e instanceof Error ? e.message : ""} Print it from the ${itemNoun.toLowerCase()}'s page.`.replace(/\s+/g, " ").trim());
+      toast.error(`${displayName} was created, but its label did not queue. ${errorSentence(e, "")} Print it from the ${itemNoun.toLowerCase()}'s page.`.replace(/\s+/g, " ").trim());
     }
   }
 
@@ -324,7 +325,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         try {
           await api.attachReceipt(receipt.file_id, part.id);
         } catch (e) {
-          toast.error(`Created, but the receipt did not attach. ${e instanceof Error ? e.message : ""} Attach it from the record's page.`.replace(/\s+/g, " ").trim());
+          toast.error(`Created, but the receipt did not attach. ${errorSentence(e, "")} Attach it from the record's page.`.replace(/\s+/g, " ").trim());
         }
       }
       // Write the pairing AFTER create — needs the part id. Failure
@@ -336,7 +337,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
           await api.createMatchPairing(part.id, matched.id);
         } catch (e) {
           console.error("[NewPartDialog] match pairing failed", e);
-          toast.error(`Created, but the catalog match did not save. ${e instanceof Error ? e.message : ""} Use Match to catalog on its page.`.replace(/\s+/g, " ").trim());
+          toast.error(`Created, but the catalog match did not save. ${errorSentence(e, "")} Use Match to catalog on its page.`.replace(/\s+/g, " ").trim());
         }
       }
       // Link this unit to its parent "type" (the `instance-of` pairing) — same
@@ -346,7 +347,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
           await api.createParentPairing(part.id, parentRef.id);
         } catch (e) {
           console.error("[NewPartDialog] parent pairing failed", e);
-          toast.error(`Created, but it was not linked to ${parentRef.name}. ${e instanceof Error ? e.message : ""}`.replace(/\s+/g, " ").trim());
+          toast.error(`Created, but it was not linked to ${parentRef.name}. ${errorSentence(e, "")}`.replace(/\s+/g, " ").trim());
         }
       }
       if (printLabel) {
@@ -378,8 +379,8 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         return;
       }
       // A refusal of the name is said beside the Name field; anything else below the form.
-      if (err instanceof InventoryApiError && refusesField(err.details, "name")) setNameError(err.message);
-      else setError(err instanceof InventoryApiError ? err.message : `Couldn't create ${itemNoun.toLowerCase()}`);
+      if (err instanceof InventoryApiError && refusesField(err.details, "name")) setNameError(errorSentence(err));
+      else setError(errorSentence(err, `Couldn't create ${itemNoun.toLowerCase()}`));
     } finally {
       setBusy(false);
     }

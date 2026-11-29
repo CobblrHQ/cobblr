@@ -2,6 +2,19 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-11-29
+
+### Security
+- A field limited to people with a permission (a part's description kept to those who may see costs, an asset's serial) no longer comes back through your own activity. "What I did" and your own data export used to carry the whole record as it was before each edit you made, hidden fields included; now they show only what you may read, as the workspace's activity already did.
+
+### Fixes
+- A floor plan drafted from a description twice at once (a second tap while the first was still thinking, or a retry) no longer makes each zone twice. The second draft lands on the zones the first made, a change to the room made while the AI was answering is kept, and a draft that fails partway makes nothing.
+- Applying a layout from two tabs at once (or from the page while Cobb applies it) no longer makes its planned racks twice, leaving one set that Undo could not take away. The second Apply waits for the first and says the layout has already been applied; Undo of a layout waits the same way.
+- A member deleting a room or a rack with places inside it is no longer asked to confirm "Delete 4 places" and then told they need an owner or admin. Pressing Delete goes straight to the sheet that says so and offers to ask. Deleting several ticked places confirms only the ones the member may delete, and names the rooms that need asking.
+- A place is never made twice when two ways of making it run at once. A rack made by hand, by Cobb, by a layout, by a floor plan or by an import while another of them was making the same name in the same place used to land as two places of one name. Now the second sees the first: a layout or floor plan lands on the place already there or says it is in the way, and a CSV import that finds the places changed since it read them imports nothing and asks to be run again.
+- Renaming or moving a place never leaves two places of one name side by side. A shelf renamed to Rack 2 while a Rack 2 was being made in the same room, by hand, by Cobb or by a layout, used to land beside it. Now the second one to save is told the name is taken. An Undo of a delete that runs while a place of the same name is made comes back as "(restored)", as it does when the place was made earlier.
+- Every hosted AI provider (Anthropic, OpenAI, OpenRouter and any OpenAI-compatible service, not only Google) now moves on to the next model when it takes a request and sends nothing for a minute, instead of waiting up to five minutes and saying it could not be reached. A model on your own network is never held to that minute: it still gets the full deadline, and you can give a slow machine longer with the connection's new "Longest wait for an answer" field.
+
 ## 2026-11-28
 
 ### Fixes
@@ -27,6 +40,7 @@ User-facing changes, newest first. Dates are release dates.
 ### Fixes
 - After a power cut, the api waits for its database to finish crash recovery however long it takes, instead of giving up after ten minutes and restarting into the same wait.
 - When the AI model a change is planned on takes the request and then says nothing for two minutes, Cobb now asks the next model on the same connection instead of failing, and the next request starts on the model that answered. When none is left, Cobb says the AI is taking too long to answer, not that it could not be reached.
+- On Google AI Studio, when the model a change is planned on takes the request and sends nothing, Cobb now moves to the next model after one minute instead of two. A model that is still thinking keeps its time: a working one starts answering well inside the minute.
 - When a synced location disappears from Homebox, Snipe-IT or Part-DB, a place you have filled in Cobblr is kept. The sync used to delete the place along with the shelves you made inside it, and the things kept there lost their place. Now the sync stops syncing that place, keeps it with everything in it, and says so in its last run.
 - Undoing a scan, an import or a send no longer deletes a bin, place or record you have since put things in. It stays with everything inside it and says why. A shared copy that people in your workspace have filled also stays when the original is removed.
 

@@ -1,13 +1,15 @@
 #!/usr/bin/env tsx
-// A screen that takes a picture or file (usePhotoPick, usePasteImage) and uploads it keeps what it could not send through useKeptPhotos from @cobblr/platform-web, or says on a // photo-not-kept: line why nothing is lost there.
+// A screen that uploads a picture or file, however it took it, keeps what it could not send through useKeptPhotos from @cobblr/platform-web, or says on a // photo-not-kept: line why nothing is lost there.
 //
 // THE BUG THIS PREVENTS. Offline, a part's photo was dropped with a toast to try again while the banner said changes wait until you're back (2026-11-20, #4115)
 //
-// THE RULE. A .tsx file that takes a picture or a file from the person
-// (usePhotoPick or usePasteImage) AND uploads (api.uploadFile, uploadJson,
-// sendUpload) passes when it sends through useKeptPhotos, which keeps on the
+// THE RULE. A .tsx file that uploads (api.uploadFile, uploadJson,
+// sendUpload), whatever took the file (usePhotoPick, a paste, its own camera,
+// a file input, a share: since #9804, when New bin's camera escaped), passes
+// when it sends through useKeptPhotos, which keeps on the
 // device what could not reach the server and sends it when the connection is
-// back, or calls the scan doors' own keeper, keepShot (web/src/lib/keptShots.ts):
+// back, keeps it with the store's keepPhoto for a door that sends it, or
+// calls the scan doors' own keeper, keepShot (web/src/lib/keptShots.ts):
 // the keeper must really be called, never only named. Otherwise it carries
 // `// photo-not-kept: <why nothing is lost>`: a form that keeps the file until
 // its Save lands, a report that lists the file that failed.
@@ -58,13 +60,15 @@ function* walk(dir: string): Generator<string> {
 /** The check. Return every violation in one file; an empty array is a pass. */
 function check(file: string, src: string): Violation[] {
   if (!file.endsWith(".tsx") || /\/useKeptPhoto\.tsx$/.test(file)) return [];
-  const takes = src.search(/\b(usePhotoPick|usePasteImage)\(/);
-  if (takes < 0) return [];
-  if (!/\bapi\.uploadFile\(|\buploadJson\s*[<(]|\bsendUpload\(/.test(src)) return [];
-  // A keeper the file really calls: useKeptPhotos, or the scan doors' keepShot (web/src/lib/keptShots.ts).
-  if (/\buseKeptPhotos\(|\bkeepShot\(/.test(src)) return [];
+  // Every screen that uploads is judged, whatever took the file: its own
+  // camera, a file input, a share, usePhotoPick or a paste (#9804).
+  const sends = src.search(/\bapi\s*\.\s*uploadFile\(|\.uploadFile\(|\buploadJson\s*[<(]|\bsendUpload\(/);
+  if (sends < 0) return [];
+  // A keeper the file really calls: useKeptPhotos, the store's keepPhoto
+  // (a door kept for another screen's door), or the scan doors' keepShot (web/src/lib/keptShots.ts).
+  if (/\buseKeptPhotos\(|\bkeepPhoto\(|\bkeepShot\(/.test(src)) return [];
   if (/\/\/ photo-not-kept: \S/.test(src)) return [];
-  return [{ file, line: src.slice(0, takes).split("\n").length, what: "takes a picture or file and uploads it, but keeps nothing that could not be sent: a photo taken offline is lost" }];
+  return [{ file, line: src.slice(0, sends).split("\n").length, what: "uploads a picture or file, but keeps nothing that could not be sent: a photo taken offline is lost" }];
 }
 
 const violations: Violation[] = [];

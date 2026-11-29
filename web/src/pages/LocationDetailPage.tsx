@@ -30,7 +30,7 @@ import { childrenOf, pinnedFirst } from "../lib/placeItems";
 import { placeMoveUndo } from "../lib/place-move-undo";
 import { recordHref } from "@cobblr/platform-contract/instance-detail";
 import { countOf } from "@cobblr/platform-contract/plural";
-import { deleteDialogMessage, deletedSentence, restoredSentence } from "../lib/placeDelete";
+import { DELETE_WITH_PLACES_INSIDE, deletePlan, deletedSentence, restoredSentence } from "../lib/placeDelete";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { capabilitiesQuery, useCan } from "../lib/can";
 import { errorSentence } from "@cobblr/platform-web";
@@ -124,6 +124,7 @@ export function LocationDetailPage() {
   // Asked only by who may see costs: every member's room, shelf and bin
   // asked and was refused (#7552).
   const seesCosts = useCan("inventory:view-costs");
+  const mayDeleteInside = useCan(DELETE_WITH_PLACES_INSIDE);
   const recordActions = useRecordActions("core-locations:location");
   // The answer itself, not just whether it allows: a refused or failed ask
   // must still let the place be drawn.
@@ -190,7 +191,7 @@ export function LocationDetailPage() {
   const photo = useMutation({
     mutationFn: (image_path: string | null) => api.setMainPhoto(activeSlug, { entity_kind: "core-locations:location", entity_id: id!, image_path }),
     onSuccess: refreshPhotos,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't change the photo. Try again."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change the photo. Try again.")),
   });
 
   // Drawn once every section has its answer: what is kept here lands above
@@ -365,7 +366,7 @@ export function LocationDetailPage() {
               try {
                 const got = await api.insuranceList(activeSlug, { kind: "core-locations:location", id }, format);
                 downloadBlob(got.blob, got.filename);
-              } catch (e) { toast.error(e instanceof Error ? e.message : "Couldn't make the insurance list."); }
+              } catch (e) { toast.error(errorSentence(e, "Couldn't make the insurance list.")); }
               finally { setExporting(false); }
             }}>{format.toUpperCase()}</button>
           ))}
@@ -545,12 +546,15 @@ export function LocationDetailPage() {
               toast.error(errorSentence(e));
               return;
             }
-            const ok = await confirm({
-              title: `Delete "${l.name}"?`,
-              message: deleteDialogMessage(goes),
-              confirmLabel: goes.places > 0 ? `Delete ${countOf(goes.places + 1, "place")}` : "Delete location",
-              destructive: true,
-            });
+            // A place with places inside is an owner's or admin's to delete: a member
+            // without the permission is not shown a Delete they would be refused after.
+            // The door deletes nothing for them and opens the sheet that asks (placeDelete.ts).
+            const plan = deletePlan([{ id: l.id, name: l.name, goes }], mayDeleteInside);
+            if (!plan.confirm) {
+              remove.mutate();
+              return;
+            }
+            const ok = await confirm({ ...plan.confirm, destructive: true });
             if (ok) remove.mutate();
           }}
           className="text-xs text-faint hover:text-ember-500 inline-flex items-center gap-1.5"

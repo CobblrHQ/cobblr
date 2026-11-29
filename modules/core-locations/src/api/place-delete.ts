@@ -17,7 +17,7 @@
 // about through the writer and so finds this record by that row's id.
 import type { MergedInto } from "./place-gone.js";
 import { restoredName } from "./siblings.js";
-import { lockTree } from "./place-move.js";
+import { withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { platform, restoreRowTree } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import { testFaultHere, testPauseHere } from "@cobblr/platform-contract/test-faults";
@@ -108,8 +108,7 @@ export async function deletePlace(
   let kept = false;
   let done;
   try {
-  done = await db.transaction().execute(async (trx) => {
-    await lockTree(trx);
+  done = await withPlaceLock(db, "delete a place", async (trx) => {
     const ids = await withDescendants(trx, rootId);
     const rows = (await trx.selectFrom(TABLE).selectAll().where("id", "in", ids).orderBy("depth").execute()) as Array<
       Record<string, unknown> & { id: string; name: string }
@@ -174,21 +173,26 @@ export async function restoreDeletedPlace(
   const root = rows.find((r) => r.id === rootId);
   if (!root) return null;
 
-  // The place it was in may have gone since. Then it comes back at the top,
-  // with the places inside it keeping their shape under it.
-  const parentGone =
-    root.parent_id && !(await db.selectFrom(TABLE).select("id").where("id", "=", root.parent_id).executeTakeFirst());
-  const shift = parentGone ? root.depth : 0;
-  // One place never holds two of one name (siblings.ts): a place made since
-  // under the same name keeps it, and this one comes back as "(restored)",
-  // with its id, so its label still finds it (#4115).
-  const into = parentGone ? null : root.parent_id;
   const was = String(root.name);
-  const name = await restoredName(db, into, was, rootId);
-  for (const row of [...rows].sort((a, b) => a.depth - b.depth)) {
-    const image = { ...row, depth: row.depth - shift, ...(parentGone && row.id === rootId ? { parent_id: null } : {}), ...(row.id === rootId ? { name } : {}) };
-    await restoreRowTree(db, TABLE, { image }, "core_locations_");
-  }
+  // Its name is chosen and its rows written back under the tree lock (#7921):
+  // a place made under that name in between would otherwise sit beside it.
+  const name = await withPlaceLock(db, "undo a delete", async (tx) => {
+    // The place it was in may have gone since. Then it comes back at the top,
+    // with the places inside it keeping their shape under it.
+    const parentGone =
+      root.parent_id && !(await tx.selectFrom(TABLE).select("id").where("id", "=", root.parent_id).executeTakeFirst());
+    const shift = parentGone ? root.depth : 0;
+    // One place never holds two of one name (siblings.ts): a place made since
+    // under the same name keeps it, and this one comes back as "(restored)",
+    // with its id, so its label still finds it (#4115).
+    const into = parentGone ? null : root.parent_id;
+    const chosen = await restoredName(tx, into, was, rootId);
+    for (const row of [...rows].sort((a, b) => a.depth - b.depth)) {
+      const image = { ...row, depth: row.depth - shift, ...(parentGone && row.id === rootId ? { parent_id: null } : {}), ...(row.id === rootId ? { name: chosen } : {}) };
+      await restoreRowTree(tx, TABLE, { image }, "core_locations_");
+    }
+    return chosen;
+  });
 
   let things = 0;
   let leftWhereTheyAre = 0;

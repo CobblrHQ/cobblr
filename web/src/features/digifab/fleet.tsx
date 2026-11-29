@@ -30,7 +30,7 @@ import { useState, useMemo, useEffect, useRef, useId, Fragment, type ReactNode }
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2, Wifi, Printer, Send, RefreshCw, AlertTriangle, Layers, X, Ban, Camera, Pause, Play, Thermometer, Sliders, ShieldCheck } from "lucide-react";
-import { ApiError, api, fetchAuthBlobUrl, type DigifabFleet, type DigifabFleetDevice, type DigifabDeviceClass, type DigifabHistory, type DigifabDeviceDetail, type DigifabFileInfo } from "../../lib/api";
+import { api, fetchAuthBlobUrl, type DigifabFleet, type DigifabFleetDevice, type DigifabDeviceClass, type DigifabHistory, type DigifabDeviceDetail, type DigifabFileInfo } from "../../lib/api";
 import { deviceBucket, fleetStatusChip, outOfContactLine } from "../../lib/fleet-status";
 import { BambuConnectWizard } from "../../components/BambuConnectWizard";
 import { BridgePicker } from "../../components/BridgePicker";
@@ -370,7 +370,7 @@ export function EdgeBridgeSetup({ onCreated, onClose, presetDriver, presetName, 
       return { firstId, pairs };
     },
     onSuccess: (result) => { if (result.pairs.length) setCreated(result); else { toast.success(machines.length > 1 ? `${machines.length} machines connected.` : "Machine connected."); onCreated(result.firstId); } },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add the connection(s)."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add the connection(s).")),
   });
   const lbl = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
@@ -654,7 +654,7 @@ function ReorderableRows({ slug, devices, gridCls, spanOf, canDrag, dataVersion,
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["digifab-fleet", slug] }),
     onError: (e) => {
       setCommitted(null);
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save the layout");
+      toast.error(errorSentence(e, "Couldn't save the layout"));
     },
   });
 
@@ -1931,7 +1931,7 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
   const run = useMutation({
     mutationFn: ({ id, params }: { id: string; params?: Record<string, unknown> }) => api.runDigifabControl(slug, connId, deviceId, id, params),
     onSuccess: () => toast.success("Sent - watch the printer"),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't send"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't send")),
   });
   const controls = ctrls.data?.controls ?? [];
   const doRun = async (c: typeof controls[number], params?: Record<string, unknown>) => {
@@ -2250,7 +2250,7 @@ export function FilesPanel({ slug, connId, deviceId, onZoom, history, onOpenPrin
       await api.printDigifabFile(slug, connId, deviceId, name);
       toast.success(`Sent "${name}". The print is starting.`);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't start the print");
+      toast.error(errorSentence(e, "Couldn't start the print"));
     } finally {
       setPrinting(null);
     }
@@ -2299,7 +2299,7 @@ export function FilesPanel({ slug, connId, deviceId, onZoom, history, onOpenPrin
       qc.setQueryData(["digifab-files", slug, connId, deviceId], result);
     } catch (e) {
       // Pressed Refresh: the list stays as it was, and says why it did not change.
-      const reason = `Could not refresh the files. ${e instanceof Error ? e.message : ""}`.trim();
+      const reason = `Could not refresh the files. ${errorSentence(e, "")}`.trim();
       setRefreshError(reason);
       toast.error(reason);
     } finally {
@@ -2436,17 +2436,17 @@ function LanAccessPanel({ slug, connId, deviceId, lan }: { slug: string; connId:
   const save = useMutation({
     mutationFn: () => api.setBambuLan(slug, connId, deviceId, { host: host.trim(), access_code: code.trim() }),
     onSuccess: () => { toast.success("LAN access saved"); setCode(""); inval(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save LAN access"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save LAN access")),
   });
   const clear = useMutation({
     mutationFn: () => api.clearBambuLan(slug, connId, deviceId),
     onSuccess: () => { toast.success("LAN access removed"); setOpen(false); inval(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove LAN access"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove LAN access")),
   });
   const setMode = useMutation({
     mutationFn: (mode: "cloud" | "prefer_lan" | "lan_only") => api.setBambuLan(slug, connId, deviceId, { mode }),
     onSuccess: () => { toast.success("Mode updated"); setOpen(false); inval(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't update mode"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update mode")),
   });
   const MODES: { key: "cloud" | "prefer_lan" | "lan_only"; label: string; desc: string }[] = [
     { key: "cloud", label: "All cloud", desc: "Status, control & history via Bambu's cloud. Works anywhere; no bridge." },
@@ -2565,7 +2565,7 @@ export function PrinterDetailModal({ slug, connId, device, onClose }: { slug: st
         );
       void failQ.refetch();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't take a reading"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't take a reading")),
   });
   const machines = useQuery({ queryKey: ["digifab-all-machines", slug], queryFn: () => fetchAllMachines(slug) });
   const links = useQuery({ queryKey: ["digifab-links", slug], queryFn: () => api.listDigifabLinks(slug) });
@@ -2578,7 +2578,7 @@ export function PrinterDetailModal({ slug, connId, device, onClose }: { slug: st
       await api.createDigifabLink(slug, { connection_id: connId, remote_device_id: device.id, remote_device_name: device.name, machine_id: m.id, machine_label: m.name });
     },
     onSuccess: () => { toast.success("Updated machine link"); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't update link"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update link")),
   });
 
   // "Print again" — clone the source job + send. Only history rows backed by a
@@ -2932,7 +2932,7 @@ export function MachineDigifabPanel({
       setDeviceId("");
       invalidate();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't link."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't link.")),
   });
   const removeLink = useMutation({
     mutationFn: (id: string) => api.deleteDigifabLink(slug, id),
@@ -2940,7 +2940,7 @@ export function MachineDigifabPanel({
       toast.success(`Unlinked from ${words.manager}.`);
       invalidate();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't unlink."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't unlink.")),
   });
 
   const conn = link ? connections.find((c) => c.id === link.connection_id) : undefined;

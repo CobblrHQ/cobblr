@@ -41,8 +41,9 @@ import { checkEntitlement } from "../platform/hosted-seams.js";
 import { disableModuleForOrg, enableModuleForOrg, isDefaultModule, ModuleCannotDisableError, ModuleRetiredError } from "../modules/enable.js";
 import { USER_SOURCE } from "../platform/bundle-claims.js";
 import { baseKindOf } from "../platform/entities.js";
-import { publicHistoryDiff, historyBag } from "../platform/record-history.js";
-import { historyVisibilityForKind, restoreHistoryVersion, HistoryRestoreError } from "../platform/history-restore.js";
+import { historyBag } from "../platform/record-history.js";
+import { readableHistory } from "../platform/readable-history.js";
+import { restoreHistoryVersion, HistoryRestoreError } from "../platform/history-restore.js";
 import { describeChanges } from "../platform/history-describe.js";
 import { getEntry as getModuleEntry } from "../modules/registry.js";
 import { encodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
@@ -1016,19 +1017,17 @@ orgsRouter.get("/:slug/activity", requireAuth, withTenant, async (req, res, next
     const names = await nameActivityRows(req.tenant!.org, req.tenant!.db, { userId: req.session!.id, role: req.tenant!.role }, items);
     const kindOf = (i: { id: number; module_name: string | null; entity_type: string }): string | undefined => names.get(i.id)?.kind ?? undefined;
 
-    const visibilityByKind = new Map<string, ReturnType<typeof historyVisibilityForKind>>();
     const writersByKind = new Map<string, ReturnType<typeof getHistoryWriterFor>>();
     for (const i of items) {
       const kind = kindOf(i) ?? (i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type);
-      if (!visibilityByKind.has(kind)) {
-        visibilityByKind.set(kind, historyVisibilityForKind(req.tenant!.org.id, kind, req.session!.id, req.tenant!.role));
-      }
       if (roleSatisfies(req.tenant!.role, ["owner", "admin"]) && Object.keys(historyBag(historyBag(i.diff).version_before)).length && !writersByKind.has(kind)) writersByKind.set(kind, getHistoryWriterFor(req.tenant!.org.id, kind));
     }
-    const shown = await Promise.all(items.map(async i => {
+    // Each line as this reader may read it (readable-history.ts): no field hidden from them, never the earlier row.
+    const readable = await readableHistory(req.tenant!.org.id, { userId: req.session!.id, role: req.tenant!.role },
+      items.map((i) => ({ module_name: i.module_name, entity_type: i.entity_type, kind: kindOf(i), diff: seesAccountEmails(req.tenant!.role) || !/^invite_/.test(i.action) ? i.diff : diffWithoutEmails(i.diff) })));
+    const shown = await Promise.all(items.map(async (i, n) => {
       const kind = kindOf(i) ?? (i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type);
-      const hidden = (await visibilityByKind.get(kind)!)(i.diff);
-      return { ...i, diff: publicHistoryDiff(seesAccountEmails(req.tenant!.role) || !/^invite_/.test(i.action) ? i.diff : diffWithoutEmails(i.diff), hidden), restorable: !!Object.keys(historyBag(historyBag(i.diff).version_before)).length && !!await writersByKind.get(kind) };
+      return { ...i, diff: readable[n], restorable: !!Object.keys(historyBag(historyBag(i.diff).version_before)).length && !!await writersByKind.get(kind) };
     }));
 
     // What each edit changed, in words: labels, values by type, a photo as a

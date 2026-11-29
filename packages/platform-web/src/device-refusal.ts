@@ -99,6 +99,7 @@ function errorName(err: unknown): string | null {
  *  such as NoCameraHere). A TypeError, RangeError or ReferenceError is a
  *  program's mistake whose text is for developers, never a sentence. */
 function ownSentence(err: unknown): err is Error {
+  // failure-text-ok: this is deviceRefusal: it reads the text to decide whether it is the app's own sentence.
   if (!(err instanceof Error) || !err.message.trim()) return false;
   return !(err instanceof TypeError || err instanceof RangeError || err instanceof ReferenceError || err instanceof SyntaxError);
 }
@@ -114,6 +115,7 @@ function cancelled(name: string | null, message: string): boolean {
  *  app threw with its own sentence) pass through as written. */
 export function deviceRefusal(err: unknown, door: DeviceDoor): string | null {
   const name = errorName(err);
+  // failure-text-ok: this is deviceRefusal: it reads the text to decide whether it is the app's own sentence.
   const message = err instanceof Error ? err.message : typeof err === "string" ? err : "";
   if (cancelled(name, message)) return null;
   const fromBrowser = (typeof DOMException !== "undefined" && err instanceof DOMException) || (name !== null && DOM_NAMES.has(name));

@@ -11,6 +11,7 @@
 // itself. Each schedule can be changed in place, and the record's service
 // history (what was done, when, what it cost) reads underneath.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { openAuthedFile } from "../../lib/authed-file";
 import { ReminderControls, ReminderPicker, CadencePicker } from "./renewals";
 import { useState } from "react";
@@ -111,12 +112,12 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
       setAdding(false);
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't set the schedule"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't set the schedule")),
   });
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteMaintenanceSchedule(ctx.slug, id),
     onSuccess: () => refresh(),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't remove the schedule"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove the schedule")),
   });
   const historyKey = ["maintenance-history", ctx.slug, ctx.entityId];
   const historyQ = useQuery({
@@ -140,7 +141,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
       refresh();
       void qc.invalidateQueries({ queryKey: historyKey });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't log it"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't log it")),
   });
   const [editing, setEditing] = useState<string | null>(null);
   // The schedule as the form opened on it, not as a refresh shows it later:
@@ -162,7 +163,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
       setEditing(null);
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change the schedule"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change the schedule")),
   });
 
   const every = Number(everyText);

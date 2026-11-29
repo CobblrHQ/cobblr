@@ -22,7 +22,7 @@ import type { Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
 import { deletePlace, restoreDeletedPlace } from "./place-delete.js";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
-import { siblingNamed, type RenamedBack } from "./siblings.js";
+import { siblingNamedEarly, type RenamedBack } from "./siblings.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 const LOCATION = "core-locations:location";
@@ -119,7 +119,7 @@ async function readMove(db: Db, orgId: string, fromId: string, toRef: string | {
   if (!holder && children.length) {
     const moving = await db.selectFrom("core_locations_locations").select(["id", "name"]).where("parent_id", "=", fromId).execute();
     for (const k of moving) {
-      if (await siblingNamed(db, toId, k.name, k.id)) {
+      if (await siblingNamedEarly(db, toId, k.name, k.id)) {
         throw new MoveRefused(`${to.name} already has something called "${k.name}", so the one in ${from.name} cannot move into it. Rename one of them first.`);
       }
     }

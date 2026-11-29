@@ -14,7 +14,7 @@
 //     @cobblr/platform-contract/edge-channel, the one derivation every door
 //     and sender shares.
 
-import { platform } from "@cobblr/platform-contract";
+import { AI_CALL_TIMEOUT_MS, platform } from "@cobblr/platform-contract";
 import type { AiCredentialField } from "@cobblr/platform-contract";
 import { edgeRouteKey, edgeTransit } from "@cobblr/platform-contract/edge-channel";
 
@@ -53,7 +53,7 @@ export async function edgeFetch(
   key: string,
   baseUrl: string,
   path: string,
-  init: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: unknown; privacy?: "personal" | "normal"; requiredFeatures?: readonly string[] },
+  init: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: unknown; privacy?: "personal" | "normal"; requiredFeatures?: readonly string[]; timeoutMs?: number },
 ): Promise<Response> {
   // Providers pass the same JSON string they'd hand fetch(); the relay carries
   // structured bodies, so parse it back rather than double-encoding.
@@ -64,7 +64,8 @@ export async function edgeFetch(
     method: init.method ?? "GET",
     headers: init.headers ?? {},
     ...(body !== undefined && body !== null ? { body } : {}),
-    timeoutMs: 120_000, // local models can be slow — same budget as a direct call
+    // The call's own deadline (aiCallDeadlineFor), the same budget as a direct call.
+    timeoutMs: init.timeoutMs ?? AI_CALL_TIMEOUT_MS,
     lane: "ai",
     ...(init.privacy ? { privacy: init.privacy } : {}),
     ...(init.requiredFeatures ? { requiredFeatures: init.requiredFeatures } : {}),

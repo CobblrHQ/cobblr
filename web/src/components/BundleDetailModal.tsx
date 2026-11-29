@@ -207,7 +207,7 @@ export function BundleDetailModal(props: Props) {
         e instanceof ApiError && e.status === 409
           ? "That version no longer fits this workspace (modules or kinds changed). Nothing was altered."
           : e instanceof Error
-            ? e.message
+            ? errorSentence(e)
             : "Restore failed.",
       ),
   });
@@ -289,7 +289,7 @@ export function BundleDetailModal(props: Props) {
               await changeWorkspaceShape(qc, slug, () => api.uninstallBundle(slug, r.bundle.id));
               toast.success("Setup removed. Your records and collections stay.");
               onClose();
-            } catch (error) { toast.error(error instanceof Error ? error.message : "Couldn't undo that."); }
+            } catch (error) { toast.error(errorSentence(error, "Couldn't undo that.")); }
           },
         });
       }
@@ -350,7 +350,7 @@ export function BundleDetailModal(props: Props) {
       onClose();
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? `The features were not saved: ${e.message}` : "The features were not saved.");
+      toast.error(e instanceof ApiError ? `The features were not saved: ${errorSentence(e)}` : "The features were not saved.");
       void qc.invalidateQueries({ queryKey: ["bundles", slug] });
     },
   });
@@ -523,7 +523,7 @@ export function BundleDetailModal(props: Props) {
       ),
     ];
     if (bundleNames.length === 0) {
-      toast.error(e.message); // module/workspace-owned fields — can't auto-replace
+      toast.error(errorSentence(e)); // module/workspace-owned fields — can't auto-replace
       return false;
     }
     const list = bundleNames.join(", ");

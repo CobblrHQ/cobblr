@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useRef, useState } from "react";
 import { Modal, raisePersonalDocument, usePasteImage } from "@cobblr/platform-web";
 import type { PersonalDocumentRead } from "@cobblr/platform-contract/personal-documents";
@@ -37,7 +38,7 @@ export function ReadPersonalDocumentModal({ open, onClose }: { open: boolean; on
     catch (err) {
       if (current !== generation.current) return;
       setBusy(false);
-      setError(err instanceof Error ? err.message : "This document could not be read.");
+      setError(errorSentence(err, "This document could not be read."));
     }
   }
   usePasteImage(area, { enabled: open && !busy, accept: "application/pdf,image/*", onFiles: ([file]) => { if (file) void readDocument(file); } });
@@ -114,7 +115,7 @@ export function FileBillOfSaleButton({ file, onFiled }: { file: File | Blob; onF
     }
     catch (err) {
       if (err instanceof ApiError && err.code === "vin_unreadable") setAskVin(true);
-      setError(err instanceof Error ? err.message : "The bill of sale could not be filed.");
+      setError(errorSentence(err, "The bill of sale could not be filed."));
     }
     finally { setBusy(false); }
   };

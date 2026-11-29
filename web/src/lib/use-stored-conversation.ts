@@ -9,6 +9,7 @@
 // its effects, the write saw "loaded" beside still-empty messages and removed
 // the stored conversation (every page load in development, where StrictMode
 // reconnects on mount).
+import { errorSentence } from "@cobblr/platform-web";
 import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { slimForStore, type StoredChatMessage } from "./chat-store";
 import { forgetUnownedChat, personalChatKey } from "./personal-chat-store";
@@ -75,7 +76,7 @@ export function useStoredConversation<M extends StoredChatMessage>(
         }
       } catch (error) {
         if ((error as { code?: string }).code === "conversation_changed") state.stopped = true;
-        if (state.active) setNotice(error instanceof Error ? error.message : "This conversation could not be saved. Your messages are kept on this device.");
+        if (state.active) setNotice(errorSentence(error, "This conversation could not be saved. Your messages are kept on this device."));
       }
     };
     const pending = state.tail ? state.tail.then(work) : work();

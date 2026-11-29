@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { formatStockAmount } from "@cobblr/inventory/ui";
 import { useRef, useState } from "react";
@@ -46,7 +47,7 @@ export function StockStationPage() {
       await qc.invalidateQueries({ queryKey: ["workshop-stock", slug] });
       await qc.invalidateQueries({ queryKey: ["stock-shape", slug] });
       return result;
-    } catch (e) { setError(e instanceof Error ? e.message : "Stock could not be confirmed."); throw e; }
+    } catch (e) { setError(errorSentence(e, "Stock could not be confirmed.")); throw e; }
     finally { working.current = false; setBusy(false); }
   };
   // The station keeps every stock scan, ready or not: without a slot it says
@@ -65,11 +66,11 @@ export function StockStationPage() {
       const thing = await resolveScannedThing(slug, code);
       if (!thing || !accepts(thing.kind)) throw new Error("That label is not stock in this workspace.");
       await load(thing.id);
-    } catch (e) { setError(e instanceof Error ? e.message : "The label could not be read."); }
+    } catch (e) { setError(errorSentence(e, "The label could not be read.")); }
   };
   const print = async (kind: string, id: string) => {
     try { await runAction({ actionId: "labels:print", entityKind: kind, entityId: id }); }
-    catch (e) { setError(e instanceof Error ? e.message : "The label could not be printed."); }
+    catch (e) { setError(errorSentence(e, "The label could not be printed.")); }
   };
   return <main id={MAIN_ID} className="p-4 sm:p-6 max-w-5xl mx-auto space-y-5 pl-[max(1rem,var(--inset-left))] pr-[max(1rem,var(--inset-right))] sm:pl-[max(1.5rem,var(--inset-left))] sm:pr-[max(1.5rem,var(--inset-right))]">
     <SkipToContent /><GlobalScanWedge activeSlug={slug} />

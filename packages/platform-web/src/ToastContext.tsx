@@ -11,6 +11,7 @@
 //     onAction: () => navigate("/projects/123"),
 //   });
 
+import { errorSentence } from "./MutationError";
 import {
   createContext, useCallback, useContext, useEffect, useRef, useState,
   type ReactNode,
@@ -102,8 +103,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
           try {
             await opts.onAction!();
           } catch (e) {
-            const said = e instanceof Error ? e.message : String(e ?? "");
-            push({ kind: "error", message: said.trim() ? said : ERROR_WITHOUT_WORDS, duration: 8000 });
+            push({ kind: "error", message: errorSentence(e, ERROR_WITHOUT_WORDS), duration: 8000 });
           }
         }),
         secondaryLabel: opts.secondaryLabel,

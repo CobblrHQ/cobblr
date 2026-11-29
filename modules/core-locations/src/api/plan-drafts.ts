@@ -20,15 +20,17 @@ import { platform } from "@cobblr/platform-contract";
 import { bodyAsApplied, placesUnderDraft, plannedRack, renamePlannedRack } from "@cobblr/platform-contract/plan-draft";
 import { drawableWalls, isRotation, ownSize, planFlags, readCloset, roomWalls, rotated, type PlanBox, type PlanFlag, type PlanWall } from "@cobblr/platform-contract/plan-clearance";
 import { OUTER_SIZE_ROLE, parseOuterSize, type OuterSize } from "@cobblr/platform-contract/outer-size";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { sessionUser, tenantContext, type CoreLocationsDB } from "../db.js";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
 import { deletePlace } from "./place-delete.js";
 import { sameJson } from "./same-json.js";
-import { renamedBackSentence, siblingNamed, type RenamedBack } from "./siblings.js";
+import { renamedBackSentence, siblingNamed, siblingNamedEarly, type RenamedBack } from "./siblings.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
+import { testPauseHere } from "@cobblr/platform-contract/test-faults";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 
 const LOCATION = "core-locations:location";
 type Db = Kysely<CoreLocationsDB>;
@@ -252,7 +254,24 @@ const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one :
 
 /** Make the draft real, as one step. Refused, with nothing changed, when a
  *  place it names is gone or a planned place's parent cannot be made. */
+/** One Apply or Undo of a layout at a time. Each reads the layout once it
+ *  holds this, so a second press (another tab, the page and Cobb) finds it
+ *  applied, or undone, instead of making its planned racks a second time
+ *  beside the first and leaving one set no Undo knows about. The lock is the
+ *  transaction's, so it goes with the transaction however the write ends. */
+async function oneAtATime<T>(db: Db, id: string, work: () => Promise<T>): Promise<T> {
+  return db.transaction().execute(async (trx) => {
+    await sql`select pg_advisory_xact_lock(hashtextextended(${`core-locations:layout:${id}`}, 0))`.execute(trx);
+    return work();
+  });
+}
+
 export async function applyDraft(orgId: string, id: string, userId: string | null, confirmed?: unknown): Promise<ApplyResult> {
+  await testPauseHere("core-locations.layout-apply-asked", orgId);
+  return oneAtATime(await dbOf(orgId), id, () => applyDraftHeld(orgId, id, userId, confirmed));
+}
+
+async function applyDraftHeld(orgId: string, id: string, userId: string | null, confirmed?: unknown): Promise<ApplyResult> {
   const db = await dbOf(orgId);
   const draft = await getDraft(orgId, id);
   if (!draft) throw new DraftRefused("There is no such layout.");
@@ -297,7 +316,7 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
     if (body.planned.some((q) => q !== p && q.parent === p.parent && q.name.toLowerCase() === p.name.toLowerCase())) {
       throw new DraftRefused(`The layout plans two places called ${p.name} side by side. Rename one.`);
     }
-    if (!p.parent.startsWith(PLANNED) && (await siblingNamed(db, p.parent, p.name))) {
+    if (!p.parent.startsWith(PLANNED) && (await siblingNamedEarly(db, p.parent, p.name))) {
       throw new DraftRefused(`There is already a place called ${p.name} there. Choose Rename planned rack beside its name in the layout.`);
     }
   }
@@ -306,6 +325,7 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
   // it, so a failure anywhere is taken back exactly, the way Undo would, and
   // the draft stays unapplied: a half-built rack nobody can undo is what
   // staging was left with after a 500 (#6369).
+  await testPauseHere("core-locations.layout-apply-after-checks", orgId);
   const created: ApplyResult["created"] = [];
   const moved: ApplyResult["moved"] = [];
   const things: ApplyResult["things"] = [];
@@ -322,9 +342,14 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
         const parent = await db.selectFrom("core_locations_locations").select("depth").where("id", "=", parentId).executeTakeFirst();
         const fp: Record<string, unknown> = { x_mm: Math.round(p.rect.x_mm), y_mm: Math.round(p.rect.y_mm), w_mm: Math.round(p.rect.w_mm), d_mm: Math.round(p.rect.d_mm), ...(p.rect.rot ? { rot: p.rect.rot } : {}) };
         if (p.face) fp.face = { w_mm: Math.round(p.face.w_mm), d_mm: Math.round(p.face.d_mm), view: "front", unit: "mm" };
-        await platform().activity.transaction(orgId, db, async (trx, log) => {
-          const ins = await trx
-            .insertInto("core_locations_locations")
+        // Checked again under the tree lock: a place of this name made through
+        // another door since the checks above (a create, Cobb, a floor plan)
+        // refuses the layout, and what it wrote so far is taken back (place-lock.ts).
+        await platform().activity.transaction(orgId, db, (trx, log) => withPlaceLock(trx, "layout apply", async (tx) => {
+          if (!p.parent.startsWith(PLANNED) && (await siblingNamed(tx, parentId, p.name))) {
+            throw new DraftRefused(`There is already a place called ${p.name} there. Choose Rename planned rack beside its name in the layout.`);
+          }
+          const ins = await insertPlace(tx)
             .values({ name: p.name, parent_id: parentId, depth: (parent?.depth ?? 0) + 1, kind: "container", metadata: { floorplan: fp } as never })
             .returning(["id", "name"])
             .executeTakeFirstOrThrow();
@@ -337,7 +362,7 @@ export async function applyDraft(orgId: string, id: string, userId: string | nul
             ref: { module: "core-locations", entityType: "location", entityId: ins.id },
             diff: { name: ins.name, parent_id: parentId, via: `layout ${draft.name}` },
           });
-        });
+        }));
       }
       left = left.filter((p) => !made.has(p.key));
     }
@@ -521,6 +546,14 @@ async function revertApplied(
  *  back to its spot and parent, and a planned place it made is deleted (its
  *  things already back out). The draft can then be changed and applied again. */
 export async function undoApply(
+  orgId: string,
+  id: string,
+  userId: string | null,
+): Promise<{ things: number; places: number; deleted: number; leftWhereTheyAre: number; renamed: RenamedBack[]; note: string }> {
+  return oneAtATime(await dbOf(orgId), id, () => undoApplyHeld(orgId, id, userId));
+}
+
+async function undoApplyHeld(
   orgId: string,
   id: string,
   userId: string | null,

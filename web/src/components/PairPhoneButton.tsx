@@ -13,11 +13,12 @@
 // Rendered only on non-touch (desktop) devices; phones already have the direct
 // camera, so the button stands down there.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Smartphone } from "lucide-react";
 import { Modal } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { isTouchPrimary } from "../lib/useIsTouch";
 import { Ean13 } from "./Ean13";
@@ -144,7 +145,7 @@ function PairPhoneModal({ onClose }: { onClose: () => void }) {
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setError(e instanceof ApiError ? e.message : "Couldn't generate a pair code.");
+        setError(errorSentence(e, "Couldn't generate a pair code."));
         setPhase("expired");
       });
     return () => {
@@ -312,7 +313,7 @@ function PairPhoneModal({ onClose }: { onClose: () => void }) {
                     setPhase("showing");
                   })
                   .catch((e: unknown) => {
-                    setError(e instanceof ApiError ? e.message : "Couldn't generate a pair code.");
+                    setError(errorSentence(e, "Couldn't generate a pair code."));
                     setPhase("expired");
                   });
               }}

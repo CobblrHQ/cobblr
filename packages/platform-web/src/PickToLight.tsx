@@ -1,3 +1,4 @@
+import { errorSentence } from "./MutationError";
 import { useEffect, useRef, useState } from "react";
 import { usePlatformWeb } from "./context";
 
@@ -15,7 +16,7 @@ export function PickToLight({ lines, onCheck }: { lines: LightPickLine[]; onChec
   useEffect(() => {
     if (!picking || !line || !api.requestLight || last.current === key) return;
     last.current = key;
-    void api.requestLight(orgSlug, line.ref, "picked").then(r => { if (last.current === key) setMessage(r.note); }).catch(e => { if (last.current === key) setMessage(e instanceof Error ? e.message : "The light did not answer."); });
+    void api.requestLight(orgSlug, line.ref, "picked").then(r => { if (last.current === key) setMessage(r.note); }).catch(e => { if (last.current === key) setMessage(errorSentence(e, "The light did not answer.")); });
   }, [api, orgSlug, picking, key]);
   if (!api.requestLight || !lines.length) return null;
   if (!picking) return <button type="button" className="text-sm text-accent px-2 py-1" onClick={() => { last.current = ""; setDone(new Set()); setPicking(true); }}>Pick with lights</button>;
@@ -26,12 +27,12 @@ export function PickToLight({ lines, onCheck }: { lines: LightPickLine[]; onChec
       {line && <button type="button" disabled={busy} className="rounded bg-accent px-3 py-1 text-sm text-white disabled:opacity-50" onClick={async () => {
         setBusy(true);
         try { await onCheck?.(line.id); setDone(prev => new Set([...prev, line.id])); setMessage(""); }
-        catch (e) { setMessage(e instanceof Error ? e.message : "This line could not be checked."); }
+        catch (e) { setMessage(errorSentence(e, "This line could not be checked.")); }
         finally { setBusy(false); }
       }}>Picked, next bin</button>}
       {line && <button type="button" disabled={busy} className="text-sm px-2 py-1" onClick={async () => {
         try { setMessage((await api.requestLight!(orgSlug, line.ref, "picked")).note); }
-        catch (e) { setMessage(e instanceof Error ? e.message : "The light did not answer."); }
+        catch (e) { setMessage(errorSentence(e, "The light did not answer.")); }
       }}>Light again</button>}
       <button type="button" className="text-sm px-2 py-1" onClick={() => setPicking(false)}>Done picking</button>
     </div>

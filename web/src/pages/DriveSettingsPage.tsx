@@ -3,6 +3,7 @@
 // navigate + observe (also let Claude see your clicks). Even when on, Claude can
 // only drive a window AFTER you tap "use this window" in that tab.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -10,7 +11,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 import { StatusRow, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import type { DriveMode } from "../hooks/useBrowserDrive";
 
 const OPTIONS: Array<{ value: DriveMode; label: string; help: string }> = [
@@ -96,7 +97,7 @@ function ConnectFromClaude({ slug }: { slug: string }) {
   const mint = useMutation({
     mutationFn: () => api.createApiToken({ name: `Browser driving (${slug})`, scopes: ["drive:control"] }),
     onSuccess: (r) => setToken(r.token),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't generate a token."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't generate a token.")),
   });
   const snippet = token
     ? [

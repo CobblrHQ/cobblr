@@ -16,7 +16,7 @@ import { useLocation, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Lock, MessageCircle } from "lucide-react";
 import { OnceQuiet, StatusRow, usePageTitle, useToast, useConfirm, useStillAsking } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { discordConnectable } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";
@@ -60,7 +60,7 @@ export function CommunicationPreferencesPage() {
     },
     onError: (err, _b, ctx) => {
       if (ctx?.prev) qc.setQueryData(["comm-prefs"], ctx.prev);
-      toast.error(err instanceof ApiError ? err.message : "Couldn't save that preference.");
+      toast.error(errorSentence(err, "Couldn't save that preference."));
     },
     onSettled: () => qc.invalidateQueries({ queryKey: ["comm-prefs"] }),
   });
@@ -68,7 +68,7 @@ export function CommunicationPreferencesPage() {
   const connect = useMutation({
     mutationFn: () => api.meDiscordOAuthStart(),
     onSuccess: ({ url }) => { window.location.href = url; },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Discord isn't available right now."),
+    onError: (err) => toast.error(errorSentence(err, "Discord isn't available right now.")),
   });
   const confirmReceipt = useMutation({
     mutationFn: () => api.meDiscordConfirm(),

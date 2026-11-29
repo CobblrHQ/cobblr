@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { jobDisplayName } from "./jobDisplayName";
 // "Print again", one implementation for every surface that offers it (the
 // fleet cockpit's history and the print history section). A reprint is a
@@ -31,7 +32,7 @@ export function useReprint(slug: string, refresh: readonly (readonly unknown[])[
         if (ok) reprint.mutate({ id: v.id, again: true });
         return;
       }
-      toast.error(e instanceof ApiError ? e.message : "Couldn't reprint");
+      toast.error(errorSentence(e, "Couldn't reprint"));
     },
   });
   return async (r: { id: string; file_ref: string; metadata?: Record<string, unknown> }) => {

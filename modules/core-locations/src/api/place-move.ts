@@ -9,6 +9,7 @@
 // tree lock from its check to its last depth.
 import { sql, type Kysely } from "kysely";
 import type { CoreLocationsDB } from "../db.js";
+import { withPlaceLock, type PlaceTx } from "@cobblr/platform-contract/place-lock";
 import { DUPLICATE_SIBLING, duplicateSiblingMoveMessage, rememberDuplicateChoice, restoredName, siblingNamed } from "./siblings.js";
 
 type Db = Kysely<CoreLocationsDB>;
@@ -26,9 +27,6 @@ export class PlaceMoveRefused extends Error {
 
 /** Take the tree lock for the rest of `trx`. Tenant databases are one per
  *  workspace, and an advisory lock is per database, so this is per workspace. */
-export async function lockTree(trx: Db): Promise<void> {
-  await sql`select pg_advisory_xact_lock(hashtext('core_locations_locations.parent_id'))`.execute(trx);
-}
 
 /** Put `id` under `parentId` (the top when null) and re-depth everything
  *  inside it, refusing a move that would make a loop, or one that would give
@@ -48,8 +46,7 @@ export async function movePlace(
   opts: { asName?: string; allowDuplicate?: boolean; restore?: boolean; restoreBeside?: string[] } = {},
 ): Promise<{ renamedFrom?: string }> {
   if (parentId === id) throw new PlaceMoveRefused("cycle", "A place cannot go inside itself.");
-  const move = async (trx: Db): Promise<{ renamedFrom?: string }> => {
-    await lockTree(trx);
+  const move = async (trx: PlaceTx<CoreLocationsDB>): Promise<{ renamedFrom?: string }> => {
     let depth = 0;
     if (parentId) {
       const seen = new Set<string>();
@@ -88,7 +85,7 @@ export async function movePlace(
     await rebuildDescendantDepths(trx, id);
     return renamed ? { renamedFrom: renamed.was } : {};
   };
-  return db.isTransaction ? await move(db) : await db.transaction().execute(move);
+  return withPlaceLock(db, "move a place", move);
 }
 
 /** Rewrite the depth of everything inside `rootId` after it moved. Iterative,

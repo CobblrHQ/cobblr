@@ -23,6 +23,7 @@ export {
 } from "./api.js";
 export {
   fetchKinds,
+  KINDS_AS_THEIR_READER,
   resolveCreatePath,
   recordCreateRefusal,
   resolveUpdatePath,

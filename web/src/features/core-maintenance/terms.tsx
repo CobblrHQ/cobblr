@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useInfiniteQuery, useMutation } from "@tanstack/react-query";
 import { MoneyInput, RecordFormModal, useMoneyCurrency, usePhotoPick, useRunWithUndo, useToast, NumberField } from "@cobblr/platform-web";
@@ -56,7 +57,7 @@ function TermEditor({ slug, term, close, refresh }: { slug: string; term: Mainte
     const uploaded = file ? await api.uploadFile(slug, file) : null;
     // Through the action, so the correction carries its Undo (#5808).
     return runWithUndo({ actionId: "core-maintenance:update-term", args: { term_id: term.id, ...draft, [EDITED_FROM_ARG]: Object.fromEntries(Object.entries(opened).filter(([, v]) => v !== undefined)), ...(uploaded ? { file_id: uploaded.id } : {}) } }, `${term.name} updated.`);
-  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save term") });
+  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(errorSentence(e, "Couldn't save term")) });
   return <RecordFormModal open onClose={close} title="Edit term"><form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
     <label className="block text-sm">Term start<input aria-label="Term start" className={input} type="date" value={draft.term_start ?? ""} onChange={(e) => setDraft({ ...draft, term_start: e.target.value || undefined })} /></label>
     <label className="block text-sm">Term end<input aria-label="Term end" className={input} type="date" value={draft.term_end ?? ""} onChange={(e) => setDraft({ ...draft, term_end: e.target.value || undefined })} /></label>

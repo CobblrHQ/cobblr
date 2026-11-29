@@ -425,7 +425,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
       invalidate();
     },
     onError: (e) => {
-      if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: e.message, doors: e.doors });
+      if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: errorSentence(e), doors: e.doors });
       else toast.error(errorSentence(e));
     },
   });
@@ -449,7 +449,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
       invalidate();
     },
     onError: (e) => {
-      if (e instanceof SalesApiError && e.code === "ask_returned") setAskReturned(e.message);
+      if (e instanceof SalesApiError && e.code === "ask_returned") setAskReturned(errorSentence(e));
       else toast.error(errorSentence(e));
     },
   });
@@ -469,7 +469,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
         setMaking(null);
         return;
       }
-      if (e instanceof SalesApiError) setMakeRefusal({ message: e.message, doors: e.doors });
+      if (e instanceof SalesApiError) setMakeRefusal({ message: errorSentence(e), doors: e.doors });
       else toast.error(errorSentence(e));
     },
   });
@@ -983,7 +983,7 @@ export function ShipDialog({ api, orderId, onClose, onShipped }: { api: SalesApi
       onShipped();
     },
     onError: (e) => {
-      if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: e.message, doors: e.doors });
+      if (e instanceof SalesApiError && e.doors.length > 0) setShort({ message: errorSentence(e), doors: e.doors });
       else toast.error(errorSentence(e));
     },
   });
@@ -1179,7 +1179,7 @@ export function AddLineRow({ api, currency, onAdd }: { api: SalesApi; currency: 
       });
       setPicked(null); setQ(""); setDesc(""); setQty(1); setPrice(null);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "The line could not be saved. Try again.");
+      setError(errorSentence(e, "The line could not be saved. Try again."));
     } finally {
       saving.current = false;
       setPending(false);

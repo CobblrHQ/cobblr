@@ -4,7 +4,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api } from "./api";
+import { api } from "./api";
 import { installRoute, readInstallEnv } from "./install-app";
 import { pushReadiness, pushTurnOnProblem, readPushEnv, thisDeviceId, turnOffPushHere, turnOnPushHere, type PushTurnOnFailure } from "./push-device";
 import { errorSentence } from "@cobblr/platform-web";
@@ -62,7 +62,7 @@ export function usePushHere() {
       refresh();
     },
     onError: (e) => {
-      toast.error(e instanceof ApiError ? e.message : "The test was not delivered");
+      toast.error(errorSentence(e, "The test was not delivered"));
       refresh();
     },
   });

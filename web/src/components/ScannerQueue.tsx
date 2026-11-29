@@ -16,6 +16,7 @@
 // more wait in the Scan Inbox. A band above the whole dashboard must not be
 // sized by however many tables happened to match.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Loader2 } from "lucide-react";
@@ -141,7 +142,7 @@ export function ScannerQueue({ slug, queue, cap = 2 }: { slug: string; queue: Sc
       toast.success(r.message);
       if (g.target.instance && r.filed.length) navigate(`/instances/${g.target.instance}`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't file those"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't file those")),
   });
   if (queue.groups.length === 0 && queue.held === 0) return null;
   const shown = queue.groups.slice(0, cap);

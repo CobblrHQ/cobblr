@@ -646,6 +646,7 @@ async function activityMark(orgId: string): Promise<number> {
  *  and measured from what they were based on, so they go to the owner's side
  *  and meet the owner's change there as a conflict. The mirror's own writes
  *  log no activity; any row by a person is theirs. */
+// history-raw: the mirror reads a person's own edits to put them back on the copy; nothing read is shown to anyone.
 async function keepEditsMadeDuringApply(link: ShareLinkRow, kind: string, originId: string, copyId: string, mark: number, before: Bags, sent: Bags): Promise<void> {
   const writes = await meta
     .selectFrom("activity_log")

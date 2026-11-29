@@ -6,10 +6,11 @@
 // `?next=` (a label scan's item, #3801) is where a join lands; a new person
 // without a password may instead ask for an emailed link that joins them.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams } from "react-router-dom";
-import { ApiError, api, setToken } from "../lib/api";
+import { api, setToken } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { urlHandleFor } from "../auth/ActiveOrgContext";
 import { useToast, usePageTitle, PasswordInput } from "@cobblr/platform-web";
@@ -64,7 +65,7 @@ export function InviteAcceptPage() {
       leave(org ? `/w/${urlHandleFor(org, list.items)}` : "/");
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't accept invite.");
+      toast.error(errorSentence(e, "Couldn't accept invite."));
     },
   });
 
@@ -151,7 +152,7 @@ export function InviteAcceptPage() {
         });
         setLink({ sent: true, ...(r.dev_token ? { devToken: r.dev_token } : {}) });
       } catch (err) {
-        setSuErr(err instanceof ApiError ? err.message : "Couldn't send the link.");
+        setSuErr(errorSentence(err, "Couldn't send the link."));
       } finally {
         setSuBusy(false);
       }
@@ -163,7 +164,7 @@ export function InviteAcceptPage() {
         setToken(r.token);
         leave(landingPath(r.next) ?? "/");
       } catch (err) {
-        setSuErr(err instanceof ApiError ? err.message : "Couldn't open the link.");
+        setSuErr(errorSentence(err, "Couldn't open the link."));
       }
     };
     const effEmail = lockedEmail ?? su.email;
@@ -182,7 +183,7 @@ export function InviteAcceptPage() {
         const org = list.items.find((o) => o.slug === p.org_slug);
         leave(org ? `/w/${urlHandleFor(org, list.items)}` : "/");
       } catch (err) {
-        setSuErr(err instanceof ApiError ? err.message : "Couldn't join.");
+        setSuErr(errorSentence(err, "Couldn't join."));
       } finally {
         setSuBusy(false);
       }

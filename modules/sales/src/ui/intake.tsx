@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ export function IntakeSettings({ api }: { api: SalesApi }) {
  *  "Cobblr" in a To field finds "Cobblr Orders" (#5462). */
 function OrderAddressActions({ api, address, name }: { api: SalesApi; address: string; name: string }) {
   const toast = useToast();
-  const send = useMutation({ mutationFn: () => api.emailMyOrderAddress(), onError: (e) => toast.error(e.message) });
+  const send = useMutation({ mutationFn: () => api.emailMyOrderAddress(), onError: (e) => toast.error(errorSentence(e)) });
   return <div className="space-y-1 text-xs">
     {send.data && <p role="status" className="text-muted">{ownAddressSentWords(send.data.to, "orders")}</p>}
     <p className="flex gap-3">
@@ -43,8 +44,8 @@ function IntakeForm({ api, view }: { api: SalesApi; view: IntakeView }) {
   const [part, setPart] = useState("");
   const parts = useQuery({ queryKey: ["sales-intake-parts", api.workspace, partSearch], queryFn: () => api.searchParts(partSearch) });
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["sales-intake", api.workspace] }); void qc.invalidateQueries({ queryKey: ["sales-orders"] }); };
-  const save = useMutation({ mutationFn: () => api.setIntake({ on, connection, mapping }), onSuccess: () => { toast.success("Order intake saved"); refresh(); }, onError: (e) => toast.error(e.message) });
-  const check = useMutation({ mutationFn: () => api.checkIntake(), onSuccess: refresh, onError: (e) => toast.error(e.message) });
+  const save = useMutation({ mutationFn: () => api.setIntake({ on, connection, mapping }), onSuccess: () => { toast.success("Order intake saved"); refresh(); }, onError: (e) => toast.error(errorSentence(e)) });
+  const check = useMutation({ mutationFn: () => api.checkIntake(), onSuccess: refresh, onError: (e) => toast.error(errorSentence(e)) });
   const style = "rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm " + fieldPackControlClass;
   return <section className="space-y-3 border-t border-line pt-3" aria-label="Automatic order intake">
     <h3 className="font-medium">Automatic order intake</h3>

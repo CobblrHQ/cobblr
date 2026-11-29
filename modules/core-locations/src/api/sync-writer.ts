@@ -7,7 +7,8 @@
 
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 import { LocationCreate, LocationUpdate } from "./location-fields.js";
-import { DUPLICATE_SIBLING, duplicateSiblingMessage, siblingNamed } from "./siblings.js";
+import { DUPLICATE_SIBLING, duplicateSiblingMessage, siblingNamed, siblingNamedEarly } from "./siblings.js";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { DuplicateRecordError, findRowIdByKey, imageId, platform, restoreRow, snapshotRow, snapshotRowTree, restoreRowTree } from "@cobblr/platform-contract";
 import { storedPicture } from "@cobblr/platform-contract/image-reference";
 import { sql, type Kysely } from "kysely";
@@ -48,13 +49,16 @@ export function registerLocationsWriter(): void {
       // comes through. The THROW is the point: the agent loop feeds a failed
       // write back to the model, so it learns the shelf is already there and
       // says so, instead of quietly making a second one.
+      // The check and the write share the tree lock, so a create through
+      // another door cannot slip in between (place-lock.ts).
+      const inserted = await withPlaceLock(db, "Cobb's writer", async (tx) => {
       if (given.allow_duplicate !== true) {
         const parentId = asStr(fields.parent_id);
         const name = given.name;
-        const clash = await siblingNamed(db, parentId, name);
+        const clash = await siblingNamed(tx, parentId, name);
         if (clash) {
           const place = parentId
-            ? await db
+            ? await tx
                 .selectFrom("core_locations_locations")
                 .select("name")
                 .where("id", "=", parentId)
@@ -63,22 +67,22 @@ export function registerLocationsWriter(): void {
           throw new DuplicateRecordError(duplicateSiblingMessage(name, place?.name ?? null), clash.id);
         }
       }
-      const inserted = await db
-        .insertInto("core_locations_locations")
+      return insertPlace(tx)
         .values({
           name: given.name,
           short_name: asStr(given.short_name),
           parent_id: asStr(fields.parent_id),
-          depth: await depthFor(db, asStr(fields.parent_id)),
+          depth: await depthFor(tx, asStr(fields.parent_id)),
           kind: normalizeKind(fields.kind),
           metadata: sql`${JSON.stringify(fields.metadata ?? {})}::jsonb` as never,
           description: asStr(given.description),
           notes: asStr(given.notes),
           image_path: storedPicture(given.image_path),
-          duplicate_ok: given.allow_duplicate === true && !!(await siblingNamed(db, asStr(fields.parent_id), given.name)),
+          duplicate_ok: given.allow_duplicate === true && !!(await siblingNamed(tx, asStr(fields.parent_id), given.name)),
         })
         .returning("id")
         .executeTakeFirstOrThrow();
+      });
       void platform().events.emit("core-locations.location.created", {
         orgId,
         locationId: inserted.id,
@@ -119,10 +123,11 @@ export function registerLocationsWriter(): void {
         patch.metadata = sql`${JSON.stringify(fields.metadata ?? {})}::jsonb`;
       }
       // A rename onto a sibling's name is the page's 409, said to the assistant.
+      // Answered early here; asked again under the tree lock, where it writes.
       if (given.name !== undefined && given.allow_duplicate !== true) {
         const self = await db.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst();
         const parentId = fields.parent_id !== undefined ? asStr(fields.parent_id) : (self?.parent_id ?? null);
-        const clash = await siblingNamed(db, parentId, given.name, id);
+        const clash = await siblingNamedEarly(db, parentId, given.name, id);
         if (clash) {
           const place = parentId
             ? await db.selectFrom("core_locations_locations").select("name").where("id", "=", parentId).executeTakeFirst()
@@ -130,26 +135,35 @@ export function registerLocationsWriter(): void {
           throw new DuplicateRecordError(duplicateSiblingMessage(given.name, place?.name ?? null), clash.id);
         }
       }
-      // A move goes through the one seam that refuses a loop (place-move.ts);
-      // the throw reaches the assistant, which says why the room stayed put.
-      if (fields.parent_id !== undefined) {
-        try {
-          await movePlace(db, id, asStr(fields.parent_id), { asName: given.name, allowDuplicate: given.allow_duplicate === true });
-        } catch (e) {
-          // The page's 409, said to the assistant, which then says the shelf is there.
-          if (e instanceof PlaceMoveRefused && e.code === DUPLICATE_SIBLING) throw new DuplicateRecordError(e.message, e.existingId ?? "");
-          throw e;
+      // The move, the name check and the write are one transaction under the
+      // tree lock (#7921), so a place made or renamed in between is seen.
+      await withPlaceLock(db, "Cobb's writer (update)", async (tx) => {
+        // A move goes through the one seam that refuses a loop (place-move.ts);
+        // the throw reaches the assistant, which says why the room stayed put.
+        if (fields.parent_id !== undefined) {
+          try {
+            await movePlace(tx, id, asStr(fields.parent_id), { asName: given.name, allowDuplicate: given.allow_duplicate === true });
+          } catch (e) {
+            // The page's 409, said to the assistant, which then says the shelf is there.
+            if (e instanceof PlaceMoveRefused && e.code === DUPLICATE_SIBLING) throw new DuplicateRecordError(e.message, e.existingId ?? "");
+            throw e;
+          }
         }
-      }
-      if (given.name !== undefined) {
-        const at = (await db.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
-        patch.duplicate_ok = given.allow_duplicate === true && !!(await siblingNamed(db, at, given.name, id));
-      }
-      await db
-        .updateTable("core_locations_locations")
-        .set(patch as never)
-        .where("id", "=", id)
-        .execute();
+        if (given.name !== undefined) {
+          const at = (await tx.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
+          const clash = await siblingNamed(tx, at, given.name, id);
+          if (clash && given.allow_duplicate !== true) {
+            const place = at ? await tx.selectFrom("core_locations_locations").select("name").where("id", "=", at).executeTakeFirst() : null;
+            throw new DuplicateRecordError(duplicateSiblingMessage(given.name, place?.name ?? null), clash.id);
+          }
+          patch.duplicate_ok = given.allow_duplicate === true && !!clash;
+        }
+        await tx
+          .updateTable("core_locations_locations")
+          .set(patch as never)
+          .where("id", "=", id)
+          .execute();
+      });
       void platform().events.emit("core-locations.location.updated", { orgId, locationId: id });
     },
 

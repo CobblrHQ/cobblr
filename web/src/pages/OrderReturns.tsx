@@ -11,6 +11,7 @@
 // the count leaves the shelf when the store has it, and the refund comes off
 // the order's total, so this page only says so.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Undo2 } from "lucide-react";
@@ -18,7 +19,7 @@ import { MoneyInput, useToast, NumberInput } from "@cobblr/platform-web";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { receivedPurchaseQty } from "@cobblr/platform-contract/purchase-line-actions";
 import { REFUND_ALREADY_RECORDED, suggestedPurchaseRefund } from "@cobblr/platform-contract/purchase-refund";
-import { ApiError, api, type Order, type OrderItem, type OrderReturn, type ReturnStage } from "../lib/api";
+import { api, type Order, type OrderItem, type OrderReturn, type ReturnStage } from "../lib/api";
 
 const STEPS: Array<{ stage: Exclude<ReturnStage, "cancelled">; label: string; press: string }> = [
   { stage: "requested", label: "Started", press: "Started" },
@@ -108,7 +109,7 @@ function StartReturnForm({ slug, order, items, returns, lineId, onDone }: { slug
       toast.success(out.created ? "Return started." : "That line already has a return open.");
       onDone();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't start the return."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't start the return.")),
   });
   const ok = !!chosen && Number(qty) > 0 && Number(qty) <= max;
   function submit(e: FormEvent) {
@@ -171,7 +172,7 @@ function ReturnRow({ slug, order, ret, line }: { slug: string; order: Order; ret
       else if (body.stage === "cancelled") toast.success("Return cancelled.");
       else toast.success("Return updated.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update the return."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't update the return.")),
   });
   const rank = RANK[ret.stage];
   const fromEmail = ret.history.some((h) => h.source === "email");

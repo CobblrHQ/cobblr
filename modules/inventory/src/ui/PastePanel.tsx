@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FieldPack, fieldNeed, NumberField, QueryError, useRunAction, NumberInput } from "@cobblr/platform-web";
@@ -21,7 +22,7 @@ export function PastePanel({ id }: { id: string }) {
     setError("");
     await run({ actionId: "inventory:change-paste", args: { partId: id, revision: query.data!.revision, ...args } });
     await query.refetch();
-  }, onError: e => setError(e instanceof Error ? e.message : "The paste history did not change.") });
+  }, onError: e => setError(errorSentence(e, "The paste history did not change.")) });
   if (query.isError) return <QueryError what="paste handling" onRetry={() => { void query.refetch(); }} />;
   if (!query.data) return <p className="text-sm" aria-busy="true">Reading paste handling…</p>;
   const view = query.data;

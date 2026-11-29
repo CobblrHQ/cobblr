@@ -3,13 +3,14 @@
 // things go, import as one run, and undo it. Backend: core-import's /sheets
 // routes; the plan the server makes is the only source of what happens.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Upload, Link2, Loader2, CheckCircle2, AlertTriangle, ArrowRight, Undo2, FileSpreadsheet, EyeOff, Eye } from "lucide-react";
 import { Modal, downloadBlob, useToast } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import {
   ACCEPTED_SHEETS,
@@ -94,7 +95,7 @@ export function SheetImportSheet({ open, onClose, runId }: { open: boolean; onCl
     try {
       setPlan(await api.sheetsPlan(slug, { source: src, overrides: ov }));
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't read that spreadsheet");
+      toast.error(errorSentence(e, "Couldn't read that spreadsheet"));
       if (!plan) setSource(null);
     } finally {
       setBusy(null);
@@ -130,7 +131,7 @@ export function SheetImportSheet({ open, onClose, runId }: { open: boolean; onCl
       const started = await api.sheetsImport(slug, { source, overrides });
       setRun(await api.sheetsImportRun(slug, started.run_id));
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "The import could not start");
+      toast.error(errorSentence(e, "The import could not start"));
     } finally {
       setBusy(null);
     }
@@ -146,7 +147,7 @@ export function SheetImportSheet({ open, onClose, runId }: { open: boolean; onCl
       void qc.invalidateQueries();
       if (report.status === "undone") toast.success("The import is undone.");
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Undo failed");
+      toast.error(errorSentence(e, "Undo failed"));
     } finally {
       setBusy(null);
     }

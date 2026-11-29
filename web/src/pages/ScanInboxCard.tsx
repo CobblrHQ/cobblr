@@ -107,6 +107,8 @@ import {
   type ScanMenuEntry,
   type TrackedMatch,
 } from "../lib/api";
+// The token straight from the client: the many tests that mock ../lib/api need not each name it.
+import { getToken } from "../lib/api/client";
 import { } from "../lib/scanPayload";
 import { ARRIVED_DAMAGED_LABEL } from "@cobblr/platform-contract/scan-arrived-damaged";
 import { scanPurpose, scanReviewAction, needsScanReview, scanRebuy, scanLooksFineResolves, scanDoubt, scanDoubtSuspect, scanDoubtWords, scanProvenanceNote, scanReceiptReadFailed, scanReceiptAlreadyIn, scanSplitUncut, scanReviewQuestions, scanReviewReason, scanRowState, scanTrackedMatch, scanDeclinesRecord } from "@cobblr/platform-contract/scan-triage";
@@ -150,7 +152,7 @@ import { formatUnitPrice } from "@cobblr/platform-contract/money";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { PAST_SHELF_LIFE, useAlreadyGone } from "../lib/useAlreadyGone";
-import { errorSentence } from "@cobblr/platform-web";
+import { errorSentence, KeptPhotoNote, lostConnection, useKeptPhotos } from "@cobblr/platform-web";
 // ── scan-drives-screen (Phase 1) ─────────────────────────────────────────────
 
 /** True when the item never got a real identity — no name, or the AI's
@@ -882,14 +884,14 @@ export function InboxCard({
           try {
             await api.unconfirmScanItem(activeSlug, item.id);
           } catch (e) {
-            toast.error(e instanceof ApiError ? e.message : "Couldn't take the mark back - send it back from Recently committed");
+            toast.error(errorSentence(e, "Couldn't take the mark back - send it back from Recently committed"));
             return;
           }
           void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't mark it as arrived damaged"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't mark it as arrived damaged")),
   });
   const discard = useMutation({
     mutationFn: () => api.discardScanItem(activeSlug, item.id),
@@ -911,7 +913,7 @@ export function InboxCard({
           } catch (e) {
             // An unhandled rejection here dismissed the toast, kept the item
             // deleted, and let the user believe it came back.
-            toast.error(e instanceof ApiError ? e.message : "Couldn't bring it back - it is in Recently deleted");
+            toast.error(errorSentence(e, "Couldn't bring it back - it is in Recently deleted"));
             return;
           }
           void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
@@ -1134,7 +1136,7 @@ export function InboxCard({
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
       toast.success(`Found ${r.items} item${r.items === 1 ? "" : "s"} on the receipt: review below`);
     },
-    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Could not read that as a receipt."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Could not read that as a receipt.")),
   });
   // "Treat it as one item": the other way out of a receipt whose read failed
   // (#3581). The row then asks for a name like any photo.
@@ -1539,12 +1541,29 @@ export function InboxCard({
   const [captureSheet, setCaptureSheet] = useState<"add" | "retake" | null>(null);
   const toFile = (b: Blob, tag: string) =>
     b instanceof File ? b : new File([b], `${tag}-${Date.now()}.jpg`, { type: "image/jpeg" });
+  // A shot that could not be sent is kept on the phone and sends itself when
+  // the connection is back (#9804): offline, the picture just taken of the
+  // label was dropped with a toast. Each send carries the shot's own key, so
+  // a resend of one that landed is one photo. A camera shot and a file off
+  // the camera roll wait at doors of their own: the roll's is attached only.
+  const keptFailed = (e: unknown) => {
+    if (lostConnection(e)) setCaptureSheet(null);
+    else onErr(e);
+  };
+  const sendPhoto = (uploaded: boolean) => (file: File, key: string) => addPhoto.mutateAsync({ file, key, uploaded }).then(() => {});
+  const shots = useKeptPhotos(`${activeSlug}:scan-photo:${item.id}`, sendPhoto(false), { token: getToken(), onError: keptFailed });
+  const rolls = useKeptPhotos(`${activeSlug}:scan-roll:${item.id}`, sendPhoto(true), { token: getToken(), onError: keptFailed });
+  const catalogShot = useKeptPhotos(`${activeSlug}:scan-catalog:${item.id}`, (file, key) => retakeCatalog.mutateAsync({ file, key }).then(() => {}), { one: true, token: getToken(), onError: keptFailed });
+  const takePhoto = (v: Blob | { blob: Blob; uploaded?: boolean }) => {
+    const blob = v instanceof Blob ? v : v.blob;
+    const uploaded = v instanceof Blob ? false : !!v.uploaded;
+    void (uploaded ? rolls : shots).send(toFile(blob, "photo"));
+  };
+  const photoBusy = shots.busy || rolls.busy;
   const addPhoto = useMutation({
-    mutationFn: (v: Blob | { blob: Blob; uploaded?: boolean }) => {
-      const blob = v instanceof Blob ? v : v.blob;
-      const uploaded = v instanceof Blob ? false : !!v.uploaded;
+    mutationFn: ({ file, key, uploaded }: { file: File; key: string; uploaded: boolean }) => {
       return api
-        .uploadFile(activeSlug, toFile(blob, "photo"))
+        .uploadFile(activeSlug, file, { idempotencyKey: key })
         .then(async (up) => {
           const added = await api.addScanPhoto(activeSlug, item.id, up.id, { uploaded });
           // A CAPTURE of a photo-sourced item still being triaged is the person
@@ -1569,18 +1588,17 @@ export function InboxCard({
       );
       invalidateInbox();
     },
-    onError: onErr,
   });
   const retakeCatalog = useMutation({
-    mutationFn: (b: Blob) =>
-      api.uploadFile(activeSlug, toFile(b, "catalog")).then((up) => api.setScanCatalogFile(activeSlug, item.id, up.id)),
+    mutationFn: ({ file, key }: { file: File; key: string }) =>
+      api.uploadFile(activeSlug, file, { idempotencyKey: key }).then((up) => api.setScanCatalogFile(activeSlug, item.id, up.id)),
     onSuccess: () => {
       setCaptureSheet(null);
       toast.success("Catalog photo replaced with your shot");
       invalidateInbox();
     },
-    onError: onErr,
   });
+  const retakeWith = (b: Blob) => void catalogShot.send(toFile(b, "catalog"));
   // A receipt document, by the same test the inbox's upload door uses. Chosen
   // from the card, it is the paperwork for THIS item rather than a new intake:
   // the order is recorded in full and nothing lands in the inbox, because this
@@ -1777,7 +1795,7 @@ export function InboxCard({
       <CameraCaptureSheet
         open={captureSheet !== null}
         title={captureSheet === "retake" ? "Retake catalog photo" : "Add a photo"}
-        busy={retakeCatalog.isPending || addPhoto.isPending}
+        busy={catalogShot.busy || photoBusy}
         // A picture CHOSEN from the device is attached, never promoted to the
         // display image, whichever door opened the sheet. A capture is a photo
         // of the object in front of you; a file off the camera roll is
@@ -1793,13 +1811,16 @@ export function InboxCard({
             !!f && (f.type === "application/pdf" || f.type === "text/csv" || /\.(pdf|csv)$/i.test(f.name));
           if (isReceiptDoc && f) return attachReceipt.mutate(f);
           return opts?.uploaded
-            ? addPhoto.mutate({ blob, uploaded: true })
+            ? takePhoto({ blob, uploaded: true })
             : captureSheet === "retake"
-              ? retakeCatalog.mutate(blob)
-              : addPhoto.mutate(blob);
+              ? retakeWith(blob)
+              : takePhoto(blob);
         }}
         onClose={() => setCaptureSheet(null)}
       />
+      <KeptPhotoNote kept={shots} />
+      <KeptPhotoNote kept={rolls} />
+      <KeptPhotoNote kept={catalogShot} />
       {namesOpen && (
         <SplitByNamesSheet
           slug={activeSlug}
@@ -1903,7 +1924,7 @@ export function InboxCard({
               // address is fetched into one. Both land where a picked web
               // candidate lands.
               onPasteImage={(pasted) => {
-                if (pasted.kind === "file") retakeCatalog.mutate(pasted.file);
+                if (pasted.kind === "file") retakeWith(pasted.file);
                 else pickCatalogImage.mutate(pasted.url);
                 setZoomIdx(null);
               }}
@@ -2661,8 +2682,8 @@ export function InboxCard({
           // An empty slot is a tap that opens the picker; the file lands
           // where the slot says, through the routes the Photo button uses
           // (#2982): the catalog picture, or a photo of the person's own.
-          onPickCatalog: (f) => retakeCatalog.mutate(f),
-          onPickYours: (f) => addPhoto.mutate({ blob: f, uploaded: true }),
+          onPickCatalog: (f) => retakeWith(f),
+          onPickYours: (f) => takePhoto({ blob: f, uploaded: true }),
           onYoursBroken: () => markBroken(yoursRawUrl),
           onCatalogBroken: () => markBroken(catalogUrl),
         }}
@@ -3077,7 +3098,7 @@ export function InboxCard({
                 {namelessSays.action === "retake" && (
                   <>
                     {" "}
-                    <button type="button" className="underline hover:text-content" onClick={(e) => { e.stopPropagation(); setCaptureSheet("add"); }} disabled={addPhoto.isPending} data-testid="nameless-retake">
+                    <button type="button" className="underline hover:text-content" onClick={(e) => { e.stopPropagation(); setCaptureSheet("add"); }} disabled={photoBusy} data-testid="nameless-retake">
                       {namelessSays.actionLabel}
                     </button>
                     :
@@ -4028,9 +4049,9 @@ export function InboxCard({
                   />}
                   <MenuItem
                     icon={<Camera size={14} />}
-                    label={retakeCatalog.isPending ? "Uploading…" : "Retake for catalog"}
+                    label={catalogShot.busy ? "Uploading…" : "Retake for catalog"}
                     hint="A nice shot becomes the display photo"
-                    disabled={retakeCatalog.isPending}
+                    disabled={catalogShot.busy}
                     onClick={() => {
                       close();
                       setCaptureSheet("retake");
@@ -4040,9 +4061,9 @@ export function InboxCard({
                       the first photo has to be addable from here. */}
                   <MenuItem
                     icon={<ImageIcon size={14} />}
-                    label={addPhoto.isPending ? "Uploading…" : "Add a photo"}
+                    label={photoBusy ? "Uploading…" : "Add a photo"}
                     hint="Another angle or the label, for a better read"
-                    disabled={addPhoto.isPending}
+                    disabled={photoBusy}
                     onClick={() => {
                       close();
                       setCaptureSheet("add");

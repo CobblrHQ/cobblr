@@ -10,6 +10,7 @@
 // catalog) is the one-shot install-and-file. Either way the landing is
 // materializeLanding's: the banner speaks when there is a page to land on.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -46,7 +47,7 @@ export function useMaterializeCapture(slug: string): {
   const oneShot = useMutation({
     mutationFn: (v: { bundleId: string; itemIds?: string[] }) => api.materializeQuickstart(slug, v.bundleId, v.itemIds ? { item_ids: v.itemIds } : undefined),
     onSuccess: land,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't set that up"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't set that up")),
   });
   const start = (bundleId: string, itemIds?: readonly string[]) => {
     const ids = itemIds ? [...itemIds] : undefined;

@@ -8,6 +8,7 @@
 //
 // See docs/architecture/blueprint-backup-export.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Upload, FileArchive, Layers, Loader2, AlertTriangle, HardDrive, Play, Trash2, Plus, Clock } from "lucide-react";
 import { getToken } from "../lib/api";
@@ -110,7 +111,7 @@ export function BackupPage() {
       downloadBlob(new Blob([JSON.stringify(manifest, null, 2)], { type: "application/json" }), `blueprint-${slug}.json`);
       toast.success("Blueprint downloaded.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Export failed");
+      toast.error(errorSentence(e, "Export failed"));
     } finally {
       setBusy(null);
     }
@@ -132,7 +133,7 @@ export function BackupPage() {
         throw new Error(body?.error?.message ?? `HTTP ${res.status}`);
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't read blueprint");
+      toast.error(errorSentence(e, "Couldn't read blueprint"));
     } finally {
       setBusy(null);
       if (bpFile.current) bpFile.current.value = "";
@@ -153,7 +154,7 @@ export function BackupPage() {
       toast.success("Blueprint installed.");
       setBpPlan(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Install failed");
+      toast.error(errorSentence(e, "Install failed"));
     } finally {
       setBusy(null);
     }
@@ -170,12 +171,13 @@ export function BackupPage() {
       downloadBlob(await res.blob(), name);
       toast.success("Backup downloaded.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Backup failed");
+      toast.error(errorSentence(e, "Backup failed"));
     } finally {
       setBusy(null);
     }
   }
 
+  // photo-not-kept: a backup to restore is a file on this computer; a failed send says so and the file is still there to pick again.
   async function pickBackup(file: File) {
     setBusy("bk-plan");
     try {
@@ -191,7 +193,7 @@ export function BackupPage() {
       }
       if (!res.ok) throw new Error((await uploadErrorOf(res, file)).message);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't read backup");
+      toast.error(errorSentence(e, "Couldn't read backup"));
     } finally {
       setBusy(null);
       if (bkFile.current) bkFile.current.value = "";
@@ -219,7 +221,7 @@ export function BackupPage() {
       }
       setBkPlan(null);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Restore failed");
+      toast.error(errorSentence(e, "Restore failed"));
     } finally {
       setBusy(null);
     }
@@ -371,7 +373,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       setDests(j.destinations ?? []);
       setDrivers(j.drivers ?? []);
     } catch (e) {
-      setLoadError(`The backup destinations did not load. ${e instanceof Error ? e.message : ""}`.trim());
+      setLoadError(`The backup destinations did not load. ${errorSentence(e, "")}`.trim());
     }
   }, [base, auth]);
   useEffect(() => {
@@ -438,7 +440,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       setForm({ driver: "filesystem", label: "", schedule: "off", retention: 7, config: {} });
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't add destination");
+      toast.error(errorSentence(e, "Couldn't add destination"));
     } finally {
       setBusy(null);
     }
@@ -453,7 +455,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       else toast.error(`Backup failed: ${j.error ?? "unknown"}`);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Run failed");
+      toast.error(errorSentence(e, "Run failed"));
     } finally {
       setBusy(null);
     }
@@ -466,7 +468,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       if (!res.ok) throw new Error((await res.json())?.error?.message ?? `HTTP ${res.status}`);
       await load();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Update failed");
+      toast.error(errorSentence(e, "Update failed"));
     } finally {
       setBusy(null);
     }
@@ -490,7 +492,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       if (!res.ok) throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
       window.location.href = j.url;
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't start Google connect");
+      toast.error(errorSentence(e, "Couldn't start Google connect"));
     } finally {
       setBusy(null);
     }

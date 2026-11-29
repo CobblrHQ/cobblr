@@ -2,10 +2,11 @@
 // sign-in providers, linked or not (#4492). Linking happens here, signed in,
 // because being signed in is the proof the provider account is yours: a
 // matching email address never links one on its own.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 
 export function LinkedSignInsSection() {
   const toast = useToast();
@@ -23,7 +24,7 @@ export function LinkedSignInsSection() {
   const link = useMutation({
     mutationFn: (slug: string) => api.linkOidc(slug),
     onSuccess: (r) => window.location.assign(r.url),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not start linking."),
+    onError: (e) => toast.error(errorSentence(e, "Could not start linking.")),
   });
   const unlink = useMutation({
     mutationFn: (slug: string) => api.unlinkOidc(slug),
@@ -31,7 +32,7 @@ export function LinkedSignInsSection() {
       void qc.invalidateQueries({ queryKey: ["me", "oidc"] });
       toast.success("Unlinked.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not unlink it."),
+    onError: (e) => toast.error(errorSentence(e, "Could not unlink it.")),
   });
   const items = q.data?.items ?? [];
   if (items.length === 0) return null;

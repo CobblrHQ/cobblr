@@ -61,6 +61,7 @@ const SDK = `
       await renderFn({ bytes: d.bytes, filename: d.filename, width: d.width, height: d.height }, canvas);
       parent.postMessage({__cfp:1,type:'ready'}, '*');
     } catch(err){
+      // failure-text-ok: posted to the parent page, which says it through its own door.
       parent.postMessage({__cfp:1,type:'error',message:String(err && err.message || err)}, '*');
     }
   });

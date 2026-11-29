@@ -5,12 +5,13 @@
 // the relay resolves to the owner's bridge at request time, enforcing the grant's
 // scope + revoked/expiry status live.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useParams, Link, useLocation } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Share2 } from "lucide-react";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { useAuth } from "../auth/AuthContext";
 import { displaySlug } from "../lib/workspaceSlug";
@@ -34,7 +35,7 @@ export function JoinMachinesPage() {
       setAdded((a) => [...a.filter((x) => x.name !== name), { name, count: r.already ? a.find((x) => x.name === name)?.count ?? null : r.machines.length }]);
       toast.success(r.already ? "Already added to that workspace" : `Added ${r.machines.length} machine${r.machines.length === 1 ? "" : "s"}`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add these machines"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add these machines")),
   });
 
   const card = "w-full max-w-md rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-6 shadow-sm";

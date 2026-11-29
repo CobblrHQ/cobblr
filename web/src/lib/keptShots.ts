@@ -15,6 +15,8 @@
 // Never in the way: a device with no IndexedDB, or one that refuses it
 // outright, keeps nothing and the camera works as it did.
 
+import { deviceKeeper, keeperOwner } from "@cobblr/platform-web";
+import { getToken } from "./api/client";
 import { newCapture, pickedCapture, type Capture, type CaptureStamps } from "./scanCapture";
 
 const DB = "cobblr-kept-shots";
@@ -43,39 +45,10 @@ interface KeptShot {
   batchId?: string | null;
 }
 
-function open(): Promise<IDBDatabase | null> {
-  return new Promise((resolve) => {
-    try {
-      const idb = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
-      if (!idb) return resolve(null);
-      const req = idb.open(DB, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "id" });
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
+const store = deviceKeeper<KeptShot>(DB, STORE);
 
-async function run<T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
-  const db = await open();
-  if (!db) return null;
-  try {
-    return await new Promise<T | null>((resolve) => {
-      const tx = db.transaction(STORE, mode);
-      const req = work(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(req.result ?? null);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    });
-  } catch {
-    return null;
-  } finally {
-    db.close();
-  }
-}
+/** Whose shots these are: the person signed in, in this workspace. */
+const ownerFor = (slug: string) => keeperOwner(getToken(), slug);
 
 /** Landed or let go since a keep that waits for the connection was armed. */
 const forgotten = new Set<string>();
@@ -85,8 +58,14 @@ const forgotten = new Set<string>();
  *  Its bytes are kept when they can be read. When they cannot (a picked file
  *  can be unreadable while the device is offline), the picture itself is kept
  *  instead, and if the store refuses that too, it tries again when the
- *  connection is back: a failed shot is never dropped for want of a read. */
-export async function keepShot(slug: string, c: Capture, lost = false): Promise<void> {
+ *  connection is back: a failed shot is never dropped for want of a read.
+ *
+ *  True when the device kept it. False when it did not (nobody signed in, a
+ *  full disk, a private window that refuses the picture): the door then says
+ *  this phone could not keep it, never "still here" (#4115). */
+export async function keepShot(slug: string, c: Capture, lost = false, owner = ownerFor(slug)): Promise<boolean> {
+  // Nobody signed in: nothing is kept, as it was before any keeping.
+  if (!owner) return false;
   const kept: KeptShot = {
     id: c.id,
     slug,
@@ -100,28 +79,27 @@ export async function keepShot(slug: string, c: Capture, lost = false): Promise<
     ...(c.batchId !== undefined ? { batchId: c.batchId } : {}),
   };
   const bytes = await c.file.arrayBuffer().catch(() => null);
-  if (bytes) {
-    await run("readwrite", (s) => s.put({ ...kept, bytes }));
-    return;
-  }
-  const stored = await run("readwrite", (s) => s.put({ ...kept, blob: c.file }));
-  if (stored !== null) return;
+  if (bytes && (await store.put(owner, { ...kept, bytes }))) return true;
+  if (await store.put(owner, { ...kept, blob: c.file })) return true;
   const later = (globalThis as { addEventListener?: typeof addEventListener }).addEventListener;
   forgotten.delete(c.id);
-  later?.("online", () => void (forgotten.has(c.id) ? undefined : keepShot(slug, c, lost)), { once: true });
+  later?.("online", () => void (forgotten.has(c.id) ? undefined : keepShot(slug, c, lost, owner)), { once: true });
+  return false;
 }
 
 /** It landed, or the person let it go. */
-export async function forgetShot(id: string): Promise<void> {
+export async function forgetShot(slug: string, id: string): Promise<void> {
   forgotten.add(id);
-  await run("readwrite", (s) => s.delete(id));
+  const owner = ownerFor(slug);
+  if (owner) await store.forget(owner, id);
 }
 
 /** The captures kept for this workspace through one door, oldest first, as
  *  the captures they were. */
 export async function keptShots(slug: string, door: "camera" | "desk" = "camera"): Promise<{ capture: Capture; lost: boolean }[]> {
-  const all = ((await run("readonly", (s) => s.getAll())) ?? []) as KeptShot[];
-  return all
+  const owner = ownerFor(slug);
+  if (!owner) return [];
+  return (await store.all(owner))
     .filter((k) => k.slug === slug && (k.door ?? "camera") === door)
     .sort((a, b) => a.takenAt - b.takenAt)
     .flatMap((k) => {

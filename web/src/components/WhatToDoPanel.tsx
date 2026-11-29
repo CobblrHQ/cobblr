@@ -19,6 +19,7 @@
 // a ready-made tracker → "set it up & drop me in"; a blank slate → "add a
 // blank one" / "name a new category". Build-it-yourself is a CTA, not a lane.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { captureAddAll } from "./captureAddAll";
 import { productName } from "@cobblr/platform-web";
 import { useMemo, useRef, useState } from "react";
@@ -101,7 +102,7 @@ function NameIt({ slug, itemId }: { slug: string; itemId: string }) {
       void qc.invalidateQueries({ queryKey: ["capture-inbox", slug] });
       toast.success("Got it - finding the right home…");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save that name"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that name")),
   });
   return (
     <div className="mt-1.5 flex items-center gap-1.5">
@@ -334,7 +335,7 @@ export function WhatToDoPanel({
       toast.success(`Added ${m?.displayName ?? name}.`);
       navigate(`/${name}`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't add that"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add that")),
   });
   const sampleScanMut = useMutation({
     mutationFn: () => api.scanBarcode(slug, { barcode: DEMO_BARCODE, source_kind: "barcode" }),
@@ -343,7 +344,7 @@ export function WhatToDoPanel({
       toast.success("Scanned a sample. Review it in the inbox.");
       navigate(`/scan?item=${item.id}`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't run the sample scan"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't run the sample scan")),
   });
   const noteMut = useAddByWords(slug);
   // Setting a bundle up from a capture, the shared way (useMaterializeCapture):
@@ -352,7 +353,7 @@ export function WhatToDoPanel({
   const discardMut = useMutation({
     mutationFn: (id: string) => api.discardScanItem(slug, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["capture-inbox", slug] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't remove that"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove that")),
   });
   // File a captured item into a tracker — a matched existing instance, a matched
   // module's generic table, or (no body) the backend's generic default home.
@@ -375,7 +376,7 @@ export function WhatToDoPanel({
     },
     onError: (e, v) => {
       if ((e as { code?: string }).code === PAST_SHELF_LIFE) offerGone([v.item.id]);
-      else toast.error(e instanceof Error ? e.message : "Couldn't file that");
+      else toast.error(errorSentence(e, "Couldn't file that"));
     },
   });
   const batchMut = useMutation({
@@ -389,12 +390,12 @@ export function WhatToDoPanel({
       else if (old.length) toast.success(`Added ${countOf(r.filed.length, "item")}.`);
       else toast.success(`Added ${countOf(r.filed.length, "item")}.`);
     },
-    onError: (e) => { void qc.invalidateQueries(); toast.error(e instanceof Error ? e.message : "Couldn't add those items"); },
+    onError: (e) => { void qc.invalidateQueries(); toast.error(errorSentence(e, "Couldn't add those items")); },
   });
   const mergeMut = useMutation({
     mutationFn: (ids: string[]) => api.combineScanItems(slug, ids),
     onSuccess: () => { void qc.invalidateQueries(); toast.success("Captures merged. You can undo this in the inbox."); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't merge those captures"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't merge those captures")),
   });
   const addCaptures = (captures: ScanInboxItem[]) => {
     const d = captures[0]?.resolved_destination;
@@ -436,7 +437,7 @@ export function WhatToDoPanel({
       toast.success(`Created ${inst.display_name}.`);
       navigate(`/instances/${inst.instance_name}`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't create that category"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't create that category")),
   });
   // Captive setup: install the recipe and drop the user straight into it (no
   // modal) — that's the "and you're in" end of the funnel.
@@ -447,7 +448,7 @@ export function WhatToDoPanel({
       const dest = b.next_steps?.[0]?.path ?? "/dashboard";
       navigate(dest === "/dashboard" ? dest : `${dest}${dest.includes("?") ? "&" : "?"}created=${encodeURIComponent(b.manifest.name)}`);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't set that up"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't set that up")),
   });
 
   // Picking a kind clears any chosen recipe (they drive the same hero); picking

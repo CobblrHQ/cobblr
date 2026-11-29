@@ -892,6 +892,7 @@ superAdminRouter.get("/product-metrics", async (_req, res, next) => {
   }
 });
 
+// history-raw: the platform operator's cross-workspace support feed, behind requirePlatformAdmin; a person's view of a workspace goes through view-as, which reads as that person.
 // GET /super-admin/activity — cross-workspace activity feed. Same
 // shape as /me/activity but un-scoped to the caller's memberships.
 superAdminRouter.get("/activity", async (req, res, next) => {

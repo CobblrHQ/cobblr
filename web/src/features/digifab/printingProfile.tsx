@@ -8,11 +8,12 @@
 // Only on 3D printers: a laser cutter or CNC machine has no slicer, and its
 // page never says "print" (machine-words.ts).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import { SlidersHorizontal } from "lucide-react";
-import { api, ApiError, type PrintingProfile } from "../../lib/api";
+import { api, type PrintingProfile } from "../../lib/api";
 import { machineWords } from "../../lib/machine-words";
 import { onModelChosen, sliceChoices } from "./printingProfileChoices";
 import type { EntityDetailPanelCtx } from "../../panels/types";
@@ -84,7 +85,7 @@ function PrintingProfileForm({ slug, machineId }: { slug: string; machineId: str
       void qc.invalidateQueries({ queryKey: ["printing-profile", slug, machineId] });
       toast.success("Printing profile saved");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save the Printing profile."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save the Printing profile.")),
   });
 
   if (q.isLoading) return null;

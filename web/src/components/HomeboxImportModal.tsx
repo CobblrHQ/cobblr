@@ -4,6 +4,7 @@
 // CSV path is the no-API-access fallback (no photos). Backend: the core-import
 // capability.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useRef, useState } from "react";
 import { Upload, Loader2, CheckCircle2, AlertTriangle, ArrowRight } from "lucide-react";
 import { getToken } from "../lib/api";
@@ -58,7 +59,7 @@ export function HomeboxImportModal({ open, onClose }: { open: boolean; onClose: 
       setPreview(j);
       if (!j.is_homebox) toast.info("These columns don't look like a Homebox export - it'll still try by column name.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't read that file");
+      toast.error(errorSentence(e, "Couldn't read that file"));
       setCsv(null);
       setFileName(null);
     } finally {
@@ -76,7 +77,7 @@ export function HomeboxImportModal({ open, onClose }: { open: boolean; onClose: 
       setResult(j);
       toast.success(`Imported ${j.items_imported} item${j.items_imported === 1 ? "" : "s"} from Homebox.`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Import failed");
+      toast.error(errorSentence(e, "Import failed"));
     } finally {
       setBusy(null);
     }

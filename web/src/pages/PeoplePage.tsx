@@ -4,12 +4,13 @@
 // settings); everyone else was added by name, from here or from a person
 // picker's "Someone else…". An admin can invite someone on the list to become
 // a member, and when they accept, everything that was theirs stays theirs.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Mail, Package, UserPlus } from "lucide-react";
 import { useToast, usePageTitle } from "@cobblr/platform-web";
-import { api, ApiError, type WorkspacePerson } from "../lib/api";
+import { api, type WorkspacePerson } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 
 export function PeoplePage() {
@@ -33,7 +34,7 @@ export function PeoplePage() {
       void refresh();
       toast.success(`${p.name} is on the list. Pick them as the owner of anything that is theirs.`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add them."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add them.")),
   });
 
   const items = people.data?.items ?? [];
@@ -135,7 +136,7 @@ function Row({
         `${r.moved} thing${r.moved === 1 ? "" : "s"} handed to ${to}${r.kept.length ? `; ${r.kept.length} could not be and stay ${person.name}'s` : ""}.`,
       );
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't hand them on."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't hand them on.")),
   });
 
   const rename = useMutation({
@@ -144,7 +145,7 @@ function Row({
       setEditing(false);
       onChanged?.();
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save their details."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save their details.")),
   });
   const invite = useMutation({
     mutationFn: () => api.invitePerson(slug!, person.id, email.trim() ? { email: email.trim() } : {}),
@@ -163,7 +164,7 @@ function Row({
           : `Invite link copied. Send it to ${person.name}; when they join, everything that is theirs stays theirs.`,
       );
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't make the invite."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't make the invite.")),
   });
 
   return (

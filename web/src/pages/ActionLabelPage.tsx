@@ -12,6 +12,7 @@
 // Signed out, the workspace shell shows the sign-in at this same URL and comes
 // back here afterwards; nothing about the label is read until then.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -147,7 +148,7 @@ function LabelButton({ slug, code, button }: { slug: string; code: string; butto
       });
       void qc.invalidateQueries({ queryKey: planKey });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "That didn't work.");
+      toast.error(errorSentence(e, "That didn't work."));
     } finally {
       setBusy(false);
     }
@@ -171,7 +172,7 @@ function LabelButton({ slug, code, button }: { slug: string; code: string; butto
       toast.success("Undone.");
       void qc.invalidateQueries({ queryKey: planKey });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't undo that.");
+      toast.error(errorSentence(e, "Couldn't undo that."));
     } finally {
       setBusy(false);
     }
@@ -191,7 +192,7 @@ function LabelButton({ slug, code, button }: { slug: string; code: string; butto
       if (!undoStepsOf(added.undo).length) toast.success(`${pressed?.recordTitle ?? "It"} is on the shopping list.`);
       setPressed((p) => (p ? { ...p, low: false } : p));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't add it to the list.");
+      toast.error(errorSentence(e, "Couldn't add it to the list."));
     } finally {
       setBusy(false);
     }

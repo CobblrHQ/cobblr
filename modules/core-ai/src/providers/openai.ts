@@ -5,13 +5,15 @@
 // EGRESS-FILE: vendor-fixed - the provider's API address, written in the code
 import { sendDroppingRefused } from "./refused-params.js";
 import { platform, type AiCapability, isChatTurn } from "@cobblr/platform-contract";
-import { providerError, providerSentence, refuseCutOff, reasonFromResponse, reasonFromTransportError, redactSecrets, retryAfterSecOf } from "@cobblr/platform-contract/provider-reason";
+import { providerError, providerReasonOf, providerSentence, refuseCutOff, reasonFromResponse, reasonFromTransportError, redactSecrets, retryAfterSecOf } from "@cobblr/platform-contract/provider-reason";
 import { visionPromptFor } from "./identify-prompt.js";
 import { rankImagesPromptFor } from "./rank-images-prompt.js";
 import { toolsOf, turnsOf, openAiToolsOf, openAiMessagesOf, parseOpenAiToolCalls } from "./tool-wire.js";
 import { promptFingerprint } from "./prompt-fingerprint.js";
 import { pricedModel, servedModelOf } from "@cobblr/platform-contract/ai-models";
 import { isReasoningModel, openAiCapabilities, openAiCatalog, openAiCostCents } from "./openai-models.js";
+import { aiFetch } from "./ai-fetch.js";
+import { openAiStreamReader } from "./openai-stream.js";
 
 // Which models each job may use comes from the key's own listing, read by the
 // rules in openai-models.ts (#5417); this is the fallback's view of it.
@@ -45,7 +47,9 @@ export function register(): void {
       switch (ctx.capability) {
         case "embed-text": {
           const text = String(ctx.input.text ?? "");
-          const res = await fetch("https://api.openai.com/v1/embeddings", {
+          const res = await aiFetch("openai", "https://api.openai.com/v1/embeddings", {
+            secrets: [apiKey],
+            ...(ctx.deadline ? { deadline: ctx.deadline } : {}),
             method: "POST",
             headers: {
               "content-type": "application/json",
@@ -108,10 +112,24 @@ export function register(): void {
           if (outputSchema && typeof outputSchema === "object" && !Array.isArray(outputSchema)) {
             body.response_format = { type: "json_schema", json_schema: { name: "cobblr_output", schema: outputSchema } };
           }
+          // A hosted provider has a first-byte bound (aiCallDeadlineFor), and
+          // a bound needs a stream: every chat and plan call streams, tools or
+          // not, and is read back whole (#9770). Text is shown as it comes
+          // only with no tools in play, as everywhere else.
+          const streamText = isChatTurn(ctx.capability) && typeof ctx.onDelta === "function" && !toolDefs;
+          const streamed = streamText || (isChatTurn(ctx.capability) && !!ctx.deadline?.firstByteMs);
+          if (streamed) {
+            body.stream = true;
+            body.stream_options = { include_usage: true };
+          }
+          const reader = streamed ? openAiStreamReader(streamText ? (piece) => ctx.onDelta?.(piece) : undefined) : null;
           // A model that refuses an optional knob (temperature on a reasoning
           // model) is sent again without it, and remembered (refused-params.ts).
           const res = await sendDroppingRefused("openai", ctx.model, body, (b) =>
-            fetch("https://api.openai.com/v1/chat/completions", {
+            aiFetch("openai", "https://api.openai.com/v1/chat/completions", {
+              secrets: [apiKey],
+              ...(ctx.deadline ? { deadline: ctx.deadline } : {}),
+              ...(reader ? { onChunk: (c: string) => reader.push(c) } : {}),
               method: "POST",
               headers: {
                 "content-type": "application/json",
@@ -121,7 +139,7 @@ export function register(): void {
             }),
           );
           if (!res.ok) throw failed(res.status, await res.text());
-          const out = (await res.json()) as {
+          const out = (reader?.sawFrame ? reader.completion() : await res.json()) as {
             choices: Array<{
               finish_reason?: string | null;
               message: {
@@ -130,7 +148,7 @@ export function register(): void {
                 tool_calls?: Array<{ id?: string; function?: { name?: string; arguments?: unknown } }>;
               };
             }>;
-            usage: { prompt_tokens: number; completion_tokens: number };
+            usage?: { prompt_tokens: number; completion_tokens: number };
             model?: unknown;
           };
           const served = servedModelOf(out.model);
@@ -143,9 +161,14 @@ export function register(): void {
               content: msg.content ?? "",
               ...(calls ? { tool_calls: calls } : {}),
             },
-            input_tokens: out.usage.prompt_tokens,
-            output_tokens: out.usage.completion_tokens,
-            cost_cents: estimateCost(pricedModel(ctx.model, served), out.usage.prompt_tokens, out.usage.completion_tokens),
+            // A stream with no usage frame logs no count, never a zero nobody claimed.
+            ...(out.usage
+              ? {
+                  input_tokens: out.usage.prompt_tokens,
+                  output_tokens: out.usage.completion_tokens,
+                  cost_cents: estimateCost(pricedModel(ctx.model, served), out.usage.prompt_tokens, out.usage.completion_tokens),
+                }
+              : {}),
             served_model: served,
           };
         }
@@ -159,15 +182,16 @@ export function register(): void {
         return { ok: false, error: "api_key looks malformed (expected sk-…)" };
       }
       try {
-        const res = await fetch("https://api.openai.com/v1/models", {
+        const res = await aiFetch("openai", "https://api.openai.com/v1/models", {
           headers: { authorization: `Bearer ${apiKey}` },
+          secrets: [apiKey],
         });
         if (res.ok) return { ok: true };
         const body = await res.text().catch(() => "");
         const reason = reasonFromResponse(res.status, body);
         return { ok: false, reason, error: providerSentence(reason, { provider: "openai", retryAfterSec: retryAfterSecOf(body) }) };
       } catch (err) {
-        const reason = reasonFromTransportError(err);
+        const reason = providerReasonOf(err) ?? reasonFromTransportError(err);
         return { ok: false, reason, error: providerSentence(reason, { provider: "openai" }), detail: redactSecrets((err as Error).message, [apiKey]) };
       }
     },

@@ -1,11 +1,12 @@
 // "Download my data" (#4185): a person's own copy of what Cobblr holds about
 // them, whatever their role anywhere. Beside Delete account, on purpose:
 // before you delete, take your data.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download } from "lucide-react";
 import { downloadBlob, useToast } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 
 export function DownloadMyDataSection() {
   const toast = useToast();
@@ -19,7 +20,7 @@ export function DownloadMyDataSection() {
   const ask = useMutation({
     mutationFn: () => api.requestMyData(),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["my-data-exports"] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "We could not start that. Try again."),
+    onError: (e) => toast.error(errorSentence(e, "We could not start that. Try again.")),
   });
   const latest = list.data?.items[0];
   const days = list.data?.days ?? 7;
@@ -29,7 +30,7 @@ export function DownloadMyDataSection() {
     try {
       downloadBlob(await api.downloadMyData(id), `my-cobblr-data.zip`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "That copy is not here.");
+      toast.error(errorSentence(e, "That copy is not here."));
     }
   };
   return (

@@ -24,6 +24,7 @@ import { deletePlace } from "./place-delete.js";
 import { sameJson } from "./same-json.js";
 import { asyncHandler, requireRole } from "./util.js";
 import { byName } from "@cobblr/platform-contract/name-order";
+import { insertPlace, withPlaceLock, type PlaceTx } from "@cobblr/platform-contract/place-lock";
 
 type Db = Kysely<CoreLocationsDB>;
 type Fp = Record<string, unknown>;
@@ -106,7 +107,7 @@ function clamp(rect: { x_mm: number; y_mm: number; w_mm: number; d_mm: number },
 export async function importFloorplan(orgId: string, plan: FloorplanFileT, opts: { dryRun: boolean; userId: string | null }): Promise<ImportResult> {
   const db = (await platform().tenants.getDb(orgId)) as unknown as Db;
   let changedAnchor: string | undefined;
-  const run = async (trx: Db, log: (p: ActivityLogParams) => Promise<void>): Promise<ImportResult> => {
+  const run = async (trx: PlaceTx<CoreLocationsDB>, log: (p: ActivityLogParams) => Promise<void>): Promise<ImportResult> => {
     const steps: ImportStep[] = [];
     const warnings: string[] = [];
     const created: string[] = [];
@@ -145,8 +146,7 @@ export async function importFloorplan(orgId: string, plan: FloorplanFileT, opts:
       if (opts.dryRun) return `new:${++fake}`;
       const parent = parentId ? await trx.selectFrom("core_locations_locations").select("depth").where("id", "=", parentId).executeTakeFirst() : null;
       // SIBLING-DUP-OK: matched by name under this parent just above, so it is made only when none is there.
-      const ins = await trx
-        .insertInto("core_locations_locations")
+      const ins = await insertPlace(trx)
         .values({ name, parent_id: parentId, depth: parent ? parent.depth + 1 : 0, kind, metadata: (Object.keys(want).length ? { floorplan: want } : {}) as never })
         .returning("id")
         .executeTakeFirstOrThrow();
@@ -252,7 +252,11 @@ export async function importFloorplan(orgId: string, plan: FloorplanFileT, opts:
       note,
     };
   };
-  const result = opts.dryRun ? await run(db, async () => {}) : await platform().activity.transaction(orgId, db, run);
+  // A real import reads each place it matches and makes the rest under the
+  // tree lock, so a place made through another door meanwhile is matched,
+  // never made beside it (place-lock.ts). A dry run writes nothing, and reads
+  // under the lock too, so it is a picture of one moment.
+  const result = opts.dryRun ? await withPlaceLock(db, "floor plan file (dry run)", (tx) => run(tx, async () => {})) : await platform().activity.transaction(orgId, db, (trx, log) => withPlaceLock(trx, "floor plan file", (tx) => run(tx, log)));
   if (changedAnchor) void platform().events.emit("core-locations.location.updated", { orgId, locationId: changedAnchor });
   return result;
 }

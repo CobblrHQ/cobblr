@@ -5,6 +5,7 @@
 // the App Player. Members only ever see apps + fields their
 // capabilities allow — the server enforces it; this page is authoring.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName, QueryError } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -84,7 +85,7 @@ export function AppsConfigPage() {
       setCreating(false);
       setEditing(created);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't create app.");
+      toast.error(errorSentence(e, "Couldn't create app."));
     }
   }
   async function save() {
@@ -99,7 +100,7 @@ export function AppsConfigPage() {
       await qc.invalidateQueries({ queryKey: ["config-apps", slug] });
       toast.success("App saved.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Save failed.");
+      toast.error(errorSentence(e, "Save failed."));
     }
   }
   async function remove(meta: WorkspaceAppMeta) {

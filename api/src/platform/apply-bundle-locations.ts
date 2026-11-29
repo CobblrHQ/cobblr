@@ -6,6 +6,7 @@
 // write is a preview that eventually lies.
 
 import { Kysely } from "kysely";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { getTenantDb } from "../db/tenant.js";
 import {
   planLocations,
@@ -49,7 +50,12 @@ export async function applyBundleLocations(
   wanted: BundleLocation[],
 ): Promise<{ created: number; createdIds: string[] }> {
   const db = (await getTenantDb(orgId)) as unknown as Kysely<LocationsDB>;
-  const plan = planLocations(wanted, await readExisting(db));
+  // Read, planned and written under the tree lock in one transaction, so a
+  // place made through another door between the read and the write is seen,
+  // not made a second time, and an install that fails partway makes nothing
+  // (place-lock.ts).
+  return withPlaceLock(db, "bundle install", async (tx) => {
+  const plan = planLocations(wanted, await readExisting(tx));
   const todo = locationsToCreate(plan);
   if (todo.length === 0) return { created: 0, createdIds: [] };
 
@@ -62,7 +68,7 @@ export async function applyBundleLocations(
   }
   // Real depths for anything already there, so a child lands one below its
   // ACTUAL parent rather than one below an assumed root.
-  const depthRows = await db.selectFrom("core_locations_locations").select(["id", "depth"]).execute();
+  const depthRows = await tx.selectFrom("core_locations_locations").select(["id", "depth"]).execute();
   const depthById = new Map(depthRows.map((r) => [r.id, Number(r.depth)]));
 
   let created = 0;
@@ -82,8 +88,7 @@ export async function applyBundleLocations(
       // under Home is at depth 1, so its Fridge is at 2 - writing 1 there would
       // put the row at a level the tree does not agree with.
       const parentDepth = parentId ? (depthById.get(parentId) ?? 0) : -1;
-      const row = await db
-        .insertInto("core_locations_locations")
+      const row = await insertPlace(tx)
         .values({
           name: p.name,
           parent_id: parentId,
@@ -98,4 +103,5 @@ export async function applyBundleLocations(
   }
   if (created > 0) console.log(`[bundles] org ${orgId}: created ${created} location(s)`);
   return { created, createdIds };
+  });
 }

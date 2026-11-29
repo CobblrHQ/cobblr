@@ -17,6 +17,7 @@
 // into is kept: values equal to the form's empty state are not a draft.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { writerOf } from "./waiting-writes";
+import { keeperKey, keeperOwner } from "./device-keeper";
 
 const PREFIX = "cobblr:create-draft:";
 
@@ -27,12 +28,30 @@ interface Kept {
   at: number;
 }
 
-/** The store key: workspace, signed-in person, form. */
+/** The store key, through the device's one keeper (device-keeper.ts, #9823):
+ *  the signed-in person in this workspace, then the form. */
 export function draftKey(form: string, slug: string, token: string | null | undefined): string | null {
-  const person = writerOf(token ? `Bearer ${token}` : "");
-  if (!slug || !person) return null;
-  return `${PREFIX}${slug}:${person}:${form}`;
+  const owner = keeperOwner(token, slug);
+  return owner ? keeperKey(owner, "create-draft", form) : null;
 }
+
+/** A draft kept under the key it had before the keeper moves to the keeper's
+ *  key the first time its form opens, so a half-typed create is not lost. */
+function moveEarlierDraft(form: string, slug: string, token: string | null | undefined, key: string | null): void {
+  const person = writerOf(token ? `Bearer ${token}` : "");
+  if (!key || !slug || !person) return;
+  const earlier = `${PREFIX}${slug}:${person}:${form}`;
+  try {
+    const was = localStorage.getItem(earlier);
+    if (was !== null && localStorage.getItem(key) === null) localStorage.setItem(key, was);
+    if (was !== null) localStorage.removeItem(earlier);
+  } catch {
+    /* a refused store keeps nothing to move */
+  }
+}
+
+/** A key this module wrote: the keeper's create-draft keys, and the earlier ones. */
+const isDraftKey = (k: string) => k.startsWith(PREFIX) || /^[^:]+@[^:]+:create-draft:/.test(k);
 
 function read(key: string | null): Kept | null {
   if (!key) return null;
@@ -60,7 +79,7 @@ export function forgetCreateDrafts(): void {
   try {
     for (let i = localStorage.length - 1; i >= 0; i--) {
       const k = localStorage.key(i);
-      if (k?.startsWith(PREFIX)) localStorage.removeItem(k);
+      if (k && isDraftKey(k)) localStorage.removeItem(k);
     }
   } catch {
     /* nothing to forget */
@@ -90,6 +109,7 @@ export function useCreateDraft<V extends DraftValues>(o: {
   open?: boolean;
 }): CreateDraft {
   const key = draftKey(o.form, o.slug, o.token);
+  moveEarlierDraft(o.form, o.slug, o.token, key);
   const open = o.open !== false;
   const [restored, setRestored] = useState(false);
   const restoreRef = useRef(o.restore);

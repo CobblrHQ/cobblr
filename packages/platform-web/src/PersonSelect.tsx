@@ -5,6 +5,7 @@
 // (they can be told about things), then everyone else, and a person who has
 // since left still reads as themselves, marked so, rather than making the
 // thing look unowned.
+import { errorSentence } from "./MutationError";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePlatformWeb } from "./context";
@@ -90,7 +91,7 @@ export function PersonSelect({
         onChange(existing.id);
         return;
       }
-      setErr(e instanceof Error ? e.message : "Couldn't add them.");
+      setErr(errorSentence(e, "Couldn't add them."));
     }
   };
 

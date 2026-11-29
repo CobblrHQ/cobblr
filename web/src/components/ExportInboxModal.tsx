@@ -6,6 +6,7 @@
 //   · for Link, how long the per-file photo links stay valid (TTL)
 // Default photo mode comes from the instance (self-host → baked in; hosted can
 // set link); the user always overrides here. POST /export → blob → download.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useState } from "react";
 import { downloadBlob, Modal, useToast } from "@cobblr/platform-web";
 import { getToken } from "../lib/api";
@@ -78,6 +79,7 @@ export function ExportInboxModal({
 
   const selectedIds = useMemo(() => items.filter((i) => checked.has(i.id)).map((i) => i.id), [items, checked]);
 
+  // capability-except web:a-workspace-write-goes-through-the-client: the export POST changes nothing and answers a file to download, which the client (JSON) cannot hand back
   async function runExport() {
     if (!selectedIds.length) {
       toast.error("Pick at least one item to export");
@@ -101,7 +103,7 @@ export function ExportInboxModal({
       toast.success(`Exported ${selectedIds.length} item${selectedIds.length === 1 ? "" : "s"}. Import it via ‘Import’`);
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't export");
+      toast.error(errorSentence(e, "Couldn't export"));
     } finally {
       setBusy(false);
     }

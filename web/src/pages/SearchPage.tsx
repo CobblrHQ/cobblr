@@ -16,7 +16,7 @@ import { useKindLabels } from "../lib/useKindLabels";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Loader2, Search, X } from "lucide-react";
-import { EntityThumb, SnippetText, usePageTitle, SearchInput, useToast } from "@cobblr/platform-web";
+import { EntityThumb, errorSentence, SnippetText, usePageTitle, SearchInput, useToast } from "@cobblr/platform-web";
 import { api, ApiError, type SearchHit } from "../lib/api";
 import { QueryError } from "../components/QueryError";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
@@ -33,7 +33,8 @@ export function SearchPage() {
   const toast = useToast();
   const light = async (kind: string, id: string) => {
     try { toast.success((await api.requestLight(activeSlug, { kind, id })).note); }
-    catch (e) { toast.error(e instanceof Error ? e.message : "The light did not answer."); }
+    // A browser's own failure ("Failed to fetch", "Load failed") is never the sentence (#9806).
+    catch (e) { toast.error(errorSentence(e)); }
   };
   usePageTitle("Search");
   const { activeSlug } = useActiveOrg();
@@ -92,7 +93,12 @@ export function SearchPage() {
   // still has more. A new query starts over.
   const [more, setMore] = useState<Map<string, { items: SearchHit[]; more: boolean }>>(new Map());
   const [loadingKind, setLoadingKind] = useState<string | null>(null);
-  useEffect(() => setMore(new Map()), [activeSlug, q, kinds, tag]);
+  /** A Show more that failed says so under its own button, and can be pressed again. */
+  const [moreFailed, setMoreFailed] = useState<{ kind: string; text: string } | null>(null);
+  useEffect(() => {
+    setMore(new Map());
+    setMoreFailed(null);
+  }, [activeSlug, q, kinds, tag]);
 
   const grouped = useMemo(() => {
     const m = new Map<string, SearchHit[]>();
@@ -139,6 +145,7 @@ export function SearchPage() {
 
   async function showMore(kind: string, loaded: number) {
     setLoadingKind(kind);
+    setMoreFailed(null);
     try {
       const r = await api.search(activeSlug, { q: q || undefined, kinds: kind, tag, per_kind: PAGE, offset: loaded });
       setMore((prev) => {
@@ -148,6 +155,9 @@ export function SearchPage() {
         next.set(kind, { items: [...before, ...got], more: r.more_kinds ? r.more_kinds.includes(kind) : got.length >= PAGE });
         return next;
       });
+    } catch (e) {
+      // Offline it stopped spinning and said nothing (#9806).
+      setMoreFailed({ kind, text: errorSentence(e) });
     } finally {
       setLoadingKind(null);
     }
@@ -354,6 +364,11 @@ export function SearchPage() {
               {loadingKind === kind && <Loader2 size={12} className="animate-spin" />}
               Show more {labels.collection(kind)}
             </button>
+          )}
+          {moreFailed?.kind === kind && (
+            <p role="alert" data-testid="search-more-failed" className="mt-1 text-xs text-red-600 dark:text-red-400">
+              {moreFailed.text}
+            </p>
           )}
         </section>
       ))}

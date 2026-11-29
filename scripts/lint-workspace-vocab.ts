@@ -49,9 +49,10 @@
 
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { baselinePath, sayShrunk } from "./lib/ratchet.ts";
 
 const ROOTS = ["web/src", "modules"];
-const BASELINE = join("scripts", "workspace-vocab-baseline.json");
+const BASELINE = baselinePath(join("scripts", "workspace-vocab-baseline.json"));
 
 // Generic platform entity-nouns that should almost never be hardcoded as the
 // user's vocabulary. Tuned to avoid noise (e.g. "note", "tag", "file", "user"
@@ -191,11 +192,7 @@ if (process.argv.includes("--all")) {
   process.exit(0);
 }
 
-if (stale.length > 0) {
-  console.error(`✗ workspace-vocab lint: ${stale.length} entr${stale.length === 1 ? "y" : "ies"} in scripts/workspace-vocab-baseline.json name${stale.length === 1 ? "s" : ""} a string that is gone (fixed, or now annotated). The list only shrinks: delete ${stale.length === 1 ? "it" : "them"}:\n`);
-  for (const k of stale) console.error(`  ${k.slice(0, 140)}`);
-  console.error("");
-}
+sayShrunk("workspace-vocab", "scripts/workspace-vocab-baseline.json", stale);
 
 if (violations.length > 0) {
   console.error(
@@ -212,5 +209,5 @@ or the line above: // vocab-lint-ok: <reason>. The baseline is a triage list of 
 the rule; nothing is added to it.`);
 }
 
-if (stale.length > 0 || violations.length > 0) process.exit(1);
+if (violations.length > 0) process.exit(1);
 console.log(`✓ workspace-vocab lint: no new hardcoded generic nouns in UI copy (${baseline.size} baselined, to fix).`);

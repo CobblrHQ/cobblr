@@ -3,6 +3,7 @@
 // ever combined without a yes. "They're different" stops the question for
 // good. See docs/design-decisions/holdings-and-units.md (phase 4).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
@@ -25,12 +26,12 @@ function SuggestionRow({ s, onDone }: { s: CombineSuggestion; onDone: () => void
       toast.success(`${into.name} is one item now, with a row for each place.`);
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't combine them."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't combine them.")),
   });
   const different = useMutation({
     mutationFn: () => api.notTheSame(s.records.map((r) => r.id)),
     onSuccess: onDone,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that.")),
   });
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5 text-sm" data-testid="combine-suggestion">

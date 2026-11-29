@@ -27,7 +27,7 @@ import type {
   AiReportedModels,
   PlatformAi,
 } from "@cobblr/platform-contract";
-import { AI_JOB_PRIVACY, aiCapabilityChain, aiDefaultJobOf, aiJobOf, isChatTurn, isFloatingModel, type AiChainStep } from "@cobblr/platform-contract";
+import { AI_JOB_PRIVACY, aiCallDeadlineFor, aiCapabilityChain, type AiCallDeadline, aiDefaultJobOf, aiJobOf, isChatTurn, isFloatingModel, type AiChainStep } from "@cobblr/platform-contract";
 import { ladderWithoutRedirects, servedModelOf, type AiModelChoice } from "@cobblr/platform-contract/ai-models";
 import { getTenantDb } from "../db/tenant.js";
 import { meta } from "../db/meta.js";
@@ -680,6 +680,31 @@ let busyRetryDelaysMs: readonly number[] = [2_000, 6_000];
 /** Tests shorten the pauses; nothing else calls this. */
 export function setBusyRetryDelaysForTest(delays: readonly number[]): void {
   busyRetryDelaysMs = delays;
+}
+
+/** How long past its own deadline an adapter is given before the router cuts
+ *  it off: its transport should have given up first, and said why. */
+const DEADLINE_GRACE_MS = 5_000;
+let deadlineForTest: ((d: AiCallDeadline) => AiCallDeadline) | null = null;
+let graceMs = DEADLINE_GRACE_MS;
+/** Scale the deadlines a test's calls are given (and the router's grace). */
+export function setCallDeadlinesForTest(scale: ((d: AiCallDeadline) => AiCallDeadline) | null, grace = DEADLINE_GRACE_MS): void {
+  deadlineForTest = scale;
+  graceMs = grace;
+}
+
+/** The adapter's answer, or a slow refusal once the call's deadline (and the
+ *  grace) has passed. Every provider gets the deadline from the platform;
+ *  this is what holds one whose adapter does not honour it, so no provider,
+ *  old or new, can hold a turn forever (#9770). */
+function withinDeadline<T>(work: Promise<T>, deadline: AiCallDeadline, providerId: string, name: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const cut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(providerError(providerId, "slow", `${name} took the call and did not answer within ${Math.round(deadline.wholeMs / 1000)}s`));
+    }, deadline.wholeMs + graceMs);
+  });
+  return Promise.race([work, cut]).finally(() => clearTimeout(timer));
 }
 
 /** The provider a call asks next, given the ones it has already asked: the
@@ -1359,8 +1384,13 @@ const invokeRaw = async (
   ok = false;
   errMsg = null;
   failure = null;
+  // The time this call is given, the same rule for every provider: a hosted
+  // one is also left when no byte has come by the first-byte bound (#9770).
+  const config = { ...(row.config ?? {}), ...(req.config ?? {}) };
+  const baseDeadline = aiCallDeadlineFor(def, { config, credentials });
+  const deadline = deadlineForTest ? deadlineForTest(baseDeadline) : baseDeadline;
   try {
-    payload = await def.invoke({
+    payload = await withinDeadline(def.invoke({
       orgId: req.orgId,
       rowId: row.id,
       // The job as the provider knows it: one written before a job was split
@@ -1373,12 +1403,13 @@ const invokeRaw = async (
       input: req.input,
       // Per-call knobs win over the workspace row: the calling surface knows
       // its own output size / determinism needs best.
-      config: { ...(row.config ?? {}), ...(req.config ?? {}) },
+      config,
       // Only reached here, past the cache: a cached reply has nothing to
       // watch arrive, and streaming one would be a lie about where it came
       // from.
       ...(req.onDelta ? { onDelta: req.onDelta } : {}),
-    });
+      deadline,
+    }), deadline, row.provider_id, nameOf(row));
     // An answer that ignores the call's output schema is a failure another
     // provider may answer, never a success its caller then drops (#5790).
     const miss = wrongShape(req.input, payload.result);

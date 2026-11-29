@@ -32,10 +32,11 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { entryToAdd, readReasonedBaseline, staleKeys } from "./lib/reasoned-baseline.js";
+import { baselinePath, sayShrunk } from "./lib/ratchet.ts";
 
 const ROOT = process.env.COBBLR_LINT_ROOT ?? ".";
 const MODULES = join(ROOT, "modules");
-const BASELINE = join(ROOT, "scripts", "kind-create-logs-baseline.json");
+const BASELINE = baselinePath(join(ROOT, "scripts", "kind-create-logs-baseline.json"));
 const BASELINE_SHOWN = "scripts/kind-create-logs-baseline.json";
 
 function* walk(dir: string): Generator<string> {
@@ -120,15 +121,12 @@ for (const m of modules.sort()) {
 // An allowance for a kind nobody declares any more is deleted, not kept.
 const stale = staleKeys(baseline.entries, seen);
 
-if (stale.length) {
-  console.error(`✗ lint:kind-create-logs: ${stale.length} entr${stale.length === 1 ? "y" : "ies"} in ${BASELINE_SHOWN} name${stale.length === 1 ? "s" : ""} a kind that is gone. Delete ${stale.length === 1 ? "it" : "them"}:`);
-  for (const k of stale) console.error(`  ${k}`);
-}
+sayShrunk("kind-create-logs", BASELINE_SHOWN, stale);
 if (violations.length) {
   console.error(`✗ lint:kind-create-logs: ${violations.length} declared record kind(s) whose create writes no activity row, so the trial ledger cannot count them:`);
   for (const v of violations) console.error(`  ${v.file}  ${v.kind}  (log action "${v.noun}_created" where one is made, and "${v.noun}_deleted" where one is removed)`);
   console.error(`\nA kind that genuinely should not log (a line inside its parent record, bulk reference data the parent carries) states its case in ${BASELINE_SHOWN}:`);
   for (const v of violations) console.error(`${entryToAdd(v.kind, "why this kind is not a record of the person's own")},`);
 }
-if (stale.length || violations.length) process.exit(1);
+if (violations.length) process.exit(1);
 console.log(`lint:kind-create-logs OK (${seen.size} kinds, ${baseline.entries.size} say why not)`);

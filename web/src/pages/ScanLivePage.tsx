@@ -14,6 +14,7 @@
 // slept (a tab in the background, a tablet that dozed, a dropped connection)
 // has to be able to tell "nothing has been scanned" from "I missed three", and
 // the feed answers both in one read.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { Loader2, ScanLine } from "lucide-react";
@@ -103,7 +104,7 @@ export function ScanLivePage() {
         }
       } catch (e) {
         // failure-copy: the feed request just threw; its own message wins when it has one.
-        if (live) setError(e instanceof Error ? e.message : "could not reach the workspace");
+        if (live) setError(errorSentence(e, "could not reach the workspace"));
       }
     };
     void tick();

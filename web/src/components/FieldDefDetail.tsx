@@ -11,6 +11,7 @@
 // away your scroll position on every open/close (reported 2026-07-18). See
 // docs/architecture/ui-conventions.md — "overlay or in place".
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { useQuery } from "@tanstack/react-query";
@@ -68,7 +69,7 @@ export function FieldDefDetail({ onClose, slug, fieldDef, scopeLabel }: Props) {
       );
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save choices."),
+      toast.error(errorSentence(e, "Couldn't save choices.")),
   });
 
   // Label and Required: plain edits of the definition. Type: offered where a
@@ -84,7 +85,7 @@ export function FieldDefDetail({ onClose, slug, fieldDef, scopeLabel }: Props) {
       if (body.type) setRetypeTo(null);
       toast.success(body.type ? `It is ${withArticle(TYPE_WORDS[body.type] ?? body.type)} field now.` : "Saved.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't save the field."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't save the field.")),
   });
   const preview = useQuery({
     queryKey: ["field-retype-preview", slug, fieldDef?.id, retypeTo],
@@ -104,13 +105,13 @@ export function FieldDefDetail({ onClose, slug, fieldDef, scopeLabel }: Props) {
         onAction: () => {
           void changeWorkspaceShape(qc, slug, () => api.restoreFieldDef(slug, gone))
             .then(() => toast.success(`${gone.effective_label ?? gone.display_label} is back, with its values.`))
-            .catch((e: unknown) => toast.error(e instanceof ApiError ? `Could not put it back: ${e.message}` : "Could not put it back."));
+            .catch((e: unknown) => toast.error(e instanceof ApiError ? `Could not put it back: ${errorSentence(e)}` : "Could not put it back."));
         },
       });
       onClose();
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't delete field.");
+      toast.error(errorSentence(e, "Couldn't delete field."));
     },
   });
 

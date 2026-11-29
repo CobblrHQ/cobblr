@@ -15,6 +15,7 @@
 // counter (#2897). Placement is a fact about the item (placed_at), so a
 // reload, another plan and the resume chip all read the same ticks.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CheckCircle2, ChevronRight, Circle, MapPin, PartyPopper, X } from "lucide-react";
@@ -82,7 +83,7 @@ export function OrganizeWalkSheet({
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setFailed(e instanceof Error ? e.message : "Couldn't start the walk.");
+        setFailed(errorSentence(e, "Couldn't start the walk."));
       });
     return () => {
       cancelled = true;

@@ -12,12 +12,13 @@
 //
 // Spec: docs/design-decisions/discussion-and-the-side-rail.md
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AtSign, CheckCircle2, RotateCcw } from "lucide-react";
 import { usePageTitle, useToast, relativeTime, SearchInput, walkPages, QueryError } from "@cobblr/platform-web";
-import { api, ApiError, type DiscussionInboxItem } from "../lib/api";
+import { api, type DiscussionInboxItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { canResolveConversation } from "../lib/discussionPermissions";
 import { useDetailRoute } from "../lib/useDetailRoute";
@@ -43,7 +44,7 @@ function InboxRow({ item }: { item: DiscussionInboxItem }) {
       void qc.invalidateQueries({ queryKey: ["discussion-inbox", activeSlug] });
       void qc.invalidateQueries({ queryKey: ["discussion", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't change that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change that.")),
   });
   const kind = `${item.source_module}:${item.source_type}`;
   // The room is not about a record, so there is nothing to look up. Asking

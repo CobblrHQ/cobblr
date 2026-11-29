@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "@cobblr/platform-web";
 import { useScanOrigins } from "../lib/useScanOrigins";
@@ -25,7 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { useToast, OverlayLayer, NumberField } from "@cobblr/platform-web";
-import { api, ApiError, type LiveSortEntry } from "../lib/api";
+import { api, type LiveSortEntry } from "../lib/api";
 import { classifyScanPayload } from "../lib/scanPayload";
 import { useBarcodeWedge } from "../lib/useBarcodeWedge";
 import { isLocationQrTarget } from "../lib/scanFiling";
@@ -86,7 +87,7 @@ export function LiveSortSheet({ slug, onClose }: { slug: string; onClose: () => 
         if (!cancelled && b) setBatchId(b.id);
         if (!cancelled) setPhase("ready");
       } catch (e) {
-        toast.error(e instanceof ApiError ? e.message : "Couldn't start the sort session.");
+        toast.error(errorSentence(e, "Couldn't start the sort session."));
         onClose();
       }
     })();
@@ -179,7 +180,7 @@ export function LiveSortSheet({ slug, onClose }: { slug: string; onClose: () => 
           });
           await routeIntaken(item.id);
         } catch (e) {
-          toast.error(e instanceof ApiError ? e.message : "Scan failed. Try again.");
+          toast.error(errorSentence(e, "Scan failed. Try again."));
           setPhase(phaseRef.current === "ended" ? "ended" : "ready");
         }
       })();
@@ -213,7 +214,7 @@ export function LiveSortSheet({ slug, onClose }: { slug: string; onClose: () => 
           setPickerOpen(false);
           setPhase("ready");
         })
-        .catch((e) => toast.error(e instanceof ApiError ? e.message : "Couldn't confirm."));
+        .catch((e) => toast.error(errorSentence(e, "Couldn't confirm.")));
     },
     [slug, current, toast],
   );
@@ -237,7 +238,7 @@ export function LiveSortSheet({ slug, onClose }: { slug: string; onClose: () => 
         setLastConfirmed(null);
         toast.success("Undone - it's back to unsorted.");
       })
-      .catch((e) => toast.error(e instanceof ApiError ? e.message : "Couldn't undo."));
+      .catch((e) => toast.error(errorSentence(e, "Couldn't undo.")));
   };
 
   const setupBins = () => {
@@ -255,7 +256,7 @@ export function LiveSortSheet({ slug, onClose }: { slug: string; onClose: () => 
         );
         setBinsOpen(false);
       })
-      .catch((e) => toast.error(e instanceof ApiError ? e.message : "Couldn't create bins."))
+      .catch((e) => toast.error(errorSentence(e, "Couldn't create bins.")))
       .finally(() => setBinsBusy(false));
   };
 

@@ -3,12 +3,13 @@
 // owns saved and shopping lists; Purchases owns imported orders and lines.
 // BrickLink only parses its formats and performs the catalog-backed comparison.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle2, Diff, FileText, ShoppingCart, Upload } from "lucide-react";
 import { usePageTitle, usePageWidth, usePasteImage, useToast } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { formatStoredMoney, formatUnitPrice } from "@cobblr/platform-contract/money";
 
@@ -153,7 +154,7 @@ export function BrickLinkPage() {
         : toast.success(msg);
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't parse"),
+      toast.error(errorSentence(e, "Couldn't parse")),
   });
 
   const runDiff = useMutation({
@@ -171,7 +172,7 @@ export function BrickLinkPage() {
       );
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't diff"),
+      toast.error(errorSentence(e, "Couldn't diff")),
   });
 
   const parseOrder = useMutation({
@@ -190,11 +191,11 @@ export function BrickLinkPage() {
       );
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't parse CSV"),
+      toast.error(errorSentence(e, "Couldn't parse CSV")),
   });
 
   const showError = (error: unknown, fallback: string) => {
-    const message = error instanceof Error ? error.message : fallback;
+    const message = errorSentence(error, fallback);
     setActionError(message);
     toast.error(message);
   };

@@ -2,6 +2,7 @@
 // providers (Authentik, Authelia, Keycloak, Pocket ID…), and whether password
 // sign-in stays on. The client secret is write-only: it is sent, stored
 // encrypted, and never shown again (the page says "set" instead).
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Trash2 } from "lucide-react";
@@ -35,7 +36,7 @@ export function SignInSettingsTab() {
   const q = useQuery({ queryKey: ["super-admin", "sign-in"], queryFn: () => api.signInSettings() });
   const [editing, setEditing] = useState<{ id: string | null; form: OidcProviderInput } | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: ["super-admin", "sign-in"] });
-  const err = (e: unknown, fallback: string) => toast.error(e instanceof ApiError ? e.message : fallback);
+  const err = (e: unknown, fallback: string) => toast.error(errorSentence(e, fallback));
 
   const save = useMutation({
     mutationFn: async () => {

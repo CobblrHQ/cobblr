@@ -61,6 +61,7 @@ export function sendWaitingWritesNow(): ReturnType<typeof sendWaitingWrites> {
       await request(w.method, w.path, w.body, { [SENDING_A_WAITING_WRITE]: "1", ...(w.key ? { [IDEMPOTENCY_KEY]: w.key } : {}), ...(w.editedFrom ? { [EDITED_FROM_HEADER]: encodeEditedFrom(w.editedFrom) } : {}) });
       return { outcome: "landed" };
     } catch (e) {
+      // failure-text-ok: a refusal's own sentence, carried to the banner that says it.
       if (refusesTheChange(e)) return { outcome: "refused", reason: e.message };
       return { outcome: "unreachable", retryAfterSec: e instanceof ApiError ? e.retryAfterSec : null };
     }

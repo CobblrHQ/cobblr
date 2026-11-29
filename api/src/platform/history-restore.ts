@@ -28,6 +28,7 @@ export class HistoryRestoreError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+// history-raw: a restore reads the earlier row to write it back, leaving out what its restorer may not read (historyVisibilityForKind); nothing read is answered.
 export async function restoreHistoryVersion(orgId: string, userId: string, role: string, kind: string, entityId: string, entryId: number, expectedLatestId: number): Promise<number> {
   const { meta } = await import("../db/meta.js");
   const [module, type] = (await baseKindOf(orgId, kind)).split(":");

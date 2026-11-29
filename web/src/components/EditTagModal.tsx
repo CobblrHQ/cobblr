@@ -61,7 +61,7 @@ export function EditTagModal({
       onSaved();
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+      toast.error(errorSentence(e, "Couldn't save")),
   });
   // Other tags this one can be merged into.
   const allTags = useQuery({ queryKey: ["tags", slug], queryFn: () => api.listTags(slug) });
@@ -94,7 +94,7 @@ export function EditTagModal({
     // A refusal that can be asked for opens the blocked-action sheet itself.
     onError: (e: unknown) => {
       if (e instanceof ApiError && e.blocked) return;
-      toast.error(e instanceof ApiError ? e.message : "Couldn't merge");
+      toast.error(errorSentence(e, "Couldn't merge"));
     },
   });
 

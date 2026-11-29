@@ -120,7 +120,8 @@ function scan(): Violation[] {
         let isUpdate = false;
         for (let j = i; j >= Math.max(0, i - LOOKBACK); j--) {
           const l = lines[j]!;
-          if (l.includes(".insertInto(")) break; // insert → exempt
+          // insertPlace(tx) is the places table's insert (place-lock.ts).
+          if (l.includes(".insertInto(") || /\binsertPlace\(/.test(l)) break; // insert → exempt
           if (l.includes(".updateTable(")) {
             isUpdate = true;
             break;

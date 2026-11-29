@@ -24,11 +24,12 @@
 // owner/admin and no custom roles exist (nothing to configure — the grid would
 // be a wall of implicit shields, which is what it used to render).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronRight, Shield, Users } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api, type CustomRole, type GrantableAction, type PermissionsMember } from "../lib/api";
+import { api, type CustomRole, type GrantableAction, type PermissionsMember } from "../lib/api";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 
 import { countOf } from "@cobblr/platform-contract/plural";
@@ -101,7 +102,7 @@ export function CapabilityMatrix({
     mutationFn: ({ user_id, action_id, on }: { user_id: string; action_id: string; on: boolean }) =>
       on ? api.grantCapability(slug, user_id, action_id) : api.revokeCapability(slug, user_id, action_id),
     onSuccess: invalidate,
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update"),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't update")),
   });
 
   // A role's capability set is replaced wholesale (the endpoint's contract),
@@ -114,7 +115,7 @@ export function CapabilityMatrix({
           : role.capabilities.filter((c) => c !== action_id),
       }),
     onSuccess: invalidate,
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update the role"),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't update the role")),
   });
 
   const implicitMembers = members.filter((m) => isImplicit(m.role));

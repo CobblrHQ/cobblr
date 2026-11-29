@@ -11,10 +11,11 @@
 // Drag handles on the top-level cards reorder the workspace navbar
 // (writes through `lib/nav-order`; the ModuleNav reads the same).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Circle, GripVertical, Lock } from "lucide-react";
-import { ApiError, api, type OrgModuleListItem } from "../lib/api";
+import { api, type OrgModuleListItem } from "../lib/api";
 import { changeWorkspaceShape, Modal, useToast, useConfirm } from "@cobblr/platform-web";
 import { useSayWhereItWent } from "../lib/moreApps";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
@@ -157,7 +158,7 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
       toast.success(`Enabled ${name}.`);
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't enable.");
+      toast.error(errorSentence(e, "Couldn't enable."));
     },
   });
   const disable = useMutation({
@@ -167,7 +168,7 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
       sayWhereItWent();
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't disable.");
+      toast.error(errorSentence(e, "Couldn't disable."));
     },
   });
 

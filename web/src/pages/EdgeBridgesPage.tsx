@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import {BrowserLaserOption} from "../features/digifab/BrowserLaserOption";
 // /configuration/edge — the edge-bridge pane of glass. GENERIC by design: a
@@ -66,7 +67,7 @@ export function EdgeBridgesPage({ embedded = false }: { embedded?: boolean } = {
     onSuccess: () => {
       toast.success("Enabled - it can use your bridge now.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't enable it"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't enable it")),
   });
 
   const agents = status.data?.agents ?? [];
@@ -275,7 +276,7 @@ function BridgeRow({
       setEditing(false);
       void qc.invalidateQueries({ queryKey: ["edge-bridges", slug] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't rename it"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't rename it")),
   });
   const confirm = useConfirm();
   const disconnect = useMutation({
@@ -288,7 +289,7 @@ function BridgeRow({
           : "Disconnected. Its key no longer works.",
       );
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't disconnect it"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't disconnect it")),
   });
   const seen = bridge.last_seen ? new Date(bridge.last_seen) : null;
   const ago = seen ? Math.max(0, Math.round((Date.now() - seen.getTime()) / 1000)) : null;

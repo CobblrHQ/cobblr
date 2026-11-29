@@ -636,19 +636,19 @@ export function QueuePage() {
   const remove = useMutation({
     mutationFn: (id: string) => api.removeFromQueue(id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["labels-queue"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't take it out of the queue"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't take it out of the queue")),
   });
 
   const setQty = useMutation({
     mutationFn: ({ id, qty }: { id: string; qty: number }) => api.updateQueueQty(id, qty),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["labels-queue"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change the copies"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change the copies")),
   });
 
   const rename = useMutation({
     mutationFn: ({ id, description }: { id: string; description: string }) => api.renameQueueItem(id, description),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["labels-queue"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't rename"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't rename")),
   });
 
   // Forget a saved printer (the deliberate, destructive one — behind a confirm, not
@@ -662,7 +662,7 @@ export function QueuePage() {
       void qc.invalidateQueries({ queryKey: ["labels-printers", orgSlug] });
       toast.success("Printer forgotten");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't forget the printer"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't forget the printer")),
   });
 
   // Browser (System print) button. Fires the NATIVE window.print(); the mounted
@@ -688,7 +688,7 @@ export function QueuePage() {
           void qc.invalidateQueries({ queryKey: ["labels-queue"] });
           toast.success("Batch recorded");
         } catch (e) {
-          toast.error(e instanceof Error ? e.message : "Couldn't record the batch");
+          toast.error(errorSentence(e, "Couldn't record the batch"));
         }
       },
     });
@@ -723,7 +723,7 @@ export function QueuePage() {
       const n = await downloadLabelsAsPng(plan);
       toast.success(n === 1 ? "Label saved as PNG" : `${n} labels saved as a zip`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't save the labels as PNG");
+      toast.error(errorSentence(e, "Couldn't save the labels as PNG"));
     } finally {
       setSavingPng(false);
     }
@@ -852,7 +852,7 @@ export function QueuePage() {
             void qc.invalidateQueries({ queryKey: ["labels-queue"] });
             toast.success(`${r.printedItems?.length ?? 0} back in the queue`);
           } catch (e) {
-            toast.error(e instanceof Error ? e.message : "Couldn't return them to the queue");
+            toast.error(errorSentence(e, "Couldn't return them to the queue"));
           }
         };
         if (failed.length === 0) {
@@ -883,7 +883,7 @@ export function QueuePage() {
             await qc.invalidateQueries({ queryKey: ["labels-queue"] });
             toast.success("Batch recorded");
           } catch (e) {
-            toast.error(e instanceof Error ? e.message : "Couldn't record the batch");
+            toast.error(errorSentence(e, "Couldn't record the batch"));
           }
         },
       });

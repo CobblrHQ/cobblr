@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -24,7 +25,7 @@ export function DemoWorkspaceControl() {
   const create = useMutation({
     mutationFn: () => api.provisionDemo({ email: email.trim(), name: name.trim(), expiresInDays: days, unlock: words(unlocks), ...(seed && blueprint ? { blueprint } : {}) }),
     onSuccess: (r) => { toast.success(`Demo created: ${r.slug}`); setOpen(false); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't create demo"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't create demo")),
   });
   return <>
     <button type="button" className={secondary} onClick={() => setOpen(true)}>Create demo workspace</button>
@@ -59,7 +60,7 @@ export function AccountNoticeControl({ workspaces = [] }: { workspaces?: Array<{
   const send = useMutation({
     mutationFn: () => api.sendAccountNotice({ org_ids: words(orgs), user_ids: words(users), subject: subject.trim(), message: message.trim(), ...(typedLink.ok && typedLink.url ? { link_url: typedLink.url } : {}) }),
     onSuccess: (r) => { toast.success(`Notice sent to ${countOf(r.recipients, "recipient")}; ${r.emailed} emailed.`); if (!noticeSent.landed()) return; setOpen(false); setMessage(""); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't send notice"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't send notice")),
   });
   return <>
     <button type="button" className={secondary} onClick={() => setOpen(true)}>Send account notice</button>
@@ -95,7 +96,7 @@ export function BatchFeedbackControl({ items, onResolved }: { items: Array<{ id:
       if (r.missing.length) { setSelected(r.missing); toast.error(`Could not find ${countOf(r.missing.length, "report")}. Refresh the list before trying again.`); return; }
       toast.success("Reports resolved"); setSelected([]); setOpen(false);
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't resolve reports"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't resolve reports")),
   });
   return <>
     <button type="button" className={secondary} disabled={!items.length} onClick={() => { setSelected([]); setOpen(true); }}>Resolve several reports</button>

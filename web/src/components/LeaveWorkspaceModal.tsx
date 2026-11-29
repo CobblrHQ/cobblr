@@ -2,6 +2,7 @@
 // it (the workspace switcher, and the member portal a guest lands in).
 // Everything in the workspace stays for the people who remain; coming back
 // takes a new invite. The api refuses the last owner, and says what to do.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Modal, useToast } from "@cobblr/platform-web";
 import { api } from "../lib/api";
@@ -33,7 +34,7 @@ export function LeaveWorkspaceModal({
       toast.success(`You left ${workspace.name}.`);
       onClose();
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't leave the workspace");
+      toast.error(errorSentence(e, "Couldn't leave the workspace"));
     } finally {
       setBusy(false);
     }

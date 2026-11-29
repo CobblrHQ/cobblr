@@ -7,10 +7,11 @@
 // date, stops any new photo being kept at once, and unlinks the photos already
 // kept: they stay as anonymous examples but no longer lead to you.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePageTitle, useToast, useConfirm } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 
 const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : null);
 
@@ -32,7 +33,7 @@ export function PhotoConsentPage() {
             : "No photos of yours are kept.",
       );
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save that. Try again."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that. Try again.")),
   });
 
   if (q.isLoading) return null;

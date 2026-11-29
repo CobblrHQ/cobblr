@@ -16,7 +16,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Loader2, CheckCircle2, AlertTriangle, ArrowRight, Link2, Camera, Info } from "lucide-react";
 import { Modal, useToast, SecretInput, AddressInput } from "@cobblr/platform-web";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, type ImportPlan, type SyncRunResult } from "../lib/api";
+import { api, type ImportPlan, type SyncRunResult } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { BridgePicker } from "./BridgePicker";
 import { liveImportBlocker } from "../lib/bridge-choice";
@@ -168,7 +168,7 @@ export function LiveImportModal({ source, open, onClose }: { source: LiveImportS
       // A brand-new connection that couldn't even connect is noise — drop it so a
       // bad URL doesn't leave an orphan in Live sync. A reused one stays.
       if (createdId) { try { await api.deleteSyncConnection(slug, createdId); } catch { /* quiet: cleanup of an orphan; the import's own failure is said below */ } }
-      setError(e instanceof ApiError ? e.message : errorSentence(e));
+      setError(errorSentence(e));
       setPhase("form");
     }
   }
@@ -184,7 +184,7 @@ export function LiveImportModal({ source, open, onClose }: { source: LiveImportS
       toast.success(`Live sync is on - ${source.name} changes now mirror over automatically.`);
       close();
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't turn on live sync");
+      toast.error(errorSentence(e, "Couldn't turn on live sync"));
       setKeeping(false);
     }
   }

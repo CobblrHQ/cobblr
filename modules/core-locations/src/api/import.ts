@@ -22,8 +22,21 @@ import { csvCell, parseCsv, unguardCsvText } from "@cobblr/platform-contract/csv
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, hasSomethingToRead, requireRole } from "./util.js";
 import { planByKey, planByName, PATH_SEPARATOR } from "./import-plan.js";
-import { lockTree, placesOffTheTree } from "./place-move.js";
+import { placesOffTheTree } from "./place-move.js";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { byName } from "@cobblr/platform-contract/name-order";
+
+/** The plan was made from places that changed before the import held the tree lock. */
+class ImportStale extends Error {
+  constructor() {
+    super("places changed since the import's plan");
+  }
+}
+
+/** What a plan would do, row by row: what it writes, to which place, under which parent. */
+function planShape(plan: { rows: Array<{ action: string; id?: string | null; parentRef?: unknown }>; blocking: unknown[] }): string {
+  return JSON.stringify([plan.blocking.length, plan.rows.map((r) => [r.action, r.id ?? null, r.parentRef ?? null])]);
+}
 
 class ImportLoop extends Error {
   readonly names: string[];
@@ -121,13 +134,14 @@ locationsImportRouter.post(
     const db = tenantDb(req);
 
     const { headers, rows, errors } = parseLocations(csv, match_on);
-    const existing = (await db.selectFrom("core_locations_locations").select(["id", "name", "parent_id", "metadata", "kind", "short_name", "description", "notes"]).execute()).map((l) => ({
+    const readExisting = async (q: typeof db) => (await q.selectFrom("core_locations_locations").select(["id", "name", "parent_id", "metadata", "kind", "short_name", "description", "notes"]).execute()).map((l) => ({
       ...l,
       metadata: (l.metadata as Record<string, unknown> | null) ?? null,
     }));
     // ONE plan for the preview and the commit, so the preview can never
     // promise what the commit does differently (import-plan.ts).
-    const plan = match_on.toLowerCase() === "name" ? planByName(rows, existing) : planByKey(rows, existing, match_on);
+    const planOf = (existing: Awaited<ReturnType<typeof readExisting>>) => (match_on.toLowerCase() === "name" ? planByName(rows, existing) : planByKey(rows, existing, match_on));
+    const plan = planOf(await readExisting(db));
     const preview = plan.rows.map((p) => ({
       row_number: p.row_number,
       name: p.name,
@@ -175,8 +189,11 @@ locationsImportRouter.post(
     let updated = 0;
     let unchanged = 0;
 
-    const offTree = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
-      await lockTree(trx);
+    const offTree = await platform().activity.transaction(ctx.org.id, db, (outer, log) => withPlaceLock(outer, "CSV import", async (trx) => {
+      // Planned again under the tree lock: a place made through another door
+      // since the plan above would be made a second time beside it, so a plan
+      // that changed refuses the file whole (place-lock.ts).
+      if (planShape(planOf(await readExisting(trx))) !== planShape(plan)) throw new ImportStale();
       const lostBefore = new Set((await placesOffTheTree(trx)).map((p) => p.id));
       const idOfRow = new Map<number, string>();
       for (const i of plan.order) {
@@ -196,8 +213,7 @@ locationsImportRouter.post(
           idOfRow.set(i, p.id);
           updated++;
         } else {
-          const ins = await trx
-            .insertInto("core_locations_locations")
+          const ins = await insertPlace(trx)
             .values({ name: p.name, short_name: p.short_name, kind: p.kind, parent_id: parentId, ...written(p), metadata: sql`${JSON.stringify(p.metadata)}::jsonb` })
             .returning("id")
             .executeTakeFirstOrThrow();
@@ -218,10 +234,17 @@ locationsImportRouter.post(
         update core_locations_locations l set depth = tree.d from tree where tree.id = l.id
       `.compile(trx));
       if (created + updated > 0) await log({ orgId: ctx.org.id, userId: session.id, action: "locations_imported", ref: { module: "core-locations", entityType: "location", entityId: "" }, diff: { created, updated, match_on } });
-    }).then((): string[] => []).catch((e: unknown) => {
+    })).then((): string[] | null => []).catch((e: unknown) => {
       if (e instanceof ImportLoop) return e.names;
+      if (e instanceof ImportStale) return null;
       throw e;
     });
+    if (offTree === null) {
+      res.status(409).json({
+        error: { code: "places_changed", message: "Places changed while this file was being imported, so nothing was imported. Import it again." },
+      });
+      return;
+    }
     if (offTree.length > 0) {
       res.status(409).json({
         error: { code: "cycle", message: `This file puts ${offTree.join(", ")} inside a place that is inside it, so nothing was imported.` },

@@ -69,7 +69,7 @@ export function ConnectionsPage({ startAdding = false }: { startAdding?: boolean
   const addBackup = useMutation({
     mutationFn: ({ id, routes }: { id: string; routes: ConnRoute[] }) => api.updateConnection(id, { routes }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.connections() }),
-    onError: (e: unknown) => toast.error(`Couldn't add it as a backup: ${e instanceof Error ? e.message : "try again"}`),
+    onError: (e: unknown) => toast.error(`Couldn't add it as a backup: ${errorSentence(e, "try again")}`),
   });
   const catalogue = useQuery({ queryKey: ["conn-catalogue"], queryFn: api.connectionCatalogue });
   const me = useQuery({ queryKey: ["me"], queryFn: api.me });

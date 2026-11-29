@@ -1,9 +1,10 @@
 // A workspace whose database was never made (#5146): said in words, with the
 // one thing to press. Before, its dashboard drew with nothing in it and no word
 // why, because every request behind it answered 503 tenant_unprovisioned.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { clearWorkspaceUnfinished } from "../lib/workspace-unfinished";
 
 const PRIMARY = "w-full rounded-md bg-cobble-600 hover:bg-cobble-700 text-white font-medium px-4 py-2.5 transition disabled:opacity-60";
@@ -20,7 +21,7 @@ export function WorkspaceUnfinished({ slug, name }: { slug: string; name?: strin
       // Every query behind the shell failed while it was unfinished; start them again.
       window.location.reload();
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Setting it up did not finish. Try again in a few minutes.");
+      setError(errorSentence(e, "Setting it up did not finish. Try again in a few minutes."));
       setBusy(false);
     }
   };

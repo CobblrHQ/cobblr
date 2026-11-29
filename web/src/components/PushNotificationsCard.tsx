@@ -3,6 +3,7 @@
 // page: turn it on for this device (a tap, so iOS lets the browser ask), the
 // devices that get pushes and how each last fared, what is worth a push, and
 // quiet hours.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
@@ -41,12 +42,12 @@ export function PushNotificationsCard() {
   const save = useMutation({
     mutationFn: (body: Partial<MePushSettings>) => api.setMePushSettings(body),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save")),
   });
   const turnBackOn = useMutation({
     mutationFn: (channel: string) => api.setChannelOff(channel, false),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't turn that back on"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't turn that back on")),
   });
 
   const settings = q.data?.settings;

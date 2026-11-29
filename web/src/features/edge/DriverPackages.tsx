@@ -5,6 +5,7 @@
 // half-apply. The copy says so, because "added" that hasn't taken effect yet is
 // the thing a user would otherwise read as broken.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -40,13 +41,13 @@ export function DriverPackages({ slug, hasBridge }: { slug: string; hasBridge: b
       // it next checks, and pretending otherwise makes the delay look broken.
       toast.success(`${body.kind} declared. Your bridge installs it on its next check.`);
     },
-    onError: (e: Error) => toast.error(e.message || "Could not declare that driver"),
+    onError: (e: Error) => toast.error(errorSentence(e, "Could not declare that driver")),
   });
 
   const remove = useMutation({
     mutationFn: (d: EdgeDriverDeclaration) => api.removeEdgeDriver(slug, d.kind, d.bridgeId),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["edge-driver-declarations", slug] }),
-    onError: (e: Error) => toast.error(e.message || "Could not remove that driver"),
+    onError: (e: Error) => toast.error(errorSentence(e, "Could not remove that driver")),
   });
 
   const drivers = q.data?.drivers ?? [];

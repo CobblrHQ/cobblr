@@ -2,6 +2,7 @@
 // the file comes straight in: into the person's own workspace when it is
 // still empty (a sign-up's first one), otherwise into a new one. No .zip to
 // find a home for on a phone, no restore to look for in settings (#4217).
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
@@ -42,7 +43,7 @@ export function BringPage({ file }: { file: string | null }) {
         window.location.replace(`/w/${made.slug}`);
       } catch (err) {
         dropBring();
-        setState({ kind: "error", message: err instanceof ApiError ? err.message : "We could not bring that file in. Try the link again." });
+        setState({ kind: "error", message: errorSentence(err, "We could not bring that file in. Try the link again.") });
       }
     })();
   }, [file, orgs]);

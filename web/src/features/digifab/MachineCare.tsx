@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { MemberSelect, QueryError, RelationSelect, useRunAction, useToast, WorkspaceLink } from "@cobblr/platform-web";
@@ -25,7 +26,7 @@ export function MachineCarePanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
  const admin = roleSatisfies(activeOrg?.role, ["admin"]);
  const [hours, setHours] = useState(24), [offset, setOffset] = useState(0), [busy, setBusy] = useState(false);
  const care = useQuery({ queryKey: ["machine-care", slug, machine, hours, offset], queryFn: () => readCare(slug, machine, hours, offset), refetchInterval: 30_000 });
- const run: Run = async (work, done) => { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(e instanceof Error ? e.message : "That did not go through."); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["machine-care", slug, machine] }); await qc.invalidateQueries({ queryKey: ["machine-tools", slug, machine] }); } };
+ const run: Run = async (work, done) => { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(errorSentence(e, "That did not go through.")); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["machine-care", slug, machine] }); await qc.invalidateQueries({ queryKey: ["machine-tools", slug, machine] }); } };
  if (care.isError) return <QueryError what="This machine's alarms and use could not be loaded." onRetry={() => void care.refetch()} />;
  if (!care.data) return <p className="text-sm text-muted">Loading alarms and use…</p>;
  return <section data-testid="machine-care" className="space-y-4 text-content">

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { LinkInput, SearchInput, SecretInput, useToast, WorkspaceLink, NumberInput } from "@cobblr/platform-web";
@@ -43,9 +44,9 @@ function Device({ slug, connection }: { slug: string; connection: DeviceConnecti
   const [opened, setOpened] = useState(false);
   const entities = useQuery({ queryKey: ["esphome-entities", slug, connection.id, connection.config.host], queryFn: () => api.esphomeEntities(slug, connection.id), enabled: opened });
   const links = useQuery({ queryKey: ["device-links", slug, connection.id], queryFn: () => api.deviceLinks(slug, connection.id), enabled: opened, refetchInterval: opened ? 10_000 : false });
-  const discover = useMutation({ mutationFn: () => api.discoverESPHome(slug, connection.id), onError: e => toast.error(e.message) });
-  const choose = useMutation({ mutationFn: (host: string) => api.chooseESPHome(slug, connection.id, host), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["esphome", slug] }); }, onError: e => toast.error(e.message) });
-  const remove = useMutation({ mutationFn: () => api.removeESPHome(slug, connection.id), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["esphome", slug] }); }, onError: e => toast.error(e.message) });
+  const discover = useMutation({ mutationFn: () => api.discoverESPHome(slug, connection.id), onError: e => toast.error(errorSentence(e)) });
+  const choose = useMutation({ mutationFn: (host: string) => api.chooseESPHome(slug, connection.id, host), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["esphome", slug] }); }, onError: e => toast.error(errorSentence(e)) });
+  const remove = useMutation({ mutationFn: () => api.removeESPHome(slug, connection.id), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["esphome", slug] }); }, onError: e => toast.error(errorSentence(e)) });
   return <details className="border border-line rounded p-3" onToggle={e => setOpened(e.currentTarget.open)}>
     <summary className="cursor-pointer font-medium">{connection.label}</summary>
     <div className="mt-3 space-y-3">
@@ -77,7 +78,7 @@ function AttachSensor({ slug, connection, device }: { slug: string; connection: 
   const attach = useMutation({ mutationFn: () => {
     if (!record) throw new Error("Choose the record this sensor measures.");
     return api.attachDevice(slug, { connection_id: connection, device, entity_kind: record.kind, entity_id: record.id, mode: "log" });
-  }, onSuccess: () => { void qc.invalidateQueries({ queryKey: ["device-links", slug, connection] }); toast.success("Sensor attached"); setDraft(""); setRecord(null); }, onError: e => toast.error(e.message) });
+  }, onSuccess: () => { void qc.invalidateQueries({ queryKey: ["device-links", slug, connection] }); toast.success("Sensor attached"); setDraft(""); setRecord(null); }, onError: e => toast.error(errorSentence(e)) });
   return <div className="space-y-2 max-w-xl">
     <SearchInput aria-label={`Record measured by ${device}`} placeholder="Find what this sensor measures" value={draft} onChange={value => { setDraft(value); setRecord(null); }} />
     {search.isError && <p role="alert">Records could not be searched.</p>}
@@ -92,7 +93,7 @@ function AttachedReading({ slug, connection, link }: { slug: string; connection:
   const record = useQuery({ queryKey: ["sensor-attached-record", slug, link.entity_kind, link.entity_id], queryFn: () => api.lookupEntity(slug, link.entity_kind, link.entity_id) });
   const detailRoute = useDetailRoute(slug);
   const href = detailRoute(link.entity_kind, link.entity_id, record.data?.detailUrl);
-  const unlink = useMutation({ mutationFn: () => api.unlinkDevice(slug, link.id), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["device-links", slug, connection] }); }, onError: e => toast.error(e.message) });
+  const unlink = useMutation({ mutationFn: () => api.unlinkDevice(slug, link.id), onSuccess: () => { void qc.invalidateQueries({ queryKey: ["device-links", slug, connection] }); }, onError: e => toast.error(errorSentence(e)) });
   return <p className="text-sm">{href ? <WorkspaceLink className="text-accent" slug={slug} to={`${href}`}>{record.data?.title || "Attached record"}</WorkspaceLink> : <span>{record.data?.title || "Attached record"}</span>}: {link.value === null ? "Waiting for a reading" : `${link.value} ${link.unit || ""}`}{link.sampled_at && ` · ${new Date(link.sampled_at).toLocaleString()}`} <button type="button" className={button} disabled={unlink.isPending} onClick={() => unlink.mutate()}>Detach sensor</button></p>;
 }
 
@@ -101,7 +102,7 @@ function EntityAction({ slug, connection, entity }: { slug: string; connection: 
   const [value, setValue] = useState("");
   const [job, setJob] = useState<string | null>(null);
   const command = entity.split("-")[0]!;
-  const run = useMutation({ mutationFn: (state?: boolean) => api.esphomeCommand(slug, String(connection.config.service_connection || ""), { command, entity, ...(command === "switch" ? { state } : command === "number" ? { value: Number(value) } : command === "select" ? { option: value } : {}) }), onSuccess: result => setJob(result.id), onError: e => toast.error(e.message) });
+  const run = useMutation({ mutationFn: (state?: boolean) => api.esphomeCommand(slug, String(connection.config.service_connection || ""), { command, entity, ...(command === "switch" ? { state } : command === "number" ? { value: Number(value) } : command === "select" ? { option: value } : {}) }), onSuccess: result => setJob(result.id), onError: e => toast.error(errorSentence(e)) });
   return <div className="space-y-2">
     {["number", "select"].includes(command) && <label className="block text-sm">{command === "number" ? "Value" : "Option"}<NumberInput className={field} value={value} type={command === "number" ? "number" : "text"} onChange={e => setValue(e.target.value)} /></label>}
     {command === "switch" ? <div className="flex flex-wrap gap-2"><button type="button" className={button} disabled={run.isPending} onClick={() => run.mutate(true)}>Turn on</button><button type="button" className={button} disabled={run.isPending} onClick={() => run.mutate(false)}>Turn off</button></div> : <button type="button" className={button} disabled={run.isPending || (["number", "select"].includes(command) && !value)} onClick={() => run.mutate(undefined)}>{command === "button" ? "Press button" : "Set value"}</button>}

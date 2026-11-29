@@ -244,8 +244,73 @@ export function aiDefaultJobOf(capability: AiCapability): AiDefaultJobId | null 
   return AI_DEFAULT_JOBS.find((j) => j.id === id)?.id ?? null;
 }
 
+/** How long a model call may take, whole, before it is given up on as slow.
+ *  Node's clients wait forever, or five minutes, by default: a provider that
+ *  took the call and went quiet held the turn on "Thinking..." with nothing
+ *  said (2026-08-19). Generous, because local models genuinely are slow; a
+ *  connection may ask for more with `call_timeout_s` in its config. */
+export const AI_CALL_TIMEOUT_MS = 120_000;
+
+/** How long a hosted model may go before the first byte of its answer. A
+ *  model that is writing sends its first chunk early; one that took the call
+ *  and is stuck sends nothing (#9770). Measured on free Gemini, 2026-11-26:
+ *  Lite under a second, a working Flash that thinks first 36 s, a stuck one
+ *  never. Never applied to a local provider: one reading a long prompt can be
+ *  silent for minutes and still be working. */
+export const AI_FIRST_BYTE_TIMEOUT_MS = 60_000;
+
+/** The time a call is given, decided by the platform for every provider, so
+ *  a new one inherits it without asking: a hosted provider is also left when
+ *  no byte has come by the first-byte bound; a local one only at the whole
+ *  deadline. An adapter honours it through the shared transport, and the
+ *  router cuts off one that does not. */
+export interface AiCallDeadline {
+  wholeMs: number;
+  firstByteMs?: number;
+}
+
+/** A connection's own whole-call deadline, in seconds, within these bounds. */
+export const AI_CALL_TIMEOUT_S_RANGE = { min: 10, max: 1800 } as const;
+
+/** The field a local connection offers for its own whole-call deadline, so a
+ *  slow box can be given longer than the default without hanging forever. */
+export const AI_CALL_TIMEOUT_FIELD: Record<"call_timeout_s", AiCredentialField> = {
+  call_timeout_s: {
+    label: `Longest wait for an answer, in seconds (optional; ${AI_CALL_TIMEOUT_MS / 1000} when empty, up to ${AI_CALL_TIMEOUT_S_RANGE.max})`,
+    secret: false,
+  },
+};
+
+/** Whether this connection is local: the provider says so for every
+ *  connection (`locality`), or for this one (`localityOf`, an endpoint a
+ *  person points anywhere). Anything else is hosted. */
+export function aiConnectionIsLocal(def: Pick<AiProviderDef, "locality" | "localityOf">, credentials: Record<string, unknown> | null | undefined): boolean {
+  if (def.locality === "local") return true;
+  return def.localityOf?.(credentials ?? {}) === "local";
+}
+
+export function aiCallDeadlineFor(
+  def: Pick<AiProviderDef, "locality" | "localityOf" | "callTimeoutMs">,
+  connection: { config?: Record<string, unknown> | null; credentials?: Record<string, unknown> | null } = {},
+): AiCallDeadline {
+  const asked = Number(connection.config?.call_timeout_s ?? connection.credentials?.call_timeout_s);
+  const wholeMs =
+    Number.isFinite(asked) && asked > 0
+      ? Math.round(Math.min(AI_CALL_TIMEOUT_S_RANGE.max, Math.max(AI_CALL_TIMEOUT_S_RANGE.min, asked)) * 1000)
+      : (def.callTimeoutMs ?? AI_CALL_TIMEOUT_MS);
+  if (aiConnectionIsLocal(def, connection.credentials)) return { wholeMs };
+  return { wholeMs, firstByteMs: Math.min(AI_FIRST_BYTE_TIMEOUT_MS, wholeMs) };
+}
+
 export interface AiProviderDef {
   locality?: "local" | "cloud";
+  /** For a provider whose endpoint a person points anywhere (an
+   *  OpenAI-compatible server): whether THIS connection is local, from its
+   *  credentials. A local connection gets no first-byte bound. */
+  localityOf?: (credentials: Record<string, unknown>) => "local" | "cloud";
+  /** This provider's own whole-call deadline, when the default is wrong for
+   *  it (an agent behind the bridge that runs tools before it says a word). */
+  callTimeoutMs?: number;
   id: string;
   label: string;
   /** The company a call is sent to, as a person consents to it: "Anthropic",
@@ -371,6 +436,9 @@ export interface AiProviderDef {
      *  sides: a caller may not care, and an adapter whose provider cannot
      *  stream simply never calls it and returns the whole thing as before. */
     onDelta?: (text: string) => void;
+    /** The time this call is given (aiCallDeadlineFor). Optional so an old
+     *  caller still type-checks; the router always sets it. */
+    deadline?: AiCallDeadline;
   }) => Promise<{
     result: unknown;
     input_tokens?: number;

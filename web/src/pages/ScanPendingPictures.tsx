@@ -74,6 +74,12 @@ export function ScanPendingPictures({ slug, rowIds }: { slug: string; rowIds: Re
               {p.stage !== "failed" && <Loader2 size={13} className="animate-spin text-accent" />}
               <span data-testid="pending-picture-stage">{STAGE_WORDS[p.stage]}</span>
             </div>
+            {p.stage === "failed" && p.unkept && (
+              // failure-copy: keepShot's own answer that the device refused to keep the picture (a full disk, a private window)
+              <div data-testid="pending-picture-unkept" className="text-xs text-amber-700 dark:text-amber-300">
+                This device couldn&apos;t keep it, so leaving loses it.
+              </div>
+            )}
             {p.stage === "failed" && (
               // A failed picture is kept on this device until it lands or is
               // let go (lib/keptShots.ts), so a reload never loses it (#9678).
@@ -94,7 +100,7 @@ export function ScanPendingPictures({ slug, rowIds }: { slug: string; rowIds: Re
                   type="button"
                   onClick={() => {
                     dropPending(slug, p.key);
-                    if (p.captureId) void forgetShot(p.captureId);
+                    if (p.captureId) void forgetShot(slug, p.captureId);
                   }}
                   className="min-h-11 rounded-lg px-3 text-sm text-muted underline"
                 >

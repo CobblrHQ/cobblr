@@ -11,6 +11,7 @@
 // unknown/not-yet-supported block renders a small placeholder rather
 // than breaking the page.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { appInvokeRequest } from "../lib/app-invoke";
 import { useViewData } from "../lib/useViewData";
 import { ViewMore } from "../components/ViewMore";
@@ -556,7 +557,7 @@ function ActionBlock({
         if (!undoStepsOf(r.undo).length) toast.success(`${label ?? actionId} ran.`);
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Action failed.");
+      toast.error(errorSentence(e, "Action failed."));
     } finally {
       setBusy(false);
     }
@@ -760,7 +761,7 @@ export function CustomBlock({
         setReady(true); // only render the iframe once the token's in hand
       })
       .catch((e: unknown) => {
-        if (alive) setStartError(e instanceof Error ? e.message : "This app could not start.");
+        if (alive) setStartError(errorSentence(e, "This app could not start."));
       });
     return () => { alive = false; };
   }, [slug, appSlug]);
@@ -842,6 +843,7 @@ export function CustomBlock({
             });
             reply({ ok: true, data: { dataUrl } });
           } else if (m.type === "cobblr:appdata") {
+            // capability-except web:a-workspace-write-goes-through-the-client: the sandboxed app's bridge writes with the app's own scoped token, never the person's session the client carries
             // APP SCRATCHPAD — the app's OWN key/value bag (e.g. saved looks),
             // gated server-side by canOpen(app). Never touches real entities.
             const key = encodeURIComponent(String(m.key ?? ""));
@@ -879,6 +881,7 @@ export function CustomBlock({
               reply({ ok: false, error: request.error });
               return;
             }
+            // photo-not-kept: the app that sent the photo is answered with the failure and still holds it to send again.
             const url = `/api/v1/orgs/${slug}/actions/invoke`;
             const res = "form" in request
               ? await sendUpload(url, request.form, { token })

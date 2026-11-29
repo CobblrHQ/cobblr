@@ -78,10 +78,16 @@ function rootOf(rec: KindRec): string | null {
   return rec.module_name ? `modules/${rec.module_name}` : null;
 }
 
+/** The workspace's kinds as the asking person may read them: a field behind a
+ *  read scope they lack is left out (`readable_by=me`), native or custom. Every
+ *  assistant read of the kinds asks this way, so a model is never offered a
+ *  field its person cannot see, which it could only fail to set, or set blind
+ *  (#7921). include=custom_fields: older cores ignore the unknown params and
+ *  return the same payload without the extra key, so this degrades cleanly. */
+export const KINDS_AS_THEIR_READER = "/entity-kinds?include=custom_fields&readable_by=me";
+
 export async function fetchKinds(api: WorkspaceApi): Promise<KindRec[]> {
-  // include=custom_fields: older cores ignore the unknown param and return the
-  // same payload without the extra key, so this degrades cleanly.
-  const res = await api.request("GET", "/entity-kinds?include=custom_fields");
+  const res = await api.request("GET", KINDS_AS_THEIR_READER);
   return ((res.body.items as KindRec[] | undefined) ?? []).filter((k) => !!k.id);
 }
 

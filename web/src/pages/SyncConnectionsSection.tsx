@@ -828,7 +828,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
       void qc.invalidateQueries({ queryKey: ["sync-connection", activeSlug, conn.id] });
       toast.success("Connection updated");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't update connection"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update connection")),
   });
 
   const detailQ = useQuery({

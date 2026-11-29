@@ -18,7 +18,7 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { Link } from "react-router-dom";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import { EntityThumb, FloatingChrome, Modal, PopoverLayer, SearchInput, StockStepper, useToast, refreshAfterStockChange } from "@cobblr/platform-web";
-import { ApiError, api, type Location } from "../../lib/api";
+import { api, type Location } from "../../lib/api";
 import { hasOwnLayout, readBound, readRect } from "../../lib/floorplanGeometry";
 import { useIsDesktopWidth } from "../../lib/useIsDesktopWidth";
 import { usePlaceableRecords, placesOf, type PlaceableRecord } from "../../lib/placeableRecords";
@@ -60,7 +60,7 @@ function fmt(n: number): string {
 }
 
 function errorText(e: unknown): string {
-  return e instanceof ApiError ? e.message : errorSentence(e);
+  return errorSentence(e);
 }
 
 interface Press {

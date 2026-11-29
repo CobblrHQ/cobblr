@@ -9,6 +9,7 @@
 //
 // Spec: docs/design-decisions/discussion-and-the-side-rail.md
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName, QueryError } from "@cobblr/platform-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -29,7 +30,7 @@ import {
 } from "lucide-react";
 import { useLater, useSentWords, useToast, useConfirm, relativeTime, ContextChip, discussionRecordOf, openDiscussion } from "@cobblr/platform-web";
 import { clearChatSelection, useChatSelection } from "../lib/chat-context";
-import { api, ApiError, type DiscussionComment } from "../lib/api";
+import { api, type DiscussionComment } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
 import { canEditComment, canRemoveComment, canResolveConversation } from "../lib/discussionPermissions";
@@ -325,7 +326,7 @@ export function DiscussionTab() {
       setReplyTo(null);
       setSuppressCobb(false);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't post that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't post that.")),
     onSettled: () => {
       sending.current = false;
     },
@@ -398,7 +399,7 @@ export function DiscussionTab() {
       void qc.invalidateQueries({ queryKey: ["discussion-inbox", activeSlug] });
       void qc.invalidateQueries({ queryKey: ["discussion", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't change that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change that.")),
   });
 
   // From the conversation's own answer. It was read off the inbox, which lists
@@ -408,7 +409,7 @@ export function DiscussionTab() {
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteComment(activeSlug, id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["discussion", activeSlug] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove that.")),
   });
 
   // Editing your own words, in place. The row swaps its <p> for a small
@@ -426,7 +427,7 @@ export function DiscussionTab() {
       setEditingId(null);
       setEditDraft("");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that.")),
   });
 
   // Settle a conversation, or open it again. Keyed by the CONVERSATION id (the
@@ -440,7 +441,7 @@ export function DiscussionTab() {
       void qc.invalidateQueries({ queryKey: ["discussion", activeSlug] });
       void qc.invalidateQueries({ queryKey: ["discussion-inbox", activeSlug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't change that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't change that.")),
   });
   const canResolve = canResolveConversation(activeOrg?.role);
   const resolved = !!conv.data?.conversation?.resolved_at;

@@ -4,6 +4,7 @@
 // fields. You tap-select one or more record types; that selection drives BOTH
 // the code shown below and the scope of the token it mints (records:<target>:
 // <action> + provenance) via the existing token surface.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName, NumberInput } from "@cobblr/platform-web";
 import { dayHere } from "@cobblr/platform-contract/day";
 import { useMemo, useState } from "react";
@@ -302,7 +303,7 @@ export function ApiRecipesPage() {
       setToken(res.token);
       toast.success(`Scoped token "${name}" created. Copy it now, it won't be shown again.`);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't mint the token.");
+      toast.error(errorSentence(e, "Couldn't mint the token."));
     } finally {
       setMinting(false);
     }

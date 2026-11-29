@@ -1,11 +1,12 @@
 // /email-change/:token and /email-change/revert/:token: the two links of a
 // change of sign-in address (api/src/platform/email-change.ts). Public: the
 // token is the proof. Neither signs anybody in; the person signs in again.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { usePageTitle } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { CobblestoneMark } from "../CobblestoneMark";
 
 export function EmailChangePage({ mode }: { mode: "confirm" | "revert" }) {
@@ -29,7 +30,7 @@ export function EmailChangePage({ mode }: { mode: "confirm" | "revert" }) {
       })
       .catch((err) => {
         setState("error");
-        setDetail(err instanceof ApiError ? err.message : "This link didn't work.");
+        setDetail(errorSentence(err, "This link didn't work."));
       });
   }, [mode, token]);
   return (

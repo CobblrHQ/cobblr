@@ -6,11 +6,12 @@
 // the job and the server's gate decides it waits here, so there is no chat
 // proposal before it and nothing asks twice.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EntityPhoto, NumberInput } from "@cobblr/platform-web";
-import { api, ApiError, type ServiceJob } from "../lib/api";
+import { api, type ServiceJob } from "../lib/api";
 import { openAuthedFile } from "../lib/authed-file";
 import { ImageLightbox } from "./ImageLightbox";
 
@@ -40,7 +41,7 @@ export function ServiceJobCard({ slug, jobId, capability }: { slug: string; jobI
   });
   const [said, setSaid] = useState<string | null>(null);
   const settle = (j: ServiceJob) => qc.setQueryData(serviceJobKey(slug, jobId), j);
-  const onError = (e: unknown) => setSaid(e instanceof ApiError ? e.message : "That did not go through. Try again.");
+  const onError = (e: unknown) => setSaid(errorSentence(e, "That did not go through. Try again."));
   const confirm = useMutation({ mutationFn: () => api.confirmServiceJob(slug, jobId), onSuccess: settle, onError });
   const cancel = useMutation({ mutationFn: () => api.cancelServiceJob(slug, jobId), onSuccess: settle, onError });
   const answer = useMutation({ mutationFn: (input: unknown) => api.answerServiceJob(slug, jobId, input), onSuccess: settle, onError });

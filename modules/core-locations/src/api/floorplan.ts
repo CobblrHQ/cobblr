@@ -17,6 +17,8 @@ import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
+import { testPauseHere } from "@cobblr/platform-contract/test-faults";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
@@ -287,110 +289,124 @@ floorplanRouter.post(
       return;
     }
 
-    // Apply: the room's floorplan (metadata-merged), then each named zone —
-    // matched to an existing child AREA by name (case-insensitive) or created.
-    const now = new Date();
-    await db
-      .updateTable("core_locations_locations")
-      .set({
-        metadata: sql`${JSON.stringify({
-          ...((room.metadata as Record<string, unknown>) ?? {}),
-          floorplan: draft.room,
-        })}::jsonb` as never,
-        updated_at: now,
-      })
-      .where("id", "=", id)
-      .execute();
-
-    const children = await db
-      .selectFrom("core_locations_locations")
-      .select(["id", "name", "metadata"])
-      .where("parent_id", "=", id)
-      .execute();
-    const childById = new Map(children.map((c) => [c.id, c] as const));
-    const zoneIds: Array<{ name: string; id: string; created: boolean }> = [];
-    for (const { zone, existingId } of planZones(children, draft.zones)) {
-      const existing = existingId ? childById.get(existingId) : undefined;
-      if (existing) {
-        await db
-          .updateTable("core_locations_locations")
-          .set({
-            metadata: sql`${JSON.stringify({
-              ...((existing.metadata as Record<string, unknown>) ?? {}),
-              floorplan: zone.rect,
-            })}::jsonb` as never,
-            updated_at: now,
-          })
-          .where("id", "=", existing.id)
-          .execute();
-        zoneIds.push({ name: zone.name, id: existing.id, created: false });
-        // SIBLING-DUP-OK: this path already reuses a zone of the same name
-        // instead of adding one (that is what created:false above means), so a
-        // duplicate cannot come out of it.
-      } else {
-        const inserted = await db
-          .insertInto("core_locations_locations")
-          .values({
-            name: zone.name,
-            short_name: null,
-            parent_id: id,
-            depth: room.depth + 1,
-            kind: "area",
-            metadata: sql`${JSON.stringify({ floorplan: zone.rect })}::jsonb` as never,
-            description: null,
-            notes: null,
-            image_path: null,
-          })
-          .returning("id")
-          .executeTakeFirstOrThrow();
-        zoneIds.push({ name: zone.name, id: inserted.id, created: true });
-        void platform().events.emit("core-locations.location.created", {
-          orgId: ctx.org.id,
-          locationId: inserted.id,
-        });
-      }
-    }
-    // Placements: attach drafted rects to EXISTING children matched by name
-    // (exact case-insensitive, else a ≥4-char substring either direction so
-    // "grey metal rack" finds a child named "Metal rack"). Never creates —
-    // an unmatched name is reported and skipped; existing placements are
-    // never overwritten (the user's own positioning wins over a draft).
-    const norm = (s: string) => s.trim().toLowerCase();
-    const matchChild = (name: string) => {
-      const n = norm(name);
-      const exact = children.find((c) => norm(c.name) === n);
-      if (exact) return exact;
-      if (n.length < 4) return undefined;
-      return children.find((c) => {
-        const cn = norm(c.name);
-        return cn.length >= 4 && (cn.includes(n) || n.includes(cn));
-      });
-    };
-    const placementResults: Array<{ name: string; id: string | null; applied: boolean }> = [];
-    for (const p of draft.placements) {
-      const child = matchChild(p.name);
-      if (!child) {
-        placementResults.push({ name: p.name, id: null, applied: false });
-        continue;
-      }
-      const meta = (child.metadata as Record<string, unknown>) ?? {};
-      if (meta.floorplan && typeof meta.floorplan === "object" && (meta.floorplan as { x_mm?: unknown }).x_mm !== undefined) {
-        placementResults.push({ name: p.name, id: child.id, applied: false });
-        continue;
-      }
-      await db
+    // ONE DRAFT AT A TIME (#7921): the AI answer takes seconds, and two drafts
+    // at once (a second tap, a retry) both read the room before either wrote,
+    // so it got each zone twice. The AI call stays outside the place lock; the
+    // apply takes it (place-lock.ts), reads the room and its children again
+    // once it has it, and is all-or-nothing.
+    await testPauseHere("core-locations.floorplan-seed-asked", ctx.org.id);
+    const created: string[] = [];
+    const applied = await withPlaceLock(db, "floor plan draft", async (trx) => {
+      const held = await trx.selectFrom("core_locations_locations").select(["metadata"]).where("id", "=", id).executeTakeFirst();
+      if (!held) return null;
+      // Apply: the room's floorplan (metadata-merged), then each named zone —
+      // matched to an existing child AREA by name (case-insensitive) or created.
+      const now = new Date();
+      await trx
         .updateTable("core_locations_locations")
         .set({
-          // Overlay just the floorplan rect, DB-side — a location's metadata holds
-          // more than the floorplan, and the snapshot rewrite dropped the rest.
-          metadata: sql`coalesce(metadata, '{}'::jsonb) || ${JSON.stringify({ floorplan: p.rect })}::jsonb` as never,
+          metadata: sql`${JSON.stringify({
+            ...((held.metadata as Record<string, unknown>) ?? {}),
+            floorplan: draft.room,
+          })}::jsonb` as never,
           updated_at: now,
         })
-        .where("id", "=", child.id)
+        .where("id", "=", id)
         .execute();
-      placementResults.push({ name: p.name, id: child.id, applied: true });
-    }
 
+      const children = await trx
+        .selectFrom("core_locations_locations")
+        .select(["id", "name", "metadata"])
+        .where("parent_id", "=", id)
+        .execute();
+      const childById = new Map(children.map((c) => [c.id, c] as const));
+      await testPauseHere("core-locations.floorplan-seed-after-read", ctx.org.id);
+      const zoneIds: Array<{ name: string; id: string; created: boolean }> = [];
+      for (const { zone, existingId } of planZones(children, draft.zones)) {
+        const existing = existingId ? childById.get(existingId) : undefined;
+        if (existing) {
+          await trx
+            .updateTable("core_locations_locations")
+            .set({
+              metadata: sql`${JSON.stringify({
+                ...((existing.metadata as Record<string, unknown>) ?? {}),
+                floorplan: zone.rect,
+              })}::jsonb` as never,
+              updated_at: now,
+            })
+            .where("id", "=", existing.id)
+            .execute();
+          zoneIds.push({ name: zone.name, id: existing.id, created: false });
+          // SIBLING-DUP-OK: this path already reuses a zone of the same name
+          // instead of adding one (that is what created:false above means), so a
+          // duplicate cannot come out of it.
+        } else {
+          const inserted = await insertPlace(trx)
+            .values({
+              name: zone.name,
+              short_name: null,
+              parent_id: id,
+              depth: room.depth + 1,
+              kind: "area",
+              metadata: sql`${JSON.stringify({ floorplan: zone.rect })}::jsonb` as never,
+              description: null,
+              notes: null,
+              image_path: null,
+            })
+            .returning("id")
+            .executeTakeFirstOrThrow();
+          zoneIds.push({ name: zone.name, id: inserted.id, created: true });
+          created.push(inserted.id);
+        }
+      }
+      // Placements: attach drafted rects to EXISTING children matched by name
+      // (exact case-insensitive, else a ≥4-char substring either direction so
+      // "grey metal rack" finds a child named "Metal rack"). Never creates —
+      // an unmatched name is reported and skipped; existing placements are
+      // never overwritten (the user's own positioning wins over a draft).
+      const norm = (s: string) => s.trim().toLowerCase();
+      const matchChild = (name: string) => {
+        const n = norm(name);
+        const exact = children.find((c) => norm(c.name) === n);
+        if (exact) return exact;
+        if (n.length < 4) return undefined;
+        return children.find((c) => {
+          const cn = norm(c.name);
+          return cn.length >= 4 && (cn.includes(n) || n.includes(cn));
+        });
+      };
+      const placementResults: Array<{ name: string; id: string | null; applied: boolean }> = [];
+      for (const p of draft.placements) {
+        const child = matchChild(p.name);
+        if (!child) {
+          placementResults.push({ name: p.name, id: null, applied: false });
+          continue;
+        }
+        const meta = (child.metadata as Record<string, unknown>) ?? {};
+        if (meta.floorplan && typeof meta.floorplan === "object" && (meta.floorplan as { x_mm?: unknown }).x_mm !== undefined) {
+          placementResults.push({ name: p.name, id: child.id, applied: false });
+          continue;
+        }
+        await trx
+          .updateTable("core_locations_locations")
+          .set({
+            // Overlay just the floorplan rect, DB-side — a location's metadata holds
+            // more than the floorplan, and the snapshot rewrite dropped the rest.
+            metadata: sql`coalesce(metadata, '{}'::jsonb) || ${JSON.stringify({ floorplan: p.rect })}::jsonb` as never,
+            updated_at: now,
+          })
+          .where("id", "=", child.id)
+          .execute();
+        placementResults.push({ name: p.name, id: child.id, applied: true });
+      }
+      return { zoneIds, placementResults };
+    });
+    if (!applied) {
+      res.status(404).json({ error: { code: "not_found", message: "location not found" } });
+      return;
+    }
+    const { zoneIds, placementResults } = applied;
+    for (const locationId of created) void platform().events.emit("core-locations.location.created", { orgId: ctx.org.id, locationId });
     void platform().events.emit("core-locations.location.updated", {
       orgId: ctx.org.id,
       locationId: id,

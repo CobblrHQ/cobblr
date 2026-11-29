@@ -27,6 +27,45 @@ export function deleteDialogMessage(goes: WhatGoes, several = false): string {
   return parts.join(" ");
 }
 
+/** The permission a place with places inside it needs, for a member (the delete route's own; owners and admins hold it). */
+export const DELETE_WITH_PLACES_INSIDE = "core-locations:delete-with-places-inside";
+
+/** One place being deleted, and what the server says goes with it. */
+export interface DeleteAsked {
+  id: string;
+  name: string;
+  goes: WhatGoes;
+}
+
+/** What a Delete press does, decided before anything is shown (#7921 class 2,
+ *  offered means allowed). A place with places inside it is deleted only by
+ *  someone holding DELETE_WITH_PLACES_INSIDE: a member without it was shown
+ *  "Delete 4 places", confirmed it, and was refused after the confirm. So
+ *  `mine` are the places this person's press deletes, and the confirm counts
+ *  only those; `asks` go to the door unconfirmed, whose refusal deletes
+ *  nothing and opens the sheet that asks an owner or admin. When none are
+ *  theirs there is no confirm at all. `mayDeleteInside` null (not known yet)
+ *  confirms everything, as before: the door still decides. */
+export function deletePlan(
+  asked: DeleteAsked[],
+  mayDeleteInside: boolean | null,
+): { mine: DeleteAsked[]; asks: DeleteAsked[]; confirm: { title: string; message: string; confirmLabel: string } | null } {
+  const needsAdmin = (a: DeleteAsked) => a.goes.places > 0 && mayDeleteInside === false;
+  const mine = asked.filter((a) => !needsAdmin(a));
+  const asks = asked.filter(needsAdmin);
+  if (mine.length === 0) return { mine, asks, confirm: null };
+  const goes = mine.reduce((g, a) => ({ places: g.places + a.goes.places, things: g.things + a.goes.things }), { places: 0, things: 0 });
+  const several = mine.length > 1;
+  const title = several || asks.length ? `Delete ${countOf(mine.length, "place")}?` : `Delete "${mine[0]!.name}"?`;
+  const names = asks.map((a) => a.name);
+  const theirs = names.length
+    ? ` ${names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`} ${names.length === 1 ? "holds" : "hold"} places inside, which an owner or admin deletes: you are asked to request ${names.length === 1 ? "it" : "them"} instead.`
+    : "";
+  const total = mine.length + goes.places;
+  const confirmLabel = !several && !asks.length && goes.places === 0 ? "Delete location" : `Delete ${countOf(total, "place")}`;
+  return { mine, asks, confirm: { title, message: deleteDialogMessage(goes, several) + theirs, confirmLabel } };
+}
+
 /** What the toast says once it is gone. */
 export function deletedSentence(name: string, goes: WhatGoes): string {
   const also = [

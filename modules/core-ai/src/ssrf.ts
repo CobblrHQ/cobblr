@@ -23,7 +23,9 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { isIP, type LookupFunction } from "node:net";
-import type { AiEndpointPolicy } from "@cobblr/platform-contract";
+import { AI_CALL_TIMEOUT_MS, AI_FIRST_BYTE_TIMEOUT_MS, type AiEndpointPolicy } from "@cobblr/platform-contract";
+// The deadlines are the platform's, set for every provider (aiCallDeadlineFor).
+export { AI_CALL_TIMEOUT_MS, AI_FIRST_BYTE_TIMEOUT_MS };
 
 export function isAllowedAiScheme(url: string): boolean {
   try {
@@ -95,18 +97,6 @@ export interface PinnedResponse {
  * working. Does NOT follow redirects — a 3xx comes back as a non-ok response
  * (the caller treats it as an error), so an allowed host can't 302 inward.
  */
-/** How long a model call may take before we give up on it.
- *
- *  There was no limit at all, and node's http client waits forever by default.
- *  A provider that accepts the connection and never answers — a busy queue in
- *  front of a subscription CLI, a hung local model, a half-open socket after a
- *  laptop sleeps — left the request pending for as long as the process lived.
- *  The chat turn stayed `running`, so the widget sat on "Thinking…" with no
- *  error, no retry and nothing in the log (2026-08-19).
- *
- *  Generous, because local models genuinely are slow: the same 120s budget the
- *  edge-relay transit already used, so both paths give up at the same point. */
-export const AI_CALL_TIMEOUT_MS = 120_000;
 
 export function pinnedFetch(
   url: string,
@@ -120,6 +110,10 @@ export function pinnedFetch(
      *  whole body is still accumulated and returned, so a caller can stream
      *  AND parse the finished thing. */
     onChunk?: (text: string) => void;
+    /** Give up, as slow, when no byte of the body has come by then. Only
+     *  meaningful for a streamed response: an unstreamed one sends its body
+     *  when the whole answer is ready. */
+    firstByteMs?: number;
   } = {},
 ): Promise<PinnedResponse> {
   const requestFn = new URL(url).protocol === "https:" ? httpsRequest : httpRequest;
@@ -138,6 +132,7 @@ export function pinnedFetch(
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(firstByteTimer);
       fn();
     };
     const req = requestFn(
@@ -146,6 +141,7 @@ export function pinnedFetch(
       (res) => {
         const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => {
+          clearTimeout(firstByteTimer);
           chunks.push(c);
           if (init.onChunk) {
             try {
@@ -183,18 +179,20 @@ export function pinnedFetch(
       if (sock.connecting) sock.once("connect", () => (connected = true));
       else connected = true;
     });
-    const timer = setTimeout(() => {
+    const giveUp = (ms: number, what: string) => {
       finish(() => {
         const host = new URL(url).host;
-        const secs = Math.round(timeoutMs / 1000);
+        const secs = Math.round(ms / 1000);
         const timedOut = connected
-          ? new Error(`the AI provider took the call and did not answer within ${secs}s (${host})`)
+          ? new Error(`the AI provider took the call and did not ${what} within ${secs}s (${host})`)
           : new Error(`the AI provider did not answer within ${secs}s (${host})`);
         timedOut.name = connected ? "SlowAnswerError" : "TimeoutError";
         reject(timedOut);
       });
       req.destroy();
-    }, timeoutMs);
+    };
+    const timer = setTimeout(() => giveUp(timeoutMs, "answer"), timeoutMs);
+    const firstByteTimer = init.firstByteMs && init.firstByteMs < timeoutMs ? setTimeout(() => giveUp(init.firstByteMs!, "start answering"), init.firstByteMs) : undefined;
     req.on("error", (e) => finish(() => reject(e)));
     if (init.body) req.write(init.body);
     req.end();

@@ -7,6 +7,7 @@
 // then reads as a model. There is no "make this a model" toggle — model-ness is
 // derived from having units, the same way stock-vs-catalog is derived from data.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useStockWrites } from "./stock-writes";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
@@ -85,7 +86,7 @@ export function UnitsPanel({ partId, partName }: { partId: string; partName?: st
       void qc.invalidateQueries({ queryKey: ["inventory-part", partId] });
       void qc.invalidateQueries({ queryKey: ["inventory-parts"] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't add the unit."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add the unit.")),
   });
 
   const items = list.data?.items ?? [];

@@ -26,6 +26,7 @@
 // And an Undo the action hands back always reaches the person: the hook
 // offers it unless the surface draws it itself (offerUndo, #5812).
 
+import { errorSentence } from "./MutationError";
 import { useCallback, useContext } from "react";
 import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { PlatformWebContext, usePlatformWeb } from "./context";
@@ -181,7 +182,7 @@ export function offerUndo(
         await runUndoSteps(runBack, steps);
         toast.success("Undone.");
       } catch (e) {
-        toast.error(e instanceof Error ? e.message : "Couldn't undo that.");
+        toast.error(errorSentence(e, "Couldn't undo that."));
       }
     },
   });
@@ -242,7 +243,7 @@ export async function pressIssuedUndo(runBack: (body: ActionBody) => Promise<Act
     }, undoStepsOf(undo));
     return null;
   } catch (e) {
-    return e instanceof Error && e.message.trim() ? e.message : UNDO_REFUSED;
+    return errorSentence(e, UNDO_REFUSED);
   }
 }
 

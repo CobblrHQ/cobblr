@@ -2,13 +2,14 @@
 // branding (display name, logo path) + pinned-view list shown in the
 // member portal at /portal/:slug.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ChevronUp, ChevronDown, ExternalLink, X } from "lucide-react";
 import { useToast, usePageTitle } from "@cobblr/platform-web";
-import { ApiError, api, type AppTheme, type PortalConfig } from "../lib/api";
+import { api, type AppTheme, type PortalConfig } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ThemeEditor } from "../components/ThemeEditor";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
@@ -80,7 +81,7 @@ export function PortalConfigPage() {
       void qc.invalidateQueries({ queryKey: ["portal-config", activeSlug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+      toast.error(errorSentence(e, "Couldn't save")),
   });
 
   const allViews = viewsQ.data?.items ?? [];

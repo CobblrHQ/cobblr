@@ -3,12 +3,13 @@
 // invites with copy-link/revoke. A small form at the bottom mints
 // a new invite link.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName, NumberInput } from "@cobblr/platform-web";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Printer, Trash2, X } from "lucide-react";
 import {
-  ApiError, api,
+  api,
   type OrgMembership, type WorkspaceInvite, type WorkspaceMember, type WorkspacePerson,
 } from "../lib/api";
 import { Modal, SegmentedChoice, printJoinSheet, useStillAsking, useToast, useConfirm, Code } from "@cobblr/platform-web";
@@ -130,7 +131,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       toast.success("Join link on again.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't resume it."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't resume it.")),
   });
   const rotateLink = useMutation({
     mutationFn: (id: string) => api.rotateJoinLink(slug, id),
@@ -143,7 +144,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "New code made; the old QR no longer works. Press Print QR to print the new one.",
       );
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't make a new code."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't make a new code.")),
   });
 
   const createInvite = useMutation({
@@ -187,7 +188,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't create invite.");
+      toast.error(errorSentence(e, "Couldn't create invite."));
     },
   });
 
@@ -208,7 +209,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't create invite.");
+      toast.error(errorSentence(e, "Couldn't create invite."));
     },
   });
 
@@ -219,7 +220,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't revoke.");
+      toast.error(errorSentence(e, "Couldn't revoke."));
     },
   });
 
@@ -231,7 +232,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't change role.");
+      toast.error(errorSentence(e, "Couldn't change role."));
     },
   });
 
@@ -242,7 +243,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't remove.");
+      toast.error(errorSentence(e, "Couldn't remove."));
     },
   });
 
@@ -275,7 +276,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "Member removed. What they own stays theirs.",
       );
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't remove.")),
   });
 
   async function handleRemoveMember(m: WorkspaceMember) {

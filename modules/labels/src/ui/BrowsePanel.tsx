@@ -6,6 +6,7 @@
 // workshop can come HERE and build a label run, not only push into the
 // queue from other modules.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Plus, X } from "lucide-react";
@@ -86,13 +87,13 @@ export function BrowsePanel() {
     mutationFn: (it: LabelableItem) =>
       api.queueLabelForEntity({ entity_kind: it.kind, entity_id: it.id, description: it.title }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["labels-queue"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't add it to the queue"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add it to the queue")),
   });
 
   const remove = useMutation({
     mutationFn: (queueItemId: string) => api.removeFromQueue(queueItemId),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["labels-queue"] }),
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't take it out of the queue"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't take it out of the queue")),
   });
 
   const items = itemsQ.data?.items ?? [];

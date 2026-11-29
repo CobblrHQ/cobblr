@@ -2,11 +2,12 @@
 // exact create/update/skip diff (and any unresolved parents) → Import. Nothing
 // writes until you click Import; Preview is a server-side dry run.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileUp } from "lucide-react";
 import { Modal, useToast } from "@cobblr/platform-web";
-import { api, ApiError, type LocationImportResponse } from "../lib/api";
+import { api, type LocationImportResponse } from "../lib/api";
 
 // Pull the column names from the CSV's header row so the "match on" picker
 // offers the actual columns (no guessing/typo'ing the id column name). Headers
@@ -38,7 +39,7 @@ export function ImportLocationsDialog({ slug, onClose }: { slug: string; onClose
   const dry = useMutation({
     mutationFn: () => api.importLocations(slug, { csv, match_on: matchOn, dry_run: true }),
     onSuccess: (r) => { setPreview(r); setError(null); },
-    onError: (e) => setError(e instanceof ApiError ? e.message : "Couldn't parse the CSV"),
+    onError: (e) => setError(errorSentence(e, "Couldn't parse the CSV")),
   });
   const commit = useMutation({
     mutationFn: () => api.importLocations(slug, { csv, match_on: matchOn, dry_run: false }),
@@ -47,7 +48,7 @@ export function ImportLocationsDialog({ slug, onClose }: { slug: string; onClose
       toast.success(`Imported: ${r.created ?? 0} created, ${r.updated ?? 0} updated`);
       onClose();
     },
-    onError: (e) => setError(e instanceof ApiError ? e.message : "Import failed"),
+    onError: (e) => setError(errorSentence(e, "Import failed")),
   });
 
   const onFile = (f: File | undefined) => {

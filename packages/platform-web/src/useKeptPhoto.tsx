@@ -15,9 +15,8 @@
 // its Idempotency-Key: a resend of a photo that did land, after a reload too,
 // is answered as the first and stays one file. `one`: a door that holds one photo (a cover) keeps
 // only the newest; a gallery keeps every one.
-import { useCallback, useEffect, useRef, useState } from "react";
-import { forgetPhoto, keepPhoto, keptPhotos, lostConnection } from "./kept-photos";
-import { writerOf } from "./waiting-writes";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { forgetPhoto, keepPhoto, keptDoor, keptPhotos, lostConnection, type KeptDoor } from "./kept-photos";
 
 interface Waiting {
   key: string;
@@ -43,14 +42,23 @@ export interface KeptPhotoState {
 let seq = 0;
 // Its own id, never the door: it is also the upload's Idempotency-Key, which
 // the server takes as 8 to 128 letters, digits or . _ : - (request-replays.ts).
-const newKey = () => `kept-photo.${Date.now().toString(36)}.${(seq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+export const newKeptPhotoKey = () => `kept-photo.${Date.now().toString(36)}.${(seq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+const newKey = newKeptPhotoKey;
+
+/** The door a kept photo waits at: the signed-in person in this workspace,
+ *  and where it is meant for (device-keeper.ts, #9823). A screen that keeps a
+ *  photo for another screen's door (a new bin's shot, sent on by the bin's own
+ *  page) names it through this, so the two never drift apart. Null when no one
+ *  is signed in: nothing is kept. */
+export function keptPhotoDoor(where: string, token: string | null | undefined): KeptDoor | null {
+  return keptDoor(where, token);
+}
 
 export function useKeptPhotos(where: string, upload: (file: File, key: string) => Promise<void>, opts: { one?: boolean; onError?: (e: unknown) => void; token?: string | null } = {}): KeptPhotoState {
   // A kept photo is the signed-in person's: the door names them, so another
   // person signing in on this phone is never offered or sends it. No one
   // signed in, nothing is kept on the device.
-  const person = writerOf(opts.token ? `Bearer ${opts.token}` : "");
-  const door = person ? `${person}:${where}` : "";
+  const door = useMemo(() => keptPhotoDoor(where, opts.token), [where, opts.token]);
   const [waiting, setWaiting] = useState<Waiting[]>([]);
   const [busyCount, setBusyCount] = useState(0);
   const now = useRef(waiting);
@@ -73,8 +81,8 @@ export function useKeptPhotos(where: string, upload: (file: File, key: string) =
         await uploadRef.current(w.file, w.key);
         // The same file picked again and landed: any copy of it still kept is done too.
         const same = (x: Waiting) => x.key === w.key || (x.file.name === w.file.name && x.file.size === w.file.size && x.file.lastModified === w.file.lastModified);
-        for (const x of now.current) if (same(x) && x.key !== w.key) await forgetPhoto(x.key);
-        await forgetPhoto(w.key);
+        for (const x of now.current) if (same(x) && x.key !== w.key) await (door ? forgetPhoto(door, x.key) : Promise.resolve());
+        await (door ? forgetPhoto(door, w.key) : Promise.resolve());
         setWaiting((list) => list.filter((x) => !same(x)));
       } catch (e) {
         // Discard never lets go of a photo while it is being tried, so one
@@ -95,7 +103,7 @@ export function useKeptPhotos(where: string, upload: (file: File, key: string) =
     async (file: File) => {
       if (one) {
         // A cover holds one photo: a new one replaces any still waiting.
-        for (const w of now.current) await forgetPhoto(w.key);
+        for (const w of now.current) await (door ? forgetPhoto(door, w.key) : Promise.resolve());
         setWaiting([]);
       }
       await attempt({ key: newKey(), file, lost: false });
@@ -132,9 +140,9 @@ export function useKeptPhotos(where: string, upload: (file: File, key: string) =
 
   const discard = useCallback(async () => {
     const letGo = now.current.filter((w) => !trying.current.has(w.key));
-    for (const w of letGo) await forgetPhoto(w.key);
+    for (const w of letGo) await (door ? forgetPhoto(door, w.key) : Promise.resolve());
     setWaiting((list) => list.filter((x) => !letGo.some((g) => g.key === x.key)));
-  }, []);
+  }, [door]);
 
   return { waiting: waiting.map((w) => w.file), lost: waiting.length > 0 && waiting.every((w) => w.lost), unstored: waiting.some((w) => w.stored === false), busy: busyCount > 0, send, retry, discard };
 }

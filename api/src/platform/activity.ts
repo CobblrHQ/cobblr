@@ -369,6 +369,7 @@ function selected(p: ListParams) {
   return q;
 }
 
+// history-raw: the seam's own read; the one door that hands its lines to a person (routes/orgs.ts) takes them through readableHistory.
 export async function list(p: ListParams): Promise<ActivityEntry[]> {
   const limit = Math.min(Math.max(p.limit ?? 25, 1), 100);
   let q = selected(p)

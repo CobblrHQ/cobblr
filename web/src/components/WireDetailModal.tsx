@@ -3,12 +3,13 @@
 // origin, timestamps) and lets you edit the template + enable flag.
 // Destructive delete moved here too, behind a confirm modal.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, useEffect } from "react";
 import { useBundleDetail } from "./useBundleDetail";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ExternalLink, Trash2, Pencil } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { ApiError, api, type PlatformBinding } from "../lib/api";
+import { api, type PlatformBinding } from "../lib/api";
 import { FEED_SCROLL } from "../lib/feed";
 import { wireSentence } from "../lib/wireSentence";
 import { Modal, useToast, useConfirm } from "@cobblr/platform-web";
@@ -74,7 +75,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
       void qc.invalidateQueries({ queryKey: ["bindings", slug] });
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save wire.");
+      toast.error(errorSentence(e, "Couldn't save wire."));
     },
   });
 
@@ -86,7 +87,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
       onClose();
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't delete wire.");
+      toast.error(errorSentence(e, "Couldn't delete wire."));
     },
   });
 

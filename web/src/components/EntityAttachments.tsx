@@ -440,7 +440,7 @@ export function FilesSection({
         } catch (e) {
           // The photo is attached; only the cover did not take. Say so, or the
           // person sees no cover and thinks the upload was lost.
-          toast.error(`The photo is attached, but it could not be made the cover. ${e instanceof Error ? e.message : ""} Use Set as cover on it.`.replace(/\s+/g, " ").trim());
+          toast.error(`The photo is attached, but it could not be made the cover. ${errorSentence(e, "")} Use Set as cover on it.`.replace(/\s+/g, " ").trim());
         }
       }
       return f;

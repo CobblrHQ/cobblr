@@ -2,6 +2,7 @@
 // the drop, whatever else happened, and kept here for a while: the way back
 // for "I did not mean to", or "I forgot to download one first". Renders
 // nothing when there are none, which is almost always.
+import { errorSentence } from "@cobblr/platform-web";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Archive, Download, Loader2 } from "lucide-react";
@@ -30,7 +31,7 @@ export function DeletedWorkspaceBackups() {
       if (!r.ok) throw new Error(r.status === 404 ? "That backup has expired." : `Download failed (${r.status})`);
       downloadBlob(await r.blob(), filename);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Download failed");
+      toast.error(errorSentence(e, "Download failed"));
     } finally {
       setBusy(null);
     }

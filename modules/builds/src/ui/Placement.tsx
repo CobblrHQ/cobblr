@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -25,7 +26,7 @@ export function PlacementCard({ slug, order, spec, api }: { slug: string; order:
   const [slots, setSlots] = useState<Record<string, string>>({}), [error, setError] = useState("");
   const prepared = order.assembly.placement, editable = ["released", "pasted"].includes(order.assembly.state);
   const machine = resources.data?.machines.find(m => m.id === machineId);
-  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["placement-resources", slug] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError(e instanceof Error ? e.message : "Placement did not change.") });
+  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["placement-resources", slug] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError(errorSentence(e, "Placement did not change.")) });
   const packages = [...new Set(spec.placements.map(p => p.package))];
   const reels = order.kit.lines.filter(l => l.role === "component").filter((l, i, all) => all.findIndex(other => other.part_id === l.part_id) === i);
   const exportFiles = () => operation.mutate(async () => {

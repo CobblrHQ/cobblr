@@ -3,6 +3,7 @@
 // the print it led to). The list puts stuck and waiting runs first; a run's
 // page shows every step, what it waits on, and the buttons to decide about a
 // stuck one: the same Retry, Skip and Cancel its notice carries.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import { ChevronLeft } from "lucide-react";
 import { useToast, usePageTitle, runAction, offerUndo, type ActionRun } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { QueryError } from "../components/QueryError";
-import { api, ApiError, type ServiceRun, type ServiceRunStep } from "../lib/api";
+import { api, type ServiceRun, type ServiceRunStep } from "../lib/api";
 import { RUN_STATE_WORD, STEP_STATUS_WORD, runCancellable, stepButtons, stepLine } from "../lib/service-run";
 
 const runKey = (slug: string, id: string) => ["service-run", slug, id] as const;
@@ -105,7 +106,7 @@ export function ServiceRunPage() {
       void qc.invalidateQueries({ queryKey: runKey(activeSlug, id) });
       void qc.invalidateQueries({ queryKey: runsKey(activeSlug) });
     },
-    onError: (e) => toast.error(e instanceof ApiError || e instanceof Error ? e.message : "That did not go through."),
+    onError: (e) => toast.error(errorSentence(e, "That did not go through.")),
     onSettled: () => setBusy(null),
   });
 

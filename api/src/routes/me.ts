@@ -12,6 +12,7 @@ import { endApiTokensRouter } from "./me/end-api-tokens.js";
 import { nameActivityRows } from "../platform/activity-subjects.js";
 import { describeChanges } from "../platform/history-describe.js";
 import { historyBag } from "../platform/record-history.js";
+import { readableHistory } from "../platform/readable-history.js";
 import { getTenantDb } from "../db/tenant.js";
 import { forgetTimeZone } from "../platform/person-day.js";
 import { TITLE_FORMATS, type TitleFormat } from "@cobblr/platform-contract/display-identity";
@@ -769,28 +770,33 @@ meRouter.get("/me/activity", requireAuth, async (req, res, next) => {
     for (const rows of byOrg.values()) {
       const first = rows[0]!;
       const org = { id: first.org_id, slug: first.org_slug, name: first.org_name };
-      const ref = rows.map((i) => ({ id: Number(i.id), action: i.action, module_name: i.module, entity_type: i.entity_type, entity_id: i.entity_id, diff: i.diff }));
+      const raw = rows.map((i) => ({ id: Number(i.id), action: i.action, module_name: i.module, entity_type: i.entity_type, entity_id: i.entity_id, diff: i.diff }));
       try {
         const db = await getTenantDb(org.id);
-        const names = await nameActivityRows(org, db, { userId, role: first.role }, ref);
+        const names = await nameActivityRows(org, db, { userId, role: first.role }, raw);
+        // What the caller did, as they may read it now (readable-history.ts): an edit's line kept the record's whole
+        // earlier row and every field it touched, and a field hidden from them is not theirs to read back here.
+        const readable = await readableHistory(org.id, { userId, role: first.role }, raw.map((i) => ({ ...i, kind: names.get(i.id)?.kind })));
+        const ref = raw.map((i, n) => ({ ...i, diff: readable[n] }));
         const said = await describeChanges(org.id, org.slug, ref.map((i) => ({ action: i.action, diff: i.diff, kinds: [names.get(i.id)?.kind, i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type].filter((k, n, all): k is string => !!k && all.indexOf(k) === n) })), { userId: req.session!.id }).catch(() => ref.map(() => []));
         ref.forEach((i, n) => {
           const named = names.get(i.id);
           const entry = { ...i, user_id: userId, entity_title: named?.title ?? null, entity_kind: named?.kind ?? null, said: said[n] ?? [] };
           const p = activityPresentation({ ...entry, diff: { ...historyBag(i.diff), ...named?.contextDiff } }, org.slug, userId, named?.subject);
-          shown.set(i.id, { entity_title: entry.entity_title, entity_kind: entry.entity_kind, said: entry.said, summary: p.summary, verb: p.verb, subject: p.subject });
+          shown.set(i.id, { diff: i.diff, entity_title: entry.entity_title, entity_kind: entry.entity_kind, said: entry.said, summary: p.summary, verb: p.verb, subject: p.subject });
         });
       } catch (err) {
-        // A workspace that cannot be read right now still lists its rows,
-        // in the words activityPresentation has for each kind.
+        // A workspace that cannot be read right now still lists its rows, in
+        // the words activityPresentation has for each kind, and without their
+        // diffs: what the caller may read of them cannot be told.
         console.error("[me/activity] naming rows failed:", (err as Error).message);
-        for (const i of ref) {
-          const p = activityPresentation({ ...i, user_id: userId }, org.slug, userId);
-          shown.set(i.id, { summary: p.summary, verb: p.verb, subject: p.subject });
+        for (const i of raw) {
+          const p = activityPresentation({ ...i, diff: null, user_id: userId }, org.slug, userId);
+          shown.set(i.id, { diff: null, summary: p.summary, verb: p.verb, subject: p.subject });
         }
       }
     }
-    res.json({ items: items.map(({ role: _role, ...i }) => ({ ...i, ...shown.get(Number(i.id)) })), next_cursor, total: Number(totalRow?.n ?? items.length) });
+    res.json({ items: items.map(({ role: _role, diff: _raw, ...i }) => ({ ...i, diff: null, ...shown.get(Number(i.id)) })), next_cursor, total: Number(totalRow?.n ?? items.length) });
   } catch (err) {
     next(err);
   }

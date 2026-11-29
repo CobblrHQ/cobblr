@@ -162,7 +162,7 @@ export function TableConnectorImport({
         credentials: creds,
         target_instances: tables,
       });
-      const test = await call<{ ok: boolean; error?: string }>("POST", `${base}/connections/${conn.id}/test`).catch((e: Error) => ({ ok: false, error: e.message }));
+      const test = await call<{ ok: boolean; error?: string }>("POST", `${base}/connections/${conn.id}/test`).catch((e: Error) => ({ ok: false, error: errorSentence(e) }));
       if (!test.ok) {
         // A wrong key must not leave a dead connection behind to be reused.
         await call("DELETE", `${base}/connections/${conn.id}`).catch(() => undefined);

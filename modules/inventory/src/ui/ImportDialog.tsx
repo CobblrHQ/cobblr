@@ -3,13 +3,13 @@
 //      returns parsed rows + detected headers
 //   2. user reviews → "Import N rows" → commit server-side
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileUp } from "lucide-react";
 import { LocationPicker, Modal } from "@cobblr/platform-web";
 import { useInventory } from "./context";
 import type { ImportResponse } from "./api";
-import { InventoryApiError } from "./api";
 import { PART_FIELD_LABELS } from "../part-field-labels";
 
 import { countOf } from "@cobblr/platform-contract/plural";
@@ -39,7 +39,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
       setError(null);
     },
     onError: (e: unknown) => {
-      setError(e instanceof InventoryApiError ? e.message : "Couldn't parse CSV");
+      setError(errorSentence(e, "Couldn't parse CSV"));
     },
   });
 
@@ -57,7 +57,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
       onClose(r.committed);
     },
     onError: (e: unknown) => {
-      setError(e instanceof InventoryApiError ? e.message : "Import failed");
+      setError(errorSentence(e, "Import failed"));
     },
   });
 

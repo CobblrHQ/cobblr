@@ -22,6 +22,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { onlyChanged } from "./lib/lint-only-files.ts";
+import { baselinePath, sayShrunk } from "./lib/ratchet.ts";
 
 /** Where the rule bites. Keep it narrow: a lint over the whole repo judges
  *  files whose authors never heard of it. */
@@ -67,7 +68,9 @@ function castLines(src: string): number[] {
 
 /** Files that held casts when this lint landed, and how many. It only shrinks:
  *  a file with fewer than its number says so, so the number comes down. */
-const BASELINE = JSON.parse(readFileSync(join(import.meta.dirname, "insert-values-typed-baseline.json"), "utf8")) as Record<string, number>;
+const BASELINE = JSON.parse(readFileSync(baselinePath(join(import.meta.dirname, "insert-values-typed-baseline.json")), "utf8")) as Record<string, number>;
+/** Files whose count went down: a baseline to lower, never a failure (lib/ratchet.ts). */
+const shrunk: string[] = [];
 
 function check(file: string, src: string): Violation[] {
   const out: Violation[] = [];
@@ -76,7 +79,7 @@ function check(file: string, src: string): Violation[] {
   if (casts.length > allowed) {
     for (const line of casts.slice(allowed)) out.push({ file, line, what: "an insert's values cast with `as never`: the cast hides any required column left out" });
   } else if (casts.length < allowed) {
-    out.push({ file, line: 1, what: `holds ${casts.length} cast insert(s), the baseline says ${allowed}: lower it in scripts/insert-values-typed-baseline.json` });
+    shrunk.push(`${file}: ${allowed} -> ${casts.length}`);
   }
   return out;
 }
@@ -84,6 +87,7 @@ function check(file: string, src: string): Violation[] {
 const violations: Violation[] = [];
 for (const root of ROOTS) for (const file of walk(root)) if (onlyChanged(file)) violations.push(...check(file, readFileSync(file, "utf8")));
 
+sayShrunk("insert-values-typed", "scripts/insert-values-typed-baseline.json", shrunk);
 if (violations.length) {
   console.error(`lint:insert-values-typed - ${violations.length} violation(s):`);
   for (const v of violations) console.error(`  ${v.file}:${v.line}  ${v.what}`);

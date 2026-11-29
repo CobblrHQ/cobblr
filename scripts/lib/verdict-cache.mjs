@@ -92,12 +92,22 @@ export function treeIndex(files) {
  * @returns {{ inputs: Set<string>, hidden: string | null }}
  */
 const PARSED = new WeakMap();
+/** Whether a file key names something the tree holds: a file, its index, a directory, or a build output BUILT_FROM knows. */
+function tracked(tree, k) {
+  return Boolean(tree.byKey.get(k)?.length || tree.byKey.get(`${k}/index`)?.length || tree.dirs.has(k.replace(/\/+$/, "")) || BUILT_FROM.some(([out]) => k.startsWith(out)));
+}
+
 /**
- * Every tracked file a module's import closure reaches (a workspace package: every file under it; a
- * directory URL: every file under it), or why it cannot be told.
+ * Every tracked file a module's import closure reaches (a workspace package: the file its `exports` or `main` names
+ * for the subpath, and what that imports, as the PR selector reads it; a package with neither, or one whose entry
+ * names no tracked file (a build output), every file under it; a directory URL: every file under it), or why it
+ * cannot be told.
+ * A PACKAGE IMPORT IS THE FILE IT NAMES (2026-11-29, sets 574-595): read as the whole package, an api test that
+ * imports one web page depended on every file of every package that page's closure touched, so a set that changed
+ * any package's source re-ran about 2,400 of 3,660 files (45-53 min, not 15) and the next set re-ran them again.
  * @returns {{ files: Set<string>, hidden: string | null }}
  */
-export function importClosure({ start, sources, packages, tree }) {
+export function importClosure({ start, sources, packages, tree, exportsByDir }) {
   const inputs = new Set([start]);
   const seen = new Set();
   const queue = [start];
@@ -109,7 +119,9 @@ export function importClosure({ start, sources, packages, tree }) {
     const { specs, computed } = parsedOf(sources, f);
     if (computed) return { files: inputs, hidden: `${f} imports by a computed specifier` };
     for (const spec of specs) {
-      const k = resolveSpecifier(f, spec, packages);
+      let k = resolveSpecifier(f, spec, packages, exportsByDir);
+      if (!k) continue;
+      if (!k.startsWith("pkg:") && !spec.startsWith(".") && !tracked(tree, k)) k = resolveSpecifier(f, spec, packages);
       if (!k) continue;
       if (k.startsWith("pkg:")) {
         for (const p of tree.filesUnder(k.slice(4))) {
@@ -180,7 +192,7 @@ function parsedOf(sources, f) {
   return hit;
 }
 
-export function unitTestInputs({ test, sources, packages, tree }) {
+export function unitTestInputs({ test, sources, packages, tree, exportsByDir }) {
   const inputs = new Set([test]);
   const src = sources.get(test) ?? "";
   const hidden0 = hiddenInput(src);
@@ -188,7 +200,7 @@ export function unitTestInputs({ test, sources, packages, tree }) {
   const clock = readsClock(src);
 
   // IMPORTS
-  const closure = importClosure({ start: test, sources, packages, tree });
+  const closure = importClosure({ start: test, sources, packages, tree, exportsByDir });
   if (closure.hidden) return { inputs, hidden: closure.hidden, clock };
   for (const p of closure.files) inputs.add(p);
 

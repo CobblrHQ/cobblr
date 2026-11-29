@@ -10,7 +10,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, History, Pencil, Trash2, Wrench } from "lucide-react";
-import { ApiError, api, type MaintenanceEntry } from "../lib/api";
+import { api, type MaintenanceEntry } from "../lib/api";
 import { ReminderControls } from "../features/core-maintenance/renewals";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
@@ -49,7 +49,7 @@ export function MaintenancePage() {
     mutationFn: (id: string) => runWithUndo({ actionId: "core-maintenance:complete", args: { entry_id: id } }, "Marked done"),
     onSuccess: invalidate,
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't complete"),
+      toast.error(errorSentence(e, "Couldn't complete")),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteMaintenance(activeSlug, id),
@@ -335,7 +335,7 @@ function EditEntryModal({
       onSaved();
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+      toast.error(errorSentence(e, "Couldn't save")),
   });
 
   const valid =

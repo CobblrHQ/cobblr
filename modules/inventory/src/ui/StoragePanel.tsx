@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRunAction, NumberInput } from "@cobblr/platform-web";
@@ -41,7 +42,7 @@ export function StoragePanel({ id }: { id: string }) {
       setNotice(actionId === "inventory:consume-with-loss" ? result.data?.already_consumed ? "Already recorded. Count unchanged." : "Placements recorded." : actionId === "inventory:set-stock" ? "Count recorded." : "Storage recorded.");
       return true;
     }
-    catch (e) { setError(e instanceof Error ? e.message : "The stock did not change."); return false; }
+    catch (e) { setError(errorSentence(e, "The stock did not change.")); return false; }
     finally { setBusy(false); }
   }
   if (query.isError) return <p role="alert" className="text-sm">Could not read the storage history.</p>;

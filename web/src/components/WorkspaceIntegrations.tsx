@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { changeWorkspaceShape, useToast } from "@cobblr/platform-web";
@@ -19,7 +20,7 @@ export function WorkspaceIntegrations({ slug, name, canEnable, offers }: { slug:
           try {
             await changeWorkspaceShape(qc, slug, () => api.disableModule(slug, module));
             toast.success(`${label} turned off. Your data stays.`);
-          } catch (error) { toast.error(error instanceof Error ? error.message : "Couldn't undo that."); }
+          } catch (error) { toast.error(errorSentence(error, "Couldn't undo that.")); }
         },
       });
     },

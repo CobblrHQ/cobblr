@@ -36,6 +36,7 @@ export function verdictOf(result: unknown, fallback: string): string {
 export function printerListFailureIsNoIntent(err: unknown): boolean {
   const code = (err as { code?: unknown } | null)?.code;
   if (code === "module_not_enabled") return true;
+  // failure-text-ok: matched against the module-off sentence, never shown.
   const msg = err instanceof Error ? err.message : String(err ?? "");
   return /module isn't enabled for this workspace|is not turned on in this workspace/i.test(msg);
 }

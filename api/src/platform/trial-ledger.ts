@@ -121,6 +121,7 @@ interface ActivityRow {
   occurred_at: Date;
 }
 
+// history-raw: the ledger counts and names what a trial made from its lines; no diff is answered.
 export async function trialLedger(orgId: string): Promise<TrialLedger> {
   const since = await handedOverAt(orgId);
   const claims = await meta

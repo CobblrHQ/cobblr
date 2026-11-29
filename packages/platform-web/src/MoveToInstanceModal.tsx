@@ -119,7 +119,7 @@ export function MoveToInstancePanel({
         // idea of a list that no longer exists falls back to choosing.
         if (defaultTo && options.some((o) => o.instance_name === defaultTo)) setTo(defaultTo);
       })
-      .catch((e: Error) => setError(e.message));
+      .catch((e: Error) => setError(errorSentence(e)));
   }, [base, moduleName, fromInstance, getToken, defaultTo]);
 
   // Ask what would happen as soon as there is a destination, so the field list
@@ -137,7 +137,7 @@ export function MoveToInstancePanel({
       })
       .catch((e: Error) => {
         setPlan(null);
-        setError(e.message);
+        setError(errorSentence(e));
       });
   }, [to, base, moduleName, fromInstance, ids, getToken]);
 

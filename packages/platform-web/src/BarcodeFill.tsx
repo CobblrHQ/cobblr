@@ -1,3 +1,4 @@
+import { errorSentence } from "./MutationError";
 import { useEffect, useRef, useState, type ComponentType, type RefObject } from "react";
 import { usePlatformWeb } from "./context";
 import { barcodeField, barcodeFills, type BarcodeFillField, type BarcodeLookup } from "./barcode-fill";
@@ -50,7 +51,7 @@ export function BarcodeFill({ fields, values, onFill, onCodeChange, onBlockedCha
       current.onBlockedChange(answer.existing.length > 0);
     } catch (e) {
       if (seq !== sequence.current) return;
-      setError(e instanceof Error ? e.message : "The barcode catalogue could not answer. You can still save this item.");
+      setError(errorSentence(e, "The barcode catalogue could not answer. You can still save this item."));
       latest.current.onBlockedChange(false);
     } finally {
       if (seq === sequence.current) setBusy(false);

@@ -13,11 +13,12 @@
 //
 // Used by the sign-in page (plain entry, /signup, /carry) and /start/<app>, so
 // the form, its words and what rides along (the app, the source) are one thing.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { PasswordInput } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useAuth } from "../auth/AuthContext";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { TurnstileWidget } from "./TurnstileWidget";
 import { ForgotPasswordRow } from "./ForgotPasswordRow";
 import { MagicLinkPanel } from "./MagicLinkPanel";
@@ -87,7 +88,7 @@ export function AccountCard({
         setSentTo(cleanEmail);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong. Try again.");
+      setError(errorSentence(err, "Something went wrong. Try again."));
     } finally {
       setBusy(false);
     }

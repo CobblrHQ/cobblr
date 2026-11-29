@@ -61,6 +61,7 @@ import {
   withKindsTitleField,
   resolveDeletePath,
   fetchKinds,
+  KINDS_AS_THEIR_READER,
   workspaceLinks,
   type KindRec,
   type WorkspaceApi,
@@ -307,7 +308,7 @@ export function toolDefsFor(
 }
 
 async function createPathFor(c: Ctx, kind: string): Promise<string | null> {
-  const list = ((await callApi(c, "GET", "/entity-kinds")).body.items as KindRec[] | undefined) ?? [];
+  const list = ((await callApi(c, "GET", KINDS_AS_THEIR_READER)).body.items as KindRec[] | undefined) ?? [];
   return resolveCreatePath(kind, list);
 }
 

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import {z} from "zod";
 import type {LaserController} from "@cobblr/digifab/laser-controller";
 import {LaserCommissionSchema} from "@cobblr/platform-contract/laser-setup";
@@ -54,5 +55,5 @@ export async function routeBrowserLaser(driver:LaserController,instance:string,r
    if(path==="/upload")return {status:409,body:{error:"Review and approve this laser job at its authorized station before Start."}};
   }
   return {status:501,body:{error:"This operation is not available on a browser serial laser."}};
- }catch(error){return {status:502,body:{error:error instanceof Error?error.message:"The browser serial controller could not answer."}};}
+ }catch(error){return {status:502,body:{error:errorSentence(error, "The browser serial controller could not answer.")}};}
 }

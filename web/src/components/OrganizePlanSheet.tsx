@@ -305,7 +305,7 @@ export function SortingPlanView({
         setHint("");
       })
       .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : "Planning failed");
+        setError(errorSentence(e, "Planning failed"));
         if (e instanceof ApiError) {
           setErrorCode(e.code);
           const n = (e.details as { needs_review_count?: unknown } | undefined)?.needs_review_count;
@@ -486,7 +486,7 @@ export function SortingPlanView({
       const touched = res.assigned_item_ids ?? res.filed_item_ids;
       if (touched.length > 0) onApplied(touched);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Apply failed");
+      toast.error(errorSentence(e, "Apply failed"));
     } finally {
       setBusy(false);
     }

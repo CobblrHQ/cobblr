@@ -4,6 +4,7 @@
 // messages render markdown; the input auto-grows. Portals to <body> so the
 // header's backdrop-blur can't trap its position:fixed (CLAUDE.md modal note).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { AFTER_A_FAILED_TURN, AFTER_NOTHING_CHANGED, undoAsk, undoTarget, undoneSaid } from "../lib/undo-target";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { mayRead } from "../lib/acting-role";
@@ -829,7 +830,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       }));
       return out.ok;
     } catch (e) {
-      patchSection(i, key, () => ({ ok: false, message: e instanceof ApiError ? e.message : "That didn't work.", ledgerIds: [], undoable: false }));
+      patchSection(i, key, () => ({ ok: false, message: errorSentence(e, "That didn't work."), ledgerIds: [], undoable: false }));
       return false;
     } finally {
       setRunningSection(null);
@@ -855,7 +856,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       const message = outcomes.length === 1 ? outcomes[0]!.message : ok === outcomes.length ? `Put back all ${ok}.` : `Put back ${ok} of ${outcomes.length}. ${outcomes.find((o) => !o.ok)?.message ?? ""}`;
       patchSection(i, key, { undone: ok > 0, undoResult: message, undoOk: ok > 0 });
     } catch (e) {
-      patchSection(i, key, { undoResult: e instanceof ApiError ? e.message : "Couldn't undo that.", undoOk: false });
+      patchSection(i, key, { undoResult: errorSentence(e, "Couldn't undo that."), undoOk: false });
     } finally {
       setUndoingSection(null);
     }
@@ -886,7 +887,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         }];
       });
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : "That didn't work.";
+      const msg = errorSentence(e, "That didn't work.");
       setMessages((prev) => {
         const copy = [...prev];
         const at = copy[i];
@@ -1051,7 +1052,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         },
       ]);
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : "That didn't work.";
+      const msg = errorSentence(e, "That didn't work.");
       setMessages([...next, { role: "assistant", content: `✗ ${msg}` }]);
     } finally {
       setBusy(false);
@@ -1088,7 +1089,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         setDocumentFile(null);
         attached.push({ role: "assistant", content: done.said });
       } catch (error) {
-        if (generation === documentGeneration.current) setError(error instanceof Error ? error.message : "The document could not be read.");
+        if (generation === documentGeneration.current) setError(errorSentence(error, "The document could not be read."));
         return;
       } finally { setBusy(false); }
       if (!text) {
@@ -1171,7 +1172,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
           setMessages([...next, { role: "assistant", content: r.reply }]);
           if (act.kind === "run-command") {
             const out = await api.runCommand(activeSlug, act.id, act.message, getChatSelection()?.ids).catch(
-              (e: unknown) => ({ run_id: undefined, pending: false, pendingRequest: undefined, ok: false, message: e instanceof ApiError ? e.message : "That didn't work.", ledger_ids: [] as string[], undoable: false, destination: undefined as { kind: string; label: string } | undefined }),
+              (e: unknown) => ({ run_id: undefined, pending: false, pendingRequest: undefined, ok: false, message: errorSentence(e, "That didn't work."), ledger_ids: [] as string[], undoable: false, destination: undefined as { kind: string; label: string } | undefined }),
             );
             if (out.ok) workspaceChanged();
             consume((m) => !!m.command && !m.resolved, { resolved: true });
@@ -1290,7 +1291,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       rememberOpenTurn(started.turn_id);
       await followTurn(started.turn_id, next);
     } catch (e) {
-      const msg = e instanceof ApiError ? e.message : "Something went wrong.";
+      const msg = errorSentence(e, "Something went wrong.");
       setBusy(false);
       saidItFailed(msg);
       // The connection went as it left: refused there and then, never kept to
@@ -1805,7 +1806,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         await refreshOffers([m.offerId]);
         return;
       }
-      const msg = e instanceof ApiError ? e.message : "Couldn't do that.";
+      const msg = errorSentence(e, "Couldn't do that.");
       setMessages((prev) => [...prev, { role: "assistant", content: "✗ " + msg }]);
     } finally {
       setBusy(false);
@@ -1901,7 +1902,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       });
     } catch (e) {
       setUndoing(null);
-      const msg = e instanceof ApiError ? e.message : "Couldn't undo that.";
+      const msg = errorSentence(e, "Couldn't undo that.");
       setMessages((prev) => {
         const copy = [...prev];
         if (copy[idx]) copy[idx] = { ...copy[idx]!, undoResult: msg, undoOk: false };

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useRef, useState } from "react";
 import type { LaserDesign, LaserLayoutSheet, LaserPlacement } from "../../lib/api";
 
@@ -33,7 +34,7 @@ export function LaserDrawing({ design, parts, width, height, free, used, selecte
     let candidate=next,checkVersion=version;
     while(lastDrag.current){
      let valid=true,reason:string|undefined;
-     try{await onCheckMove(candidate.number,candidate.x,candidate.y);}catch(error){valid=false;reason=error instanceof Error?error.message:"This move is not allowed.";}
+     try{await onCheckMove(candidate.number,candidate.x,candidate.y);}catch(error){valid=false;reason=errorSentence(error, "This move is not allowed.");}
      if(generation.current===checkVersion){const checked={...candidate,valid,reason};lastDrag.current=checked;setDrag(checked);break;}
      if(!lastDrag.current)break;candidate={...lastDrag.current,valid:null};checkVersion=generation.current;
     }

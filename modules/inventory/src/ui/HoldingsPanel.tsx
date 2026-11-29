@@ -2,6 +2,7 @@
 // somewhere else too". On any record's detail, the card's or a place's, since
 // both belong to one thing. See docs/design-decisions/holdings-and-units.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useStockWrites } from "./stock-writes";
 import { useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
@@ -38,7 +39,7 @@ function RestockForm({ to, rows, onDone }: { to: HoldingRow; rows: HoldingRow[];
       toast.success(`Moved ${r.qty} to ${to.location_name ?? "that place"}.`);
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't move it."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't move it.")),
   });
   if (!sources.length) return <div className="text-[11px] text-muted pt-1">Nothing is kept anywhere else to restock from.</div>;
   return (
@@ -97,7 +98,7 @@ function ArrivedForm({ at, onDone }: { at: HoldingRow; onDone: () => void }) {
       toast.success(`Added ${qty} at ${at.location_name ?? "that place"}.`);
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't add it."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add it.")),
   });
   return (
     <form
@@ -164,7 +165,7 @@ export function HoldingsPanel({ partId, unit, gone = false }: { partId: string; 
       refresh();
       toast.success("Kept there too.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't add that place."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add that place.")),
   });
   const split = useMutation({
     mutationFn: (row: HoldingRow) => api.splitHolding(cardId, row.id),
@@ -172,7 +173,7 @@ export function HoldingsPanel({ partId, unit, gone = false }: { partId: string; 
       refresh();
       toast.success("That place is its own record now.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't split it out."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't split it out.")),
   });
 
   const rows = holdings.data?.rows ?? [];

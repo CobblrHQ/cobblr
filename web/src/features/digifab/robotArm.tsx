@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { capabilityAllows, productName, QueryError, useToast, WorkspaceLink } from "@cobblr/platform-web";
@@ -33,7 +34,7 @@ export function ArmRecords({ ctx, station = false }: { ctx: EntityDetailPanelCtx
  const screen = credential?.key === storageKey ? credential : saved;
  const caps = useCapabilitiesFor(slug);
  const can = (capability: string) => capabilityAllows(caps, capability);
- async function run(work: () => Promise<unknown>, done?: string) { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(e instanceof Error ? e.message : "The arm did not accept that."); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["robot-arm", slug, machine] }); } }
+ async function run(work: () => Promise<unknown>, done?: string) { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(errorSentence(e, "The arm did not accept that.")); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["robot-arm", slug, machine] }); } }
  if (query.isError) return <QueryError what="The robot arm could not be loaded." onRetry={() => void query.refetch()} />;
  if (!query.data) return <p className="text-sm text-muted">Loading the robot arm…</p>;
  const data = query.data, send = (command: ArmCommand) => void run(() => commandArm(slug, machine, command, screen ? { station_token: screen.token } : {}), `Sent ${command.operation} to the arm.`);

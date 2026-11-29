@@ -17,6 +17,7 @@
 // Bluetooth only (a network printer's config is the manager URL, which belongs on
 // the printers page); dialect, orientation and calibration stay one link away.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
@@ -71,7 +72,7 @@ export function PrinterConfigModal({
       toast.success("Printer saved");
       onClose();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
+    onError: (e) => toast.error(errorSentence(e, "Could not save")),
   });
 
   const field = "input !py-1.5 text-sm";

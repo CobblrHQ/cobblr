@@ -24,6 +24,9 @@ export interface PendingPicture {
   /** The capture it is (lib/scanCapture.ts): a failed one is kept on this
    *  device under this id until it lands or is dismissed (lib/keptShots.ts). */
   captureId?: string;
+  /** Its save failed and this device would not keep it either (a full disk, a
+   *  private window): leaving the page loses it, and its card says so (#4115). */
+  unkept?: boolean;
   at: number;
 }
 
@@ -82,7 +85,7 @@ export function canTryPictureAgain(key: string): boolean {
   return retries.has(key);
 }
 
-export function updatePending(slug: string, key: string, patch: Partial<Pick<PendingPicture, "stage" | "rowId" | "fileId">>): void {
+export function updatePending(slug: string, key: string, patch: Partial<Pick<PendingPicture, "stage" | "rowId" | "fileId" | "unkept">>): void {
   changed(slug, (bySlug.get(slug) ?? []).map((p) => (p.key === key ? { ...p, ...patch } : p)));
 }
 

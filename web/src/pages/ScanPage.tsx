@@ -1565,7 +1565,7 @@ export function ScanPage() {
               }));
               await locsQ.refetch();
             } catch (e) {
-              nestFailed = e instanceof Error ? e.message : "";
+              nestFailed = errorSentence(e, "");
             }
           }
           setFileBin(decision.bin);
@@ -1951,7 +1951,7 @@ export function ScanPage() {
         ok++;
       } catch (e) {
         // Keep going with the rest; the summary says how many did not move.
-        lastFailure = e instanceof Error ? e.message : "";
+        lastFailure = errorSentence(e, "");
       }
     }
     setBulkBusy(false);
@@ -1971,7 +1971,7 @@ export function ScanPage() {
         done.push(id);
       } catch (e) {
         // Keep going; the summary says how many stayed.
-        lastFailure = e instanceof Error ? e.message : "";
+        lastFailure = errorSentence(e, "");
       }
     }
     if (done.length < selected.size) toast.error(`${selected.size - done.length} item${selected.size - done.length === 1 ? "" : "s"} could not be removed${lastFailure ? `: ${lastFailure}` : ""}.`);
@@ -2396,7 +2396,7 @@ export function ScanPage() {
         }
         if (e instanceof ApiError && e.code === "doubts_the_table") {
           if (askAboutDoubts) held.push({ id, name: displayName(it!) ?? "This", table: scanRowState(it!, viewer).destination?.label ?? "that table", body });
-          else left.push(e.message);
+          else left.push(errorSentence(e));
           continue;
         }
         failed++;

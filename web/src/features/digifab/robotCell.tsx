@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useCan, useRoleAtLeast } from "../../lib/can";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useState } from "react";
@@ -27,7 +28,7 @@ export function CellRecords({ ctx, station = false }: { ctx: EntityDetailPanelCt
  const admin = roleSatisfies(activeOrg?.role, ["admin"]);
  const [offset, setOffset] = useState(0), [busy, setBusy] = useState(false), [editing, setEditing] = useState<"" | "setup" | "job">("");
  const query = useQuery({ queryKey: ["robot-cell", slug, machine, offset], queryFn: () => readCell(slug, machine, offset), refetchInterval: station ? 2000 : 10000 });
- async function run(work: () => Promise<unknown>, done?: string) { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(e instanceof Error ? e.message : "The cell did not accept that."); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["robot-cell", slug, machine] }); } }
+ async function run(work: () => Promise<unknown>, done?: string) { setBusy(true); try { await work(); if (done) toast.success(done); } catch (e) { toast.error(errorSentence(e, "The cell did not accept that.")); } finally { setBusy(false); await qc.invalidateQueries({ queryKey: ["robot-cell", slug, machine] }); } }
  if (query.isError) return <QueryError what="The cell could not be loaded." onRetry={() => void query.refetch()} />;
  if (!query.data) return <p className="text-sm text-muted">Loading the cell…</p>;
  const data = query.data, cell = data.cell;

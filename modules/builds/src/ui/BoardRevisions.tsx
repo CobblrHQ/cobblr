@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { AssemblyOrdersCard } from "./AssemblyOrders.js";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -43,7 +44,7 @@ export function BoardProjectPanel({ ctx, api }: { ctx: EntityDetailPanelCtx; api
   const [mapping, setMapping] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState("");
   const [error, setError] = useState("");
-  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); }, onError: e => setError(e instanceof Error ? e.message : "The request did not complete.") });
+  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); }, onError: e => setError(errorSentence(e, "The request did not complete.")) });
   const busy = operation.isPending;
   if (revisions.isError) return <QueryError what="board revisions" onRetry={() => { void revisions.refetch(); }} />;
   if (!revisions.data?.enabled) return null;
@@ -95,7 +96,7 @@ export function BoardRevisionCard({ slug, id, spec, api }: { slug: string; id: s
   const [checked, setChecked] = useState<ReturnType<typeof checkBoardStock> | null>(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); }, onError: e => setError(e instanceof Error ? e.message : "The request did not complete.") });
+  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); }, onError: e => setError(errorSentence(e, "The request did not complete.")) });
   const busy = operation.isPending;
   const [distributor, setDistributor] = useState("mouser");
   const [expected, setExpected] = useState("");

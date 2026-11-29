@@ -1,6 +1,7 @@
 // Combined signup / login screen. Toggle at the bottom flips mode —
 // keeps the splash → auth → dashboard journey one screen.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useState, type FormEvent } from "react";
 import { authEntryAt } from "../lib/deep-path";
@@ -144,7 +145,7 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
         }
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong.");
+      setError(errorSentence(err, "Something went wrong."));
     } finally {
       setBusy(false);
     }
@@ -460,7 +461,7 @@ export function IdentityCallbackPage() {
           setError("This account is disabled on this instance.");
         } else {
           setError(
-            err instanceof ApiError ? err.message : "That sign-in link has expired or was already used.",
+            errorSentence(err, "That sign-in link has expired or was already used."),
           );
           setDetail("Sign-in links work once and expire after a minute.");
         }
@@ -509,7 +510,7 @@ export function MagicConsumePage() {
       } catch (err) {
         if (cancelled) return;
         setError(
-          err instanceof ApiError ? err.message : "This sign-in link is invalid or has expired.",
+          errorSentence(err, "This sign-in link is invalid or has expired."),
         );
       }
     })();

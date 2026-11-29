@@ -8,7 +8,7 @@
 // `Authorization: Bearer …`.
 
 import { assertLocalAiEndpoint, assertLocalAiPin, assertLocalModelName } from "./local-endpoint.js";
-import { platform, type AiCapability } from "@cobblr/platform-contract";
+import { AI_CALL_TIMEOUT_FIELD, platform, type AiCapability } from "@cobblr/platform-contract";
 import { providerError, providerSentence, refuseCutOff, reasonFromResponse, reasonFromTransportError, redactSecrets } from "@cobblr/platform-contract/provider-reason";
 import { assertSafeAiEndpoint, pinnedFetch, type PinnedResponse } from "../ssrf.js";
 import { TRANSIT_FIELD, viaBridge, edgeKeyFor, edgeFetch } from "./edge-transit.js";
@@ -148,6 +148,8 @@ export function register(): void {
         ],
       },
       ...TRANSIT_FIELD,
+      // A slow box can be given longer than the default, never forever.
+      ...AI_CALL_TIMEOUT_FIELD,
     }),
     capabilities: SUPPORTED,
     // The prompt this adapter INJECTS (absent from `input` for the image
@@ -178,8 +180,8 @@ export function register(): void {
           assertLocalModelName(model);
         }
         return bridged
-          ? edgeFetch(edgeKeyFor(ctx.credentials, ctx.orgId), base, path, { ...init, ...(ctx.privacy === "personal" ? { privacy: ctx.privacy, requiredFeatures: ["no-redirects"] } : {}) })
-          : pinnedFetch(`${base}${path}`, pin!, init);
+          ? edgeFetch(edgeKeyFor(ctx.credentials, ctx.orgId), base, path, { ...init, ...(ctx.deadline ? { timeoutMs: ctx.deadline.wholeMs } : {}), ...(ctx.privacy === "personal" ? { privacy: ctx.privacy, requiredFeatures: ["no-redirects"] } : {}) })
+          : pinnedFetch(`${base}${path}`, pin!, { ...init, ...(ctx.deadline ? { timeoutMs: ctx.deadline.wholeMs } : {}) });
       };
 
       /** The model we were told to use is not on this box. Rather than fail with

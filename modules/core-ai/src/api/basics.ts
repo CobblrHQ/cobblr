@@ -22,7 +22,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { matchBasics, normalize } from "../basics-match.js";
 import { CONTROL_KEYS, actReply, resolveControlAct } from "../control-context.js";
 import { COMPUTED_COMMANDS, computedCommandFor } from "../computed-commands.js";
-import { getTool, type WorkspaceApi } from "@cobblr/workspace-tools";
+import { getTool, KINDS_AS_THEIR_READER, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { bindCommand, deriveCommand, oneAtATimeReply, splitInstructions, type LearnedCommand, type Operation, writeOf, sayCommand, offerReply } from "../learned-commands.js";
 import { findStockTarget, stockAskSaid } from "../stock-change.js";
 import { readQuestionOf, dueSaid, MIN_PEEK_LENGTH, type DueEvent, type KindWords } from "../live-answers.js";
@@ -52,7 +52,7 @@ const MIN_PEEK_RULE_SCORE = 2;
 
 /** The lists a person can add to in this workspace, as an answer names them. */
 async function listsHere(wsApi: ReturnType<typeof chatWorkspaceApi>, message: string): Promise<string[]> {
-  const res = await wsApi.request("GET", "/entity-kinds").catch(() => null);
+  const res = await wsApi.request("GET", KINDS_AS_THEIR_READER).catch(() => null);
   return addableLists(((res?.body.items as ListKind[] | undefined) ?? []), message);
 }
 
@@ -1246,7 +1246,7 @@ async function workspaceAnswer(req: Request, message: string, opts: { aiOn: bool
     const stock = await findStockTarget(wsApi, message).catch(() => null);
     if (stock && stock.kind !== "one") return { ...stockAskSaid(stock), from: "workspace" };
   }
-  const kindsRes = await wsApi.request("GET", "/entity-kinds");
+  const kindsRes = await wsApi.request("GET", KINDS_AS_THEIR_READER);
   const kindRows =
     (kindsRes.body.items as Array<{ id: string; display_name?: string; display_name_plural?: string }> | undefined) ??
     [];

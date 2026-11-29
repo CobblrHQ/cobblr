@@ -127,6 +127,7 @@ export async function addShare(slug: string, share: ReceivedShare): Promise<Shar
   return out;
 }
 
+// photo-not-kept: a shared file that failed is kept by settleShare in the share cache, where a reload finds it and offers it again.
 async function addEach(slug: string, share: ReceivedShare): Promise<ShareOutcome> {
   const products = [...(share.products ?? []), ...parseSharedText({ title: share.title, text: share.text, url: share.url })];
   let added = 0;

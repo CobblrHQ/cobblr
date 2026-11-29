@@ -9,6 +9,7 @@
 // in the workspace at the chosen priority — proves the config
 // works without waiting for a real event.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
@@ -233,7 +234,7 @@ function WorkspaceBindings({ orgId }: { orgId: string }) {
       void qc.invalidateQueries({ queryKey: ["notification-channels", orgId] });
     },
     onError: (e) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't remove."),
+      toast.error(errorSentence(e, "Couldn't remove.")),
   });
 
   const test = useMutation({
@@ -253,7 +254,7 @@ function WorkspaceBindings({ orgId }: { orgId: string }) {
       }
     },
     onError: (e) =>
-      toast.error(e instanceof ApiError ? e.message : "Test failed."),
+      toast.error(errorSentence(e, "Test failed.")),
   });
 
   const selfTest = useMutation({
@@ -264,7 +265,7 @@ function WorkspaceBindings({ orgId }: { orgId: string }) {
       else if (!r.deliveredVia.length) toast.info("Test recorded, but no channel reported delivery. Check your notification settings.");
       else toast.success(deliveredSaid(r.deliveredVia));
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't send the test notification."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't send the test notification.")),
   });
 
   const testOne = useMutation({
@@ -282,7 +283,7 @@ function WorkspaceBindings({ orgId }: { orgId: string }) {
       }
     },
     onError: (e) =>
-      toast.error(e instanceof ApiError ? e.message : "Test failed."),
+      toast.error(errorSentence(e, "Test failed.")),
   });
 
   async function handleRemove(b: NotificationChannelBinding) {
@@ -540,7 +541,7 @@ function AddBindingModal({
       onSaved();
     },
     onError: (e) =>
-      toast.error(e instanceof ApiError ? e.message : "Save failed."),
+      toast.error(errorSentence(e, "Save failed.")),
   });
 
   return (

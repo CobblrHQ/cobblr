@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { LocationPicker, Modal, useCan, useFieldPresentation, usePhotoPick, usePlatformWeb, useRunAction, NumberInput } from "@cobblr/platform-web";
@@ -48,7 +49,7 @@ export function ReceivePackage({ data }: { data: FamilyPayload }) {
       const labelFields = decoded.fields;
       const known = data.types.filter(t => String(t.metadata[data.package_receiving?.identity_field ?? "mpn"] ?? "").toLowerCase() === String(labelFields.mpn ?? "").toLowerCase());
       setMsl(known.length === 1 ? String(known[0]!.metadata.msl ?? "") : "");
-    } catch (e) { setError(e instanceof Error ? e.message : "The label could not be decoded."); }
+    } catch (e) { setError(errorSentence(e, "The label could not be decoded.")); }
     finally { setBusy(false); }
   }
   const photo = usePhotoPick(files => {
@@ -57,14 +58,14 @@ export function ReceivePackage({ data }: { data: FamilyPayload }) {
     void decodeBarcodeImage(files[0]).then(value => {
       if (!value) throw new Error("No 2D code was readable. Fill the frame with the label and try again.");
       setCode(value); return decode(value);
-    }).catch(e => setError(e instanceof Error ? e.message : "The label could not be read.")).finally(() => setBusy(false));
+    }).catch(e => setError(errorSentence(e, "The label could not be read."))).finally(() => setBusy(false));
   }, { title: "Scan a package label", label: "Package label photo" });
 
   async function print(id: string) {
     if (!canPrint) return;
     setBusy(true); setError(null);
     try { await run({ actionId: "labels:print", entityKind: "inventory:part", entityId: id }); setPrinted(true); }
-    catch (e) { setError(`Stock was received. Its label was not queued: ${e instanceof Error ? e.message : "try again"}`); }
+    catch (e) { setError(`Stock was received. Its label was not queued: ${errorSentence(e, "try again")}`); }
     finally { setBusy(false); }
   }
   async function receive() {
@@ -79,7 +80,7 @@ export function ReceivePackage({ data }: { data: FamilyPayload }) {
       const received = out.data as Receipt;
       setReceipt(received);
       if (!received.already_received && canPrint) await print(received.part_id);
-    } catch (e) { setError(e instanceof Error ? e.message : "This package was not received."); }
+    } catch (e) { setError(errorSentence(e, "This package was not received.")); }
     finally { setBusy(false); }
   }
   const input = "input w-full";

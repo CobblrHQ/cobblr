@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { capabilityAllows, myCapabilitiesKey, NumberField, QueryError, SearchInput, useToast, WorkspaceLink } from "@cobblr/platform-web";
@@ -24,7 +25,7 @@ export function KilnRecords({ ctx, station = false }: { ctx: EntityDetailPanelCt
  const [credential, setCredential] = useState<{ id: string; token: string; key: string } | null>(() => null);
  const saved = (() => { if (!station) return null; try { return JSON.parse(localStorage.getItem(storageKey) || "null") as { id: string; token: string; key: string } | null; } catch { return null; } })();
  const screen = credential?.key === storageKey ? credential : saved;
- async function run(work: () => Promise<unknown>) { setBusy(true); try { await work(); } catch(e) { toast.error(e instanceof Error ? e.message : "The firing log could not be saved."); } finally { await qc.invalidateQueries({ queryKey: ["kiln", slug, machine] }); setBusy(false); } }
+ async function run(work: () => Promise<unknown>) { setBusy(true); try { await work(); } catch(e) { toast.error(errorSentence(e, "The firing log could not be saved.")); } finally { await qc.invalidateQueries({ queryKey: ["kiln", slug, machine] }); setBusy(false); } }
  if (query.isError) return <QueryError what="Firing logs could not be loaded." onRetry={() => void query.refetch()} />;
  // What the viewer may do decides which buttons head the log: drawn before
  // it was known, Kiln settings arrived above Cone charts and moved it (#8414).

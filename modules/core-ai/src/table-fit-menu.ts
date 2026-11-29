@@ -47,13 +47,17 @@ export async function fitTablesFor(wsApi: WorkspaceApi, kinds: KindRec[]): Promi
     const override = overrides.get(`${k.module_name}:${k.instance_name}`);
     let fields: FitTable["fields"] = [];
     let categoryField: FitTable["category_field"];
+    const hiddenFrom = new Set((k as KindRec & { hidden_fields?: string[] }).hidden_fields ?? []);
     try {
       const r = await wsApi.request("GET", `/field-defs?kind=${encodeURIComponent(k.id)}`);
       // Only what is a field def: a name, a label, a type. Anything else the
       // route hands back (a fixture that answers every path alike) is not.
       const defs = ((r.body as { items?: Array<{ name?: unknown; display_label?: unknown; type?: unknown; choices?: string[] | null; field_role?: string | null }> }).items ?? [])
         .filter((d): d is { name: string; display_label: string; type: string; choices?: string[] | null; field_role?: string | null } => typeof d.name === "string" && typeof d.display_label === "string" && typeof d.type === "string")
-        .filter((d) => d.type !== "computed");
+        .filter((d) => d.type !== "computed")
+        // A field hidden from the asker is never offered to fill (#7921): the
+        // kinds were read as them (KINDS_AS_THEIR_READER), which names it.
+        .filter((d) => !hiddenFrom.has(d.name));
       fields = defs.map((d) => ({ name: d.name, label: d.display_label, ...(d.choices?.length ? { choices: d.choices } : {}) }));
       const cat = defs.find((d) => d.field_role === "category");
       if (cat) categoryField = { name: cat.name, label: cat.display_label, values: cat.choices ?? [] };

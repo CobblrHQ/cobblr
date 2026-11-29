@@ -15,7 +15,9 @@
 // The whole provider body is exported as buildCompatProvider() so shaped
 // presets (OpenRouter) register the same machinery with a fixed base URL.
 
-import { platform, type AiCapability, type AiProviderDef, isChatTurn } from "@cobblr/platform-contract";
+import { isIP } from "node:net";
+import { AI_CALL_TIMEOUT_FIELD, platform, type AiCapability, type AiProviderDef, isChatTurn } from "@cobblr/platform-contract";
+import { isPrivateIp } from "@cobblr/platform-contract/private-ip";
 import { providerError, providerSentence, refuseCutOff, reasonFromResponse, reasonFromTransportError, redactSecrets, retryAfterSecOf } from "@cobblr/platform-contract/provider-reason";
 import { servedModelOf } from "@cobblr/platform-contract/ai-models";
 import { assertSafeAiEndpoint, pinnedFetch, type PinnedResponse } from "../ssrf.js";
@@ -24,6 +26,7 @@ import { TRANSIT_FIELD, viaBridge, edgeKeyFor, edgeFetch } from "./edge-transit.
 import { buildMessages } from "./openai.js";
 import { toolsOf, openAiToolsOf, parseOpenAiToolCalls, looksLikeNoToolSupport, stripLeakedReasoning, bridgeUsage } from "./tool-wire.js";
 import { promptFingerprint } from "./prompt-fingerprint.js";
+import { openAiStreamReader } from "./openai-stream.js";
 import { assertLocalAiEndpoint, assertLocalAiPin } from "./local-endpoint.js";
 
 export const SUPPORTED: Partial<Record<AiCapability, { models: string[]; defaultModel?: string }>> = {
@@ -111,6 +114,10 @@ export function retryDelayMs(status: number, retryAfter: string | null, attempt:
   return Math.min(RETRY_BASE_MS * 2 ** attempt, RETRY_CAP_MS);
 }
 
+/** One request on the wire: a streamed one also carries its chunk listener
+ *  and its first-byte bound, which every retry must keep. */
+type CallInit = { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string; onChunk?: (text: string) => void; firstByteMs?: number };
+
 export interface CompatPresetOpts {
   localOnly?: boolean;
   freeBackground?: boolean;
@@ -158,6 +165,21 @@ export interface CompatPresetOpts {
   busyAlternates?: Record<string, string[]> | ((model: string, capability: AiCapability) => string[]);
 }
 
+/** Whether a base URL names a machine on the person's own network: a
+ *  private address, a bare name (a compose service), or a local suffix. Such
+ *  a server is local, so it is never held to the first-byte bound: one
+ *  reading a long prompt can be silent for minutes and still be working. */
+export function isLanBase(base: string): boolean {
+  let host: string;
+  try {
+    host = new URL(base).hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  } catch {
+    return false;
+  }
+  if (isIP(host)) return isPrivateIp(host);
+  return !host.includes(".") || /\.(local|lan|internal|home\.arpa|localhost)$/.test(host);
+}
+
 /** One OpenAI-v1 provider body, parameterised for shaped presets. */
 export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
   const { id, resolveBase, extraHeaders = {} } = opts;
@@ -165,8 +187,16 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
     id,
     label: opts.label,
     ...(opts.company ? { company: opts.company } : {}),
-    ...(opts.localOnly ? { locality: "local" as const } : {}),
-    describeCredentials: opts.describeCredentials,
+    ...(opts.localOnly ? { locality: "local" as const } : { localityOf: (credentials: Record<string, unknown>) => {
+          try {
+            return viaBridge(credentials) || isLanBase(resolveBase(credentials)) ? "local" : "cloud";
+          } catch {
+            return "cloud";
+          }
+        } }),
+    // A self-hosted server may be a slow box: it can be given longer than
+    // the default deadline, never forever.
+    describeCredentials: opts.localOnly || opts.liveModels ? () => ({ ...opts.describeCredentials(), ...AI_CALL_TIMEOUT_FIELD }) : opts.describeCredentials,
     setup: opts.setup,
     rank: opts.rank,
     freeBackground: opts.freeBackground,
@@ -230,11 +260,11 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
       const failed = (status: number, body: string): never => {
         throw providerError(id, reasonFromResponse(status, body), redactSecrets(`${id}: ${status} ${body}`, secrets), status, retryAfterSecOf(body));
       };
-      const once = async (path: string, init: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string }): Promise<PinnedResponse> => {
+      const once = async (path: string, init: CallInit): Promise<PinnedResponse> => {
         try {
           return bridged
-            ? await edgeFetch(edgeKeyFor(ctx.credentials, ctx.orgId), base, path, { ...init, ...(ctx.privacy === "personal" ? { privacy: ctx.privacy, requiredFeatures: ["no-redirects"] } : {}) })
-            : await pinnedFetch(`${base}${path}`, pin!, init);
+            ? await edgeFetch(edgeKeyFor(ctx.credentials, ctx.orgId), base, path, { ...init, ...(ctx.deadline ? { timeoutMs: ctx.deadline.wholeMs } : {}), ...(ctx.privacy === "personal" ? { privacy: ctx.privacy, requiredFeatures: ["no-redirects"] } : {}) })
+            : await pinnedFetch(`${base}${path}`, pin!, { ...init, ...(ctx.deadline ? { timeoutMs: ctx.deadline.wholeMs } : {}) });
         } catch (err) {
           throw providerError(id, reasonFromTransportError(err), redactSecrets(`${id}: ${(err as Error)?.message ?? String(err)}`, secrets));
         }
@@ -244,7 +274,7 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
       // until after the last attempt, so retrying a streamed response is safe here.
       const retrying = async (
         path: string,
-        init: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+        init: CallInit,
       ): Promise<PinnedResponse> => {
         let res = await once(path, init);
         for (let attempt = 0; !res.ok; attempt++) {
@@ -264,7 +294,7 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
       // (refused-params.ts). Anything else goes as it came.
       const call = async (
         path: string,
-        init: { method?: "GET" | "POST"; headers?: Record<string, string>; body?: string },
+        init: CallInit,
       ): Promise<PinnedResponse> => {
         let json: Record<string, unknown> | null = null;
         try {
@@ -327,9 +357,16 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
           // round is short anyway; it is the long prose answer that needs to
           // show up as it is written.
           const streamText = isChatTurn(ctx.capability) && typeof ctx.onDelta === "function" && !toolDefs;
+          // A hosted provider is given a first-byte bound by the platform
+          // (aiCallDeadlineFor), and a bound needs a stream to see the first
+          // byte: so every chat and plan call streams, tools or not (#9770).
+          // Tool calls are collected whole and read at the end. A local one
+          // gets no bound, and the bridge carries its own deadline.
+          const firstByteMs = ctx.deadline?.firstByteMs && isChatTurn(ctx.capability) && !bridged ? ctx.deadline.firstByteMs : undefined;
+          const streamed = streamText || firstByteMs !== undefined;
           // A streamed answer reports its usage only when asked, in one last
           // frame (#6197): without it every streamed turn logged zero tokens.
-          if (streamText) {
+          if (streamed) {
             body.stream = true;
             body.stream_options = { include_usage: true };
           }
@@ -352,82 +389,39 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
           if (constrained) {
             body.response_format = { type: "json_schema", json_schema: { name: "cobblr_output", schema: outputSchema } };
           }
-          // SSE arrives in chunks that do not respect line boundaries, so a
-          // partial line is held until the rest of it turns up.
-          let sseTail = "";
-          let streamedText = "";
-          // Every frame names the model answering; the first one that does is kept.
-          let streamedModel: string | null = null;
-          let streamedUsage: unknown = null;
-          let streamedCutOff = false;
-          const onChunk = streamText
-            ? (chunk: string) => {
-                sseTail += chunk;
-                const lines = sseTail.split("\n");
-                sseTail = lines.pop() ?? "";
-                for (const line of lines) {
-                  const t = line.trim();
-                  if (!t.startsWith("data:")) continue;
-                  const payload = t.slice(5).trim();
-                  if (!payload || payload === "[DONE]") continue;
-                  try {
-                    const frame = JSON.parse(payload) as {
-                      choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
-                      model?: unknown;
-                      usage?: unknown;
-                    };
-                    streamedModel ??= servedModelOf(frame.model);
-                    if (frame.usage) streamedUsage = frame.usage;
-                    if (frame.choices?.[0]?.finish_reason === "length") streamedCutOff = true;
-                    const piece = frame.choices?.[0]?.delta?.content;
-                    if (typeof piece === "string" && piece) {
-                      streamedText += piece;
-                      ctx.onDelta?.(piece);
-                    }
-                  } catch {
-                    /* a frame we cannot read is a frame we do not need */
-                  }
-                }
-              }
-            : undefined;
+          const reader = streamed ? openAiStreamReader(streamText ? (piece) => ctx.onDelta?.(piece) : undefined) : null;
+          const streaming = reader ? { onChunk: (c: string) => reader.push(c), ...(firstByteMs ? { firstByteMs } : {}) } : {};
 
-          let res = await call("/chat/completions", {
-            method: "POST",
-            headers,
-            body: JSON.stringify(body),
-            ...(onChunk ? { onChunk } : {}),
-          });
+          let res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...streaming });
           if (!res.ok && body.stream_options && res.status >= 400 && res.status < 500) {
             // A server that does not know stream_options refuses it with a 4xx:
             // the answer matters more than its count, so ask again without it.
             await res.text().catch(() => "");
             delete body.stream_options;
-            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...(onChunk ? { onChunk } : {}) });
+            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...streaming });
           }
           if (!res.ok && constrained && res.status >= 400 && res.status < 500) {
             // A server that does not speak json_schema says so with a 4xx; the
             // prompt already asks for the shape, so drop the constraint and go on.
             await res.text().catch(() => "");
             delete body.response_format;
-            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...(onChunk ? { onChunk } : {}) });
+            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...streaming });
           }
           if (!res.ok && toolDefs) {
             const errText = await res.text();
             if (!looksLikeNoToolSupport(res.status, errText)) failed(res.status, errText);
             delete body.tools;
-            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body) });
+            res = await call("/chat/completions", { method: "POST", headers, body: JSON.stringify(body), ...streaming });
           }
           if (!res.ok) failed(res.status, await res.text());
-          if (streamText) {
-            // A streamed body is SSE frames, not one JSON object. Everything
-            // needed was collected on the way past.
-            refuseCutOff(id, streamedCutOff, ctx);
-            if (!streamedText.trim()) throw new Error(`${id}: the stream carried no text`);
-            // No usage frame (a server that ignores stream_options): the count is
-            // unknown, so none is logged rather than a zero nobody claimed.
-            return { result: { role: "assistant", content: streamedText }, ...bridgeUsage({ usage: streamedUsage }), served_model: streamedModel };
+          if (reader?.sawFrame) {
+            // A streamed body is SSE frames, not one JSON object: what it said
+            // was collected on the way past, and is read below as if unstreamed.
+            const done = reader.completion();
+            const said = done.choices[0]?.message;
+            if (!said?.content?.trim() && !said?.tool_calls?.length) throw new Error(`${id}: the stream carried no text`);
           }
-          const out = (await res.json()) as {
+          const out = (reader?.sawFrame ? reader.completion() : await res.json()) as {
             choices: Array<{
               // Google's endpoint says its MAX_TOKENS here as "length" too.
               finish_reason?: string | null;
@@ -450,7 +444,8 @@ export function buildCompatProvider(opts: CompatPresetOpts): AiProviderDef {
           return {
             result: {
               role: msg.role ?? "assistant",
-              content: stripLeakedReasoning(msg.content ?? ""),
+              // What a person already watched arrive is kept as they saw it.
+              content: streamText && reader?.sawFrame ? (msg.content ?? "") : stripLeakedReasoning(msg.content ?? ""),
               ...(calls ? { tool_calls: calls } : {}),
             },
             ...bridgeUsage(out),

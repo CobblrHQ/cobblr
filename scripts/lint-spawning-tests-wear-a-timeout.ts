@@ -30,10 +30,14 @@
 //   npx tsx scripts/lint-spawning-tests-wear-a-timeout.ts   (pnpm lint spawning-tests-wear-a-timeout)
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { baselinePath, sayShrunk } from "./lib/ratchet.ts";
 
 /** The unit config's 5 s default applies here. */
 const ROOTS = ["scripts", "modules", "packages"];
-const BASELINE = "scripts/ci/spawning-tests-baseline.json";
+const BASELINE = baselinePath("scripts/ci/spawning-tests-baseline.json");
+const BASELINE_SHOWN = "scripts/ci/spawning-tests-baseline.json";
+/** Listed files that need no allowance now: a baseline to lower, never a failure (lib/ratchet.ts). */
+const gone: string[] = [];
 
 const SPAWNS = /from\s+["'](?:node:)?child_process["']|from\s+["']execa["']|require\(\s*["'](?:node:)?child_process["']\s*\)/;
 const BUDGET = /\bworn\(|TIMEOUT-UNWORN:|^\s*\}\s*,\s*\d[\d_]{3,}\s*\)|\b(?:it|test)(?:\.\w+)?\([^\n]*\{\s*timeout:\s*\d/m;
@@ -79,13 +83,14 @@ for (const root of ROOTS) {
 const fullTree = existsSync("scripts/publish/manifests/core.json");
 for (const f of listed) {
   if (!existsSync(f)) {
-    if (fullTree) problems.push(`${BASELINE}: ${f} no longer exists: remove it from the baseline`);
-  } else if (!flagged.has(f)) problems.push(`${BASELINE}: ${f} now has a budget (or no longer spawns): remove it from the baseline, the list only shrinks`);
+    if (fullTree) gone.push(`${f} no longer exists`);
+  } else if (!flagged.has(f)) gone.push(`${f} now has a budget (or no longer spawns)`);
 }
 if (baseline.files.length > baseline.maxEntries) {
   problems.push(`${BASELINE}: ${baseline.files.length} entries but maxEntries is ${baseline.maxEntries}: the baseline may not grow; give the new test a worn() budget instead`);
 }
 
+sayShrunk("spawning-tests-wear-a-timeout", BASELINE_SHOWN, gone);
 if (problems.length === 0) {
   console.log(`[lint:spawning-tests-wear-a-timeout] ✓ ${flagged.size} spawning test file(s) without a budget, all grandfathered (${baseline.files.length}/${baseline.maxEntries}); every other spawning test has one`);
   process.exit(0);

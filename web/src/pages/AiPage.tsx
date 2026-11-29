@@ -1241,7 +1241,7 @@ function MyUnusedConnections() {
       // The connection, the shares, the model pill and Cobb's availability
       // all refresh from the write itself (api.ts subscribeAiAvailability).
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't route that connection."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't route that connection.")),
   });
   if (unused.length === 0) return null;
   return (
@@ -1562,7 +1562,7 @@ function AutoPickPhotosSection({ slug, canEdit }: { slug: string; canEdit: boole
       );
       void qc.invalidateQueries({ queryKey: ["scan-photo-rank-config", slug] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save that"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that")),
   });
   // Pictures for records made without one (#3818): off until the workspace
   // turns it on (#7447, an update never opts anyone in); then suggested, or
@@ -1587,7 +1587,7 @@ function AutoPickPhotosSection({ slug, canEdit }: { slug: string; canEdit: boole
       );
       void qc.invalidateQueries({ queryKey: ["photo-suggest-config", slug] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save that"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that")),
   });
   if (!canEdit) return null;
   const on = cfg.data?.enabled === true;

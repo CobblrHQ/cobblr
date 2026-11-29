@@ -8,11 +8,12 @@
 // picks "sub-category" the modal explains that's a future capability
 // and points them at bundle install for now.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Boxes } from "lucide-react";
 import { changeWorkspaceShape, Modal, NewFromTemplateButton, SegmentedChoice, useToast } from "@cobblr/platform-web";
-import { ApiError, api, type OrgModuleListItem } from "../lib/api";
+import { api, type OrgModuleListItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 
 // ONE screen: name it, say what it's like, create. It used to be three steps,
@@ -237,7 +238,7 @@ export function NewThingFunnelModal({
       onClose();
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't create.");
+      toast.error(errorSentence(e, "Couldn't create."));
     },
   });
 

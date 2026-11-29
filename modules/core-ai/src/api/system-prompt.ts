@@ -15,6 +15,7 @@
 
 import { serviceWaitsForAPerson } from "@cobblr/platform-contract/service-consent";
 import { resolveCreatePath,
+  KINDS_AS_THEIR_READER,
   type KindRec,
   offerableToAssistant,
 } from "@cobblr/workspace-tools";
@@ -175,7 +176,7 @@ export async function buildSystemPromptBlocks(
   const jsonShapes = (opts.jsonFallback ?? true) ? JSON_MOVE_SHAPES : "";
   // include=custom_fields → the workspace's user-defined fields ride along, so
   // the hints below cover the WHOLE settable shape, not just native fields.
-  const kindsRes = await w.get("/entity-kinds?include=custom_fields");
+  const kindsRes = await w.get(KINDS_AS_THEIR_READER);
   const kinds = ((kindsRes.body.items as KindRec[] | undefined) ?? []);
   const kindLines = renderKindLines(kinds);
 

@@ -1,5 +1,6 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 
 /** `reaches`: false when no reset link this server mints reaches anyone
  *  (/auth/config's email_links "none", #9488). */
@@ -32,7 +33,7 @@ function ResetPasswordRequest({ email, resetHref, reaches = true }: ResetRequest
       setSent(true);
       if (res.dev_link) setDevLink(res.dev_link);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't send a reset link.");
+      setError(errorSentence(err, "Couldn't send a reset link."));
     } finally {
       setBusy(false);
     }

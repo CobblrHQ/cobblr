@@ -6,13 +6,14 @@
 // makes "<their name>'s workspace (shared)" for you here
 // (docs/design-decisions/share-spaces.md).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { dropShareInvite, holdShareInvite } from "../lib/share-invite-pending";
 import { useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { usePageTitle, useToast } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { urlHandleFor } from "../auth/ActiveOrgContext";
 import { CenteredCard } from "../components/CenteredCard";
@@ -56,7 +57,7 @@ export function ShareJoinPage() {
       // new membership.
       window.location.assign(org ? `/w/${urlHandleFor(org, list.items)}` : "/");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Could not accept the share."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Could not accept the share.")),
   });
 
   if (!invite) {

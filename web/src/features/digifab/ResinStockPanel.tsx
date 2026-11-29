@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { SearchInput } from "@cobblr/platform-web";
 import { formatStockAmount } from "@cobblr/inventory/ui";
 import { useState } from "react";
@@ -45,7 +46,7 @@ export function ResinStockPanel({ slug, resin, onChanged }: { slug: string; resi
       const thing = await resolveScannedThing(slug, code);
       if (!thing || !accepts(thing.kind)) throw new Error("That label is not stock in this workspace.");
       await scannedStock(thing.id);
-    } catch (e) { setScanError(e instanceof Error ? e.message : "The label could not be read."); }
+    } catch (e) { setScanError(errorSentence(e, "The label could not be read.")); }
   };
   const options = choices.data?.pages.flatMap(page => page.items).filter(item => item.unit === chosenSlot.unit && item.remaining > 0) ?? [];
   return <section className="rounded border border-line p-4 space-y-4" aria-label="Loaded resin and wearing tools">

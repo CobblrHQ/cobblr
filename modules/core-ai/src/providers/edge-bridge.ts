@@ -182,6 +182,11 @@ export function register(): void {
   platform().ai.registerProvider({
     id: EDGE_BRIDGE_ID,
     label: "Local AI (via edge bridge)",
+    // On the person's own machine, and an agent behind it may run tools for
+    // minutes before it says a word: never held to the first-byte bound, and
+    // given the relay's own budget, not the direct-call default (#9770).
+    locality: "local",
+    callTimeoutMs: EDGE_TIMEOUT_MS,
     // Near-credential-less: routing is by the connected edge, keyed on the user
     // who owns the personal Connection (injected as __connection_user_id). The one
     // optional field is a GENERIC capability declaration — does the backend return

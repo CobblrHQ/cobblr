@@ -1,18 +1,19 @@
 // "Bring in a backup or a sandbox file": a blank workspace's first screen
 // takes a file straight in, without anybody having to find restore in the
 // settings (#4217). Upload the .zip, or paste the link from a sandbox's email.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Upload } from "lucide-react";
 import { LinkInput } from "@cobblr/platform-web";
 import { readTypedLink } from "@cobblr/platform-contract/typed-link";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 
 export function BringInBackup({ slug }: { slug: string }) {
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const done = () => window.location.reload();
-  const fail = (err: unknown) => setError(err instanceof ApiError ? err.message : "That could not be brought in. Try again.");
+  const fail = (err: unknown) => setError(errorSentence(err, "That could not be brought in. Try again."));
 
   async function fromFile(file: File | undefined) {
     if (!file || busy) return;

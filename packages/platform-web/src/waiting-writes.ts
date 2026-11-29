@@ -30,6 +30,7 @@
 import { applyJsonbMerge } from "@cobblr/platform-contract/jsonb-merge";
 import { decodeEditedFrom, type EditedFrom } from "@cobblr/platform-contract/edited-from";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { keeperKey, OWN_ACCOUNT } from "./device-keeper";
 
 const KEY = "cobblr:waiting-writes";
 const WRITES = new Set(["PUT", "PATCH", "DELETE", "POST"]);
@@ -127,9 +128,19 @@ export function writerOf(authorization: string | null | undefined): string {
   }
 }
 
-function read(): WaitingWrite[] {
+// Kept per owner (#9845): each person's writes for one workspace, or for
+// their own account (OWN_ACCOUNT, a write to /me), under its own keeperKey,
+// the one key scheme every device keeper uses (device-keeper.ts). read() joins
+// them, so every reader still filters by the person it answers; save() puts
+// each write back under its owner. The one list kept before moves once.
+const LIST = "waiting-writes";
+const isOwnerList = (k: string) => /^[^:]*@[^:]+:waiting-writes$/.test(k);
+/** The workspace a write belongs to: its /orgs/<slug>/ path, else the person's own account. */
+const workspaceOf = (path: string) => /^\/orgs\/([^/?]+)/.exec(path)?.[1] ?? OWN_ACCOUNT;
+const ownerKeyOf = (w: WaitingWrite) => keeperKey({ person: w.who, workspace: workspaceOf(w.path) }, LIST);
+
+function parse(raw: string | null): WaitingWrite[] {
   try {
-    const raw = localStorage.getItem(KEY);
     const list = raw ? (JSON.parse(raw) as unknown) : [];
     return Array.isArray(list) ? (list as WaitingWrite[]) : [];
   } catch {
@@ -137,14 +148,53 @@ function read(): WaitingWrite[] {
   }
 }
 
-function save(list: WaitingWrite[]): boolean {
+function ownerListKeys(): string[] {
+  const keys: string[] = [];
   try {
-    if (list.length) localStorage.setItem(KEY, JSON.stringify(list));
-    else localStorage.removeItem(KEY);
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && isOwnerList(k)) keys.push(k);
+    }
+  } catch {
+    /* a store that will not list keeps nothing to read */
+  }
+  return keys;
+}
+
+function read(): WaitingWrite[] {
+  try {
+    const all = ownerListKeys().flatMap((k) => parse(localStorage.getItem(k)));
+    const earlier = localStorage.getItem(KEY);
+    if (earlier === null) return all;
+    // The one list kept before #9845: each write moves to its owner's list, once.
+    const moved = [...all, ...parse(earlier)];
+    if (save(moved, { quiet: true })) localStorage.removeItem(KEY);
+    return moved;
+  } catch {
+    return [];
+  }
+}
+
+/** Every write waiting on this device, of every owner. For a test or a
+ *  diagnosis that looks at the store as a whole; anything that shows or sends
+ *  a write asks for its person's (waitingWritesToSend, waitingWriteCount). */
+export function keptWaitingWrites(): WaitingWrite[] {
+  return read();
+}
+
+function save(list: WaitingWrite[], opts: { quiet?: boolean } = {}): boolean {
+  try {
+    const byOwner = new Map<string, WaitingWrite[]>();
+    for (const w of list) {
+      const k = ownerKeyOf(w);
+      byOwner.set(k, [...(byOwner.get(k) ?? []), w]);
+    }
+    for (const k of ownerListKeys()) if (!byOwner.has(k)) localStorage.removeItem(k);
+    for (const [k, writes] of byOwner) localStorage.setItem(k, JSON.stringify(writes));
   } catch {
     return false;
   } finally {
-    listeners.forEach((l) => l());
+    if (!opts.quiet) listeners.forEach((l) => l());
   }
   return true;
 }

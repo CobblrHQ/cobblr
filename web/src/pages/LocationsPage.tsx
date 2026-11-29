@@ -40,7 +40,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import { ApiError, api, fetchCsv, getToken, type Location } from "../lib/api";
 import { downloadBlob, editOf, useRecordAsOpened, isKeptOffline, KEPT_SENTENCE } from "@cobblr/platform-web";
-import { deleteDialogMessage, restorePlaces, restoredSentence } from "../lib/placeDelete";
+import { DELETE_WITH_PLACES_INSIDE, deletePlan, restorePlaces, restoredSentence, type DeleteAsked } from "../lib/placeDelete";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { useHideEmpty } from "../lib/useHideEmpty";
 import { totalUsage, useLocationUsage, type UsageCounts } from "../lib/useLocationUsage";
@@ -89,6 +89,7 @@ export function LocationsPage() {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
+  const mayDeleteInside = useCan(DELETE_WITH_PLACES_INSIDE);
   const [createOpen, setCreateOpen] = useState(false);
   const [createParentId, setCreateParentId] = useState<string | null>(null);
   // Photograph a bin and name it in one go — the flow for when you are
@@ -164,29 +165,22 @@ export function LocationsPage() {
       }
       return true;
     });
-    const goes = { places: 0, things: 0 };
+    const askedFor: DeleteAsked[] = [];
     try {
-      for (const id of tops) {
-        const g = await api.locationWhatGoes(activeSlug, id);
-        goes.places += g.places;
-        goes.things += g.things;
-      }
+      for (const id of tops) askedFor.push({ id, name: byId.get(id)?.name ?? "This place", goes: await api.locationWhatGoes(activeSlug, id) });
     } catch (e) {
       toast.error(errorSentence(e));
       return;
     }
-    const total = tops.length + goes.places;
-    const ok = await confirm({
-      title: `Delete ${countOf(tops.length, "place")}?`,
-      message: deleteDialogMessage(goes, tops.length > 1),
-      confirmLabel: `Delete ${countOf(total, "place")}`,
-      destructive: true,
-    });
-    if (!ok) return;
+    // The confirm counts only what this press deletes: a place with places inside
+    // is an owner's or admin's, and goes to the door unconfirmed, whose refusal
+    // deletes nothing and opens the sheet that asks (placeDelete.ts deletePlan).
+    const plan = deletePlan(askedFor, mayDeleteInside);
+    if (plan.confirm && !(await confirm({ ...plan.confirm, destructive: true }))) return;
     const deleted: string[] = [];
     let failed = 0;
     let asked = false;
-    for (const id of tops) {
+    for (const id of [...plan.mine, ...plan.asks].map((a) => a.id)) {
       try {
         await api.deleteLocation(activeSlug, id);
         deleted.push(id);

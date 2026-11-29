@@ -8,6 +8,7 @@
 //
 // See docs/design-decisions/external-qr-resolver.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { VERTICAL_DRAG } from "../lib/vertical-drag";
 import { useMemo, useState } from "react";
@@ -31,7 +32,7 @@ import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Plus, Pencil, Trash2, ArrowRight, ClipboardPaste } from "lucide-react";
 import { FieldPack, Modal, fieldNeed, useConfirm, useToast, usePageTitle } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
-import { ApiError, api, type ScanQrRule, type ScanResolveOutcome } from "../lib/api";
+import { api, type ScanQrRule, type ScanResolveOutcome } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 
@@ -86,7 +87,7 @@ export function ScanRulesPage() {
       setPasting(false);
       void qc.invalidateQueries({ queryKey: ["scan-qr-rules", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't save the rule."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't save the rule.")),
   });
 
   const remove = useMutation({
@@ -95,13 +96,13 @@ export function ScanRulesPage() {
       toast.success("Rule deleted.");
       void qc.invalidateQueries({ queryKey: ["scan-qr-rules", activeSlug] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
 
   const toggle = useMutation({
     mutationFn: (r: ScanQrRule) => api.updateScanQrRule(activeSlug, r.id, { enabled: !r.enabled }),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["scan-qr-rules", activeSlug] }),
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't update.")),
   });
 
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));

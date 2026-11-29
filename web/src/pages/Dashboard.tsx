@@ -423,7 +423,7 @@ function MoveIntoTablesCard({ slug }: { slug: string }) {
       void qc.invalidateQueries({ queryKey: ["default-table-rows", slug] });
       void qc.invalidateQueries({ queryKey: ["instances", slug] });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "The move failed - nothing was changed."),
+    onError: (e) => toast.error(errorSentence(e, "The move failed - nothing was changed.")),
   });
 
   if (!moduleName || !rowsQ.data || !defsQ.data) return null;
@@ -676,20 +676,20 @@ function AttentionRow({ slug, item: it, tone, glyph }: { slug: string; item: Att
   const doneTask = useMutation({
     mutationFn: (id: string) => api.request("PATCH", `/orgs/${slug}/modules/projects/tasks/${id}`, { status: "done" }),
     onSuccess: () => { toast.success("Task done."); refresh(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't complete the task"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't complete the task")),
   });
   // A scheduled service done from here rolls its schedule forward, the same as
   // marking it done on the record (#3876).
   const doneService = useMutation({
     mutationFn: (id: string) => runWithUndo({ actionId: "core-maintenance:complete", args: { entry_id: id } }, "Service logged."),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't log the service"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't log the service")),
   });
   const verdict = useMutation({
     mutationFn: (v: { conn: string; dev: string; outcome: "good" | "scrapped" }) =>
       api.markDigifabDeviceReady(slug, v.conn, v.dev, v.outcome),
     onSuccess: (_r, v) => { toast.success(v.outcome === "good" ? "Marked good. Printer freed." : "Scrapped. Effects reversed."); refresh(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't record the verdict"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't record the verdict")),
   });
   const entries = it.entries ?? [];
   const expandable = entries.length > 0;

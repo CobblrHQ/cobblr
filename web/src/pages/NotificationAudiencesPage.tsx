@@ -13,7 +13,7 @@ import { Users } from "lucide-react";
 import { OnceQuiet, SegmentedChoice, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ContributedConfigSections } from "../panels/registry";
-import { api, ApiError, type NotificationAudienceKind, type NotificationAudienceMode, type NotificationDefaultChannel, type WorkspaceMember } from "../lib/api";
+import { api, type NotificationAudienceKind, type NotificationAudienceMode, type NotificationDefaultChannel, type WorkspaceMember } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
 
 const MODES: Array<{ mode: NotificationAudienceMode; label: string }> = [
@@ -108,7 +108,7 @@ function DefaultChannels({ slug }: { slug: string }) {
       const how = DEFAULT_OPTIONS.find((o) => o.value === (channel ?? "none"))!.label.split(" (")[0]!.toLowerCase();
       toast.success(`Members who have not chosen now hear ${priority} events by ${how}.`);
     },
-    onError: (err) => toast.error(err instanceof ApiError ? err.message : "Could not save that. Try again."),
+    onError: (err) => toast.error(errorSentence(err, "Could not save that. Try again.")),
   });
   return (
     <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-3" data-testid="notification-defaults">

@@ -1,5 +1,6 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
-import { api, ApiError, setToken } from "../lib/api";
+import { api, setToken } from "../lib/api";
 import { landingPath } from "../lib/landing-path";
 
 /** Passwordless: ask for a magic link emailed to the address typed
@@ -34,7 +35,7 @@ export function MagicLinkPanel({ email, next, reaches = true }: { email: string;
         setDevLink(res.dev_token);
       }
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't send link.");
+      setError(errorSentence(err, "Couldn't send link."));
     } finally {
       setBusy(false);
     }
@@ -49,7 +50,7 @@ export function MagicLinkPanel({ email, next, reaches = true }: { email: string;
       // Hard-redirect to reload the AuthContext with the new session.
       window.location.href = landingPath(res.next) ?? "/";
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't consume token.");
+      setError(errorSentence(err, "Couldn't consume token."));
     } finally {
       setBusy(false);
     }

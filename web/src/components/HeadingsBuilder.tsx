@@ -6,10 +6,11 @@
 // An entry lives in at most one heading (server-enforced), so the
 // "add" picker only offers entries not already grouped.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderPlus, Plus, Trash2, X } from "lucide-react";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useToast, useConfirm } from "@cobblr/platform-web";
 
@@ -46,7 +47,7 @@ export function HeadingsBuilder() {
     void qc.invalidateQueries({ queryKey: ["nav-headings", activeSlug] });
   };
   const onErr = (e: unknown) =>
-    toast.error(e instanceof ApiError ? e.message : "Something went wrong");
+    toast.error(errorSentence(e, "Something went wrong"));
 
   const createHeading = useMutation({
     mutationFn: (name: string) => api.createNavHeading(activeSlug, { name }),

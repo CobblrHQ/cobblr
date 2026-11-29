@@ -32,6 +32,7 @@ function said(field: string): string {
 }
 
 /** Who last changed one of these fields of this record, and when. */
+// history-raw: only who changed one of the fields the person is saving, and when, reaches them; never a value.
 async function lastChangeOf(orgId: string, id: string, fields: readonly string[]): Promise<{ who: string; at: Date } | null> {
   const { meta } = await import("../db/meta.js");
   const rows = await meta

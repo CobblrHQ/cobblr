@@ -743,7 +743,7 @@ export function AssetDetailModal({
       void qc.invalidateQueries({ queryKey: ["assets", activeSlug] });
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
 
   const a = asset.data;
@@ -1066,7 +1066,7 @@ function NewAssetModal({
       // detail; on the base page go to /assets/:id as before.
       navigate(resolveDetailPath({ kind: "assets:asset", id: a.id, instance: instance ?? null, detailUrl: null, baseDetailRoute: "/assets/{id}" }) ?? "/assets");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't create."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't create.")),
   });
 
   function submit(e: FormEvent) {

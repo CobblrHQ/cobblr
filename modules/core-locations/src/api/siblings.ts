@@ -18,6 +18,7 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
+import type { PlaceTx } from "@cobblr/platform-contract/place-lock";
 import type { CoreLocationsDB } from "../db.js";
 
 export interface SiblingRow {
@@ -27,8 +28,35 @@ export interface SiblingRow {
 
 /** The existing child of `parentId` that already carries this name, if any.
  *  Case- and whitespace-insensitive: "shelf 1" and "Shelf 1 " are the same
- *  shelf to a person, and a rule people cannot predict is worse than none. */
+ *  shelf to a person, and a rule people cannot predict is worse than none.
+ *
+ *  ONLY UNDER THE TREE LOCK (#7921): a check another door can beat before the
+ *  write is no check, so this takes the PlaceTx only withPlaceLock hands out
+ *  (place-lock.ts), and the write it decides goes in the same transaction. A
+ *  door that wants to refuse early, before it locks, asks siblingNamedEarly
+ *  and checks again here. */
 export async function siblingNamed(
+  tx: PlaceTx<CoreLocationsDB>,
+  parentId: string | null,
+  name: string,
+  except?: string | string[],
+): Promise<SiblingRow | null> {
+  return namesake(tx, parentId, name, except);
+}
+
+/** The same question asked outside the lock: an early refusal, so a plain
+ *  clash answers before anything is locked. Its "none" decides nothing; the
+ *  write asks siblingNamed again under the lock. */
+export async function siblingNamedEarly(
+  db: Kysely<CoreLocationsDB>,
+  parentId: string | null,
+  name: string,
+  except?: string | string[],
+): Promise<SiblingRow | null> {
+  return namesake(db, parentId, name, except);
+}
+
+async function namesake(
   db: Kysely<CoreLocationsDB>,
   parentId: string | null,
   name: string,
@@ -52,9 +80,9 @@ export async function siblingNamed(
  *  together), which it may sit beside again. Undo always brings the place
  *  back, with its id, so its label still finds it; it never makes two of one
  *  name to do it (#4115). */
-export async function restoredName(db: Kysely<CoreLocationsDB>, parentId: string | null, was: string, selfId: string, beside: string[] = []): Promise<string> {
+export async function restoredName(tx: PlaceTx<CoreLocationsDB>, parentId: string | null, was: string, selfId: string, beside: string[] = []): Promise<string> {
   let name = was;
-  for (let n = 1; await siblingNamed(db, parentId, name, [selfId, ...beside]); n++) name = n === 1 ? `${was} (restored)` : `${was} (restored ${n})`;
+  for (let n = 1; await siblingNamed(tx, parentId, name, [selfId, ...beside]); n++) name = n === 1 ? `${was} (restored)` : `${was} (restored ${n})`;
   return name;
 }
 

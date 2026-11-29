@@ -12,7 +12,7 @@ import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { FileUp, CheckCircle2, AlertTriangle } from "lucide-react";
 import { Modal, useToast, useConfirm, QueryError } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { errorSentence } from "@cobblr/platform-web";
@@ -84,7 +84,7 @@ export function ScanImportModal({ slug, open, onClose, onImported }: {
       }
       setPreview(await api.scanImportPreview(slug, f, m && Object.keys(m).length ? m : undefined));
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't read that file.");
+      toast.error(errorSentence(e, "Couldn't read that file."));
       setFile(null);
     } finally {
       setBusy(false);
@@ -104,7 +104,7 @@ export function ScanImportModal({ slug, open, onClose, onImported }: {
       setSummary(s);
       if (!s.dry_run && s.imported_count > 0) { onImported(); void runs.refetch(); }
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Import failed.");
+      toast.error(errorSentence(e, "Import failed."));
     } finally {
       setBusy(false);
     }

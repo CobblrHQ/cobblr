@@ -176,7 +176,7 @@ export function RecordsPage({
       }
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't start the lookup."),
+      toast.error(errorSentence(e, "Couldn't start the lookup.")),
   });
 
   // The header's buttons depend on the rows (fetch N missing images) and sit
@@ -386,7 +386,7 @@ export function RecordDetailModal({
       void qc.invalidateQueries({ queryKey: ["records", activeSlug] });
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
 
   const r = record.data;
@@ -589,7 +589,7 @@ function NewRecordModal({
       // record's detail; on the base page go to /records/:id.
       navigate(resolveDetailPath({ kind: "records:record", id: r.id, instance: instance ?? null, detailUrl: null, baseDetailRoute: "/records/{id}" }) ?? "/records");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't create."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't create.")),
   });
 
   function submit(e: FormEvent) {

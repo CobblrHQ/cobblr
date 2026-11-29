@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useRoleAtLeast } from "../lib/can";
 // /build — the AI App Builder (core-authoring, Phase 1: copy-paste).
@@ -253,7 +254,7 @@ export function BuildPage() {
         await buildPrompt();
         return;
       }
-      toast.error(e instanceof ApiError ? e.message : "Build failed.");
+      toast.error(errorSentence(e, "Build failed."));
     } finally {
       setBusy(null);
     }
@@ -270,7 +271,7 @@ export function BuildPage() {
       setPrompt(r.prompt);
       setWarnings(r.warnings ?? []);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't build the prompt.");
+      toast.error(errorSentence(e, "Couldn't build the prompt."));
     } finally {
       setBusy(null);
     }
@@ -322,7 +323,7 @@ export function BuildPage() {
       }
       toast.error("That took longer than expected - try again in a moment.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Refine failed.");
+      toast.error(errorSentence(e, "Refine failed."));
     } finally {
       setBusy(null);
     }
@@ -340,7 +341,7 @@ export function BuildPage() {
     try {
       setValidation(await api.authoringCandidate(slug, draftId, manifest));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Validation failed.");
+      toast.error(errorSentence(e, "Validation failed."));
     } finally {
       setBusy(null);
     }
@@ -354,7 +355,7 @@ export function BuildPage() {
       await navigator.clipboard.writeText(rp).catch(() => {});
       toast.success("Repair prompt copied - run it, then paste the fix back.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't build a repair prompt.");
+      toast.error(errorSentence(e, "Couldn't build a repair prompt."));
     } finally {
       setBusy(null);
     }
@@ -389,7 +390,7 @@ export function BuildPage() {
       setManualScope(null);
       setScopeOpen(false);
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Apply failed.");
+      toast.error(errorSentence(e, "Apply failed."));
     } finally {
       setBusy(null);
     }
@@ -570,7 +571,7 @@ export function BuildPage() {
                 toast.success(`${r.created ? "Generated" : "Regenerated"} "Your app" (${r.pages} pages from your trackers).`);
                 navigate(`/app/${r.app.slug}`);
               })
-              .catch((e) => toast.error(e instanceof Error ? e.message : "Couldn't generate the app"))
+              .catch((e) => toast.error(errorSentence(e, "Couldn't generate the app")))
           }
           className="inline-flex items-center gap-1.5 rounded-md bg-cobble-600 hover:bg-cobble-700 text-white text-sm font-medium px-3 py-1.5 transition"
         >

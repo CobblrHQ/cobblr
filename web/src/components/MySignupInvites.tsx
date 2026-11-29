@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useConfirm, useToast } from "@cobblr/platform-web";
@@ -17,7 +18,7 @@ export function MySignupInvites({ enabled }: { enabled: boolean }) {
       void qc.invalidateQueries({ queryKey: key });
       toast.success("Signup invite revoked.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't revoke the invite."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't revoke the invite.")),
   });
   return <section className="space-y-2" aria-label="My signup invites">
     <h3 className="text-sm font-semibold">My invites to start a workspace</h3>

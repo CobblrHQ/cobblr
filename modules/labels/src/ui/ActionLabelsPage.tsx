@@ -13,6 +13,7 @@
 // labels stay, under Off, with Turn back on and Turn on and reprint: the
 // scanned page sends a person here, so here has to have the way back (#3992).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo, useState } from "react";
 import { useSearchParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -112,7 +113,7 @@ function Composer({ kind, id, recordTitle }: { kind: string; id: string; recordT
       toast.success(`“${label.title}” is in the print queue.`);
       navigate("/labels/action", { replace: true });
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't make the label."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't make the label.")),
   });
 
   const live = (labels.data?.items ?? []).filter((l) => !l.revoked_at);
@@ -285,7 +286,7 @@ function LabelRow({ label, onChanged, onError, onDone }: { label: ActionLabel; o
       onChanged();
       void qc.invalidateQueries({ queryKey: ["labels-queue"] });
     } catch (e) {
-      onError(e instanceof Error ? e.message : "That didn't work.");
+      onError(errorSentence(e, "That didn't work."));
     }
   };
   return (

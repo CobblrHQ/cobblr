@@ -11,11 +11,12 @@
 // No nav, no escape — full-page card. The user can sign out, but
 // every other route bounces back here.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { LogOut, ShieldAlert } from "lucide-react";
 import { usePageTitle, PasswordInput } from "@cobblr/platform-web";
-import { ApiError, api, setToken, type TokensStillWorking } from "../lib/api";
+import { api, setToken, type TokensStillWorking } from "../lib/api";
 import { TokensStillWork } from "../components/TokensStillWork";
 import { useAuth } from "../auth/AuthContext";
 
@@ -59,7 +60,7 @@ export function ForcePasswordResetPage() {
       await refreshMe();
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't set password.");
+      setError(errorSentence(err, "Couldn't set password."));
     } finally {
       setBusy(false);
     }

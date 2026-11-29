@@ -162,7 +162,7 @@ export function ScanCaptureDrawer({
   sessionCount: number;
   batchId: string | null;
   /** A shutter save that failed — the frame survives for retry. */
-  failed: { retry: () => void; discard: () => void; busy: boolean } | null;
+  failed: { retry: () => void; discard: () => void; busy: boolean; /** False when the phone could not keep it (a full disk, a private window): leaving loses it. */ stored: boolean } | null;
   onUndo: (item: ScanInboxItem) => void;
   undoBusy: boolean;
   /** CONFIRM — the platform's verb for filing an inbox item into its
@@ -321,7 +321,8 @@ export function ScanCaptureDrawer({
           <Thumb url={localFrameUrl} name="photo" />
           <div className="flex-1 min-w-0">
             <div className="text-white text-[13px] font-semibold truncate">Photo didn&apos;t save</div>
-            <div className="text-amber-300 text-[11px]">still here - retry when you have signal</div>
+            {/* failure-copy: keepShot's own answer that the device refused to keep the shot (a full disk, a private window) */}
+            <div className="text-amber-300 text-[11px]">{failed.stored ? "still here - retry when you have signal" : "this phone couldn't keep it - retry now, leaving loses it"}</div>
           </div>
           <button
             type="button"

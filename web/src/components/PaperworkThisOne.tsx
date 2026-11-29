@@ -6,11 +6,12 @@
 // path: the document goes onto the record you already have, its purchase line
 // is claimed for it, its empty fields are filled, every disagreement is asked
 // about, and the card is done.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import type { ScanInboxItem, TrackedMatch } from "../lib/api";
-import { ApiError, api, type PaperworkConflict, type PaperworkHeld } from "../lib/api";
+import { api, type PaperworkConflict, type PaperworkHeld } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 import { PaperworkConflicts, paperworkNoun, useAnnouncePaperwork } from "./PaperworkConflicts";
@@ -43,7 +44,7 @@ export function PaperworkThisOne({ item, match }: { item: ScanInboxItem; match: 
       if (r.conflicts.length || r.held?.length || r.waiting) setAsked({ noun: paperworkNoun(r), conflicts: r.conflicts, held: r.held ?? [], waiting: r.waiting ?? null });
       else refresh();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't put it on the record."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't put it on the record.")),
   });
   if (asked) {
     return (

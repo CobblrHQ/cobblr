@@ -2,12 +2,13 @@
 // create their OWN account + workspace while public signup is disabled. The
 // token authorises the signup past the gate (validated server-side too).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useParams, useNavigate, Navigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, AlertTriangle } from "lucide-react";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { usePageTitle, PasswordInput } from "@cobblr/platform-web";
 
@@ -50,7 +51,7 @@ export function JoinPage() {
       });
       navigate("/", { replace: true });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Something went wrong.");
+      setError(errorSentence(err, "Something went wrong."));
     } finally {
       setBusy(false);
     }

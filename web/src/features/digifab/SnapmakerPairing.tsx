@@ -1,6 +1,7 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { api, ApiError } from "../../lib/api";
+import { api } from "../../lib/api";
 
 export function SnapmakerPairing({ slug, connectionId, onPaired }: { slug: string; connectionId: string; onPaired: () => void }) {
   const [waiting, setWaiting] = useState(false);
@@ -20,7 +21,7 @@ export function SnapmakerPairing({ slug, connectionId, onPaired }: { slug: strin
       const result = await api.pairSnapmaker(slug, connectionId);
       if (result.state === "paired") { setWaiting(false); setPaired(true); callback.current(); }
       else setWaiting(true);
-    } catch (e) { setWaiting(false); started.current = 0; setError(e instanceof ApiError || e instanceof Error ? e.message : "Pairing could not finish. Check the machine's screen."); }
+    } catch (e) { setWaiting(false); started.current = 0; setError(errorSentence(e, "Pairing could not finish. Check the machine's screen.")); }
     finally { working.current = false; setBusy(false); }
   } });
   const attempt = () => operation.mutateAsync();

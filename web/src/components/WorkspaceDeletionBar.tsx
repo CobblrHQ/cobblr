@@ -6,6 +6,7 @@
 // Its own strip rather than a state of WorkspaceStateBar: a trial or a kept
 // sandbox can be set to be deleted too, and the two lines are about different
 // things. Both join the bottom dock, which stacks them.
+import { errorSentence } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { FloatingChrome, useToast } from "@cobblr/platform-web";
@@ -30,7 +31,7 @@ export function useKeepWorkspace(slug: string) {
       void qc.invalidateQueries({ queryKey: workspaceStateKey(slug) });
       toast.success("Kept. This workspace is no longer set to be deleted.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't keep the workspace"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't keep the workspace")),
   });
 }
 

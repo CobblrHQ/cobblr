@@ -2,6 +2,7 @@
 // but have graduated to the foundational core-locations module — the
 // canonical UI for them is /locations in the host app.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { STOCK_CHANGED_EVENT, wirePrefillHref } from "@cobblr/platform-contract/wire-narrowing";
@@ -9,7 +10,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useInventory } from "./context";
 import { LowStockAlerts } from "./LowStockAlerts.js";
-import { InventoryApiError, type InvFieldDef } from "./api";
+import { type InvFieldDef } from "./api";
 import { NounChoiceButtons, OnceQuiet, changeWorkspaceShape, nounChoiceHeading, usePageTitle, MutationError, useFieldPresentation } from "@cobblr/platform-web";
 
 export function SettingsPage() {
@@ -227,7 +228,7 @@ function FieldRow({ def }: { def: InvFieldDef }) {
       setDraft("");
       setError(null);
     },
-    onError: (e: unknown) => setError(e instanceof InventoryApiError ? e.message : "Couldn't save"),
+    onError: (e: unknown) => setError(errorSentence(e, "Couldn't save")),
   });
   // Rename in place. The PATCH already accepted display_label; only this typed
   // client narrowed it away, which is a large part of why the panel looked
@@ -238,7 +239,7 @@ function FieldRow({ def }: { def: InvFieldDef }) {
     onSuccess: () => {
       setError(null);
     },
-    onError: (e: unknown) => setError(e instanceof InventoryApiError ? e.message : "Couldn't rename"),
+    onError: (e: unknown) => setError(errorSentence(e, "Couldn't rename")),
   });
 
   function add(e: FormEvent) {
@@ -359,7 +360,7 @@ function CategoryRow() {
       setName("");
       setError(null);
     },
-    onError: (e: unknown) => setError(e instanceof InventoryApiError ? e.message : "Couldn't create"),
+    onError: (e: unknown) => setError(errorSentence(e, "Couldn't create")),
   });
   function submit(e: FormEvent) {
     e.preventDefault();

@@ -4,10 +4,11 @@
 // paper wrote and only while it still reads that (#4523). Each field where the
 // paper and the record disagree stays as the person had it, and is offered
 // here: "Bill of sale says $14,300 (you have $14,000) · Use it".
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
-import { ApiError, api, type PaperworkConflict, type PaperworkHeld, type PaperworkResult } from "../lib/api";
+import { api, type PaperworkConflict, type PaperworkHeld, type PaperworkResult } from "../lib/api";
 
 /** The document's name in a sentence. */
 export function paperworkNoun(r: Extract<PaperworkResult, { read: true }>): string {
@@ -43,7 +44,7 @@ export function useAnnouncePaperwork(slug: string, record: { kind: string; id: s
                 onChanged();
                 toast.info(u.undone.length ? "Taken back. The file stays on the record." : "Nothing to take back: those fields were changed since.");
               } catch (e) {
-                toast.error(e instanceof ApiError ? e.message : "Couldn't take it back.");
+                toast.error(errorSentence(e, "Couldn't take it back."));
               }
             },
           }
@@ -87,7 +88,7 @@ export function PaperworkConflicts({
       onChanged();
       toast.success(`${h.label} set.`);
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't change it."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't change it.")),
   });
   const take = useMutation({
     mutationFn: (c: PaperworkConflict) => api.takePaperworkValue(slug, { ...record, field: c.field, native: c.native, value: c.document }),
@@ -96,7 +97,7 @@ export function PaperworkConflicts({
       onChanged();
       toast.success(`${c.label} is now ${c.shown_document}.`);
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't change it."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't change it.")),
   });
   const open = conflicts.filter((c) => !taken.has(c.field));
   const doubts = (held ?? []).filter((h) => !h.field || !taken.has(`held:${h.field}`));

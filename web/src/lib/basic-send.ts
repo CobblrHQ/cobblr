@@ -3,6 +3,7 @@
 // was answered "I couldn't reach the assistant just now", the box emptied, and
 // the person was told to connect AI for a limit that has nothing to do with AI
 // (#7599). Only a request that never got an answer is "couldn't reach".
+import { errorSentence } from "@cobblr/platform-web";
 import { BASICS_MESSAGE_MAX } from "@cobblr/platform-contract/basics-limits";
 import { ApiError } from "./api";
 
@@ -21,5 +22,5 @@ export function tooLongForBasics(text: string): string | null {
 /** The reply for a no-AI request that failed: the server's own words when it
  *  answered, "couldn't reach" only when nothing did. */
 export function basicFailureReply(e: unknown): string {
-  return e instanceof ApiError && e.status >= 400 && e.status < 500 && e.message ? e.message : BASIC_UNREACHABLE;
+  return e instanceof ApiError && e.status >= 400 && e.status < 500 ? errorSentence(e, BASIC_UNREACHABLE) : BASIC_UNREACHABLE;
 }

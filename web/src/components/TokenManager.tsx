@@ -16,10 +16,11 @@
 //
 // Tokens are user-level either way — same /me/api-tokens endpoints.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, KeyRound, Plus, Trash2, RefreshCw } from "lucide-react";
-import { ApiError, api, type ApiTokenListItem } from "../lib/api";
+import { api, type ApiTokenListItem } from "../lib/api";
 import { Code, Modal, useToast, useConfirm, SegmentedChoice } from "@cobblr/platform-web";
 import { TOKEN_ACCESS, TOKEN_ACCESS_LABEL, TOKEN_ACCESS_MEANS, type TokenAccess } from "@cobblr/platform-contract/token-access";
 import { useAuth } from "../auth/AuthContext";
@@ -72,7 +73,7 @@ export function TokenManager({
       void qc.invalidateQueries({ queryKey: ["api-tokens"] });
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't revoke.");
+      toast.error(errorSentence(e, "Couldn't revoke."));
     },
   });
 
@@ -361,7 +362,7 @@ function MintModal({
       setScopes(new Set());
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't mint token.");
+      toast.error(errorSentence(e, "Couldn't mint token."));
     },
   });
 

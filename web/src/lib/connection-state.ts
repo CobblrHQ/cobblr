@@ -81,6 +81,7 @@ export function keyRefusedBy(err: unknown): KeyRefusal | null {
   const d = (err.details ?? {}) as Partial<Pick<KeyRefusal, "reason" | "model" | "default_answers" | "provider" | "provider_said">>;
   const str = (x: unknown) => (typeof x === "string" && x ? x : undefined);
   return {
+    // failure-text-ok: a refusal's own sentence, carried to the door that says it.
     message: err.message,
     settled: err.code === "key_invalid",
     ...(str(d.reason) ? { reason: str(d.reason) } : {}),

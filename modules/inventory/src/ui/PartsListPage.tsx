@@ -462,7 +462,7 @@ export function PartsListPage() {
           queued++;
         } catch (e) {
           // Keep going with the rest; the summary says how many did not queue.
-          lastFailure = e instanceof Error ? e.message : "";
+          lastFailure = errorSentence(e, "");
         }
       }
       toast.success(`Queued ${queued} label${queued === 1 ? "" : "s"}. Open Labels → Queue to print.`);
@@ -1199,8 +1199,7 @@ function useCellCommit() {
     // an api that predates the metadata route) — and refetch to put the true
     // value back on screen.
     onError: (e: unknown, { id }) => {
-      const detail = e instanceof Error && e.message ? ` (${e.message})` : "";
-      toast.error(`Couldn't save that change${detail}`);
+      toast.error(errorSentence(e, "Couldn't save that change."));
       void qc.invalidateQueries({ queryKey: ["inventory-parts"] });
       void qc.invalidateQueries({ queryKey: ["inventory-part", id] });
     },

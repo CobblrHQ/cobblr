@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import {GalvoSetupFields,type GalvoSetupMemory} from "./GalvoSetupFields";
 import { useRef,useState,type MutableRefObject } from "react";
 import {useMutation} from "@tanstack/react-query";
@@ -18,14 +19,14 @@ export function LaserSetupPanel({slug,connectionId,deviceId,blocked,stationToken
   if(working.current||blocked||(home&&!stationToken))return;
   working.current=true;setGalvoReset(value=>value+1);setError("");setReport(null);setRestartConfirmed(false);setPowerUnit("");setPowerUnitConfirmed(false);setInlineConfirmed(false);setCoolantConfirmed(false);setRuidaX("");setRuidaY("");setAxesConfirmed(false);setFirstTubeConfirmed(false);
   try{setReport(await request.mutateAsync(()=>home?api.setLaserSetup(slug,{connection_id:connectionId,device_id:deviceId,operation:"home",station_token:stationToken}):api.getLaserSetup(slug,connectionId,deviceId)));}
-  catch(e){setError(e instanceof Error?e.message:"The laser did not confirm its setup.");}
+  catch(e){setError(errorSentence(e, "The laser did not confirm its setup."));}
   finally{working.current=false;}
  };
  const sendCommission=async(configuration:import("@cobblr/platform-contract/laser-setup").LaserCommission)=>{
   if(working.current||blocked||!stationToken||!report)return;
   working.current=true;setError("");
   try{setReport(await request.mutateAsync(()=>api.setLaserSetup(slug,{connection_id:connectionId,device_id:deviceId,operation:"commission",station_token:stationToken,configuration})));}
-  catch(e){setReport(null);setError(e instanceof Error?e.message:"The firmware setup could not be confirmed.");}
+  catch(e){setReport(null);setError(errorSentence(e, "The firmware setup could not be confirmed."));}
   finally{setRestartConfirmed(false);setGalvoReset(value=>value+1);working.current=false;}
  };
  const commission=async()=>{

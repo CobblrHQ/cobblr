@@ -1,6 +1,7 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { changeWorkspaceShape, useToast } from "@cobblr/platform-web";
-import { api, ApiError, type OrgModuleListItem } from "../lib/api";
+import { api, type OrgModuleListItem } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 /** A module's parts, each turned on or off on its own. Off hides the part's
  *  screens, actions and tools and keeps everything it recorded. */
@@ -9,7 +10,7 @@ export function ModuleParts({ m }: { m: OrgModuleListItem }) {
   const set = useMutation({
     mutationFn: ({ part, enabled }: { part: string; enabled: boolean | null }) => changeWorkspaceShape(qc, slug, () => api.setModulePart(slug, m.name, part, enabled)),
     onSuccess: (r, { part }) => { const label = m.parts?.find((p) => p.id === part)?.label ?? part; toast.success(r.part.on ? `${label} is on.` : `${label} is off. Everything it recorded is kept.`); },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't change that part."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't change that part.")),
   });
   if (!m.enabled || !m.parts?.length) return null;
   return <fieldset className="mt-2 space-y-1" aria-label={`Parts of ${m.displayName}`}>

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import {useEffect,useState,type MutableRefObject} from "react";
 import { NumberInput } from "@cobblr/platform-web";
 import {useMutation} from "@tanstack/react-query";
@@ -17,7 +18,7 @@ export function GalvoSetupFields({report,disabled,reset,onConfirm,memory}:{memor
  const [lens,setLens]=useState(false),[source,setSource]=useState(false),[guide,setGuide]=useState(false);
  const readFile=useMutation({mutationKey:["galvo-lens-read"],mutationFn:(selected:File)=>new Promise<string>((resolve,reject)=>{
   const reader=new FileReader();reader.onload=()=>resolve(String(reader.result).split(",")[1]||"");reader.onerror=()=>reject(new Error("The lens file could not be read."));reader.readAsDataURL(selected);
- }),onError:error=>setFileError(error.message)});
+ }),onError:error=>setFileError(errorSentence(error))});
  const reading=readFile.isPending;
  useEffect(()=>{if(memory)memory.current={draft,correction};},[draft,correction,memory]);
  useEffect(()=>{setLens(false);setSource(false);setGuide(false);},[reset]);

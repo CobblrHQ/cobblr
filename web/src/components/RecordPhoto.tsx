@@ -13,11 +13,12 @@
 //   • One "Find a photo on the web", whose AI Pick is the scan inbox's, shown
 //     only where AI can answer.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { lazy, Suspense, useEffect, useState, type CSSProperties } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Image as ImageIcon } from "lucide-react";
 import { undoStepsOf, useRunIssuedUndo, useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ImageOption } from "../lib/api";
+import { api, type ImageOption } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { markShownBeside, PICTURE_STATE_TEXT, usePhotoSuggestionFor } from "../lib/photoSuggestions";
 import { EntityImageEdit } from "./EntityImageEdit";
@@ -59,6 +60,7 @@ export function usePictureFromWeb(opts: { kind: string; id: string; instance?: s
   return useMutation({
     mutationFn: async (pick: WebPick) => {
       const target = { entity_kind: opts.kind, entity_id: opts.id, instance: opts.instance ?? null };
+      // photo-not-kept: a picture pasted into the web search is still on the clipboard, and a failure is said in the toast; the photo box beside it keeps its own (EntityImageEdit).
       if ("file" in pick) {
         const stored = await api.uploadFile(activeSlug!, pick.file);
         return { r: await api.enrichEntityImage(activeSlug!, { ...target, file_id: stored.id }), pick };
@@ -94,7 +96,7 @@ export function usePictureFromWeb(opts: { kind: string; id: string; instance?: s
         },
       });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : KEEP_FAILED),
+    onError: (e) => toast.error(errorSentence(e, KEEP_FAILED)),
   });
 }
 
@@ -117,7 +119,7 @@ export function useSuggestionAnswers(opts: { kind: string; id: string; onApplied
     },
     onError: (e) => {
       refresh();
-      toast.error(e instanceof ApiError ? e.message : "Couldn't add that photo.");
+      toast.error(errorSentence(e, "Couldn't add that photo."));
     },
   });
   const decline = useMutation({
@@ -133,7 +135,7 @@ export function useSuggestionAnswers(opts: { kind: string; id: string; onApplied
     onSuccess: refresh,
     onError: (e) => {
       refresh();
-      toast.error(e instanceof ApiError ? e.message : "Couldn't start the search. Try again.");
+      toast.error(errorSentence(e, "Couldn't start the search. Try again."));
     },
   });
   return { suggestion, savedKind, use, decline, search };
@@ -235,7 +237,7 @@ export function WebPhotoSearch({
       if (!chosen) return void toast.info(r.reason || "None of these is a good photo of it. Nothing was changed.");
       fromWeb.mutate({ url: chosen.url, shownUrl: chosen.thumb || undefined, found: { sourcePage: chosen.source }, ai: { reason: r.reason, tile: at + 1 } });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "The AI couldn't pick one. Try again, or choose one yourself."),
+    onError: (e) => toast.error(errorSentence(e, "The AI couldn't pick one. Try again, or choose one yourself.")),
   });
   return (
     <div>
@@ -274,6 +276,9 @@ export function WebPhotoSearch({
     </div>
   );
 }
+
+/** The record a kept photo is meant for, as its RecordPhoto names it. */
+export const recordPhotoKeptKey = (kind: string, id: string, instance?: string | null) => `${kind}:${instance ?? ""}:${id}`;
 
 export function RecordPhoto({
   kind,
@@ -336,7 +341,7 @@ export function RecordPhoto({
         onChange={onChange}
         onAutoFetch={onAutoFetch}
         autoBusy={autoBusy}
-        keptKey={`${kind}:${instance ?? ""}:${id}`}
+        keptKey={recordPhotoKeptKey(kind, id, instance)}
       />
       {suggestions && !src && <SuggestionAnswer answers={answers} />}
       <WebPhotoSearch kind={kind} id={id} instance={instance} brand={brand} onSaved={onSaved} onOpenChange={setSearching} />

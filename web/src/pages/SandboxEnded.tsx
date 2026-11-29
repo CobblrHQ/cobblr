@@ -34,6 +34,7 @@
 // The person stays signed in on this page (the keep route needs the session
 // and the frozen workspace answers 410 to everything else); only "start
 // another sandbox" signs out first.
+import { errorSentence } from "@cobblr/platform-web";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useState, type ReactElement } from "react";
@@ -210,7 +211,7 @@ function KeepPlayingCard({
     } catch (err) {
       setError(
         err instanceof ApiError && err.status === 409
-          ? err.message
+          ? errorSentence(err)
           : err instanceof ApiError && err.status === 410
             ? "The hold has run out, and this sandbox is gone. You can start another one below."
             : "We could not keep it. Please try again.",

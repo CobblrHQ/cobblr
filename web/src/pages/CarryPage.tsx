@@ -4,6 +4,7 @@
 // usually arrive signed out, so the page is sign-up first, then the list their
 // ending showed (the same words, from the same read), then one button, then
 // what happened to every line. docs/design-decisions/trial-ledger.md.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { pickDefaultOrg, urlHandleFor } from "../auth/ActiveOrgContext";
@@ -24,7 +25,7 @@ function sayError(err: unknown): string {
     if (err.code === "carry_same_workspace") return "That is the trial itself. Bring it into another workspace.";
     if (err.code === "carry_not_accepted" || err.code === "carry_unknown_source") return "This server does not take trials from where that link points.";
     if (err.code === "carry_unreachable") return "Your trial could not be reached just now. Try again in a minute.";
-    return err.message;
+    return errorSentence(err);
   }
   return "Something went wrong. Try again?";
 }

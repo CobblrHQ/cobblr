@@ -10,11 +10,12 @@
 // group sends the ids it shows, the server answers about exactly those and
 // returns them, and every number, every name and the button's own label below
 // is read from that answer. Apply sends the same ids back and nothing else.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, X } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ScanSessionThemeAnswer } from "../lib/api";
+import { api, type ScanSessionThemeAnswer } from "../lib/api";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 
 export interface ThemeWords {
@@ -89,7 +90,7 @@ export function ScanSessionTheme({ slug, batchId, itemIds, evidence }: { slug: s
       void qc.invalidateQueries({ queryKey: scanInboxKeys.all(slug) });
       setDismissed(true);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't apply that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't apply that.")),
   });
   if (dismissed || ids.length < 2) return null;
   if (theme.isFetching) return <div className="pt-0.5 text-xs text-faint">Reading the {ids.length}…</div>;

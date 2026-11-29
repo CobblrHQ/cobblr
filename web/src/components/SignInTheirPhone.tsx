@@ -3,9 +3,10 @@
 // as Pair phone, minted for one named member; it lasts ten minutes, works
 // once, and Cancel voids it. Only for someone who belongs to this workspace
 // alone; the server says so in a sentence otherwise.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Code, Modal } from "@cobblr/platform-web";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 
 type Phase = "minting" | "showing" | "claimed" | "over";
 
@@ -26,7 +27,7 @@ export function SignInTheirPhone({ slug, member, onClose }: { slug: string; memb
       })
       .catch((e: unknown) => {
         if (cancelled) return;
-        setError(e instanceof ApiError ? e.message : "Couldn't make a sign-in code.");
+        setError(errorSentence(e, "Couldn't make a sign-in code."));
         setPhase("over");
       });
     return () => {

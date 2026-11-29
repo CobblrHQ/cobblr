@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import type {SerialPortLike} from "@cobblr/platform-web";
 import {LaserController} from "@cobblr/digifab/laser-controller";
 import type {BrowserMachine,BrowserSession} from "../features/digifab/BrowserLaser";
@@ -30,7 +31,7 @@ export async function connectBrowserLaser({port,slug,active,stillConnecting,setM
    let finished:Promise<void>=Promise.resolve();
    const session:BrowserSession={machine:{slug,bridge,instance,connectionId:""},controller,driver,done:finished};
    active.current=session;
-   finished=runBrowserLaserTunnel(options).catch(failure=>{if(!controller.signal.aborted)setError(failure instanceof Error?failure.message:"The browser controller disconnected.");}).finally(()=>{if(active.current===session){active.current=null;setMachine(null);}});
+   finished=runBrowserLaserTunnel(options).catch(failure=>{if(!controller.signal.aborted)setError(errorSentence(failure, "The browser controller disconnected."));}).finally(()=>{if(active.current===session){active.current=null;setMachine(null);}});
    session.done=finished;
    const connection=await api.createDigifabConnection(slug,{type:"edge_adapter",label:"Browser USB laser",base_url:`cobblr-edge://${instance}`,config:{driver:"gcode-laser",firmware:"grbl",transport:"serial",path:"web-serial",bridge,name:"Browser USB laser"}});
    stillConnecting();

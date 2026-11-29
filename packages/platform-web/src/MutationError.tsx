@@ -18,14 +18,18 @@ import { argumentRefusal } from "@cobblr/platform-contract/action-refusal";
  *  words ("signature verification failed", "jwt expired"), #4115. */
 export const SIGNED_OUT_SENTENCE = "You were signed out. Sign in again to carry on.";
 
-export function errorSentence(e: unknown): string {
+/** `fallback` is this place's own sentence ("Couldn't save the bin."), said
+ *  when the failure brings none a person should read: a browser's or a
+ *  program's text, or nothing (#9806). */
+export function errorSentence(e: unknown, fallback?: string): string {
   const validation = argumentRefusal(e);
   if (validation) return validation;
+  // failure-text-ok: this is errorSentence: it reads the text to decide whether a person may read it.
   const m = e instanceof Error ? e.message : typeof e === "string" ? e : "";
   const status = e && typeof e === "object" && "status" in e ? (e as { status?: unknown }).status : undefined;
   const kept = e && typeof e === "object" && "code" in e && (e as { code?: unknown }).code === "kept_offline";
   if (!kept && (status === 401 || /signature verification|jwt (expired|malformed)|invalid (token|signature)|token expired/i.test(m))) return SIGNED_OUT_SENTENCE;
-  if (!m || /^HTTP \d+$/.test(m) || isDevelopersText(e)) return "That did not go through. Try again, or ask whoever runs this workspace.";
+  if (!m || /^HTTP \d+$/.test(m) || isDevelopersText(e)) return fallback || "That did not go through. Try again, or ask whoever runs this workspace.";
   return m;
 }
 

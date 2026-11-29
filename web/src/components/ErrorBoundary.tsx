@@ -18,6 +18,7 @@ export const CHUNK_LOAD_ERROR =
   /failed to fetch dynamically imported module|error loading dynamically imported module|importing a module script failed|dynamically imported module|ChunkLoadError|unable to preload css/i;
 
 function isChunkLoadError(error: Error): boolean {
+  // failure-text-ok: matched to tell a stale chunk, never shown.
   return error?.name === "ChunkLoadError" || CHUNK_LOAD_ERROR.test(error?.message ?? "");
 }
 

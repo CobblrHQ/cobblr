@@ -13,7 +13,7 @@ import {
   Plus,
   Trash2,
 } from "lucide-react";
-import { ApiError, api, type SavedView, type SurfaceRecord } from "../lib/api";
+import { api, type SavedView, type SurfaceRecord } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, QueryError } from "@cobblr/platform-web";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
@@ -281,7 +281,7 @@ function EditSurfaceModal({
       onSaved();
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+      toast.error(errorSentence(e, "Couldn't save")),
   });
 
   return (

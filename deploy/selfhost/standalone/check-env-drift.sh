@@ -43,7 +43,8 @@ fi
 DRIFT=0
 CHECKED=0
 TMP="${TMPDIR:-/tmp}/env-drift.$$"
-trap 'rm -f "$TMP"' EXIT INT TERM
+trap 'rm -f "$TMP"' EXIT
+trap 'exit 130' INT; trap 'exit 143' TERM
 
 for C in $CONTAINERS; do
   if [ -n "$FAKE" ]; then

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
@@ -17,7 +18,7 @@ export function AssemblyStation({ slug, machineId, orderId, api, camera }: { slu
   const [error, setError] = useState(""), [slot, setSlot] = useState(""), [code, setCode] = useState(""), [scanning, setScanning] = useState(false);
   const order = useQuery({ queryKey: ["assembly-order", slug, orderId], queryFn: () => api.assemblyOrder(orderId), refetchInterval: 4000 });
   const program = useQuery({ queryKey: ["placement-program", slug, orderId], queryFn: () => api.placementProgram(orderId) });
-  const run = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, orderId] }); }, onError: e => setError(e instanceof Error ? e.message : "This step did not complete.") });
+  const run = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, orderId] }); }, onError: e => setError(errorSentence(e, "This step did not complete.")) });
   useStationWakeLock(order.data?.assembly.state === "placing");
   const placement = order.data?.assembly.placement;
   const ready = !!credential && !!placement && placement.feeders.every(f => placement.verified[f.slot]?.part_id === f.part_id && placement.verified[f.slot]?.station_id === credential.id);

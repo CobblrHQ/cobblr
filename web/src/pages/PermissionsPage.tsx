@@ -14,12 +14,13 @@
 //     auto-registers the capability, so it appears as a new column in
 //     the matrix above.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EyeOff, Plus, X } from "lucide-react";
 import { useToast, usePageTitle, useOnceQuiet, useStillAsking } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { CapabilityMatrix } from "../components/CapabilityMatrix";
@@ -162,7 +163,7 @@ function PermissionsOverview() {
       void qc.invalidateQueries({ queryKey: ["grantable-actions", activeSlug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't gate field"),
+      toast.error(errorSentence(e, "Couldn't gate field")),
   });
 
   const delScope = useMutation({
@@ -173,7 +174,7 @@ function PermissionsOverview() {
       void qc.invalidateQueries({ queryKey: ["grantable-actions", activeSlug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't remove"),
+      toast.error(errorSentence(e, "Couldn't remove")),
   });
 
   const kindLabel = (id: string) =>

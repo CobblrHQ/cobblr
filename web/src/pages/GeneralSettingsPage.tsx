@@ -5,6 +5,7 @@
 // setting you could come back and change. It is a workspace setting, so it
 // lives on a workspace settings page.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -76,7 +77,7 @@ function FocusedModeCard({ slug, focused }: { slug: string; focused: boolean }) 
       window.location.assign(turningOn ? "/" : window.location.pathname);
     } catch (e) {
       setBusy(false);
-      toast.error(e instanceof Error ? e.message : "Couldn't change simple mode");
+      toast.error(errorSentence(e, "Couldn't change simple mode"));
     }
   };
   return (
@@ -133,7 +134,7 @@ function DeleteWorkspaceCard({ slug, name }: { slug: string; name: string }) {
       await qc.invalidateQueries({ queryKey: workspaceStateKey(slug) });
       toast.success("This workspace is set to be deleted. You can keep it until the day it goes.");
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't delete the workspace");
+      toast.error(errorSentence(e, "Couldn't delete the workspace"));
     } finally {
       setBusy(false);
     }
@@ -220,7 +221,7 @@ function LeaveWorkspaceCard({ slug, name }: { slug: string; name: string }) {
     } catch (e) {
       setBusy(false);
       setAsking(false);
-      toast.error(e instanceof Error ? e.message : "Couldn't leave the workspace");
+      toast.error(errorSentence(e, "Couldn't leave the workspace"));
     }
   };
   return (
@@ -282,7 +283,7 @@ function CurrencyCard({ slug, editable }: { slug: string; editable: boolean }) {
       await api.setWorkspaceCurrency(slug, currency);
       await qc.invalidateQueries();
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Couldn't change currency"),
+    onError: (err) => toast.error(errorSentence(err, "Couldn't change currency")),
   });
   const busy = change.isPending;
   return <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-2">

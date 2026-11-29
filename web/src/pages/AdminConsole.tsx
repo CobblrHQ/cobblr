@@ -27,7 +27,7 @@ import { Code, SegmentedChoice, useConfirm, usePageTitle, usePageWidth, useToast
 import { setImpersonation } from "../lib/impersonation";
 import { displaySlug } from "../lib/workspaceSlug";
 import {
-  ApiError,
+  
   api,
   type SignupInvite,
   type WaitlistEntry,
@@ -245,7 +245,7 @@ function WorkspacesTab() {
       toast.success(r.plan === "disabled" ? "Workspace disabled." : `Plan set to ${r.plan}.`);
       void qc.invalidateQueries({ queryKey: ["super-admin-workspaces"] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't update."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't update.")),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.superAdminDeleteWorkspace(id),
@@ -254,7 +254,7 @@ function WorkspacesTab() {
       void qc.invalidateQueries({ queryKey: ["super-admin-workspaces"] });
       void qc.invalidateQueries({ queryKey: ["super-admin-overview"] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
   async function handleDelete(w: { id: string; name: string; slug: string; member_count: number }) {
     const ok = await confirm({
@@ -398,7 +398,7 @@ function UsersTab() {
       void qc.invalidateQueries({ queryKey: ["super-admin-workspaces"] });
       void qc.invalidateQueries({ queryKey: ["super-admin-overview"] });
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
   async function handleDeleteUser(u: SuperAdminUser) {
     const sole = u.orgs.filter((o) => o.role === "owner");
@@ -549,7 +549,7 @@ function ViewAsModal({
       // take over from there.
       window.location.assign(`/w/${displaySlug(s.workspace.slug)}/`);
     } catch (e) {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't start the session.");
+      toast.error(errorSentence(e, "Couldn't start the session."));
       setBusy(false);
     }
   };
@@ -1149,7 +1149,7 @@ function MarketplaceTab() {
       void qc.invalidateQueries({ queryKey: ["sandbox-registry"] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "install failed"),
+      toast.error(errorSentence(e, "install failed")),
   });
   const uninstall = useMutation({
     mutationFn: (name: string) => api.sandboxUninstall(name),
@@ -1158,7 +1158,7 @@ function MarketplaceTab() {
       void qc.invalidateQueries({ queryKey: ["sandbox-registry"] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "uninstall failed"),
+      toast.error(errorSentence(e, "uninstall failed")),
   });
 
   if (q.isLoading) return <div className="text-xs text-faint">Loading registry…</div>;
@@ -1401,12 +1401,12 @@ function InvitesTab() {
       void qc.invalidateQueries({ queryKey: ["signup-invites"] });
       toast.success(sentTo ? `Invite emailed to ${sentTo}.` : "Invite minted. Copy the link below.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't mint"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't mint")),
   });
   const revoke = useMutation({
     mutationFn: (id: string) => api.revokeSignupInvite(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["signup-invites"] }); toast.success("Revoked."); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't revoke"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't revoke")),
   });
 
   return (
@@ -1502,12 +1502,12 @@ function WaitlistTab() {
       void qc.invalidateQueries({ queryKey: ["signup-invites"] });
       toast.success(r.invite.emailed ? `Invite emailed to ${r.invite.invited_email}.` : "Invite minted. Copy the link below.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't approve"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't approve")),
   });
   const dismiss = useMutation({
     mutationFn: (id: string) => api.dismissWaitlist(id),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["waitlist"] }); toast.success("Dismissed."); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't dismiss"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't dismiss")),
   });
 
   const pending = (list.data?.items ?? []).filter((w) => w.status === "pending").length;
@@ -2082,7 +2082,7 @@ function AnnouncementsTab() {
       setPostTitle("");
       setPostBody("");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't post."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't post.")),
   });
   // Default the composer category to the first composable one — DERIVED, not
   // set during render: a setState here re-renders in a loop the day a
@@ -2261,7 +2261,7 @@ function FeedbackTab() {
       void qc.invalidateQueries({ queryKey: ["sa-feedback"] });
       toast.success("Posted to Discord.");
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not post to Discord."),
+    onError: (err) => toast.error(errorSentence(err, "Could not post to Discord.")),
   });
   const publish = useMutation({
     mutationFn: (f: FeedbackSourceItem) => apiFeedbackSource.publish!(f),
@@ -2269,7 +2269,7 @@ function FeedbackTab() {
       void qc.invalidateQueries({ queryKey: ["sa-feedback"] });
       toast.success(r.reply_sent ? "Published, and the reporter was told." : "Published.");
     },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "Could not publish."),
+    onError: (err) => toast.error(errorSentence(err, "Could not publish.")),
   });
   const items = q.data?.items ?? [];
   return (

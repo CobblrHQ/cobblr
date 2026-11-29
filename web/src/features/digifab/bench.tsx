@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { instrumentReadingText } from "@cobblr/platform-contract/instrument-reading";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -34,7 +35,7 @@ export function BenchInstrument({slug,machineId,station=false}:{slug:string;mach
    if(operation==="configure"){await qc.invalidateQueries({queryKey:["bench",slug,machineId]});toast.success("Instrument control settings saved.");}
    if(["output_on","set_voltage","set_current"].includes(operation))toast.success("The instrument confirmed the change.");
    if(operation==="output_off")toast.success("The instrument confirmed its selected output is off.");
-  }catch(error){toast.error(error instanceof Error?error.message:"The instrument did not answer.");}finally{setBusy(false);}
+  }catch(error){toast.error(errorSentence(error, "The instrument did not answer."));}finally{setBusy(false);}
  }
  function capture(data_b64?:string){
   const decoder_options=Object.fromEntries(options.split(":").filter(Boolean).map(pair=>{const [key,...value]=pair.split("=");return [key,value.join("=")];}));

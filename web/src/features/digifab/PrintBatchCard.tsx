@@ -1,15 +1,16 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { EntityPhoto, NumberField, useToast } from "@cobblr/platform-web";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
-import { api, ApiError, type MakePrintBatch, type MakeStepRecord } from "../../lib/api";
+import { api, type MakePrintBatch, type MakeStepRecord } from "../../lib/api";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 type CardRow = Pick<MakeStepRecord, "status" | "data" | "error">;
 const button = "min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50";
-const errorMessage = (error: unknown) => error instanceof ApiError ? error.message : error instanceof Error ? error.message : "The batch could not be updated.";
+const errorMessage = (error: unknown) => errorSentence(error, "The batch could not be updated.");
 
 export function PrintBatchCard({ makeId, row }: { makeId: string; row: CardRow }) {
   const { activeSlug: slug, activeOrg } = useActiveOrg();

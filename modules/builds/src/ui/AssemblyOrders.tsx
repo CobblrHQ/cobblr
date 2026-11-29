@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { InspectionCard } from "./Inspection.js";
 import { ReflowCard } from "./Reflow.js";
 import { PlacementCard } from "./Placement.js";
@@ -21,7 +22,7 @@ export function AssemblyOrdersCard({ slug, buildId, spec, api }: { slug: string;
   const ordersKey = ["assembly-orders", slug, buildId], orderKey = ["assembly-order", slug, id];
   const orders = useQuery({ queryKey: ordersKey, queryFn: () => api.assemblyOrders(buildId) });
   const order = useQuery({ queryKey: orderKey, queryFn: () => api.assemblyOrder(id), enabled: !!id, refetchInterval: 60_000 });
-  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ordersKey }); await qc.invalidateQueries({ queryKey: orderKey }); }, onError: e => setError(e instanceof Error ? e.message : "The order did not change.") });
+  const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ordersKey }); await qc.invalidateQueries({ queryKey: orderKey }); }, onError: e => setError(errorSentence(e, "The order did not change.")) });
   const change = (operationName: string) => operation.mutate(async () => { await call("builds:change-assembly-order", { order_id: id, operation: operationName }); });
   const state = order.data?.assembly.state;
   return <section className="rounded border border-line p-3 space-y-3" data-testid="assembly-work-orders">

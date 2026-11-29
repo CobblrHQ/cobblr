@@ -10,6 +10,7 @@
 // Read-only is enforced server-side (withTenant); this is disclosure + the toggle.
 // See docs/modules/operator-impersonation.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { ShieldAlert, Eye, Pencil, X } from "lucide-react";
@@ -57,7 +58,7 @@ export function ImpersonationBanner() {
       setImpersonationMode(mode);
       setConfirmWrite(false);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't change mode");
+      setError(errorSentence(e, "Couldn't change mode"));
     } finally {
       setBusy(false);
     }

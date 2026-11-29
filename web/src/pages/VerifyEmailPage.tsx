@@ -1,12 +1,13 @@
 // /verify/:token — confirm an email address from a verification link. Public
 // (the token is the secret). Consumes the token on mount and shows the result.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { CheckCircle2, XCircle } from "lucide-react";
 import { usePageTitle } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { CobblestoneMark } from "../CobblestoneMark";
 
 type State = "working" | "ok" | "error";
@@ -32,7 +33,7 @@ export function VerifyEmailPage() {
       })
       .catch((err) => {
         setState("error");
-        setDetail(err instanceof ApiError ? err.message : "This verification link didn't work.");
+        setDetail(errorSentence(err, "This verification link didn't work."));
       });
   }, [token]);
 

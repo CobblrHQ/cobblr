@@ -12,14 +12,34 @@
 // Never in the way: a device with no IndexedDB, or one that refuses it (a
 // private window), keeps nothing and the door works as it did.
 
-const DB = "cobblr-kept-photos";
-const STORE = "photos";
+//
+// Kept for its person in one workspace, through the device's one keeper
+// (device-keeper.ts, #9823): a photo is offered and sent only to the person who
+// took it, signing out hides it rather than deleting it, and the same person
+// signing back in gets it back.
+import { deviceKeeper, keeperOwner, type KeeperOwner } from "./device-keeper";
+
+/** Where a kept photo waits: its owner, and the place it is meant for
+ *  ("acme:cover:part:42": workspace first, then door and record). */
+export interface KeptDoor {
+  owner: KeeperOwner;
+  where: string;
+}
+
+/** The door for this place and token, or null when nobody is signed in (then
+ *  nothing is kept). The workspace is the place's first part. */
+export function keptDoor(where: string, token: string | null | undefined): KeptDoor | null {
+  const owner = keeperOwner(token, where.split(":")[0] ?? "");
+  return owner ? { owner, where } : null;
+}
 
 export interface KeptPhoto {
-  /** This photo's own id, which is also its upload's Idempotency-Key. */
+  /** This photo's own id, which is also its upload's Idempotency-Key (and the
+   *  store's key, under both names, so a store made before the keeper reads it). */
+  id: string;
   key: string;
-  /** The door it was meant for: workspace, door and record, e.g. "acme:cover:part:42". A gallery keeps several. */
-  door: string;
+  /** The place it was meant for. A gallery keeps several. */
+  where: string;
   /** The photo's bytes. Never a Blob: WebKit refuses a Blob in IndexedDB in a
    *  private window, so an iPhone kept nothing (scan pipeline #9680). */
   bytes?: ArrayBuffer;
@@ -32,71 +52,40 @@ export interface KeptPhoto {
   lost: boolean;
 }
 
-function open(): Promise<IDBDatabase | null> {
-  return new Promise((resolve) => {
-    try {
-      const idb = (globalThis as { indexedDB?: IDBFactory }).indexedDB;
-      if (!idb) return resolve(null);
-      const req = idb.open(DB, 1);
-      req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: "key" });
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => resolve(null);
-      req.onblocked = () => resolve(null);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-async function run<T>(mode: IDBTransactionMode, work: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
-  const db = await open();
-  if (!db) return null;
-  try {
-    return await new Promise<T | null>((resolve) => {
-      const tx = db.transaction(STORE, mode);
-      const req = work(tx.objectStore(STORE));
-      tx.oncomplete = () => resolve(req.result ?? null);
-      tx.onerror = () => resolve(null);
-      tx.onabort = () => resolve(null);
-    });
-  } catch {
-    return null;
-  } finally {
-    db.close();
-  }
-}
+// The store kept photos have always had, under its own key path, so a photo
+// kept before the keeper is still found (and adopted by its person).
+const keeper = deviceKeeper<KeptPhoto>("cobblr-kept-photos", "photos", { keyPath: "key" });
 
 /** Keeps a photo meant for `door` under its own `key`, replacing that key's.
  *  False when this device would not keep it (no IndexedDB, a private window,
  *  storage full): the door then says so, never that it is waiting. */
-export async function keepPhoto(door: string, key: string, file: File, lost: boolean): Promise<boolean> {
-  const base = { key, door, name: file.name, type: file.type, lastModified: file.lastModified, lost };
+export async function keepPhoto(door: KeptDoor, key: string, file: File, lost: boolean): Promise<boolean> {
+  const base = { id: key, key, where: door.where, name: file.name, type: file.type, lastModified: file.lastModified, lost };
   // Its bytes where the browser will read them; else the file itself. Either
   // one a browser refuses (a private window, a file it will not read) leaves
   // the other to try, and only both refused is "not kept".
   const bytes = await file.arrayBuffer().catch(() => null);
-  if (bytes && (await run("readwrite", (s) => s.put({ ...base, bytes } satisfies KeptPhoto))) !== null) return true;
-  return (await run("readwrite", (s) => s.put({ ...base, blob: file } satisfies KeptPhoto))) !== null;
+  if (bytes && (await keeper.put(door.owner, { ...base, bytes }))) return true;
+  return keeper.put(door.owner, { ...base, blob: file });
 }
 
-/** The photos kept for `door`, oldest first, as the files they were. */
-export async function keptPhotos(door: string): Promise<{ key: string; file: File; lost: boolean }[]> {
-  const all = ((await run("readonly", (s) => s.getAll())) ?? []) as KeptPhoto[];
+/** The photos kept for `door`, oldest first, as the files they were. A photo
+ *  kept before the keeper named its person in its door ("<person>:<where>"):
+ *  it is that person's, and only theirs, from now on. */
+export async function keptPhotos(door: KeptDoor): Promise<{ key: string; file: File; lost: boolean }[]> {
+  const legacy = `${door.owner.person}:${door.where}`;
+  await keeper.adopt(door.owner, (r) => r.door === legacy);
+  const all = (await keeper.all(door.owner)) as (KeptPhoto & { door?: string })[];
   return all
-    .filter((k) => k.door === door)
+    .filter((k) => (k.where ?? (k.door === legacy ? door.where : undefined)) === door.where)
     .sort((a, b) => a.lastModified - b.lastModified)
     .filter((k) => k.bytes || k.blob)
-    .map((k) => ({ key: k.key, file: new File([(k.bytes ?? k.blob)!], k.name, { type: k.type, lastModified: k.lastModified }), lost: k.lost }));
+    .map((k) => ({ key: k.key ?? k.id, file: new File([(k.bytes ?? k.blob)!], k.name, { type: k.type, lastModified: k.lastModified }), lost: k.lost }));
 }
 
-/** Every kept photo on this device, for sign-out: another person must never see or send one. */
-export async function forgetKeptPhotos(): Promise<void> {
-  await run("readwrite", (s) => s.clear());
-}
-
-/** It landed, or the person let it go. */
-export async function forgetPhoto(key: string): Promise<void> {
-  await run("readwrite", (s) => s.delete(key));
+/** It landed, or its person let it go. Another person's photo is left alone. */
+export async function forgetPhoto(door: KeptDoor, key: string): Promise<void> {
+  await keeper.forget(door.owner, key);
 }
 
 /** An upload that failed for want of a connection (no answer, a gateway, or an

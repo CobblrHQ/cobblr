@@ -10,11 +10,12 @@
 // series is never a member here, whatever its metadata carries, and a
 // series the split moved aside (`split_dropped`) is not one.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Sparkles, X } from "lucide-react";
 import { useToast } from "@cobblr/platform-web";
-import { api, ApiError, type ScanInboxItem } from "../lib/api";
+import { api, type ScanInboxItem } from "../lib/api";
 import { scanInboxKeys } from "../lib/scan-inbox-keys";
 
 /** The field names a table gives the series a thing belongs to: the LEGO
@@ -101,7 +102,7 @@ export function SeriesBanner({ slug, items }: { slug: string; items: ScanInboxIt
       // would also hide a genuinely-new straggler; accepted keeps sweeping it in.
       setAccepted((a) => new Set([...a, v.series.toLowerCase()]));
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't apply that."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't apply that.")),
   });
   // Group pending items by series, splitting members by how confident the match
   // is: `vision` = the item's OWN vision series matches (canonical); `pullIn` =

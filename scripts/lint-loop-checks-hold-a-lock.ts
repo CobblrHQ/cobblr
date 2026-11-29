@@ -8,7 +8,7 @@
 // (A into B, B into A) each walk before the other lands, each pass, and both
 // are saved. So a file whose code refuses a loop (its refusal says so: "inside
 // itself", "a tag loop", "already made with this build", "containment cycle")
-// takes pg_advisory_xact_lock (or a helper that does: lockTree,
+// takes pg_advisory_xact_lock (or a helper that does: withPlaceLock, lockPlaces,
 // lockPlacements) around the walk and the write. A refusal that cannot race
 // (a thing naming itself, with no walk; a plan that writes nothing) says why
 // on a `// LOOP-SAFE: <why>` line on or just above it.
@@ -60,7 +60,7 @@ function* walk(dir: string): Generator<string> {
 /** A refusal of a loop, by what it says to the person (or its code). */
 export const LOOP_REFUSAL = /inside itself|contains? itself|containment cycle|would (?:create a |make a )?(?:tag )?loop|make a loop|already made with this build|into_itself|loop of rows/;
 /** The lock a loop check holds, taken directly or through a helper that takes it. */
-export const HOLDS_A_LOCK = /pg_advisory_xact_lock|\block(?:Tree|Placements)\(/;
+export const HOLDS_A_LOCK = /pg_advisory_xact_lock|\block(?:Tree|Placements|Places)\(|\bwithPlaceLock\(/;
 const SAFE = /\/\/\s*LOOP-SAFE:\s*\S/;
 
 /** The check. Return every violation in one file; an empty array is a pass. */

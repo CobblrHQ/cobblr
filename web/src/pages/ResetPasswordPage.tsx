@@ -2,11 +2,12 @@
 // Public (the token is the secret). On success the server returns a fresh
 // session, so we store it and hard-redirect into the app, logged in.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useParams } from "react-router-dom";
 import { KeyRound } from "lucide-react";
 import { usePageTitle, PasswordInput } from "@cobblr/platform-web";
-import { ApiError, api, setToken, type TokensStillWorking } from "../lib/api";
+import { api, setToken, type TokensStillWorking } from "../lib/api";
 import { TokensStillWork } from "../components/TokensStillWork";
 import { CobblestoneMark } from "../CobblestoneMark";
 
@@ -42,7 +43,7 @@ export function ResetPasswordPage() {
       // Hard-redirect so the AuthContext loads the new session.
       window.location.href = "/";
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn't reset your password.");
+      setError(errorSentence(err, "Couldn't reset your password."));
       setBusy(false);
     }
   }

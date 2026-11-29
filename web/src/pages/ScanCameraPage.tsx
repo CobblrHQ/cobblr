@@ -315,7 +315,7 @@ export function ScanCameraPage() {
   // again (lib/scanCapture.ts).
   // `lost`: its save failed for want of a connection, so it is sent again by
   // itself when the connection is back; a refusal waits for the person.
-  const [failedShot, setFailedShot] = useState<{ capture: Capture; lost?: boolean } | null>(null);
+  const [failedShot, setFailedShot] = useState<{ capture: Capture; lost?: boolean; stored?: boolean } | null>(null);
   /** The restored shot owed its one try (offerNextKept). */
   const sendRestored = useRef<string | null>(null);
   const [retryBusy, setRetryBusy] = useState(false);
@@ -1001,7 +1001,7 @@ export function ScanCameraPage() {
             }));
             await locations.refetch();
           } catch (e) {
-            nestFailed = e instanceof Error ? e.message : "";
+            nestFailed = errorSentence(e, "");
           }
         }
         setAreaId(decision.bin);
@@ -1235,7 +1235,7 @@ export function ScanCameraPage() {
             // unfindable; this one can be retyped into the manual field.
             showFilingNote(
             // failure-copy: the file request this code was sent with just threw; its message rides along.
-              `Couldn't file ${raw}${e instanceof ApiError ? `: ${e.message}` : ". Scan it again."}`,
+              `Couldn't file ${raw}${e instanceof ApiError ? `: ${errorSentence(e)}` : ". Scan it again."}`,
               "warn",
             );
           }
@@ -2037,7 +2037,10 @@ export function ScanCameraPage() {
         // lose it (lib/keptShots.ts).
         if (capture) {
           setFailedShot({ capture, lost: lostConnection(e) });
-          void keepShot(activeSlug, capture, lostConnection(e));
+          // A phone that would not keep it says so, never "still here".
+          void keepShot(activeSlug, capture, lostConnection(e)).then((stored) => {
+            if (!stored) setFailedShot((f) => (f?.capture.id === capture.id ? { ...f, stored: false } : f));
+          });
         }
         noteError(e);
       }
@@ -2320,12 +2323,12 @@ export function ScanCameraPage() {
     setRetryBusy(true);
     try {
       await saveShot(shot.capture);
-      await forgetShot(shot.capture.id);
+      await forgetShot(activeSlug, shot.capture.id);
       await offerNextKept();
     } catch (e) {
       // What the try settled is kept with it, so the next try sends the same.
-      void keepShot(activeSlug, shot.capture, lostConnection(e));
-      if (failedShotNow.current?.capture.id === shot.capture.id) setFailedShot({ capture: shot.capture, lost: lostConnection(e) });
+      const stored = await keepShot(activeSlug, shot.capture, lostConnection(e));
+      if (failedShotNow.current?.capture.id === shot.capture.id) setFailedShot({ capture: shot.capture, lost: lostConnection(e), stored });
       noteError(e);
     } finally {
       trying.current = false;
@@ -2365,9 +2368,9 @@ export function ScanCameraPage() {
   }, []);
   const discardShot = useCallback(async () => {
     if (!failedShot || trying.current) return;
-    await forgetShot(failedShot.capture.id);
+    await forgetShot(activeSlug, failedShot.capture.id);
     await offerNextKept();
-  }, [failedShot, offerNextKept]);
+  }, [activeSlug, failedShot, offerNextKept]);
 
   // What the DRAWER is showing. Deliberately NOT recent[0]: a barcode result is
   // owned by ScanResultModal, which calls the same onSaved, so the drawer used
@@ -2928,7 +2931,7 @@ export function ScanCameraPage() {
             batchId={batchIdRef.current}
             failed={
               failedShot
-                ? { retry: () => void retryShot(), discard: () => void discardShot(), busy: retryBusy }
+                ? { retry: () => void retryShot(), discard: () => void discardShot(), busy: retryBusy, stored: failedShot.stored !== false }
                 : null
             }
             undoBusy={undoBusy}

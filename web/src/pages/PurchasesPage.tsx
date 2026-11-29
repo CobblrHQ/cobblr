@@ -13,7 +13,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Plus, Receipt, Store, Trash2 } from "lucide-react";
-import { ApiError, api, type Order, type OrderItem, type OrderSummary, type VendorSummary, getToken } from "../lib/api";
+import { api, type Order, type OrderItem, type OrderSummary, type VendorSummary, getToken } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { formatStoredMoney, linesTotalLabel, fieldCurrency } from "@cobblr/platform-contract/money";
@@ -729,7 +729,7 @@ function OrderDetailModal({ orderId, onClose }: { orderId: string | null; onClos
       void qc.invalidateQueries({ queryKey: ["orders", activeSlug] });
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
   const [receiptView, setReceiptView] = useState<"none" | "render" | "original">("none");
   // The line a return is being started for ("" = the form, no line chosen).
@@ -1151,7 +1151,7 @@ function NewOrderModal({ open, onClose }: { open: boolean; onClose: () => void }
       onClose();
       navigate(`/purchases/${o.id}`);
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't create."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't create.")),
   });
 
   function submit(e: FormEvent) {
@@ -1272,7 +1272,7 @@ function VendorPicker({
     } catch (e) {
       // Kept as the order's own vendor text; only making it a vendor failed.
       onChange(null, name);
-      toast.error(e instanceof ApiError ? e.message : "Couldn't add the vendor.");
+      toast.error(errorSentence(e, "Couldn't add the vendor."));
     }
   };
 
@@ -1310,7 +1310,7 @@ function VendorsModal({ onClose, initialVendorId }: { onClose: () => void; initi
   const remove = useMutation({
     mutationFn: (id: string) => api.deleteVendor(activeSlug, id),
     onSuccess: () => { toast.success("Vendor deleted."); invalidate(); },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
 
   if (viewing) {
@@ -1573,7 +1573,7 @@ function VendorForm({
       return vendor ? api.updateVendor(slug, vendor.id, editOf(vendor, body)) : api.createVendor(slug, body);
     },
     onSuccess: () => { toast.success(vendor ? "Vendor updated." : "Vendor added."); onDone(); },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't save."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't save.")),
   });
 
   return (

@@ -6,7 +6,7 @@ import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Send, Bell, X, Copy } from "lucide-react";
 import { Modal, useToast, NumberField, SecretInput, NumberInput } from "@cobblr/platform-web";
-import { api, ApiError, type DigifabChannel, type DigifabRule, type DigifabCadence, type DigifabStep } from "../lib/api";
+import { api, type DigifabChannel, type DigifabRule, type DigifabCadence, type DigifabStep } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
 
 const lbl = "text-[10px] uppercase tracking-widest text-faint";
@@ -29,7 +29,7 @@ export function PrintUpdatesPanel({ slug }: { slug: string }) {
       pre_actions: r.pre_actions, post_actions: r.post_actions, enabled: r.enabled,
     }),
     onSuccess: () => { toast.success("Rule duplicated - tweak the copy"); void qc.invalidateQueries({ queryKey: ["digifab-rules", slug] }); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't duplicate"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't duplicate")),
   });
 
   return (
@@ -116,7 +116,7 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
       ? api.patchDigifabChannel(slug, editing.id, { label: label.trim(), enabled, ...(url.trim() ? { webhook_url: url.trim() } : {}) })
       : api.createDigifabChannel(slug, { label: label.trim(), webhook_url: url.trim() }),
     onSuccess: () => { toast.success(editing ? "Channel updated" : "Channel added"); setEditing(null); setLabel(""); setUrl(""); setAdding(false); inval(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add channel"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add channel")),
   });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteDigifabChannel(slug, id),
@@ -126,7 +126,7 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
   const test = useMutation({
     mutationFn: (id: string) => api.testDigifabChannel(slug, id),
     onSuccess: () => toast.success("Test sent - check the channel"),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Test failed"),
+    onError: (e) => toast.error(errorSentence(e, "Test failed")),
   });
 
   return (
@@ -218,7 +218,7 @@ function RuleEditor({
   const save = useMutation({
     mutationFn: () => (rule ? api.patchDigifabRule(slug, rule.id, body_()) : api.createDigifabRule(slug, body_())),
     onSuccess: onSaved,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save rule"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save rule")),
   });
   const del = useMutation({
     mutationFn: () => api.deleteDigifabRule(slug, rule!.id),
@@ -234,7 +234,7 @@ function RuleEditor({
       pre_actions: pre, post_actions: post,
     }),
     onSuccess: (r) => toast.success(`Sent to ${r.printer}. Check the channel`),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Test fire failed"),
+    onError: (e) => toast.error(errorSentence(e, "Test fire failed")),
   });
 
   const setCad = (i: number, patch: Partial<DigifabCadence>) => setCadence((c) => c.map((x, j) => (j === i ? { ...x, ...patch } : x)));

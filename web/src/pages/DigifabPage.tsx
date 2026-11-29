@@ -18,7 +18,7 @@ import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useInfiniteQuery, useQueryClient, useQueries } from "@tanstack/react-query";
 import { Plus, Trash2, Wifi, Printer, RefreshCw, Send, ListChecks, Boxes, X, ListPlus, ChevronRight, Share2, Ban, Layers, Sliders } from "lucide-react";
-import { ApiError, api, type DigifabConnection, type DigifabJob, type DigifabFleet, type BambuMode, type DigifabLibraryItem, type DigifabHistory, type DigifabRun, type DigifabFailureConfig, type DigifabDetector, type DigifabDetectorCatalogEntry } from "../lib/api";
+import { api, type DigifabConnection, type DigifabJob, type DigifabFleet, type BambuMode, type DigifabLibraryItem, type DigifabHistory, type DigifabRun, type DigifabFailureConfig, type DigifabDetector, type DigifabDetectorCatalogEntry } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useCan, useRoleAtLeast } from "../lib/can";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
@@ -467,13 +467,13 @@ function ShareMachinesModal({ slug, edgeConns, onClose }: { slug: string; edgeCo
       setLabel(""); setPicked(new Set());
       void qc.invalidateQueries({ queryKey: ["edge-shares", slug] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't create the share"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't create the share")),
   });
   const revoke = useMutation({
     // GATED-BY: ShareMachinesModal: DigifabPage opens this only from its Setup buttons drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
     mutationFn: (id: string) => api.revokeEdgeShare(slug, id),
     onSuccess: () => { toast.success("Access revoked"); void qc.invalidateQueries({ queryKey: ["edge-shares", slug] }); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't revoke"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't revoke")),
   });
   const toggle = (id: string) => setPicked((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
@@ -920,7 +920,7 @@ function FailureDetectionPanel({ slug }: { slug: string }) {
   const save = useMutation({
     mutationFn: (patch: Partial<DigifabFailureConfig>) => api.setDigifabFailureConfig(slug, patch),
     onSuccess: (d) => { qc.setQueryData(["digifab-failure-config", slug], d); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save")),
   });
   const c = cfg.data;
   // The threshold the slider is on while it is dragged; it saves on release.
@@ -1056,7 +1056,7 @@ function DetectorsModal({ slug, onClose }: { slug: string; onClose: () => void }
   const create = useMutation({
     mutationFn: () => api.createDigifabDetector(slug, { key, label, base_url: serverAddressToSave(baseUrl), api_key: apiKey || undefined }),
     onSuccess: () => { toast.success("Detector added"); setKey(""); setLabel(""); setBaseUrl(""); setApiKey(""); invalidate(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add detector"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add detector")),
   });
 
   const input = "input !py-1 !text-xs w-full";
@@ -1134,22 +1134,22 @@ function DetectorCard({ slug, det, cat, onChanged }: { slug: string; det: Digifa
       });
     },
     onSuccess: () => { toast.success("Saved"); setApiKey(""); setEditing(false); onChanged(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save")),
   });
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => api.updateDigifabDetector(slug, det.id, { enabled }),
     onSuccess: onChanged,
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't update"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update")),
   });
   const test = useMutation({
     mutationFn: () => api.testDigifabDetector(slug, det.id),
     onSuccess: (r) => r.ok ? toast.success("Reachable ✓" + (r.version ? ` · v${r.version}` : "")) : toast.error(r.detail ?? "Unreachable: no response"),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Test failed"),
+    onError: (e) => toast.error(errorSentence(e, "Test failed")),
   });
   const del = useMutation({
     mutationFn: () => api.deleteDigifabDetector(slug, det.id),
     onSuccess: () => { toast.success("Removed"); onChanged(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove")),
   });
 
   const input = "input !py-1 !text-xs w-full";
@@ -1274,7 +1274,7 @@ function PrinterRegister({ slug, detId, fleet, onDone }: { slug: string; detId: 
   const mirror = useMutation({
     mutationFn: () => api.mirrorDigifabDetectorPrinter(slug, detId, { connection_id: connId, device_id: needsDevice ? deviceId : undefined, watch: true, disable_source: needsDevice ? false : disableSource }),
     onSuccess: (r) => { toast.success((r.monitor ? "Added + watching" : "Printer added") + (r.source_disabled ? ` · ${productName()} poll stopped ✓` : " ✓")); setConnId(""); setDeviceId(""); onDone(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add")),
   });
 
   const [provider, setProvider] = useState("");
@@ -1284,7 +1284,7 @@ function PrinterRegister({ slug, detId, fleet, onDone }: { slug: string; detId: 
   const register = useMutation({
     mutationFn: () => api.registerDigifabDetectorPrinter(slug, detId, { name, provider, config, watch: true }),
     onSuccess: (r) => { toast.success(r.monitor ? "Registered + watching ✓" : "Registered ✓"); setName(""); setConfig({}); setProvider(""); onDone(); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't register"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't register")),
   });
 
   const input = "input !py-1 !text-xs w-full";
@@ -2692,7 +2692,7 @@ function LibrarySection({ slug }: { slug: string }) {
   const upload = useMutation({
     mutationFn: (file: File) => api.uploadDigifabLibrary(slug, file),
     onSuccess: (item) => { toast.success("Added to library"); if (item.kind === "lbrn2" && canRename) setMaterialItem(item); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Upload failed"),
+    onError: (e) => toast.error(errorSentence(e, "Upload failed")),
   });
   const itemsL = lib.data?.items ?? [];
   return (
@@ -2713,7 +2713,7 @@ function LibrarySection({ slug }: { slug: string }) {
           {itemsL.map((it) => <LibraryCard key={it.id} item={it} slug={slug} />)}
         </div>
       )}
-      {materialItem && <Modal open title="What material does this file need?" onClose={() => setMaterialItem(null)}><p className="mb-4">Save the thickness and minimum sheet size once for this prepared file. You can edit it later.</p><LaserMaterialForm onSave={async tag => { try { await api.renameDigifabLibrary(slug, materialItem.id, { laser_material: tag }); setMaterialItem(null); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Material could not be saved"); } }} /></Modal>}
+      {materialItem && <Modal open title="What material does this file need?" onClose={() => setMaterialItem(null)}><p className="mb-4">Save the thickness and minimum sheet size once for this prepared file. You can edit it later.</p><LaserMaterialForm onSave={async tag => { try { await api.renameDigifabLibrary(slug, materialItem.id, { laser_material: tag }); setMaterialItem(null); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); } catch (e) { toast.error(errorSentence(e, "Material could not be saved")); } }} /></Modal>}
     </section>
   );
 }
@@ -2730,7 +2730,7 @@ export function LibraryCard({ item, slug }: { item: DigifabLibraryItem; slug: st
   const del = useMutation({
     mutationFn: () => api.deleteDigifabLibrary(slug, item.id),
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Delete failed"),
+    onError: (e) => toast.error(errorSentence(e, "Delete failed")),
   });
   const size = item.size_bytes > 1_048_576 ? `${(item.size_bytes / 1_048_576).toFixed(1)} MB` : `${Math.max(1, Math.round(item.size_bytes / 1024))} KB`;
   return (
@@ -2776,7 +2776,7 @@ export function LibraryCard({ item, slug }: { item: DigifabLibraryItem; slug: st
       </div>
       {layoutOpen && <LaserLayoutPlanner slug={slug} item={item} onClose={() => setLayoutOpen(false)} />}
       {sendOpen && <LibrarySendModal item={item} slug={slug} onClose={() => setSendOpen(false)} />}
-      {materialOpen && <Modal open title="File material" onClose={() => setMaterialOpen(false)}><LaserMaterialForm initial={item.metadata?.laser_material} onSave={async tag => { try { await api.renameDigifabLibrary(slug, item.id, { laser_material: tag }); setMaterialOpen(false); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); } catch (e) { toast.error(e instanceof ApiError ? e.message : "Material could not be saved"); } }} /></Modal>}
+      {materialOpen && <Modal open title="File material" onClose={() => setMaterialOpen(false)}><LaserMaterialForm initial={item.metadata?.laser_material} onSave={async tag => { try { await api.renameDigifabLibrary(slug, item.id, { laser_material: tag }); setMaterialOpen(false); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); } catch (e) { toast.error(errorSentence(e, "Material could not be saved")); } }} /></Modal>}
     </div>
   );
 }
@@ -2807,7 +2807,7 @@ export function LibrarySendModal({ item, slug, onClose }: { item: DigifabLibrary
       return { job_id: job.id, status: "queued" };
     },
     onSuccess: () => { if (mode === "pool") { toast.success("Queued to the pool. It auto-assigns to a free machine"); sent(); } },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Send failed"),
+    onError: (e) => toast.error(errorSentence(e, "Send failed")),
   });
   const connList = conns.data?.items ?? [];
   const poolList = pools.data?.items ?? [];
@@ -3416,12 +3416,12 @@ export function ProductionRunsSection({ slug }: { slug: string }) {
       setName("");
       refresh();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't create the run"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't create the run")),
   });
   const patch = useMutation({
     mutationFn: (v: { id: string; body: { status?: "active" | "paused" | "cancelled" } }) => api.patchDigifabRun(slug, v.id, v.body),
     onSuccess: refresh,
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't update the run"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update the run")),
   });
 
   const items = runs.data?.items ?? [];

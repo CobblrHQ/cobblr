@@ -9,9 +9,14 @@
 // entity. `onAutoFetch` is optional (only entities with an auto-image flow, e.g.
 // machines, pass it).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { EntityPhoto, KeptPhotoNote, Lightbox, lostConnection, useKeptPhotos, usePhotoPick, useToast } from "@cobblr/platform-web";
-import { api, ApiError, getToken } from "../lib/api";
+import { api, getToken } from "../lib/api";
+
+/** Where a record's cover photo waits when it could not be sent: the door
+ *  EntityImageEdit keeps it at and sends it from. */
+export const coverWhere = (slug: string, keptKey: string) => `${slug}:cover:${keptKey}`;
 
 export function EntityImageEdit({
   slug,
@@ -54,7 +59,7 @@ export function EntityImageEdit({
   // A photo chosen offline is kept and sent when the connection is back,
   // never dropped (#4115, useKeptPhotos).
   const toast = useToast();
-  const kept = useKeptPhotos(`${slug}:cover:${keptKey ?? alt}`, send, { one: true, token: getToken() });
+  const kept = useKeptPhotos(coverWhere(slug, keptKey ?? alt), send, { one: true, token: getToken() });
   const pick = (file: File) => {
     if (file.type.startsWith("image/")) void kept.send(file);
     else toast.error("Pick an image file.");
@@ -147,7 +152,7 @@ export function usePhotoUpload(slug: string, onChange: (imagePath: string) => vo
       onChange(api.fileRawUrl(slug, f.id, "medium"));
       toast.success("Photo updated.");
     } catch (e) {
-      if (!lostConnection(e)) toast.error(e instanceof ApiError ? e.message : "Upload failed.");
+      if (!lostConnection(e)) toast.error(errorSentence(e, "Upload failed."));
       throw e;
     } finally {
       setUploading(false);

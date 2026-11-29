@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RecordFormModal, MoneyInput, useMoneyCurrency, usePhotoPick, useRunWithUndo, useToast, usePasteImage, NumberField } from "@cobblr/platform-web";
@@ -44,7 +45,7 @@ export function ReminderControls({ occurrence, refresh }: { occurrence: { id: st
   const [open, setOpen] = useState(false);
   const runWithUndo = useRunWithUndo();
   const change = useMutation({ mutationFn: (body: { mode: "snooze" | "stop" | "resume"; duration?: "week" | "month"; until?: string }) =>
-    runWithUndo({ actionId: "core-maintenance:reminders", args: { entry_id: occurrence.id, ...body } }, body.mode === "stop" ? "Reminders off." : body.mode === "resume" ? "Reminders back on." : "Reminders snoozed."), onSuccess: () => { refresh(); setChooseDate(false); }, onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't change reminders") });
+    runWithUndo({ actionId: "core-maintenance:reminders", args: { entry_id: occurrence.id, ...body } }, body.mode === "stop" ? "Reminders off." : body.mode === "resume" ? "Reminders back on." : "Reminders snoozed."), onSuccess: () => { refresh(); setChooseDate(false); }, onError: (e) => toast.error(errorSentence(e, "Couldn't change reminders")) });
   const stopped = !!occurrence.nag_stopped_at;
   const snoozed = !!occurrence.nag_snoozed_until && new Date(occurrence.nag_snoozed_until) > new Date();
   return <div className="space-y-2 text-xs">
@@ -65,7 +66,7 @@ export function Renewals({ ctx, schedules }: { ctx: EntityDetailPanelCtx; schedu
   const [renewing, setRenewing] = useState<MaintenanceSchedule | null>(null);
   const fields = useQuery({ queryKey: ["renewal-fields", ctx.slug, ctx.kind, ctx.entityId], queryFn: () => api.maintenanceRenewalFields(ctx.slug, ctx.kind ?? "", ctx.entityId), enabled: !!ctx.kind, meta: { kinds: ctx.kind ? [ctx.kind] : [] } });
   const refresh = () => { void qc.invalidateQueries({ predicate: (q) => q.queryKey.includes(ctx.entityId) || q.queryKey.includes("maintenance") || q.queryKey.includes("attention") }); };
-  const end = useMutation({ mutationFn: (id: string) => api.endMaintenanceRenewal(ctx.slug, id), onSuccess: refresh, onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't end renewal") });
+  const end = useMutation({ mutationFn: (id: string) => api.endMaintenanceRenewal(ctx.slug, id), onSuccess: refresh, onError: (e) => toast.error(errorSentence(e, "Couldn't end renewal")) });
   const cards = (fields.data?.fields ?? []).map((f) => ({ label: f.label, field: f.key, value: f.value, schedule: schedules.find((s) => s.expiry_field === f.key) }));
   for (const s of schedules.filter((s) => s.anchor && !cards.some((c) => c.schedule?.id === s.id))) cards.push({ label: s.name, field: s.expiry_field ?? "", value: s.current_expiry, schedule: s });
   return <div className="space-y-3" data-testid="renewals">
@@ -99,7 +100,7 @@ function RenewalSetup({ ctx, initial, close, refresh }: { ctx: EntityDetailPanel
     if (s) return runWithUndo({ actionId: "core-maintenance:update-schedule", args: { schedule_id: s.id, ...rule, ...(opened ? { [EDITED_FROM_ARG]: opened } : {}) } }, `${s.name} changed.`);
     const [mod, type] = (ctx.kind ?? "").split(":");
     return api.createMaintenanceSchedule(ctx.slug, { ...rule, entity_module: mod!, entity_type: type!, entity_id: ctx.entityId, expiry_field: initial.field || null });
-  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save renewal") });
+  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(errorSentence(e, "Couldn't save renewal")) });
   // draft-not-kept: a schedule's few short fields, read off a document the person still holds.
   return <RecordFormModal open onClose={close} title={s ? `Change ${initial.label.toLowerCase()}` : `Add ${initial.label.toLowerCase()}`}><form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
     {!initial.field && <label className="block text-sm">Name<input className={input} aria-label="Renewal name" value={name} required onChange={(e) => setName(e.target.value)} /></label>}
@@ -138,7 +139,7 @@ function RenewalDialog({ slug, schedule, close, refresh }: { slug: string; sched
     return api.renewMaintenanceSchedule(slug, schedule.id, { new_expiry: expiry, term_start: start,
       ...(keepMoney ? {} : { cost_cents: cost, currency }), reference: reference || null,
       ...(keepQuantity ? {} : { quantity }), file_id: uploaded?.id });
-  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save renewal") });
+  }, onSuccess: () => { refresh(); close(); }, onError: (e) => toast.error(errorSentence(e, "Couldn't save renewal")) });
   return <RecordFormModal open onClose={close} title={`${schedule.name} renewed`}><form ref={formRef} className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
     <label className="block text-sm">Term start<input className={input} type="date" aria-label="Term start" required min={schedule.current_expiry?.slice(0, 10)} value={start} onChange={(e) => setStart(e.target.value)} /></label>
     <label className="block text-sm">New expiry<input className={input} type="date" aria-label="New expiry" required min={start} value={expiry} onChange={(e) => setExpiry(e.target.value)} /></label>

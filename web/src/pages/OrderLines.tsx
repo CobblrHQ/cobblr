@@ -10,13 +10,14 @@
 // count is where that correction belongs, and the server refuses it too
 // (line-edit.ts).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { parcelWords } from "../features/purchases/parcelWords";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
 import { MoneyInput, editOf, useMoneyCurrency, RelationSelect, useConfirm, useToast, NumberInput } from "@cobblr/platform-web";
-import { ApiError, api, type Order, type OrderItem } from "../lib/api";
+import { api, type Order, type OrderItem } from "../lib/api";
 import { StartReturnButton } from "./OrderReturns";
 import { usePurchaseLineActions } from "./purchaseLineActions";
 
@@ -75,7 +76,7 @@ export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
       setOpen(false);
       toast.success(arrived && addToStock && partId ? "Line added, and its stock with it." : "Line added.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't add the line."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't add the line.")),
   });
 
   const qtyOk = Number(qty) > 0;
@@ -162,7 +163,7 @@ export function OrderLineKind({ slug, order, item }: { slug: string; order: Orde
       void qc.invalidateQueries({ queryKey: ["order-lines-in-inbox", slug, order.id] });
       toast.success(r.existed ? "It is already in the scan inbox." : "Added to the scan inbox, ready to file.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't make it an item."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't make it an item.")),
   });
   if (!kind) return null;
   if (kind === "charge") {
@@ -261,7 +262,7 @@ export function AddTrackingSheet({ slug, order, items, onClose }: { slug: string
       toast.success(r.mode === "order" ? `Tracking ${r.tracking_number} added to the order.` : `Tracking ${r.tracking_number} added to ${r.lines.length} line${r.lines.length === 1 ? "" : "s"}.`);
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't add the tracking number."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't add the tracking number.")),
   });
   return (
     <form
@@ -360,7 +361,7 @@ export function OrderLineControls({ slug, order, item, onStartReturn }: { slug: 
       setEditing(false);
       toast.success("Line saved.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't save the line."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't save the line.")),
   });
   const remove = useMutation({
     mutationFn: () => api.removeOrderItem(slug, order.id, item.id),
@@ -368,7 +369,7 @@ export function OrderLineControls({ slug, order, item, onStartReturn }: { slug: 
       refresh();
       toast.success("Line removed.");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove the line."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't remove the line.")),
   });
 
   async function askRemove() {

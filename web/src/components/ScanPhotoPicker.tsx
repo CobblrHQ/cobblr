@@ -141,7 +141,7 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
       const fileId = capture.fileId;
       // Taken back as the upload finished: nothing was made from it (#9271).
       if (wasTakenBack(key)) {
-        void forgetShot(capture.id);
+        void forgetShot(slug, capture.id);
         void api.takeBackScanPicture(slug, { file_id: fileId }).catch(() => {});
         return "gone";
       }
@@ -153,11 +153,11 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
       // once: a retry sends the scan the first try sent.
       if (capture.code === undefined) capture.code = await decodeBarcodeImage(capture.file).catch(() => null);
       if (wasTakenBack(key)) {
-        void forgetShot(capture.id);
+        void forgetShot(slug, capture.id);
         return "gone";
       }
       const scanned = await api.scanBarcode(slug, captureScanBody({ ...capture, fileId }), { idempotencyKey: keys.scan });
-      void forgetShot(capture.id);
+      void forgetShot(slug, capture.id);
       // Its answer came after the X: the row goes the way a discard goes, and
       // nothing here says it was added (#9271).
       if (wasTakenBack(key)) {
@@ -187,20 +187,21 @@ export function useScanIntake(slug: string, opts: ScanIntakeOptions): ScanIntake
       return (scanned.suggested_metadata as { reading_receipt?: boolean } | null)?.reading_receipt ? "receipt" : "added";
     } catch (e) {
       if (wasTakenBack(key)) {
-        void forgetShot(capture.id);
+        void forgetShot(slug, capture.id);
         return "gone";
       }
       // A personal document is not a failure: the upload door already
       // opened its card on the personal path (sendUpload), so the picture
       // just leaves the inbox, with no error beside the card that read it.
       if (isPersonalDocument(e)) {
-        void forgetShot(capture.id);
+        void forgetShot(slug, capture.id);
         dropPending(slug, key);
         return "gone";
       }
       // What the try settled is kept with it, so the next try sends the same.
-      void keepShot(slug, capture);
       updatePending(slug, key, { stage: "failed" });
+      // A device that would not keep it says so on its card (#4115).
+      void keepShot(slug, capture).then((kept) => updatePending(slug, key, { unkept: !kept }));
       toast.error(`${capture.file.name}: ${errorSentence(e)}`);
       throw e;
     }

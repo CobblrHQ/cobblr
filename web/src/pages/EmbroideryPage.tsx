@@ -755,6 +755,7 @@ export function EmbroideryPage() {
                 void perform(async () => {
                   if (file.size > 2 * 1024 * 1024)
                     throw new Error("Choose a file smaller than 2 MB.");
+                  // photo-not-kept: a design file picked from this computer stays there; a failed import is said and picked again.
                   const stored = await api.uploadFile(slug, file);
                   await mutate("import_design", undefined, {
                     file_id: stored.id,

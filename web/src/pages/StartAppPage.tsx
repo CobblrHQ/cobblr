@@ -13,6 +13,7 @@
 // AS the app rather than as a plain workspace; neither, a plain sentence and
 // the waitlist, and nothing to fill in.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "@cobblr/platform-web";
 import { PasswordInput } from "@cobblr/platform-web";
@@ -20,7 +21,6 @@ import { useState, type FormEvent } from "react";
 import { authorizeHref, rememberedSource } from "../lib/identity-door";
 import { AccountCard } from "../components/AccountCard";
 import { useParams } from "react-router-dom";
-import { ApiError } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { getManagedAppMeta } from "../lib/managed-apps";
 import { managedAppCopy } from "../lib/managed-app-copy";
@@ -96,7 +96,7 @@ export function StartAppPage() {
       const first = meta!.firstRunPath && isTouchPrimary() ? meta!.firstRunPath.replace(/^\//, "") : "";
       window.location.assign(slug ? `/w/${slug}/${first}` : "/");
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "Couldn’t create your account. Try again.");
+      setError(errorSentence(err, "Couldn’t create your account. Try again."));
       setBusy(false);
     }
   }

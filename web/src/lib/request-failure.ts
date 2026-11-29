@@ -27,5 +27,6 @@ export function requestFailureOf(err: unknown): RequestFailure {
   // account's answer, with its own words, not the network being asked to wait.
   if (err.status === 429 && err.code === "rate_limited") return { kind: "busy", retryAfterSec: err.retryAfterSec ?? null };
   if (err.status >= 500) return { kind: "server", status: err.status };
+  // failure-text-ok: a refusal's own sentence, carried to the door that says it.
   return { kind: "refused", status: err.status, message: err.message };
 }

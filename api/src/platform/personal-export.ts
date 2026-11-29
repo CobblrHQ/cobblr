@@ -20,6 +20,7 @@ import { meta } from "../db/meta.js";
 import { log as logActivity } from "./activity.js";
 import { sendAuthEmail } from "./hosted-seams.js";
 import { productName } from "./product-name.js";
+import { readableHistory } from "./readable-history.js";
 
 export const PERSONAL_EXPORT_DAYS = 7;
 const ONE_PER_MS = 24 * 3_600_000;
@@ -73,13 +74,24 @@ export async function personalExportFiles(userId: string): Promise<Record<string
     .select(["channel", "mode", "deliver_at_minute", "timezone", "schedule_mode", "schedule_deliver_at_minute"])
     .where("user_id", "=", userId)
     .execute();
-  const activity = await meta
+  const lines = await meta
     .selectFrom("activity_log as a")
     .leftJoin("orgs as o", "o.id", "a.org_id")
-    .select(["a.occurred_at", "o.slug as workspace", "a.action", "a.module_name", "a.entity_type", "a.entity_id", "a.diff"])
+    .select(["a.org_id", "a.occurred_at", "o.slug as workspace", "a.action", "a.module_name", "a.entity_type", "a.entity_id", "a.diff"])
     .where("a.user_id", "=", userId)
     .orderBy("a.occurred_at")
     .execute();
+  // Each line as its writer may read it now (readable-history.ts): an edit's line kept the record's whole earlier row
+  // and every field it touched. A workspace they no longer belong to is not theirs to read: its lines keep no diff.
+  const roleIn = new Map((await meta.selectFrom("org_memberships").select(["org_id", "role"]).where("user_id", "=", userId).execute()).map((m) => [m.org_id, m.role]));
+  const readable = new Map<number, unknown>();
+  const byOrg = new Map<string, number[]>();
+  lines.forEach((l, n) => { if (l.org_id && roleIn.has(l.org_id)) byOrg.set(l.org_id, [...(byOrg.get(l.org_id) ?? []), n]); });
+  for (const [orgId, at] of byOrg) {
+    const diffs = await readableHistory(orgId, { userId, role: roleIn.get(orgId)! }, at.map((n) => lines[n]!));
+    at.forEach((n, k) => readable.set(n, diffs[k]));
+  }
+  const activity = lines.map(({ org_id: _org, diff: _raw, ...l }, n) => ({ ...l, diff: readable.get(n) ?? null }));
   const feedback = await meta
     .selectFrom("feedback")
     .select(["type", "message", "status", "created_at"])

@@ -5,10 +5,11 @@
 //   • Built-in units: the canonical catalog, read-only, grouped by category.
 //   • Custom units: add your own (a "spool", a "skein"), delete them.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { ApiError, api, type UnitDef, type UnitDisplayMode } from "../lib/api";
+import { api, type UnitDef, type UnitDisplayMode } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useToast, usePageTitle, formatQuantity } from "@cobblr/platform-web";
 
@@ -38,7 +39,7 @@ export function UnitsPage() {
       void qc.invalidateQueries({ queryKey: ["core-units", slug] });
       toast.success("Display mode updated.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't update"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't update")),
   });
 
   const all: UnitDef[] = [...(units.data?.builtins ?? []), ...(units.data?.custom ?? [])];
@@ -118,7 +119,7 @@ function AddCustomUnit({ slug }: { slug: string }) {
       setCode(""); setSymbol(""); setName(""); setPlural(""); setErr(null);
     },
     onError: (e) => {
-      const m = e instanceof ApiError ? e.message : "Couldn't add";
+      const m = errorSentence(e, "Couldn't add");
       setErr(m); toast.error(m);
     },
   });
@@ -176,7 +177,7 @@ function UnitList({ title, rows, slug, deletable }: { title: string; rows: UnitD
       void qc.invalidateQueries({ queryKey: ["core-units", slug] });
       toast.success("Removed.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't remove"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't remove")),
   });
   const byCat: Record<string, UnitDef[]> = {};
   for (const u of rows) (byCat[u.category] ||= []).push(u);

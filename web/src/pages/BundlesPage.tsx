@@ -216,7 +216,7 @@ export function BundlesPage() {
       void qc.invalidateQueries({ queryKey: ["installed-renderers", slug] });
       toast.success("Preview uninstalled. Your files are kept.");
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't uninstall the preview."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't uninstall the preview.")),
   });
   async function onUninstallRenderer(name: string) {
     const ok = await confirm({ title: `Uninstall ${name}?`, message: "This workspace will stop using this preview. Your files will be kept.", confirmLabel: "Uninstall preview", destructive: true });

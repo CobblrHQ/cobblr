@@ -319,7 +319,7 @@ function ResumeSheet({ requestId }: { requestId: string }) {
     },
     onError: (e) => {
       if (e instanceof ApiError && (e.code === "stale" || e.code === "not_approved" || e.code === "no_resume")) {
-        setStale(e.message);
+        setStale(errorSentence(e));
         // A yes taken back between opening this and pressing Finish: read the
         // request again, so the sheet offers asking again instead of a dead end.
         void qc.invalidateQueries({ queryKey: ["approval-request", activeSlug, requestId] });

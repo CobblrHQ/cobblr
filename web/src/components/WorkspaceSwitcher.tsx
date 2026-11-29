@@ -8,13 +8,14 @@
 // the URL slug is an advanced/risky opt-in). Shared workspaces stay grouped
 // below in their persisted order.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { useNavigate } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { Star, ChevronDown, GripVertical, LogOut, Pencil, Plus, Sliders, Users } from "lucide-react";
 import { useSortKit, type SortKit } from "./sort-kit-static";
-import { ApiError, api, type OrgMembership } from "../lib/api";
+import { api, type OrgMembership } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { displaySlug, slugifyHandle } from "../lib/workspaceSlug";
@@ -87,7 +88,7 @@ export function WorkspaceSwitcher({ inline = false }: { inline?: boolean } = {})
   const defaultMut = useMutation({
     mutationFn: (slug: string | null) => api.setDefaultWorkspace(slug),
     onSuccess: () => { void refreshMe(); },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't set the default"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't set the default")),
   });
   function toggleDefault(slug: string, isDefault: boolean) {
     setOrgs(orgs.map((o) => ({ ...o, is_default: o.slug === slug ? !isDefault : false })));
@@ -516,7 +517,7 @@ export function RenameWorkspaceModal({
       }
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't rename the workspace.");
+      toast.error(errorSentence(e, "Couldn't rename the workspace."));
     },
   });
 
@@ -660,7 +661,7 @@ export function CreateWorkspaceModal({
       onCreated(r.slug);
     },
     onError: (e: unknown) => {
-      toast.error(e instanceof ApiError ? e.message : "Couldn't create workspace.");
+      toast.error(errorSentence(e, "Couldn't create workspace."));
     },
   });
 

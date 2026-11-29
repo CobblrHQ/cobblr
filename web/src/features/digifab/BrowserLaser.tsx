@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import {createContext,useEffect,useRef,useState,type ReactNode} from "react";
 import type {SerialPortLike} from "@cobblr/platform-web";
 import type {LaserController} from "@cobblr/digifab/laser-controller";
@@ -33,7 +34,7 @@ export function BrowserLaserProvider({children}:{children:ReactNode}){
    stillConnecting();
    await connectBrowserLaser({port,slug,active,stillConnecting,setMachine,setError});
   }catch(failure){
-   setError(failure instanceof Error?failure.message:"The browser serial machine could not connect.");
+   setError(errorSentence(failure, "The browser serial machine could not connect."));
   }finally{setBusy(false);}
  };
  return <BrowserLaserContext.Provider value={{machine,busy,error,connect,disconnect}}>{children}</BrowserLaserContext.Provider>;

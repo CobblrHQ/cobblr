@@ -12,9 +12,10 @@
 // linked an account is how a product loses the right to send them. So: say it,
 // offer the one action that fixes it, and let it be chosen.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MessageSquareOff } from "lucide-react";
-import { ApiError, api, type NotificationChannelBinding } from "../lib/api";
+import { api, type NotificationChannelBinding } from "../lib/api";
 import { useToast } from "@cobblr/platform-web";
 import { discordConnectable } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";
@@ -50,7 +51,7 @@ export function DiscordUnsubscribedCallout({
       toast.success("Discord will get your notifications from now on.");
       void qc.invalidateQueries({ queryKey: ["notification-channels", orgId] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Could not set that up."),
+    onError: (e) => toast.error(errorSentence(e, "Could not set that up.")),
   });
 
   // Only the state this exists for: a working link with nothing routed to it.

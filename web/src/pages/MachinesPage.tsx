@@ -21,7 +21,7 @@ import { ModuleInstanceChooser, namedInstances } from "../components/ModuleInsta
 import { queueLabelsBulk } from "../lib/queue-label";
 import { usePersistedState } from "../lib/use-persisted-state";
 import { usePublishChatContext } from "../lib/chat-context";
-import { ApiError, api, type Machine, type OrgModuleListItem, type PlatformFieldDef, type SavedView, type BambuDiscoveredDevice, type DigifabConnection, type DigifabDevice, type DigifabFleetDevice, getToken } from "../lib/api";
+import { api, type Machine, type OrgModuleListItem, type PlatformFieldDef, type SavedView, type BambuDiscoveredDevice, type DigifabConnection, type DigifabDevice, type DigifabFleetDevice, getToken } from "../lib/api";
 import { fleetStatusChip, indexFleetByMachine } from "../lib/fleet-status";
 import { ContributedPageTab, ContributedDetailPanels, hasPageTab } from "../panels/registry";
 import { DirectManagerConnect } from "../components/DirectManagerConnect";
@@ -1245,7 +1245,7 @@ export function MachineDetailModal({
       void qc.invalidateQueries({ queryKey: ["machines", activeSlug] });
       onClose();
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't delete."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't delete.")),
   });
 
   const [notesOpen, setNotesOpen] = useState(false);
@@ -1659,7 +1659,7 @@ export function NewMachineModal({
     onSuccess: () => {
       toast.success(`${words.Manager} enabled.`);
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't enable."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't enable.")),
   });
 
   const KINDS: { id: string; label: string; manufacturer?: string; sub: string }[] = [
@@ -1806,7 +1806,7 @@ export function NewMachineModal({
         navigate(`/machines/${m.id}`);
       }
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't create."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't create.")),
   });
 
   function submit(e: FormEvent) {

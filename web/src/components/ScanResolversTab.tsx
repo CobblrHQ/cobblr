@@ -2,6 +2,7 @@
 // URL (e.g. a Polar Filament spool QR) is matched, fetched, and mapped to a
 // product by a DATA manifest — no code per vendor. Built-ins ship with Cobblr;
 // operators add their own here. Backed by /super-admin/scan-url-resolvers.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -207,7 +208,7 @@ function EditModal({
       toast.success("Saved.");
       onSaved();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save. Check the manifest."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save. Check the manifest.")),
   });
   return (
     <Modal open onClose={onClose} title={row ? `Edit ${row.label}` : "Add a vendor resolver"} size="lg">

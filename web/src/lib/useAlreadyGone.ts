@@ -2,6 +2,7 @@
 // date. The filing doors hold it and say so; this is the one answer they
 // offer beside filing the rest. It resolves the rows without adding stock,
 // and Undo reopens them (#9274).
+import { errorSentence } from "@cobblr/platform-web";
 import { useToast } from "@cobblr/platform-web";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,7 +34,7 @@ export function useAlreadyGone(slug: string) {
         },
       });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Couldn't mark those gone");
+      toast.error(errorSentence(e, "Couldn't mark those gone"));
     }
   };
   /** Say how many are past their shelf life and offer "Already gone" for them. */

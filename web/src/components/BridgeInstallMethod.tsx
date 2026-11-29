@@ -2,13 +2,14 @@
 // one-line install with a pairing code (the default, nothing secret pasted),
 // or Docker with the bridge's token. One component, so the two ways stay the
 // same everywhere a bridge is installed.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { bridgeInstallCommands, bridgeOneLineInstall, bridgeTokenName } from "@cobblr/platform-contract/edge-channel";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { LightBurnPairing, type BridgeInstallOS } from "./LightBurnPairing";
 import { desktopBridgeAction } from "../lib/desktop-bridge";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { SegmentedChoice, useToast } from "@cobblr/platform-web";
 import { randomId } from "@cobblr/platform-contract/random-id";
 
@@ -45,7 +46,7 @@ export function BridgeInstallMethod({
       setPairing(r);
       onStarted?.(method === "desktop" ? "" : bid);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't make a code."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't make a code.")),
   });
   const oneLine = pairing && method === "windows" ? `& ([scriptblock]::Create((Invoke-RestMethod "${window.location.origin}/api/v1/edge/install-windows.ps1"))) -Code ${pairing.code}` : pairing ? bridgeOneLineInstall(window.location.origin, pairing.code).replace("/install.sh", method === "mac" ? "/install-mac.sh" : "/install.sh") : "";
 
@@ -55,7 +56,7 @@ export function BridgeInstallMethod({
       setToken(r.token);
       onStarted?.(method === "desktop" ? "" : bid);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't generate a token."),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't generate a token.")),
   });
   const tok = token ?? "<generate the token first>";
   const { run: cmd, compose } = bridgeInstallCommands({ relayUrl, token: tok, bridgeId: bid });

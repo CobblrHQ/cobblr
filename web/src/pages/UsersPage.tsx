@@ -6,11 +6,12 @@
 // ONCE. We render it in a "copy this and hand it off" card the
 // admin can leave open until they've shared it.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ClipboardCopy, Plus, RefreshCw, Smartphone } from "lucide-react";
 import { useToast, usePageTitle, Modal } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
 import { SignInTheirPhone } from "../components/SignInTheirPhone";
@@ -69,7 +70,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       setOpen(false);
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't create"),
+      toast.error(errorSentence(e, "Couldn't create")),
   });
 
   const regen = useMutation({
@@ -85,7 +86,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       toast.success("Temp password generated.");
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't reset"),
+      toast.error(errorSentence(e, "Couldn't reset")),
   });
 
   function submit(e: FormEvent) {

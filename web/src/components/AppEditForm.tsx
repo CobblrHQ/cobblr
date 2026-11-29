@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { EDITED_FROM_ARG } from "@cobblr/platform-contract/edited-from";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -73,7 +74,7 @@ export function AppEditForm({ slug, kind, only, theme }: { slug: string; kind: s
       void qc.invalidateQueries({ queryKey: ["app-view-data", slug] });
       void qc.invalidateQueries({ queryKey: ["app-stat-data", slug] });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That did not save.");
+      setError(errorSentence(e, "That did not save."));
     } finally {
       setBusy(false);
     }

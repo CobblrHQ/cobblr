@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import type { BasicPrior } from "@cobblr/platform-contract/basics-limits";
 import { randomId } from "@cobblr/platform-contract/random-id";
 import type { ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
@@ -643,7 +644,7 @@ export const aiApi = {
       if (error instanceof ApiError && error.status >= 400 && error.status < 500) return {
         run_id: runId, ok: false, done: 0, failed: 1,
         // 404-is: an-older-api: the durable execution door is absent until the API updates
-        message: error.status === 404 ? "That command isn't available. Refresh the page and try again." : error.message,
+        message: error.status === 404 ? "That command isn't available. Refresh the page and try again." : errorSentence(error),
       };
       throw error;
     }

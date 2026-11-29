@@ -12,7 +12,7 @@ import { useMemo, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { Modal, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
-import { ApiError, api, type CustomRole } from "../lib/api";
+import { api, type CustomRole } from "../lib/api";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
@@ -47,7 +47,7 @@ export function RolesPage({ embedded = false }: { embedded?: boolean } = {}) {
       void qc.invalidateQueries({ queryKey: ["custom-roles", activeSlug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't delete"),
+      toast.error(errorSentence(e, "Couldn't delete")),
   });
 
   const assign = useMutation({
@@ -366,7 +366,7 @@ function RoleEditorModal({
       }
       onSaved();
     } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : "Couldn't save");
+      toast.error(errorSentence(err, "Couldn't save"));
     }
   }
 

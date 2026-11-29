@@ -24,6 +24,7 @@
 // and if that were the only door then a spam folder would lock them out of
 // the workspace they just decided to keep. So they can choose a password
 // right here, and the strip at the foot of the page opens this same view.
+import { errorSentence } from "@cobblr/platform-web";
 import { KeepExamples } from "./KeepExamples";
 import { useEffect, useState } from "react";
 import { Modal, PasswordInput } from "@cobblr/platform-web";
@@ -128,7 +129,7 @@ export function SandboxSaveModal({
       onKept?.({ email: to, expires_at: res.expires_at, emailed: res.emailed });
     } catch (err) {
       setError(
-        err instanceof ApiError && err.status === 409 ? err.message : "We could not save that. Please try again.",
+        err instanceof ApiError && err.status === 409 ? errorSentence(err) : "We could not save that. Please try again.",
       );
     } finally {
       setBusy(null);

@@ -2,11 +2,12 @@
 // it. A change is only asked for here: a link goes to the new address and
 // nothing changes until it is used (api/src/platform/email-change.ts). An
 // account managed by the central account service changes its address there.
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { PasswordInput, useToast } from "@cobblr/platform-web";
-import { ApiError, api } from "../lib/api";
+import { api } from "../lib/api";
 
 export function ChangeEmailSection({ email }: { email: string }) {
   const toast = useToast();
@@ -24,7 +25,7 @@ export function ChangeEmailSection({ email }: { email: string }) {
       void qc.invalidateQueries({ queryKey: ["me", "email"] });
       toast.success(`Check ${r.pending} for a link. Nothing changes until you open it.`);
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't ask for the change"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't ask for the change")),
   });
   // A magic-link account has no password to ask for; a recent sign-in is
   // its proof, and the server says so plainly if it is not recent.

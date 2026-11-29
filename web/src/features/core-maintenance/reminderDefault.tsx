@@ -2,6 +2,7 @@
 // renewal keeps reminding, unless its own schedule says otherwise. A section
 // on Configuration → Notifications (contributes.panels, surface
 // "configuration-section"); that page renders it without naming this module.
+import { errorSentence } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToast } from "@cobblr/platform-web";
 import { api, type OverdueCadence } from "../../lib/api";
@@ -22,7 +23,7 @@ export function ReminderDefaultSection({ ctx }: { ctx: ConfigSectionCtx }) {
       void qc.invalidateQueries({ queryKey: ["maintenance-reminder-default", ctx.slug] });
       toast.success("Overdue reminder cadence saved.");
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save reminders"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save reminders")),
   });
   if (preferences.isError) return <p className="text-sm text-faint">The reminder cadence could not be read. Reload to try again.</p>;
   if (!preferences.data) return <p className="text-sm text-faint">Loading…</p>;

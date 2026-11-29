@@ -10,7 +10,7 @@
 // Pulled out of LocationsPage's inline implementation per
 // 2026-05-25-audit.md S4 (bulk-print parity).
 
-import { getToken } from "./api";
+import { ApiError, request } from "./api/client";
 import { errorSentence } from "@cobblr/platform-web";
 
 export interface QueueLabelInput {
@@ -27,70 +27,51 @@ export interface QueueLabelInput {
   qty?: number;
 }
 
-function auth(): Record<string, string> {
-  const t = getToken();
-  return t ? { Authorization: `Bearer ${t}` } : {};
-}
-
 /** Mint (or reuse an existing active) QR token for the entity, then
- *  enqueue a label-print row. Throws on the first network failure;
- *  callers loop + track success/fail per entity. */
+ *  enqueue a label-print row. Throws on the first failure; callers loop +
+ *  track success/fail per entity.
+ *
+ *  Both go through the api client (request), never a bare fetch: a write sent
+ *  again while its outcome is unknown carries the same Idempotency-Key, so a
+ *  print whose reply was lost, pressed again, is one label in the queue, not
+ *  two out of the printer; and one made offline is kept and sent when the
+ *  connection is back (#4115). */
 export async function queueLabel(input: QueueLabelInput): Promise<void> {
   const { slug, entityKind, entityId, description } = input;
-  // 1. Try to reuse an active token to avoid littering the table on
-  //    repeated bulk prints. The server hands back scan_url — the full URL
-  //    to encode, built from the workspace's effective base (custom label
-  //    base URL if set, else the serving origin). Never guess the origin here.
-  let scanUrl: string | null = null;
-  const list = await fetch(
-    `/api/v1/orgs/${slug}/modules/labels/qr/tokens?entity_kind=${encodeURIComponent(entityKind)}&entity_id=${encodeURIComponent(entityId)}`,
-    { headers: auth() },
-  );
-  if (list.ok) {
-    const data = (await list.json()) as {
-      items: Array<{ scan_url: string; revoked_at: string | null }>;
-    };
-    const active = data.items.find((t) => !t.revoked_at);
-    if (active) scanUrl = active.scan_url;
-  }
+  // 1. Reuse an active token so repeated bulk prints do not litter the table.
+  //    The server hands back scan_url, the full URL to encode, built from the
+  //    workspace's effective base. Never guess the origin here.
+  const list = await request<{ items: Array<{ scan_url: string; revoked_at: string | null }> }>(
+    "GET",
+    `/orgs/${slug}/modules/labels/qr/tokens?entity_kind=${encodeURIComponent(entityKind)}&entity_id=${encodeURIComponent(entityId)}`,
+  ).catch(() => null);
+  let scanUrl = list?.items.find((t) => !t.revoked_at)?.scan_url ?? null;
   if (!scanUrl) {
-    const mint = await fetch(
-      `/api/v1/orgs/${slug}/modules/labels/qr/tokens`,
-      {
-        method: "POST",
-        headers: { ...auth(), "Content-Type": "application/json" },
-        body: JSON.stringify({
-          entity_kind: entityKind,
-          entity_id: entityId,
-          mode: "navigate",
-          auth: "session",
-        }),
-      },
-    );
-    if (!mint.ok) throw new Error(`mint token: ${mint.status}`);
-    const m = (await mint.json()) as { scan_url: string };
-    scanUrl = m.scan_url;
+    const minted = await request<{ scan_url: string }>("POST", `/orgs/${slug}/modules/labels/qr/tokens`, {
+      entity_kind: entityKind,
+      entity_id: entityId,
+      mode: "navigate",
+      auth: "session",
+    });
+    scanUrl = minted.scan_url;
   }
-  // 2. Push to the labels queue.
-  // Infer module_name + entity_type from "<module>:<kind>" if not
-  // overridden. For "core-locations:location" this yields module=
-  // "core-locations", type="location".
+  // 2. Push to the labels queue. module_name + entity_type come from
+  //    "<module>:<kind>" unless overridden ("core-locations:location" gives
+  //    "core-locations", "location").
   const [defaultModule, defaultType] = entityKind.split(":");
-  const qrUrl = scanUrl;
-  const q = await fetch(`/api/v1/orgs/${slug}/modules/labels/queue`, {
-    method: "POST",
-    headers: { ...auth(), "Content-Type": "application/json" },
-    body: JSON.stringify({
+  try {
+    await request("POST", `/orgs/${slug}/modules/labels/queue`, {
       module_name: input.module_name ?? defaultModule,
       entity_type: input.entity_type ?? defaultType,
       entity_id: entityId,
-      qr_payload: qrUrl,
+      qr_payload: scanUrl,
       description: description || "Item",
       qty: input.qty ?? 1,
-    }),
-  });
-  if (!q.ok && q.status !== 409) {
-    throw new Error(`queue: ${q.status}`);
+    });
+  } catch (err) {
+    // Already queued: the label is there, which is what was asked.
+    if (err instanceof ApiError && err.status === 409) return;
+    throw err;
   }
 }
 

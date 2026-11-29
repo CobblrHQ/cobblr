@@ -18,7 +18,7 @@ import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type D
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { GripVertical, Trash2, FolderPlus, Loader2, Check } from "lucide-react";
-import { api, ApiError, type FieldSection, type PlatformFieldDef } from "../lib/api";
+import { api, type FieldSection, type PlatformFieldDef } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useToast, usePageTitle, useStillAsking, QueryError } from "@cobblr/platform-web";
 import { errorSentence } from "@cobblr/platform-web";
@@ -144,11 +144,11 @@ export function FormBuilderPage({ embedded = false }: { embedded?: boolean } = {
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["form-builder-sections", slug, kind] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't add section"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add section")),
   });
   const renameSection = useMutation({
     mutationFn: ({ id, name }: { id: string; name: string }) => api.updateFieldSection(slug, id, { name }),
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't rename"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't rename")),
   });
   const deleteSection = useMutation({
     mutationFn: (id: string) => api.deleteFieldSection(slug, id),
@@ -184,7 +184,7 @@ export function FormBuilderPage({ embedded = false }: { embedded?: boolean } = {
       void qc.invalidateQueries({ queryKey: ["form-builder-defs", slug, kind] });
       void qc.invalidateQueries({ queryKey: ["platform-field-defs", slug, kind] });
     },
-    onError: (e) => toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save")),
   });
 
   const btn = "inline-flex items-center gap-2 rounded-lg bg-cobble-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-cobble-700 disabled:opacity-50";

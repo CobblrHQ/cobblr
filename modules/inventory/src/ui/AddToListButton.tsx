@@ -7,6 +7,7 @@
 // is where Lists is on; nothing is added until someone presses it. The line
 // it makes restocks the record when checked off.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { ListPlus } from "lucide-react";
 import { Modal, undoStepsOf, useRecordActions, useRunAction, useToast } from "@cobblr/platform-web";
@@ -51,8 +52,8 @@ export function AddToListButton({ kind, id, compact }: { kind: string; id: strin
         setChoices(r.lists ?? []);
         return;
       }
-      if ((e as { declined?: boolean } | null)?.declined) toast.info(e instanceof Error ? e.message : "Not added.");
-      else toast.error(e instanceof Error ? e.message : "Couldn't add it to a list.");
+      if ((e as { declined?: boolean } | null)?.declined) toast.info(errorSentence(e, "Not added."));
+      else toast.error(errorSentence(e, "Couldn't add it to a list."));
     } finally {
       setBusy(false);
     }

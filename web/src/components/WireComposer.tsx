@@ -1,11 +1,12 @@
 // The no-code wire composer — a guided "When X → Do Y" builder that emits the
 // same createBinding payload as the old flat form. Pure logic (RRULE, tokens,
 // preview) lives in ../lib/wire-composer; this is the UI shell.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Check } from "lucide-react";
 import { useStillAsking, useToast, NumberField, SegmentedChoice, useSentWords } from "@cobblr/platform-web";
-import { ApiError, api, WORKSPACE_SOURCE_KIND, type ActionArgSpec, type PlatformBinding } from "../lib/api";
+import { api, WORKSPACE_SOURCE_KIND, type ActionArgSpec, type PlatformBinding } from "../lib/api";
 import {
   STOCK_CHANGED_EVENT,
   readStockChange,
@@ -303,7 +304,7 @@ export function WireComposer({
       }
       onCreated();
     },
-    onError: (e: unknown) => setErr(e instanceof ApiError ? e.message : ed ? "Couldn't save" : "Couldn't create"),
+    onError: (e: unknown) => setErr(errorSentence(e, ed ? "Couldn't save" : "Couldn't create")),
   });
 
   const ready =

@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -20,7 +21,7 @@ export function ReflowCard({ slug, order, api }: { slug: string; order: Assembly
  const [profile, setProfile] = useState<ReflowProfile>(initial), [showProfile, setShowProfile] = useState(false);
  const [profileId, setProfileId] = useState(order.assembly.reflow?.profile_id ?? ""), [machineId, setMachineId] = useState(order.assembly.reflow?.machine_id ?? ""), [connectionId, setConnectionId] = useState(order.assembly.reflow?.connection_id ?? "");
  const [model, setModel] = useState<AssemblyReflow["model"]>(order.assembly.reflow?.model ?? "manual"), [slot, setSlot] = useState(0), [controllerName, setControllerName] = useState(""), [error, setError] = useState("");
- const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["reflow-resources", slug, order.id] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError(e instanceof Error ? e.message : "The reflow setup did not change.") });
+ const operation = useMutation({ mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await qc.invalidateQueries({ queryKey: ["reflow-resources", slug, order.id] }); await qc.invalidateQueries({ queryKey: ["assembly-order", slug, order.id] }); }, onError: e => setError(errorSentence(e, "The reflow setup did not change.")) });
  const run = order.assembly.reflow, paste = order.assembly.paste;
  return <section className="rounded border border-line p-3 space-y-3" data-testid="assembly-reflow"><h3 className="font-semibold">Reflow</h3>
  {resources.isError && <QueryError what="ovens and paste profiles" onRetry={() => void resources.refetch()} />}

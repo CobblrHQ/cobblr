@@ -5,6 +5,7 @@
 // (client_fired) — the ClientAutoflushMount loop owns it while its tab holds the
 // BLE session. See docs/design-decisions/label-media-and-accumulation.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, useRoleAtLeast, useToast, NumberInput } from "@cobblr/platform-web";
@@ -82,7 +83,7 @@ export function AutoPrintModal({ open, onClose }: { open: boolean; onClose: () =
       toast.success(enabled ? "Auto-print is on" : "Auto-print is off");
       onClose();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save"),
+    onError: (e) => toast.error(errorSentence(e, "Could not save")),
   });
 
   const canSave = !enabled || (!!printerId && (isBle || !!sizeKey));

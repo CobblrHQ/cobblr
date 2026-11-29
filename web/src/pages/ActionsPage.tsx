@@ -14,6 +14,7 @@
 // are immediately concrete. Non-trait predicates (any / kinds /
 // hasFieldRole) render read-only.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { RotateCcw } from "lucide-react";
@@ -169,7 +170,7 @@ function ActionCard({
       void qc.invalidateQueries({ queryKey: ["registered-actions", slug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't save."),
+      toast.error(errorSentence(e, "Couldn't save.")),
   });
   const revert = useMutation({
     mutationFn: () => api.revertActionPredicate(slug, action.id),
@@ -178,7 +179,7 @@ function ActionCard({
       void qc.invalidateQueries({ queryKey: ["registered-actions", slug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't revert."),
+      toast.error(errorSentence(e, "Couldn't revert.")),
   });
 
   return (

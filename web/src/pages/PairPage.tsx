@@ -11,10 +11,11 @@
 // Two ways here: (1) scan the QR — ?code= is read + claimed automatically;
 // (2) open /pair and paste the code (fallback when the QR won't scan).
 
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { CheckCircle2, Smartphone } from "lucide-react";
-import { api, ApiError, setToken, type AuthResponse, type OrgMembership } from "../lib/api";
+import { api, setToken, type AuthResponse, type OrgMembership } from "../lib/api";
 import { urlHandleFor, pickDefaultOrg } from "../auth/ActiveOrgContext";
 
 const ACTIVE_ORG_KEY = "cobblr.activeOrgSlug";
@@ -63,7 +64,7 @@ export function PairPage() {
         landInWorkspace(res);
       } catch (e) {
         if (cancelled) return;
-        setError(e instanceof ApiError ? e.message : "This pair code is invalid or has expired.");
+        setError(errorSentence(e, "This pair code is invalid or has expired."));
         setPhase("error");
       }
     })();
@@ -83,7 +84,7 @@ export function PairPage() {
       setPhase("success");
       landInWorkspace(res);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : "This pair code is invalid or has expired.");
+      setError(errorSentence(err, "This pair code is invalid or has expired."));
       setPhase("error");
     }
   }

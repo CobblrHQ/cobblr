@@ -6,9 +6,10 @@
 // It opens IN the conversation, under the answer, the way a Confirm card
 // does, not as a modal: on a phone the chat panel covers the screen above
 // the modal layer, and a modal opened from it lands underneath.
+import { errorSentence } from "@cobblr/platform-web";
 import { SegmentedChoice } from "@cobblr/platform-web";
 import { useState } from "react";
-import { api, ApiError } from "../lib/api";
+import { api } from "../lib/api";
 import { answerTitle, DESTINATION_LABEL, saveDestination, saveProposal, type SaveDestination } from "../lib/save-answer";
 
 export interface SavedAnswer {
@@ -56,7 +57,7 @@ export function SaveAnswerSheet({
       }
       onSaved({ label: DESTINATION_LABEL[dest], kind: r.entity.kind, id: r.entity.id });
     } catch (e) {
-      setError(e instanceof ApiError ? e.message : "Couldn't save it.");
+      setError(errorSentence(e, "Couldn't save it."));
     } finally {
       setBusy(false);
     }

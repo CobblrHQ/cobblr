@@ -506,7 +506,7 @@ function PrinterModal({
       // enough that a bare "failed" sends people to the wrong place.
       setBrFound(null);
       toast.error(
-        `This browser could not reach ${base}: ${e instanceof Error ? e.message : "no response"}. ` +
+        `This browser could not reach ${base}: ${errorSentence(e, "no response")}. ` +
           `${productName()}'s server may still reach it fine.`,
       );
     } finally {

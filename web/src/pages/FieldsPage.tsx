@@ -2,13 +2,14 @@
 // what bundles do, but exposed as a UI so users can sketch their
 // own without writing a bundle manifest.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { kindOptionLabels } from "../lib/kind-option-labels";
 import { useDeferredValue, useState, type FormEvent } from "react";
 import { FIELD_TYPE_VALUES, fieldTypeTakesUnit } from "@cobblr/platform-contract/field-vocabulary";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, Plus } from "lucide-react";
 import { FIELD_ROLE_LABELS, FIELD_ROLE_VALUES, fieldRoleTypeRefusal } from "@cobblr/platform-contract/field-vocabulary";
-import { ApiError, api, type CatalogFieldRenderer, type FieldScope, type PlatformFieldDef, type FieldPresetState } from "../lib/api";
+import { api, type CatalogFieldRenderer, type FieldScope, type PlatformFieldDef, type FieldPresetState } from "../lib/api";
 import { TraitScopePicker } from "../components/TraitScopePicker";
 import { ChoicesInput, LearnsToggle } from "../components/ChoicesInput";
 import { slugifyFieldName } from "../lib/field-key";
@@ -163,7 +164,7 @@ export function FieldsPage({ embedded = false }: { embedded?: boolean } = {}) {
         }
       }
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Could not change that.");
+      toast.error(errorSentence(e, "Could not change that."));
     } finally {
       setBusyPreset(null);
     }
@@ -219,7 +220,7 @@ export function FieldsPage({ embedded = false }: { embedded?: boolean } = {}) {
       setUnit("");
     },
     onError: (e: unknown) => {
-      const msg = e instanceof ApiError ? e.message : "Couldn't create";
+      const msg = errorSentence(e, "Couldn't create");
       setErr(msg);
       toast.error(msg);
     },

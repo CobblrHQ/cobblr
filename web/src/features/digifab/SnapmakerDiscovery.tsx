@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { api } from "../../lib/api";
@@ -7,7 +8,7 @@ export function SnapmakerDiscovery({ slug, bridge, onFound }: { slug: string; br
   const [busy, setBusy] = useState(false);
   const [searched, setSearched] = useState(false);
   const [error, setError] = useState("");
-  const discovery = useMutation({ mutationFn: async () => { setBusy(true); setError(""); try { const found = await api.discoverSnapmakers(slug, bridge); setItems(found.items); setSearched(true); } catch (e) { setError(e instanceof Error ? e.message : "Discovery could not finish."); } finally { setBusy(false); } } });
+  const discovery = useMutation({ mutationFn: async () => { setBusy(true); setError(""); try { const found = await api.discoverSnapmakers(slug, bridge); setItems(found.items); setSearched(true); } catch (e) { setError(errorSentence(e, "Discovery could not finish.")); } finally { setBusy(false); } } });
   return <div className="space-y-2 text-sm col-span-2">
     <button type="button" className="min-h-11 rounded border border-line px-3 py-2 disabled:opacity-50" disabled={busy} onClick={() => void discovery.mutateAsync()}>{busy ? "Looking on your network…" : "Find Snapmakers"}</button>
     {error && <p role="alert">{error}</p>}

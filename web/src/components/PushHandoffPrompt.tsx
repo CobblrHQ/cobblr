@@ -6,6 +6,7 @@
 // channels still carrying his workspace updates, each with "Turn off" (all
 // left on), and asks whether normal updates should push too (yes by default).
 // Nothing changes until Save; Not now leaves everything as it was. Asked once.
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Modal, useToast } from "@cobblr/platform-web";
@@ -25,7 +26,7 @@ export function PushHandoffPrompt({ handoff, onDone }: { handoff: MePushHandoff;
       toast.success(off.size ? "Saved. Those updates come here now." : "Saved.");
       onDone();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Couldn't save that"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't save that")),
   });
   const skip = useMutation({ mutationFn: () => api.skipPushHandoff(), onSuccess: onDone, onError: onDone });
 

@@ -3,6 +3,7 @@
 // squares" is two measurements, not a preset. See
 // docs/design-decisions/label-media-and-accumulation.md.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, useToast, NumberInput } from "@cobblr/platform-web";
@@ -110,7 +111,7 @@ export function NewSizeModal({
       onCreated(size);
       onClose();
     },
-    onError: (e) => toast.error(e instanceof Error ? e.message : "Could not save the size"),
+    onError: (e) => toast.error(errorSentence(e, "Could not save the size")),
   });
 
   return (

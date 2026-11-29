@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
@@ -21,7 +22,7 @@ export function ReflowStation({ slug, machineId, orderId, api }: { slug: string;
  const run = order.data?.assembly.reflow;
  const [peak, setPeak] = useState(0), [duration, setDuration] = useState(0), [above, setAbove] = useState(0), [notes, setNotes] = useState("");
  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["assembly-order", slug, orderId] }); };
- const mutation = { mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await refresh(); }, onError: (e: unknown) => setError(e instanceof Error ? e.message : "The oven did not confirm this step.") };
+ const mutation = { mutationFn: async (task: () => Promise<void>) => { setError(""); await task(); await refresh(); }, onError: (e: unknown) => setError(errorSentence(e, "The oven did not confirm this step.")) };
  const operation = useMutation({ ...mutation, onError: mutation.onError }), stop = useMutation({ ...mutation, onError: mutation.onError });
  const active = !!run && ["starting", "running", "uncertain"].includes(run.state), open = run?.model === "t962-ue" || run?.model === "yarc";
  const belongs = !!run && run.machine_id === machineId;

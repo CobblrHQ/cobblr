@@ -1,0 +1,10 @@
+{
+  "lint": "lint:shell-traps-end-the-script",
+  "run": "node scripts/lint-shell-traps-end-the-script.ts",
+  "rows": [
+    "dev-script"
+  ],
+  "ms": 1948,
+  "recorded": "2026-11-29",
+  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+}

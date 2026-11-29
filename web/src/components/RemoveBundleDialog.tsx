@@ -1,6 +1,7 @@
 // The one Remove for an installed bundle (lib/bundle-remove.ts has why). It
 // says what goes, asks whether the bundle's records go too when there are
 // any (keeping them is the default), and offers Undo when they were kept.
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { changeWorkspaceShape, Modal, SegmentedChoice, useToast } from "@cobblr/platform-web";
@@ -57,7 +58,7 @@ export function RemoveBundleDialog({
           onAction: () => {
             void changeWorkspaceShape(qc, slug, () => api.bundleRevert(slug, undoId))
               .then(() => toast.success(`${bundle!.name} is back, with its records.`))
-              .catch((e: unknown) => toast.error(e instanceof ApiError ? `Could not put it back: ${e.message}` : "Could not put it back."));
+              .catch((e: unknown) => toast.error(e instanceof ApiError ? `Could not put it back: ${errorSentence(e)}` : "Could not put it back."));
           },
         });
       } else {
@@ -68,7 +69,7 @@ export function RemoveBundleDialog({
     },
     // Said in the dialog itself, beside the button that failed, not only in a
     // toast that can come and go before anyone reads it.
-    onError: (e: unknown) => setFailed(e instanceof ApiError && e.message ? e.message : "It may not have been removed: the workspace did not say why. Look at the list, then try again."),
+    onError: (e: unknown) => setFailed(errorSentence(e, "It may not have been removed: the workspace did not say why. Look at the list, then try again.")),
   });
 
   return (

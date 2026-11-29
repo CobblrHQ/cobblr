@@ -3,6 +3,7 @@
 // gentle prompt with a one-click resend. email_verified is undefined on
 // sessions that predate the field, so we only nag when it's explicitly false.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useState } from "react";
 import { MailWarning, X } from "lucide-react";
 import { useAuth } from "../auth/AuthContext";
@@ -39,7 +40,7 @@ export function EmailVerifyBanner({ variant = "bar" }: { variant?: "bar" | "side
       setSent(true);
     } catch (e) {
       // Pressed, so it answers: a resend that did not go out says why.
-      toast.error(`The verification email did not go out. ${e instanceof Error ? e.message : ""}`.trim());
+      toast.error(`The verification email did not go out. ${errorSentence(e, "")}`.trim());
     } finally {
       setBusy(false);
     }

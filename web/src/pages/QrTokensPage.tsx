@@ -4,10 +4,11 @@
 // point at, whether they're public, when they expire, and a way to
 // revoke a token whose printed label has walked off. This is it.
 
+import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, ExternalLink, QrCode, Ban, Globe, Download } from "lucide-react";
-import { ApiError, api, type QrToken } from "../lib/api";
+import { api, type QrToken } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { LinkInput, useConfirm, useToast, usePageTitle, downloadBlob, EntityChip, WorkspaceLink, QueryError } from "@cobblr/platform-web";
@@ -37,13 +38,13 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
       void qc.invalidateQueries({ queryKey: ["qr-tokens", activeSlug] });
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Couldn't revoke"),
+      toast.error(errorSentence(e, "Couldn't revoke")),
   });
 
   const download = useMutation({
     mutationFn: (id: string) => api.downloadQrPng(activeSlug, id),
     onSuccess: (blob, id) => downloadBlob(blob, `qr-${id}.png`),
-    onError: (e: unknown) => toast.error(e instanceof Error ? e.message : "Couldn't download the QR image."),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't download the QR image.")),
   });
 
   const settings = useQuery({
@@ -57,7 +58,7 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
       void qc.invalidateQueries({ queryKey: ["qr-settings", activeSlug] });
       toast.success("Saved");
     },
-    onError: (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Couldn't save"),
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't save")),
   });
   const style = settings.data?.token_style ?? "descriptive";
 
@@ -77,7 +78,7 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
       toast.success("Saved");
     },
     onError: (e: unknown) =>
-      toast.error(e instanceof ApiError ? e.message : "Enter a full URL like https://…"),
+      toast.error(errorSentence(e, "Enter a full URL like https://…")),
   });
   const typedBase = readTypedLink(baseDraft);
   const baseToSave = typedBase.ok ? (typedBase.url ?? "").replace(/\/+$/, "") : null;

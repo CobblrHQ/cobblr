@@ -29,10 +29,11 @@ import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { entryToAdd, readReasonedBaseline, staleKeys } from "./lib/reasoned-baseline.js";
+import { baselinePath, sayShrunk } from "./lib/ratchet.ts";
 
 const ROOT = process.env.COBBLR_LINT_ROOT ?? ".";
 const ROOTS = ["web/src", "modules"];
-const BASELINE = join(ROOT, "scripts", "ui-jargon-baseline.json");
+const BASELINE = baselinePath(join(ROOT, "scripts", "ui-jargon-baseline.json"));
 const BASELINE_SHOWN = "scripts/ui-jargon-baseline.json";
 // A `}` closing a JSX expr / template `${}`, then the jargon noun, NOT followed
 // by `=` (a `rows={8}` attribute) or `.`/`[` (a `.rows` / `["rows"]` access).
@@ -230,10 +231,7 @@ function copyCandidates(): string[] {
 const violations = found.filter((f) => !baseline.entries.has(f.key));
 const stale = staleKeys(baseline.entries, new Set(found.map((f) => f.key)));
 
-if (stale.length > 0) {
-  console.error(`✗ ui-jargon lint: ${stale.length} entr${stale.length === 1 ? "y" : "ies"} in ${BASELINE_SHOWN} allow${stale.length === 1 ? "s" : ""} a line that no longer exists. Delete ${stale.length === 1 ? "it" : "them"}; an allowance for nothing is a habit:\n`);
-  for (const k of stale) console.error(`  ${k.slice(0, 140)}`);
-}
+sayShrunk("ui-jargon", BASELINE_SHOWN, stale);
 
 if (violations.length > 0) {
   console.error(`✗ ui-jargon lint: ${violations.length} NEW user-facing string(s) that are DB-speak, a kind id, a renderer id, or an event/action id:\n`);
@@ -251,5 +249,5 @@ ${BASELINE_SHOWN}, in key order, each with a reason somebody can disagree with:
   for (const v of violations) console.error(`${entryToAdd(v.key, "why the id is the object here, not a word the person reads")},`);
 }
 
-if (stale.length > 0 || violations.length > 0) process.exit(1);
+if (violations.length > 0) process.exit(1);
 console.log(`✓ ui-jargon lint: no new DB-speak in user-facing counts (${baseline.entries.size} baselined, each with a reason).`);

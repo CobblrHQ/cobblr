@@ -6,7 +6,8 @@ import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
-import { DUPLICATE_SIBLING, duplicateSiblingMessage, siblingNamed } from "./siblings.js";
+import { DUPLICATE_SIBLING, duplicateSiblingMessage, siblingNamed, siblingNamedEarly } from "./siblings.js";
+import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { asyncHandler, badBody, requireCapability, requireRole } from "./util.js";
 import { deletePlace, restoreDeletedPlace, whatGoesWith } from "./place-delete.js";
 import { MoveRefused, moveEverything, putBackEverything, readMoveResult } from "./move-everything.js";
@@ -15,6 +16,7 @@ import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
 import { LocationCreate, LocationUpdate } from "./location-fields.js";
 import { byName } from "@cobblr/platform-contract/name-order";
+import { testPauseHere } from "@cobblr/platform-contract/test-faults";
 
 export const locationsRouter = Router({ mergeParams: true });
 
@@ -214,7 +216,7 @@ locationsRouter.post(
     }
 
     if (!parsed.data.allow_duplicate) {
-      const clash = await siblingNamed(db, parsed.data.parent_id ?? null, parsed.data.name);
+      const clash = await siblingNamedEarly(db, parsed.data.parent_id ?? null, parsed.data.name);
       if (clash) {
         let placeName: string | null = null;
         if (parsed.data.parent_id) {
@@ -238,9 +240,19 @@ locationsRouter.post(
       }
     }
 
-    const inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
-      const inserted = await trx
-        .insertInto("core_locations_locations")
+    // Checked again under the tree lock, where a create through another door
+    // (a layout, a floor plan, an import) cannot slip in between (place-lock.ts).
+    let inserted;
+    try {
+      inserted = await platform().activity.transaction(ctx.org.id, db, (trx, log) => withPlaceLock(trx, "create a place", async (tx) => {
+      if (!parsed.data.allow_duplicate) {
+        const clash = await siblingNamed(tx, parsed.data.parent_id ?? null, parsed.data.name);
+        if (clash) {
+          const p = parsed.data.parent_id ? await tx.selectFrom("core_locations_locations").select("name").where("id", "=", parsed.data.parent_id).executeTakeFirst() : null;
+          throw new PlaceMoveRefused(DUPLICATE_SIBLING, duplicateSiblingMessage(parsed.data.name, p?.name ?? null), clash.id);
+        }
+      }
+      const inserted = await insertPlace(tx)
         .values({
           name: parsed.data.name,
           short_name: parsed.data.short_name ?? null,
@@ -252,7 +264,7 @@ locationsRouter.post(
           notes: parsed.data.notes ?? null,
           image_path: parsed.data.image_path ?? null,
           // A second of a name, kept on purpose, is stored as that choice (siblings.ts).
-          duplicate_ok: parsed.data.allow_duplicate === true && !!(await siblingNamed(trx, parsed.data.parent_id ?? null, parsed.data.name)),
+          duplicate_ok: parsed.data.allow_duplicate === true && !!(await siblingNamed(tx, parsed.data.parent_id ?? null, parsed.data.name)),
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -265,7 +277,12 @@ locationsRouter.post(
         diff: { name: inserted.name, parent_id: inserted.parent_id, depth: inserted.depth },
       });
       return inserted;
-    });
+    }));
+    } catch (e) {
+      if (!(e instanceof PlaceMoveRefused) || e.code !== DUPLICATE_SIBLING) throw e;
+      res.status(409).json({ error: { code: e.code, message: e.message, existing_id: e.existingId, details: { existing_id: e.existingId } } });
+      return;
+    }
     void platform().events.emit("core-locations.location.created", {
       orgId: ctx.org.id,
       locationId: inserted.id,
@@ -313,7 +330,8 @@ locationsRouter.patch(
     }
 
     // A rename arrives at the same bad state from the other side: calling this
-    // one "Shelf 1" when its neighbour already is.
+    // one "Shelf 1" when its neighbour already is. This answers a plain clash
+    // early; the rename asks again under the tree lock, where it writes.
     if (parsed.data.name !== undefined && !parsed.data.allow_duplicate) {
       const self = await db
         .selectFrom("core_locations_locations")
@@ -322,7 +340,7 @@ locationsRouter.patch(
         .executeTakeFirst();
       const parentId =
         parsed.data.parent_id !== undefined ? parsed.data.parent_id : (self?.parent_id ?? null);
-      const clash = await siblingNamed(db, parentId, parsed.data.name, id);
+      const clash = await siblingNamedEarly(db, parentId, parsed.data.name, id);
       if (clash) {
         const place = parentId
           ? await db
@@ -344,6 +362,8 @@ locationsRouter.patch(
       }
     }
 
+    await testPauseHere("core-locations.place-rename-after-check", ctx.org.id);
+
     // The row as it was: the log says what this edit changed (#4517).
     const before = await db.selectFrom("core_locations_locations").selectAll().where("id", "=", id).executeTakeFirst();
     if (!before) {
@@ -352,13 +372,20 @@ locationsRouter.patch(
     }
     let updated;
     try {
-      updated = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
-        if (parsed.data.parent_id !== undefined) await movePlace(trx, id, parsed.data.parent_id, { asName: parsed.data.name, allowDuplicate: parsed.data.allow_duplicate === true });
+      // The name check and the write share the tree lock (#7921): a place made
+      // or renamed under that name in between is seen, never stood beside.
+      updated = await platform().activity.transaction(ctx.org.id, db, (trx, log) => withPlaceLock(trx, "rename or move a place", async (tx) => {
+        if (parsed.data.parent_id !== undefined) await movePlace(tx, id, parsed.data.parent_id, { asName: parsed.data.name, allowDuplicate: parsed.data.allow_duplicate === true });
         if (parsed.data.name !== undefined) {
-          const at = (await trx.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
-          patch.duplicate_ok = parsed.data.allow_duplicate === true && !!(await siblingNamed(trx, at, parsed.data.name, id));
+          const at = (await tx.selectFrom("core_locations_locations").select("parent_id").where("id", "=", id).executeTakeFirst())?.parent_id ?? null;
+          const clash = await siblingNamed(tx, at, parsed.data.name, id);
+          if (clash && !parsed.data.allow_duplicate) {
+            const place = at ? await tx.selectFrom("core_locations_locations").select("name").where("id", "=", at).executeTakeFirst() : null;
+            throw new PlaceMoveRefused(DUPLICATE_SIBLING, duplicateSiblingMessage(parsed.data.name, place?.name ?? null), clash.id);
+          }
+          patch.duplicate_ok = parsed.data.allow_duplicate === true && !!clash;
         }
-        const updated = await trx
+        const updated = await tx
           .updateTable("core_locations_locations")
           .set(patch)
           .where("id", "=", id)
@@ -375,7 +402,7 @@ locationsRouter.patch(
           });
         }
         return updated;
-      });
+      }));
     } catch (e) {
       if (!(e instanceof PlaceMoveRefused)) throw e;
       if (e.code === DUPLICATE_SIBLING) {

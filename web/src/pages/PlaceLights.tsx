@@ -1,3 +1,4 @@
+import { errorSentence } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
@@ -41,14 +42,14 @@ export function PlaceLights({ slug, place, hasBins }: { slug: string; place: Loc
         if (!result.ok) throw new Error("The light did not answer. Check its mapping and connection.");
       }
     },
-    onSuccess: () => { refresh(); toast.success("Light saved"); }, onError: e => toast.error(e.message),
+    onSuccess: () => { refresh(); toast.success("Light saved"); }, onError: e => toast.error(errorSentence(e)),
   });
-  const clear = useMutation({ mutationFn: () => api.setPlaceLight(slug, place.id, null), onSuccess: () => { setConnection(""); refresh(); toast.success("Light removed. This place can use its nearest lit ancestor."); }, onError: e => toast.error(e.message) });
+  const clear = useMutation({ mutationFn: () => api.setPlaceLight(slug, place.id, null), onSuccess: () => { setConnection(""); refresh(); toast.success("Light removed. This place can use its nearest lit ancestor."); }, onError: e => toast.error(errorSentence(e)) });
   const grid = useMutation({
     mutationFn: () => api.setGridLights(slug, place.id, { connection_id: connection, driver: esphome ? "esphome" : "wled", ...(esphome ? { entity } : {}), mode, segment, start, per_bin: count, order, ...(mode === "xy" ? { column_segment: columnSegment, column_start: columnStart } : {}) }),
-    onSuccess: r => { refresh(); toast.success(`Lights mapped for ${r.mapped} bins`); }, onError: e => toast.error(e.message),
+    onSuccess: r => { refresh(); toast.success(`Lights mapped for ${r.mapped} bins`); }, onError: e => toast.error(errorSentence(e)),
   });
-  const show = useMutation({ mutationFn: () => api.requestLight(slug, { kind: "core-locations:location", id: place.id }, "shown"), onSuccess: r => toast.success(r.note), onError: e => toast.error(e.message) });
+  const show = useMutation({ mutationFn: () => api.requestLight(slug, { kind: "core-locations:location", id: place.id }, "shown"), onSuccess: r => toast.success(r.note), onError: e => toast.error(errorSentence(e)) });
   const busy = save.isPending || grid.isPending || clear.isPending;
   const numeric = (label: string, value: number, set: (n: number) => void, min = 0, max = 65534) => <label className="flex flex-col gap-1 min-w-0 text-xs">{label}<NumberField min={min} max={max} value={value} onChange={(n) => set(n)} className="w-full rounded border border-line bg-surface p-2 text-sm" /></label>;
   return <details className="rounded border border-line p-3">
