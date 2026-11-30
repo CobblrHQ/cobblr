@@ -2,9 +2,15 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-11-30
+
+### Security
+- Cobb and any assistant connected over MCP now learn a record's fields as the person asking may read them. A field an owner keeps to certain people (a part's cost, say) is no longer described to the assistant of someone who cannot see it, so it never offers to change a value its person could not check.
+
 ## 2026-11-29
 
 ### Security
+- A field limited to people with a permission (a part's description kept to those who may see costs, a hidden custom field) can no longer be changed by someone who cannot see it. Through the API, an assistant connection or a record's custom-field route, a change to such a field is refused and nothing is saved; the refusal does not say which field it was. A form or an import that sends the whole record back, with that field as it was, still saves.
 - A field limited to people with a permission (a part's description kept to those who may see costs, an asset's serial) no longer comes back through your own activity. "What I did" and your own data export used to carry the whole record as it was before each edit you made, hidden fields included; now they show only what you may read, as the workspace's activity already did.
 
 ### Fixes

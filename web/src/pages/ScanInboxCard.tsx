@@ -4171,8 +4171,9 @@ export function InboxCard({
                         the taller one. 20rem was above every height the layout
                         can produce, so it never applied and the pair looked
                         broken rather than comparable (reported 2026-08-11).
-                        e2e/scan-card-photo-height.mjs holds the row to a budget
-                        with a deliberately mismatched pair. */}
+                        e2e/scan-card-photo-height.mjs was to hold the row to a
+                        budget with a mismatched pair, but no runner ever ran it
+                        and it was retired (#9822). */}
                     <EntityPhoto src={catalogImg} alt="catalog" aspect="4/3" fit="contain" eager placeholder={null} className="max-h-32 sm:max-h-48 !bg-transparent" onBroken={() => markBroken(catalogUrl)} />
                   </button>
                   {/* A photo's controls live ON the photo (its caption), not in

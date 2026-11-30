@@ -113,6 +113,25 @@ export function parseGlobs(src) {
 }
 
 /**
+ * PURE. The files among `paths` that `file` loads with `import.meta.glob`. The one reading of a glob, for the
+ * selector (buildGraph) and the reuse cache (verdict-cache.mjs importClosure) alike: the cache missed the
+ * tools a glob loads, so a changed tool could reuse a pass the selector would rerun (#9840's run 66690).
+ * @param {string} file
+ * @param {string} src
+ * @param {Iterable<string>} paths
+ */
+export function globTargets(file, src, paths) {
+  const globs = parseGlobs(src);
+  if (!globs.length) return [];
+  const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
+  // A pattern from "/" is from the project root, which is the repo's.
+  const full = globs.map((g) => (g.startsWith("/") ? posixJoin("", g) : posixJoin(dir, g)));
+  const out = [];
+  for (const path of paths) if (path !== file && full.some((g) => matchesGlob(path, g))) out.push(path);
+  return out;
+}
+
+/**
  * PURE. The file a package's `exports` names for a subpath ("." or "./money"), or null when it names none
  * this can read (conditions, arrays): the caller then depends on the whole package.
  * @param {unknown} exportsField the package.json `exports` (or its `main`, as a string)
@@ -174,13 +193,7 @@ export function buildGraph(sources, packages, exportsByDir) {
         if (!k.startsWith("pkg:")) deps.add(`${k}/index`);
       }
     }
-    const globs = parseGlobs(src);
-    if (globs.length) {
-      const dir = file.includes("/") ? file.slice(0, file.lastIndexOf("/")) : "";
-      // A pattern from "/" is from the project root, which is the repo's.
-      const full = globs.map((g) => (g.startsWith("/") ? posixJoin("", g) : posixJoin(dir, g)));
-      for (const path of sources.keys()) if (path !== file && full.some((g) => matchesGlob(path, g))) deps.add(keyOf(path));
-    }
+    for (const path of globTargets(file, src, sources.keys())) deps.add(keyOf(path));
     graph.set(file, deps);
   }
   return graph;

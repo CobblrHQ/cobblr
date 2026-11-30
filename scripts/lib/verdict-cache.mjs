@@ -29,7 +29,7 @@ import { createHash } from "node:crypto";
 import { matchesGlob } from "node:path";
 import {
   ANY_TEST, CODE_EXT, GLOB_STRING, LISTS, TRACKED_LIST_INPUT, readsTrackedFiles, PREFIX_REGEX, DISTINCT_BASENAME_MAX, TEST_LISTER,
-  keyOf, parseSpecifiers, quoted, readsOf, resolveSpecifier, stripComments, walksDir,
+  globTargets, keyOf, parseSpecifiers, quoted, readsOf, resolveSpecifier, stripComments, walksDir,
 } from "./unit-affected-lib.mjs";
 
 const sha = (s) => createHash("sha256").update(s).digest("hex");
@@ -151,6 +151,11 @@ export function importClosure({ start, sources, packages, tree, exportsByDir }) 
         inputs.add(p);
         if (sources.has(p)) queue.push(p);
       }
+    }
+    // What it loads with import.meta.glob (Vitest makes each a static import), read as the selector reads it.
+    for (const p of globTargets(f, sources.get(f) ?? "", tree.files)) {
+      inputs.add(p);
+      if (sources.has(p)) queue.push(p);
     }
   }
 

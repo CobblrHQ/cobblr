@@ -11,7 +11,8 @@ import { Link } from "react-router-dom";
 // own size: the name on a baseline row, a 22px mono count, a 20px "states"
 // chip, a 28px segmented control, a 28px search, a 30px view toggle and a 38px
 // button, none on one line (the owner's 3D Printers screenshot).
-// e2e/collection-header-one-line.mjs checks the centre line at 1440 and 390.
+// Nothing checks the centre line in a browser yet: e2e/collection-header-one-line.mjs
+// was meant to, at 1440 and 390, but no runner ever ran it and it was retired (#9822).
 import { useId, type ReactNode } from "react";
 import { PlaceOnPlan } from "./PlaceOnPlan";
 import { CollectionShare } from "./CollectionShare";

@@ -17,8 +17,8 @@
 // SIDEWAYS in a vertical list reorders nothing, so it behaved differently from
 // run to run and read as random. Dragging the top item UP by one row fails
 // every single time: the drop lands outside the list, the drag is cancelled,
-// and the click opens the item. e2e/sidebar-drag-does-not-open.mjs pins that
-// exact motion.
+// and the click opens the item. e2e/sidebar-drag-does-not-open.mjs was to pin
+// that exact motion, but no runner ever ran it and it was retired (#9822).
 //
 // THE LISTENER IS ON THE DOCUMENT, not the row. After a reorder the row has
 // moved, so the click lands on whatever is now under the pointer — measured as

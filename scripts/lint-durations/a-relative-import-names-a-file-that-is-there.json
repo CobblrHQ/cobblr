@@ -1,0 +1,10 @@
+{
+  "lint": "lint:a-relative-import-names-a-file-that-is-there",
+  "run": "node scripts/lint-a-relative-import-names-a-file-that-is-there.ts",
+  "rows": [
+    "lint"
+  ],
+  "ms": 514,
+  "recorded": "2026-11-30",
+  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+}
