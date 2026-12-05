@@ -2,6 +2,11 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-05
+
+### Fixes
+- A bridge download that the caller stopped halfway now closes its connection to the release server, instead of holding it open until the server ran out of connections.
+
 ## 2026-11-30
 
 ### Security

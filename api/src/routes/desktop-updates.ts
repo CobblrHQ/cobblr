@@ -23,6 +23,8 @@ import {stationManifest} from "@cobblr/platform-contract/station-manifest";
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { promises as fs } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { dirname } from "node:path";
 import { requireAuth, requirePlatformAdmin } from "../auth/middleware.js";
 import {
@@ -184,16 +186,30 @@ desktopUpdatesRouter.get("/bridge/:os/:arch", async (req, res, next) => {
     const url = map[assetName];
     if (!url) return void res.status(404).json({ error: { code: "no_asset", message: `no ${assetName} in the latest release` } });
 
-    const upstream = await fetch(url, { headers: { authorization: `token ${token}` } });
-    if (!upstream.ok || !upstream.body) return void res.status(502).json({ error: { code: "upstream", message: `asset fetch ${upstream.status}` } });
-    res.setHeader("content-type", "application/octet-stream");
-    res.setHeader("content-disposition", `attachment; filename="${assetName}"`);
+    const download = () => {
+      res.setHeader("content-type", "application/octet-stream");
+      res.setHeader("content-disposition", `attachment; filename="${assetName}"`);
+    };
+    // HEAD (a check that the platform has a build) never fetches the binary.
+    if (req.method === "HEAD") return void (download(), res.status(200).end());
+
+    // A caller that hangs up must take the upstream download with it: a bare
+    // pipe kept each abandoned one's socket open, and an hourly caller ran the
+    // host out of TCP memory.
+    const abort = new AbortController();
+    res.on("close", () => abort.abort());
+    const upstream = await fetch(url, { headers: { authorization: `token ${token}` }, signal: abort.signal });
+    if (!upstream.ok || !upstream.body) {
+      await upstream.body?.cancel();
+      return void res.status(502).json({ error: { code: "upstream", message: `asset fetch ${upstream.status}` } });
+    }
+    download();
     const len = upstream.headers.get("content-length");
     if (len) res.setHeader("content-length", len);
     // Stream (don't buffer a ~100 MB binary in memory).
-    const { Readable } = await import("node:stream");
-    Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream).pipe(res);
+    await pipeline(Readable.fromWeb(upstream.body as import("node:stream/web").ReadableStream), res);
   } catch (e) {
+    if (res.headersSent || res.destroyed) return void res.destroy();
     next(e);
   }
 });
