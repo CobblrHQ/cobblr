@@ -38,6 +38,7 @@ import { allBoxed, countMismatchSentence, placeListed, type ListedPiece } from "
 import { storeCodeInsertStamps } from "../../services/barcode-lookup.js";
 import { FIELD_PROVENANCE_KEY, fieldProvenanceOf, type FieldProvenanceMap } from "@cobblr/platform-contract/acquisition-source";
 import { applyPersonName, withPersonName } from "../../services/user-name.js";
+import { modelNameBeside } from "@cobblr/platform-contract/display-identity";
 import { extractLocation, type LocationLite } from "../../services/note-location.js";
 import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { INTERNAL_API, RecordRef, agentFieldsFor, destinationTablesFor, liveTablesFor, paperworkHttp, served } from "./shared.js";
@@ -661,17 +662,26 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
       door: "assistant",
       target_location_id: locationId,
       ...(placeNotFound || placeUnread ? { scan_area: body.place } : {}),
-      metadata: {
-        arrived_by: "assistant",
-        ...(extra.metadata ?? {}),
-        ...(body.identifier && !asCode ? { identifier: body.identifier } : {}),
-        ...(early
-          ? {
-              user_fields: { kind: early.kind, values: early.values },
-              [FIELD_PROVENANCE_KEY]: Object.fromEntries(Object.keys(early.values).map((k) => [k, { by: "person", from: "assistant", at: new Date().toISOString() }])),
-            }
-          : {}),
-      },
+      // The name the assistant gave is the thing's name, stamped as the
+      // person's before the match runs: the match compares it, and no pass
+      // that identifies the model can put the model's name in its place
+      // ("RailCore 300ZLT — Larry" filed as "RailCore II 300ZLT", #9867).
+      metadata: applyPersonName(
+        {
+          arrived_by: "assistant",
+          ...(extra.metadata ?? {}),
+          ...(body.identifier && !asCode ? { identifier: body.identifier } : {}),
+          ...(early
+            ? {
+                user_fields: { kind: early.kind, values: early.values },
+                [FIELD_PROVENANCE_KEY]: Object.fromEntries(Object.keys(early.values).map((k) => [k, { by: "person", from: "assistant", at: new Date().toISOString() }])),
+              }
+            : {}),
+        },
+        callersName,
+        new Date().toISOString(),
+        "assistant",
+      ),
       values: {
         ...(asCode && !/^https?:\/\//i.test(asCode) ? { barcode_text: asCode } : {}),
         ...(body.url ? { source_url: body.url } : {}),
@@ -681,20 +691,6 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
       settle: true,
     });
     const itemId = admitted.row.id;
-    if (thing) {
-      await db.transaction().execute(async (tx) => {
-        const cur = await tx.selectFrom("core_scan_inbox_items").select(["suggested_metadata"]).where("id", "=", itemId).forUpdate().executeTakeFirst();
-        const meta = applyPersonName((cur?.suggested_metadata ?? {}) as Record<string, unknown>, callersName);
-        const keys = Object.keys(meta).filter((k) => JSON.stringify(meta[k]) !== JSON.stringify(((cur?.suggested_metadata ?? {}) as Record<string, unknown>)[k]));
-        if (keys.length) {
-          await tx
-            .updateTable("core_scan_inbox_items")
-            .set({ suggested_metadata: mergeMeta(Object.fromEntries(keys.map((k) => [k, meta[k]]))) as never, updated_at: new Date() })
-            .where("id", "=", itemId)
-            .execute();
-        }
-      });
-    }
 
     // The list it goes to, when the person (through their agent) said it:
     // their answer, stored as a person's choice, so every door files there.
@@ -775,8 +771,13 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
     }
 
     const kept = placed ? { fields_kept: placed.kept, fields_refused: placed.refused } : { fields_kept: [], fields_refused: [] };
+    // What the intake identified it as, when that is not the name it was
+    // given: said beside the name, never put in its place (#9867).
+    const beside = modelNameBeside(fresh as never);
+    const identifiedAs = beside && beside !== body.name ? beside : null;
     return {
       ...found,
+      ...(identifiedAs ? { identified_as: identifiedAs } : {}),
       // What the agent said it had, echoed so it can say it back ("200 M3 screws").
       quantity: (fresh as { quantity?: number | null }).quantity ?? null,
       ...kept,

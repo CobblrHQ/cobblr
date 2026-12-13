@@ -24,6 +24,9 @@ export function applyPersonName(
   meta: Record<string, unknown>,
   name: string,
   at: string = new Date().toISOString(),
+  /** Who gave it: a person's own rename, or the name their assistant added
+   *  the thing under (#9867). Either way it is theirs. */
+  from: "rename" | "assistant" = "rename",
 ): Record<string, unknown> {
   const next = { ...meta };
   const stamps: FieldProvenanceMap = { ...fieldProvenanceOf(meta) };
@@ -36,7 +39,7 @@ export function applyPersonName(
     else delete stamps.name;
   } else {
     next[USER_NAME_KEY] = name.trim();
-    stamps.name = { by: "person", from: "rename", at, ...(rejected.length ? { rejected } : {}) };
+    stamps.name = { by: "person", from, at, ...(rejected.length ? { rejected } : {}) };
   }
   if (Object.keys(stamps).length) next[FIELD_PROVENANCE_KEY] = stamps;
   else delete next[FIELD_PROVENANCE_KEY];
