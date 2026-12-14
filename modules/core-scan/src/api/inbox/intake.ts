@@ -21,7 +21,7 @@ import { z } from "zod";
 import { platform, countOf } from "@cobblr/platform-contract";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { BundleInstaller, fileThroughConfirm } from "../../services/file-through-confirm.js";
-import { SCAN_PURPOSES, type ScanResolverTable, DESTINATION_KEY, SCANNED_TOO_KEY, type StoredDestination } from "@cobblr/platform-contract/scan-triage";
+import { SCAN_PURPOSES, type ScanResolverTable, DESTINATION_KEY, KEEP_SEPARATE_KEY, SCANNED_TOO_KEY, scanKeepSeparateStamp, type StoredDestination } from "@cobblr/platform-contract/scan-triage";
 import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
 import { asyncHandler, badBody, requireRole } from "../util.js";
 import { noteScanCaptured } from "../../services/activation.js";
@@ -758,15 +758,32 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
 
     let filed: { entity_id: string | null; entity_kind: string | null } | null = null;
     let notFiled: string | null = null;
+    let addedTo: { entity_id: string; title: string } | null = null;
     if (body.file) {
       if (found.already_have && !body.allow_duplicate) {
         notFiled = `already tracked as "${found.already_have.title}"; left in the inbox`;
       } else {
         const canInstall = roleSatisfies((req as unknown as { tenant?: { role: string } }).tenant?.role as "owner", ["owner", "admin"]);
         const door = { baseUrl, slug: ctx.org.slug, authHeaders, canInstall, tables };
-        const outcome = await fileThroughConfirm(door, new BundleInstaller(door), withPersonName(fresh as never) as never, locationId);
-        if (outcome.ok) filed = { entity_id: outcome.entity_id, entity_kind: outcome.entity_kind };
-        else notFiled = outcome.reason;
+        // allow_duplicate says it is a second one: kept apart from the record
+        // it matched, the person's own "Keep separate", so filing makes a new
+        // record and never adds to that one's count (#9872).
+        let toFile = fresh;
+        const apart = body.allow_duplicate ? scanKeepSeparateStamp(fresh.suggested_metadata, new Date().toISOString()) : null;
+        if (apart) {
+          await db
+            .updateTable("core_scan_inbox_items")
+            .set({ suggested_metadata: mergeMeta({ [KEEP_SEPARATE_KEY]: apart }) as never, updated_at: new Date() })
+            .where("id", "=", itemId)
+            .execute();
+          toFile = await db.selectFrom("core_scan_inbox_items").selectAll().where("id", "=", itemId).executeTakeFirstOrThrow();
+        }
+        const outcome = await fileThroughConfirm(door, new BundleInstaller(door), withPersonName(toFile as never) as never, locationId);
+        if (!outcome.ok) notFiled = outcome.reason;
+        // Never "Filed" for an add to a record already there: that is said
+        // as what it was.
+        else if (found.already_have && outcome.entity_id === found.already_have.id) addedTo = { entity_id: outcome.entity_id, title: found.already_have.title };
+        else filed = { entity_id: outcome.entity_id, entity_kind: outcome.entity_kind };
       }
     }
 
@@ -784,8 +801,11 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
       ...(goesToRefused ? { goes_to_refused: goesToRefused } : {}),
       ...(placeNotFound ? { place_not_found: `no place called "${placeNotFound}" here; it is kept as the place they said. Ask whether to make it (create_record core-locations:location), or name a place that exists.` } : {}),
       filed,
+      ...(addedTo ? { added_to: addedTo } : {}),
       not_filed_because: notFiled,
-      next: nextForTheAgent(found, filed, notFiled, !!body.file, kept.fields_refused, goesToRefused),
+      next: addedTo
+        ? `Added to "${addedTo.title}", the record already there, as one more; no new record was made. Tell your person.`
+        : nextForTheAgent(found, filed, notFiled, !!body.file, kept.fields_refused, goesToRefused),
     };
 }
 

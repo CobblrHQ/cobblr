@@ -47,3 +47,19 @@ export function personValuesOnColumns(
   }
   return out;
 }
+
+/** The keys of `metadata` that only repeat a column `body` already sets to
+ *  the same value: a field given once, sent at the top and carried in the
+ *  candidate, landed on the column and again in metadata (#9872). Only the
+ *  kind's own columns (`columns`, custom fields left out, since those live in
+ *  metadata); a value that differs is kept, since it says something else. */
+export function metadataEchoesOfColumns(
+  body: Readonly<Record<string, unknown>>,
+  metadata: Readonly<Record<string, unknown>>,
+  columns: readonly NativeColumn[],
+): string[] {
+  const names = new Set(columns.map((c) => c.name));
+  return Object.keys(metadata).filter(
+    (k) => k !== "metadata" && names.has(k) && body[k] !== undefined && JSON.stringify(body[k]) === JSON.stringify(metadata[k]),
+  );
+}

@@ -44,7 +44,7 @@ import { downloadCatalogImage } from "../../services/enrich.js";
 import { committedImagePath, commitThumbPath, itemPhotos, uncutGroupShot } from "../../services/committed-image.js";
 import { clampEntityName } from "../../services/item-name.js";
 import { mergeMeta } from "../../services/metadata.js";
-import { type NativeColumn, personValuesOnColumns } from "../../services/person-values-on-columns.js";
+import { metadataEchoesOfColumns, type NativeColumn, personValuesOnColumns } from "../../services/person-values-on-columns.js";
 import { assembleMergedMenu } from "../../services/matchmaker.js";
 import { unevidencedIdentifiers } from "@cobblr/platform-contract/scan-evidence";
 import { FILED_BY_KEY, scanFilingRefusal } from "@cobblr/platform-contract/scan-recovery";
@@ -823,6 +823,8 @@ confirmRouter.post(
         body[k] = v;
         delete bag[k];
       }
+      // A value on its column is not kept a second time in metadata (#9872).
+      for (const k of metadataEchoesOfColumns(body, bag, targetColumns.filter((c) => !custom.has(c.name)))) delete bag[k];
     }
 
     // WHERE it goes, when nothing above said: the place the route read off

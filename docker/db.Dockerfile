@@ -17,10 +17,12 @@
 # pgvector is compiled from a pinned source tag FOR BOTH MAJORS — pg_upgrade
 # needs every extension present on both sides of the upgrade, or it aborts.
 # clang/llvm MUST match the LLVM postgres itself was built against, or the JIT
-# bitcode pgvector emits won't load. postgres:18-alpine3.24 is built
-# `--with-llvm` against LLVM 21, so we use clang21 + llvm21-dev. If the base
-# image's LLVM major moves, bump these in lockstep (check
-# `pg_config --configure | tr ' ' '\n' | grep LLVM_CONFIG`).
+# bitcode pgvector emits won't load, and pgxs calls that exact clang by name.
+# So each build READS the major from that server's own pg_config (its CLANG=
+# clang-NN) and installs clangNN + llvmNN-dev to match. A pinned clang21 broke
+# the 2026-12-14 self-host publish: the postgres:18-alpine3.24 tag was rebuilt
+# against LLVM 22 under the same name, and make asked for a clang-22 that was
+# not there. An unreadable major stops the build here, saying so.
 #
 # The base tag is PINNED to a specific Alpine. An unpinned `18-alpine` can move
 # to a new Alpine with a different LLVM major and break the pgvector build
@@ -29,12 +31,15 @@ FROM postgres:18-alpine3.24
 
 ARG PGVECTOR_VERSION=v0.8.6
 
+COPY docker/llvm-major.sh /usr/local/bin/llvm-major.sh
+
 # ── pgvector for the CURRENT major (the image's own /usr/local tree) ──
 RUN set -eux; \
+    llvm=$(/usr/local/bin/llvm-major.sh pg_config); \
     apk add --no-cache --virtual .build-deps \
         build-base \
-        clang21 \
-        llvm21-dev \
+        "clang${llvm}" \
+        "llvm${llvm}-dev" \
         git; \
     git clone --branch "${PGVECTOR_VERSION}" --depth 1 \
         https://github.com/pgvector/pgvector.git /tmp/pgvector; \
@@ -51,15 +56,15 @@ RUN set -eux; \
     apk add --no-cache postgresql17 postgresql17-client; \
     apk add --no-cache --virtual .build-deps17 \
         build-base \
-        clang21 \
-        llvm21-dev \
         git \
         postgresql17-dev; \
+    llvm=$(/usr/local/bin/llvm-major.sh /usr/libexec/postgresql17/pg_config); \
+    apk add --no-cache --virtual .llvm-deps17 "clang${llvm}" "llvm${llvm}-dev"; \
     git clone --branch "${PGVECTOR_VERSION}" --depth 1 \
         https://github.com/pgvector/pgvector.git /tmp/pgvector17; \
     make -C /tmp/pgvector17 OPTFLAGS="" PG_CONFIG=/usr/libexec/postgresql17/pg_config install; \
     rm -rf /tmp/pgvector17; \
-    apk del .build-deps17
+    apk del .llvm-deps17 .build-deps17
 
 RUN test -f "$(/usr/libexec/postgresql17/pg_config --sharedir)/extension/vector.control"
 

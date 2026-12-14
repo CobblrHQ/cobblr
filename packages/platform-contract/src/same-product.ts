@@ -288,6 +288,22 @@ export function materialsDisagree(a: ProductSide, b: ProductSide): boolean {
   return ma.size > 0 && mb.size > 0 && ![...ma].some((m) => mb.has(m));
 }
 
+/** The number a person gave one unit of a thing: "A1 Combo #2", "Printer
+ *  no. 3", "Bench unit 4". Null when the name numbers no unit. */
+export function unitNumberOf(s: string | null | undefined): string | null {
+  const m = /(?:#|\bno\.?|\bunit)\s*(\d+)\b/i.exec(s ?? "");
+  return m ? String(Number(m[1])) : null;
+}
+
+/** Two names that number two different units ("#1" and "#2"): two things,
+ *  however many words they share (#9872). A name without a number says
+ *  nothing about it. */
+export function unitNumbersDisagree(a: string | null | undefined, b: string | null | undefined): boolean {
+  const ua = unitNumberOf(a);
+  const ub = unitNumberOf(b);
+  return ua !== null && ub !== null && ua !== ub;
+}
+
 export interface ProductSide {
   name?: string | null;
   fields?: Record<string, unknown> | null;
@@ -297,7 +313,7 @@ export type SameProductVerdict =
   /** An identifier field agrees: one product, whatever the names say. */
   | { verdict: "same"; by: "identifier" }
   /** An identifier field disagrees, or the names' model numbers do. */
-  | { verdict: "different"; by: "identifier" | "model-number" | "version" | "variant" | "material" }
+  | { verdict: "different"; by: "identifier" | "model-number" | "version" | "variant" | "material" | "unit-number" }
   /** Nothing decisive: the caller's name rule decides. */
   | { verdict: "unknown" };
 
@@ -314,5 +330,6 @@ export function sameProduct(a: ProductSide, b: ProductSide, roles?: Record<strin
   if (versionsDisagree(a.name, b.name)) return { verdict: "different", by: "version" };
   if (variantsDisagree(a.name, b.name)) return { verdict: "different", by: "variant" };
   if (materialsDisagree(a, b)) return { verdict: "different", by: "material" };
+  if (unitNumbersDisagree(a.name, b.name)) return { verdict: "different", by: "unit-number" };
   return { verdict: "unknown" };
 }
