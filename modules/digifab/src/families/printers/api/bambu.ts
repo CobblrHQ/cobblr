@@ -15,10 +15,10 @@ import { Router } from "express";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
-import { tenantContext } from "../../../db.js";
+import { tenantContext, tenantDb } from "../../../db.js";
 import { asyncHandler, badBody, requireRole } from "../../../api/util.js";
-import { BambuCloud, BambuCloudError, BAMBU_REGIONS, type BambuRegion, type BambuCloudDevice } from "../bambu/bambu-cloud.js";
-import { sendBambuCommand } from "../bambu/bambu-pump.js";
+import { BambuCloud, BambuCloudError, BAMBU_REGIONS, usernameFromToken, type BambuRegion, type BambuCloudDevice } from "../bambu/bambu-cloud.js";
+import { sendBambuCommand, dropBambuStream } from "../bambu/bambu-pump.js";
 
 export const bambuRouter = Router({ mergeParams: true });
 
@@ -194,6 +194,53 @@ bambuRouter.post("/create", asyncHandler(async (req, res) => {
   }
   sessions.delete(parsed.data.session); // one-shot
   res.status(existing ? 200 : 201).json({ connection: row, devices: publicDevices(s.devices), capabilities: caps });
+}));
+
+// ── POST /sign-in-again {session, connection_id} ─────────────────────────────
+// The same login → code steps as a new connection, but the token lands on an
+// EXISTING connection: id, linked printers, LAN access and history stay. Only
+// the token, the MQTT user and the region are replaced (creds merge). A
+// different Bambu account is refused by its user id, so a person cannot swap the
+// account under a connection whose printers belong to another one.
+const SignInAgainBody = z.object({ session: z.string().uuid(), connection_id: z.string().uuid() });
+export const DIFFERENT_BAMBU_ACCOUNT = "This is a different Bambu account than the one connected. Use Connect another Bambu account instead";
+// AI-REACH: exempt — saves a Bambu account token from a sign-in session onto a
+// connection; the assistant never handles a secret, and answers with the link to
+// the page that signs in (digifab:sign-in-to-bambu-again)
+bambuRouter.post("/sign-in-again", asyncHandler(async (req, res) => {
+  if (!requireRole(req, res, "owner", "admin")) return;
+  const parsed = SignInAgainBody.safeParse(req.body);
+  if (!parsed.success) return badBody(res, parsed.error);
+  prune();
+  const s = sessions.get(parsed.data.session);
+  if (!s?.token) return void res.status(410).json({ error: { code: "expired", message: "Login session expired. Start again" } });
+
+  const ctx = tenantContext(req);
+  const store = platform().devices.connections();
+  const conn = (await store.list(ctx.org.id)).find((c) => c.id === parsed.data.connection_id && c.type === "bambu");
+  if (!conn) return void res.status(404).json({ error: { code: "not_found", message: "That Bambu connection no longer exists" } });
+  const internal = await store.getInternal(ctx.org.id, conn.id);
+  const stored = (internal?.credentials_enc
+    ? await platform().integrations.decryptCredentials(ctx.org.id, internal.credentials_enc)
+    : {}) as { token?: string; mqttUser?: string; devices?: Array<{ serial?: unknown }> };
+  const storedUser = String(stored.mqttUser ?? "") || usernameFromToken(String(stored.token ?? "")) || null;
+  const freshUser = s.username || usernameFromToken(s.token) || null;
+  const storedEmail = String((conn.config as { account_email?: string }).account_email ?? "").toLowerCase();
+  const sameAccount = storedUser && freshUser ? storedUser === freshUser : !storedEmail || storedEmail === s.email.toLowerCase();
+  if (!sameAccount) return void res.status(409).json({ error: { code: "different_bambu_account", message: DIFFERENT_BAMBU_ACCOUNT } });
+
+  const creds: Record<string, string | null> = { token: s.token, region: s.region };
+  if (freshUser) creds.mqttUser = freshUser;
+  const row = await store.update(ctx.org.id, conn.id, { creds });
+  if (!row) return void res.status(500).json({ error: { code: "update_failed", message: "Couldn't save the new sign-in" } });
+  dropBambuStream(conn.id);
+  // What the account lists now, so the page can say what changed: which printers
+  // this connection had not held before, and which are linked to no machine record.
+  const held = new Set((stored.devices ?? []).map((d) => String(d.serial ?? "")));
+  const linked = new Set((await tenantDb(req).selectFrom("digifab_device_links").select("remote_device_id").where("connection_id", "=", conn.id).execute()).map((l) => l.remote_device_id));
+  const devices = (s.devices ?? []).map((d) => ({ ...publicDevices([d])[0]!, is_new: !held.has(d.dev_id), linked: linked.has(d.dev_id) }));
+  sessions.delete(parsed.data.session); // one-shot
+  res.json({ connection: row, devices });
 }));
 
 // ── GET /capabilities — the per-mode capability table, one source of truth ────

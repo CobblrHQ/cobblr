@@ -3,6 +3,8 @@
 // machine", so a job linked to the machine routes to the right printer.
 
 import { Router } from "express";
+import type { Kysely } from "kysely";
+import type { DigifabDB } from "../db.js";
 import { z } from "zod";
 import { tenantContext, tenantDb } from "../db.js";
 import { reportLinkedVersions } from "../version-read.js";
@@ -40,6 +42,34 @@ linksRouter.get(
   }),
 );
 
+export type DeviceLinkInput = z.infer<typeof LinkCreate>;
+
+/** Say that this farm printer IS this machine record. The page's Link and
+ *  digifab:link-device both end here. Re-linking a printer moves it in place. */
+export async function saveDeviceLink(db: Kysely<DigifabDB>, orgId: string, input: DeviceLinkInput) {
+  const row = await db
+    .insertInto("digifab_device_links")
+    .values({
+      connection_id: input.connection_id,
+      remote_device_id: input.remote_device_id,
+      remote_device_name: input.remote_device_name ?? null,
+      machine_id: input.machine_id,
+      machine_label: input.machine_label ?? null,
+    })
+    .onConflict((oc) =>
+      oc.columns(["connection_id", "remote_device_id"]).doUpdateSet({
+        machine_id: input.machine_id,
+        machine_label: input.machine_label ?? null,
+        remote_device_name: input.remote_device_name ?? null,
+      }),
+    )
+    .returning(LINK_COLS)
+    .executeTakeFirstOrThrow();
+  // The machine learns what the device runs now, not at the next hourly read.
+  await reportLinkedVersions(db, orgId, row);
+  return row;
+}
+
 // AI-REACH: exempt — says which physical printer is which machine, so jobs for
 // the machine go to that printer; only someone looking at the printer can
 // tell, and a wrong link sends a print to the wrong bed
@@ -49,28 +79,7 @@ linksRouter.post(
     if (!requireRole(req, res, "owner", "admin")) return;
     const parsed = LinkCreate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    // One machine per farm printer — re-linking updates in place.
-    const row = await tenantDb(req)
-      .insertInto("digifab_device_links")
-      .values({
-        connection_id: parsed.data.connection_id,
-        remote_device_id: parsed.data.remote_device_id,
-        remote_device_name: parsed.data.remote_device_name ?? null,
-        machine_id: parsed.data.machine_id,
-        machine_label: parsed.data.machine_label ?? null,
-      })
-      .onConflict((oc) =>
-        oc.columns(["connection_id", "remote_device_id"]).doUpdateSet({
-          machine_id: parsed.data.machine_id,
-          machine_label: parsed.data.machine_label ?? null,
-          remote_device_name: parsed.data.remote_device_name ?? null,
-        }),
-      )
-      .returning(LINK_COLS)
-      .executeTakeFirstOrThrow();
-    // The machine learns what the device runs now, not at the next hourly read.
-    await reportLinkedVersions(tenantDb(req), tenantContext(req).org.id, row);
-    res.status(201).json(row);
+    res.status(201).json(await saveDeviceLink(tenantDb(req), tenantContext(req).org.id, parsed.data));
   }),
 );
 

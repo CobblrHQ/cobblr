@@ -6,12 +6,13 @@
 // printers so it can link the right one (e.g. the New-3D-printer modal pre-fills
 // + links). The Bambu token never reaches the browser.
 import { useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Printer } from "lucide-react";
 import { BambuPrinterPicker } from "./BambuPrinterPicker";
 import { useToast, SecretInput } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { api, type BambuDiscoveredDevice, type DigifabConnection, type BambuLoginResponse } from "../lib/api";
+import { api, type BambuDiscoveredDevice, type BambuSignedInDevice, type DigifabConnection, type BambuLoginResponse } from "../lib/api";
+import { UnlinkedPrinterActions } from "../features/digifab/UnlinkedPrinters";
 import { errorSentence } from "@cobblr/platform-web";
 
 const REGIONS = ["North America", "Europe", "Asia Pacific", "China", "Other"];
@@ -19,15 +20,22 @@ const REGIONS = ["North America", "Europe", "Asia Pacific", "China", "Other"];
 export function BambuConnectWizard({
   onConnected,
   onCancel,
+  signInAgain,
 }: {
   onConnected: (connection: DigifabConnection, devices: BambuDiscoveredDevice[]) => void;
   onCancel: () => void;
+  /** Sign in again on this existing connection: same steps, but the new token
+   *  replaces the stored one and nothing new is made. */
+  signInAgain?: { connectionId: string; /** The account the connection holds: filled in and fixed, since only that account is accepted. */ accountEmail?: string };
 }) {
   const { activeSlug } = useActiveOrg();
   const toast = useToast();
-  const [step, setStep] = useState<"login" | "code" | "review">("login");
+  const qc = useQueryClient();
+  const [step, setStep] = useState<"login" | "code" | "review" | "signed-in">("login");
+  const [signedIn, setSignedIn] = useState<{ connection: DigifabConnection; devices: BambuSignedInDevice[] } | null>(null);
   const [region, setRegion] = useState("North America");
-  const [email, setEmail] = useState("");
+  const fixedEmail = signInAgain?.accountEmail?.trim() ?? "";
+  const [email, setEmail] = useState(fixedEmail);
   const [password, setPassword] = useState("");
   const [session, setSession] = useState("");
   const [codeKind, setCodeKind] = useState<"need_email_code" | "need_tfa">("need_email_code");
@@ -38,7 +46,20 @@ export function BambuConnectWizard({
   const field = "w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
   const lbl = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
   const err = (e: unknown) => toast.error(errorSentence(e));
-  const arrive = (r: Extract<BambuLoginResponse, { status: "ready" }>) => { setDevices(r.devices); setStep("review"); };
+  const again = useMutation({
+    mutationFn: (sessionId: string) => api.bambuSignInAgain(activeSlug, { session: sessionId, connection_id: signInAgain!.connectionId }),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["digifab-connections", activeSlug] });
+      void qc.invalidateQueries({ queryKey: ["digifab-fleet", activeSlug] });
+      setSignedIn({ connection: r.connection, devices: r.devices ?? [] });
+      setStep("signed-in");
+    },
+    onError: err,
+  });
+  const arrive = (r: Extract<BambuLoginResponse, { status: "ready" }>) => {
+    if (signInAgain) { again.mutate(r.session); return; }
+    setDevices(r.devices); setStep("review");
+  };
 
   const login = useMutation({
     mutationFn: () => api.bambuLogin(activeSlug, { region, email: email.trim(), password }),
@@ -60,7 +81,9 @@ export function BambuConnectWizard({
     <div className="space-y-3">
       <div className="flex items-center gap-2 text-xs text-muted">
         <Printer size={14} className="text-accent" />
-        <span>Sign in with your <strong>Bambu account</strong>  - we'll find every printer on it automatically.</span>
+        {signInAgain
+          ? <span>Sign in again with the <strong>same Bambu account</strong>. This connection, its printers and their history stay as they are.</span>
+          : <span>Sign in with your <strong>Bambu account</strong>  - we'll find every printer on it automatically.</span>}
       </div>
 
       {step === "login" && (
@@ -73,7 +96,9 @@ export function BambuConnectWizard({
           </label>
           <label className="block">
             <span className={lbl}>Bambu account email</span>
-            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={field} autoFocus />
+            {fixedEmail
+              ? <input value={fixedEmail} readOnly aria-readonly className={field + " opacity-80"} />
+              : <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@example.com" className={field} autoFocus />}
           </label>
           <label className="block">
             <span className={lbl}>Password</span>
@@ -82,11 +107,28 @@ export function BambuConnectWizard({
           <p className="text-[11px] text-faint">Used once to get a token, then discarded. The token is stored encrypted and never reaches this browser.</p>
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={onCancel} className="px-3 py-1.5 text-sm rounded text-content hover:bg-subtle dark:hover:bg-slate-800">Cancel</button>
-            <button type="submit" disabled={login.isPending || !email.trim() || !password} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
-              {login.isPending ? "Signing in…" : "Sign in"}
+            <button type="submit" disabled={login.isPending || again.isPending || !email.trim() || !password} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
+              {login.isPending || again.isPending ? "Signing in…" : "Sign in"}
             </button>
           </div>
         </form>
+      )}
+
+      {step === "signed-in" && signedIn && (
+        <div className="space-y-3">
+          <p className="text-sm text-content dark:text-mortar-100">{signedInSentence(signedIn.devices)}</p>
+          <ul className="space-y-2">
+            {signedIn.devices.filter((d) => !d.linked).map((d) => (
+              <li key={d.dev_id} className="space-y-1.5 rounded border border-line dark:border-slate-700 p-2">
+                <div className="text-sm font-medium text-content dark:text-mortar-100">{d.name}{d.model ? ` · ${d.model}` : ""}{d.is_new ? " (new)" : ""}</div>
+                <UnlinkedPrinterActions slug={activeSlug} connectionId={signedIn.connection.id} printer={{ id: d.dev_id, name: d.name, model: d.model }} onLinked={() => setSignedIn((cur) => cur && { ...cur, devices: cur.devices.map((x) => x.dev_id === d.dev_id ? { ...x, linked: true } : x) })} />
+              </li>
+            ))}
+          </ul>
+          <div className="flex justify-end pt-1">
+            <button type="button" onClick={() => onConnected(signedIn.connection, [])} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 text-white">Done</button>
+          </div>
+        </div>
       )}
 
       {step === "code" && (
@@ -100,8 +142,8 @@ export function BambuConnectWizard({
           </label>
           <div className="flex justify-end gap-2 pt-1">
             <button type="button" onClick={() => setStep("login")} className="px-3 py-1.5 text-sm rounded text-content hover:bg-subtle dark:hover:bg-slate-800">Back</button>
-            <button type="submit" disabled={submitCode.isPending || !code.trim()} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
-              {submitCode.isPending ? "Verifying…" : "Verify"}
+            <button type="submit" disabled={submitCode.isPending || again.isPending || !code.trim()} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
+              {submitCode.isPending || again.isPending ? "Verifying…" : "Verify"}
             </button>
           </div>
         </form>
@@ -132,4 +174,15 @@ export function BambuConnectWizard({
       )}
     </div>
   );
+}
+
+/** "Signed in. 4 printers on this account: P1P 1 and P1P 2 are new." */
+export function signedInSentence(devices: BambuSignedInDevice[]): string {
+  const count = `${devices.length} printer${devices.length === 1 ? "" : "s"} on this account`;
+  const fresh = devices.filter((d) => d.is_new).map((d) => d.name);
+  const unlinked = devices.filter((d) => !d.linked).length;
+  const list = fresh.length > 1 ? `${fresh.slice(0, -1).join(", ")} and ${fresh[fresh.length - 1]}` : fresh[0] ?? "";
+  const news = fresh.length ? `: ${list} ${fresh.length === 1 ? "is" : "are"} new` : "";
+  const rest = unlinked ? ` ${unlinked} ${unlinked === 1 ? "is" : "are"} linked to no printer record.` : "";
+  return `Signed in. ${count}${news}.${rest}`;
 }

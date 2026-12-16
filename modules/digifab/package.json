@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/digifab",
-  "version": "0.37.6",
+  "version": "0.39.0",
   "private": true,
   "type": "module",
   "main": "dist/module.js",

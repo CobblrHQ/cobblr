@@ -617,6 +617,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /bambu/code",
       "POST /bambu/create",
       "POST /bambu/login",
+      "POST /bambu/sign-in-again",
       "POST /bulk/connections",
       "POST /care/alarm-escalation",
       "POST /cells/:x/setup",

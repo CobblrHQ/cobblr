@@ -33,6 +33,8 @@ import { Trash2, Wifi, Printer, Send, RefreshCw, AlertTriangle, Layers, X, Ban, 
 import { api, fetchAuthBlobUrl, type DigifabFleet, type DigifabFleetDevice, type DigifabDeviceClass, type DigifabHistory, type DigifabDeviceDetail, type DigifabFileInfo } from "../../lib/api";
 import { deviceBucket, fleetStatusChip, outOfContactLine } from "../../lib/fleet-status";
 import { BambuConnectWizard } from "../../components/BambuConnectWizard";
+import { BambuSignInAgainButton } from "../../components/BambuSignInAgain";
+import { bambuSignInExpired } from "../../lib/bambu-sign-in";
 import { BridgePicker } from "../../components/BridgePicker";
 import { HomeNetworkHint } from "../../components/HomeNetworkHint";
 import { useHosted } from "../../lib/useHosted";
@@ -42,44 +44,24 @@ import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../../lib/can";
 import { useLater, Lightbox, SegmentedChoice, Modal, useToast, useConfirm, useImageSrc, relativeTime, EntityPhoto, SecretInput, AddressInput, NumberField } from "@cobblr/platform-web";
 import { Combobox } from "../../components/Combobox";
+import { fetchAllMachines, type LinkableMachine } from "./all-machines";
+import { BambuConnectionNotices } from "./UnlinkedPrinters";
 import type { ModulePageTabCtx, EntityDetailPanelCtx } from "../../panels/types";
 import { capitalise, machineWords, type MachineWords } from "../../lib/machine-words";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { useJobStartReview } from "./startReview";
 import { useReprint } from "./useReprint";
+import { ConnectPrinterModal, presetOf, useNotOnTheFloor } from "./NotOnTheFloor";
 import { HourRateEditor } from "./HourRate";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { errorSentence } from "@cobblr/platform-web";
 import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
-export type LinkableMachine = { id: string; name: string; instLabel: string | null; image: string | null };
+export { fetchAllMachines, type LinkableMachine } from "./all-machines";
 
 /** A print history row is reprintable unless it's the task-derived kind. */
 export const isReprintable = (r: { id: string }) => !r.id.startsWith("task:");
-
-/** Every linkable machine across the machines module's instances (+ the
- *  default), tagged with its instance for clarity in pickers. */
-export async function fetchAllMachines(slug: string): Promise<{ items: LinkableMachine[] }> {
-  let insts: { instance_name: string; display_name: string; is_default: boolean }[] = [];
-  try {
-    insts = (await api.listInstances(slug, "machines")).items.map((i) => ({ instance_name: i.instance_name, display_name: i.display_name, is_default: i.is_default }));
-  } catch {
-    /* quiet: the module may be single-instance, so fall back to the default collection */
-  }
-  const sources: { name: string | undefined; label: string | null }[] = insts.length
-    ? insts.map((i) => ({ name: i.is_default ? undefined : i.instance_name, label: i.is_default ? null : i.display_name }))
-    : [{ name: undefined, label: null }];
-  const lists = await Promise.all(
-    sources.map((s) =>
-      api.listMachines(slug, s.name).then((r) => r.items.map((m) => ({ id: m.id, name: m.name, instLabel: s.label, image: m.image_path ?? null }))).catch(() => [] as LinkableMachine[]),
-    ),
-  );
-  const seen = new Set<string>();
-  const items: LinkableMachine[] = [];
-  for (const m of lists.flat()) if (!seen.has(m.id)) { seen.add(m.id); items.push(m); }
-  return { items };
-}
 
 export function CreateConnectionModal({
   types,
@@ -89,6 +71,8 @@ export function CreateConnectionModal({
   presetType,
   presetName,
   presetDriver,
+  presetHost,
+  presetBridge,
 }: {
   types: string[];
   /** Each type's name, from the server's driver list (#8650). */
@@ -103,6 +87,10 @@ export function CreateConnectionModal({
   presetName?: string;
   /** Pre-select the first machine's driver (e.g. "moonraker"). */
   presetDriver?: string;
+  /** Pre-fill the first machine's address (from the printer's record). */
+  presetHost?: string;
+  /** Pre-select the bridge that reaches it. */
+  presetBridge?: string | null;
 }) {
   const { activeSlug } = useActiveOrg();
   const toast = useToast();
@@ -172,7 +160,7 @@ export function CreateConnectionModal({
               : <EdgeBridgeSetup presetDriver="bambu" onCreated={onCreated} onClose={onClose} />}
           </div>
         ) : type === "formlabs_dashboard" ? <FormlabsConnection onCreated={onCreated} /> : type === "edge_adapter" ? (
-          <EdgeBridgeSetup onCreated={onCreated} onClose={onClose} presetName={presetName} presetDriver={presetDriver} />
+          <EdgeBridgeSetup onCreated={onCreated} onClose={onClose} presetName={presetName} presetDriver={presetDriver} presetConfig={presetHost ? { host: presetHost } : undefined} presetBridge={presetBridge} />
         ) : (
       <form
         onSubmit={(e) => {
@@ -1041,6 +1029,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
         };
         return (
           <>
+            {!machineIds && <BambuConnectionNotices slug={slug} connections={data.connections} />}
             {sections.map((sec) => {
               const gridCls = dense ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5" : mode === "cams" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2";
               const tile = (d: FDev) => {
@@ -1093,6 +1082,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
             {errored.map((c) => (
               <div key={c.connection_id} className="flex items-center gap-1.5 text-xs text-ember-600 dark:text-ember-500">
                 <AlertTriangle size={13} className="shrink-0" /> {c.label} unreachable - {c.error}
+                {c.type === "bambu" && bambuSignInExpired(c.error) && !!machineIds && <BambuSignInAgainButton connectionId={c.connection_id} label={c.label} />}
               </div>
             ))}
             {sections.length === 0 && errored.length === 0 && (
@@ -2887,9 +2877,15 @@ export function MachineDigifabPanel({
     ? fleet.data?.connections.find((c) => c.connection_id === link.connection_id)?.devices.find((d) => d.id === link.remote_device_id)
     : undefined;
   const chip = fleetStatusChip(fleetDev);
+  const fleetConn = link ? fleet.data?.connections.find((c) => c.connection_id === link.connection_id) : undefined;
+  const bambuSaid = fleetConn?.error ?? fleetConn?.unreachable ?? fleetDev?.out_of_contact?.error ?? connections.find((c) => c.id === link?.connection_id)?.last_sync_status ?? null;
 
   const [connId, setConnId] = useState("");
   const [createConnOpen, setCreateConnOpen] = useState(false);
+  // A printer record that looks networked and is on no connection: the panel says so, and Connect is one step from the record.
+  const notOnFloor = useNotOnTheFloor(slug).find((p) => p.machine_id === machineId);
+  const [pickExisting, setPickExisting] = useState(false);
+  const [connectOpen, setConnectOpen] = useState(false);
   // The cockpit — the same PrinterDetailModal a fleet tile opens (camera,
   // temps, controls, files, history). Reachable from the machine's own page,
   // so "operate this machine" is identical from either doorway
@@ -2965,6 +2961,22 @@ export function MachineDigifabPanel({
     />
   );
 
+  if (!link && notOnFloor && !pickExisting) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-2 rounded-lg border border-line dark:border-slate-700 px-3 py-1 text-sm">
+        <span className="font-semibold text-content dark:text-mortar-100">{capitalise(words.manager)}</span>
+        <span className="text-muted dark:text-slate-400">Not connected to the farm</span>
+        {setsUp && (
+          <span className="ml-auto flex items-center gap-1">
+            <button type="button" onClick={() => setPickExisting(true)} className="min-h-11 px-2 text-xs text-muted hover:underline">Link an existing connection</button>
+            <button type="button" onClick={() => setConnectOpen(true)} className="min-h-11 px-2 text-accent hover:underline">Connect</button>
+          </span>
+        )}
+        {setsUp && connectOpen && <ConnectPrinterModal slug={slug} preset={presetOf(notOnFloor)} onClose={() => setConnectOpen(false)} />}
+      </div>
+    );
+  }
+
   // No manager in the workspace yet: one line that says what linking one
   // gives this machine, and one control (#6337).
   if (!link && conns.isSuccess && connections.length === 0) {
@@ -3011,6 +3023,12 @@ export function MachineDigifabPanel({
               <span className="font-mono text-xs text-muted">
                 {link.remote_device_name ?? link.remote_device_id}
               </span>
+              {setsUp && conn?.type === "bambu" && (
+                <>
+                  {" · "}
+                  <BambuSignInAgainButton connectionId={conn.id} label={conn.label} className={bambuSignInExpired(bambuSaid) ? "text-xs font-medium text-ember-600 dark:text-ember-500 hover:underline" : "text-xs text-faint hover:text-accent hover:underline"} />
+                </>
+              )}
             </span>
             {setsUp && (
               <button

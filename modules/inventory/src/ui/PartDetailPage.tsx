@@ -651,6 +651,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
         <EntityActionsBar
           entityKind={entityKind}
           entityId={p.id}
+          entityLabel={p.name}
           excludeActionIds={excludeActionIds}
           headerChips
         />

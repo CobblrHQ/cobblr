@@ -82,6 +82,22 @@ registerAlarmEscalationAction();
 
 registerAlarmAckAction();
 import { registerSetMachineHourRateAction } from "./set-machine-hour-rate-action.js";
+import { registerSignInToBambuAgainAction } from "./sign-in-to-bambu-again-action.js";
+import { registerAddConnectionAction } from "./add-connection-action.js";
+import { registerRemoveAddedConnectionAction } from "./remove-added-connection-action.js";
+import { registerUnlinkDeviceAction } from "./unlink-device-action.js";
+import { registerRefreshConnectionDevicesAction } from "./refresh-connection-devices-action.js";
+import { registerLinkDeviceAction } from "./link-device-action.js";
+
+registerLinkDeviceAction();
+
+registerRefreshConnectionDevicesAction();
+
+registerAddConnectionAction();
+registerRemoveAddedConnectionAction();
+registerUnlinkDeviceAction();
+
+registerSignInToBambuAgainAction();
 
 registerSetMachineHourRateAction();
 

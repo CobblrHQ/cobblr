@@ -142,5 +142,11 @@
     "file": "modules/labels/src/ui/api.ts",
     "token": "core-print",
     "reason": "DELIBERATE: labels already reaches core-print through that module's own HTTP endpoints (the printer registry it turns on when a printer is first connected). This asks the kernel's module list whether Print is on before calling it, so a workspace without Print is not sent a request that can only answer 409. The kernel's list is the authority; nothing reads core-print's tables."
+  },
+  {
+    "rule": "D-module-names-module",
+    "file": "modules/digifab/src/farm-records.ts",
+    "token": "machines:machine",
+    "reason": "DELIBERATE: the farm lists the workspace's machine records (every collection of them, found through the kernel's kind registry and read with entities.listAll under the viewer) to say which printers are not connected yet and to link a device to the record it is. Nothing reads the machines module's tables; the kind name is the contract digifab already links devices to (digifab_device_links.machine_id)."
   }
 ]

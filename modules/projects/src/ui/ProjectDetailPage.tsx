@@ -634,6 +634,7 @@ function TaskRow({
       <EntityActionsBar
         entityKind="projects:task"
         entityId={task.id}
+        entityLabel={task.title}
         className="hover-reveal transition"
       />
       {onMove && (

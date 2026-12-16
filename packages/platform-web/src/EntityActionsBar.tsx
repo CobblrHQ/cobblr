@@ -31,9 +31,10 @@ import type { PlatformAction, PlatformActionBinding } from "./types";
 import { errorSentence } from "./MutationError";
 
 interface Props {
-  /** What this record is called, for the "ask Cobb about it" chip. Without it
-   *  the button still works; the chip just says the kind. */
-  entityLabel?: string;
+  /** What this record is called, for the "ask Cobb about it" chip. Required:
+   *  a page that has not loaded the name yet passes "" and the chip waits for
+   *  it, because a chip that says "this" tells Cobb and the person nothing. */
+  entityLabel: string;
   entityKind: string;
   entityId: string;
   className?: string;
@@ -94,7 +95,7 @@ export function EntityActionsBar({ entityKind, entityId, entityLabel, className,
   // and rides alone when there are none: a detail page with no actions is
   // still a record you might want to ask about, and it is the one place a
   // checkbox cannot say "this one" for you.
-  const ask = headerChips ? null : <AskCobbAbout kind={entityKind} id={entityId} label={entityLabel ?? "this"} />;
+  const ask = headerChips || !entityLabel.trim() ? null : <AskCobbAbout kind={entityKind} id={entityId} label={entityLabel} />;
   const surface = useRecordActionContributions();
   const qc = useQueryClient();
   const toast = useToast();

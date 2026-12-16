@@ -21,6 +21,11 @@ const LIST_TIMEOUT_MS = 8_000;
 type DeviceCacheEntry = { at: number; devices: RemoteDevice[] };
 const deviceCache = new Map<string, DeviceCacheEntry>();
 
+/** Drop the held list for a connection, so the next floor read asks the manager. */
+export function forgetDeviceCache(connId: string): void {
+  deviceCache.delete(connId);
+}
+
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
   let t: ReturnType<typeof setTimeout>;
   const timeout = new Promise<never>((_, reject) => {

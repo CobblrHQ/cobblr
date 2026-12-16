@@ -75,6 +75,7 @@ export const CREDENTIAL_ROUTE_FILES: Record<string, string> = {
   "modules/digifab/src/api/connections.ts": "PATCH /api/v1/orgs/x/modules/digifab/connections/c1",
   "modules/digifab/src/families/printers/api/print-rules.ts": "PATCH /api/v1/orgs/x/modules/digifab/print-rules/channels/ch1",
   "modules/digifab/src/families/printers/api/failure.ts": "PATCH /api/v1/orgs/x/modules/digifab/failure/detectors/d1",
+  "modules/digifab/src/families/printers/api/bambu.ts": "POST /api/v1/orgs/x/modules/digifab/bambu/sign-in-again",
   "modules/digifab/src/families/printers/api/bambu-lan-access.ts": "PUT /api/v1/orgs/x/modules/digifab/fleet/c1/d1/lan",
   "modules/inventory/src/api/spoolman.ts": "PATCH /api/v1/orgs/x/modules/inventory/spoolman/connections/c1",
 };

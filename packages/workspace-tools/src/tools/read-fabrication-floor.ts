@@ -3,7 +3,7 @@ import { type WorkspaceTool } from "../tool-kit.js";
 
 const tool: WorkspaceTool = {
   module: "digifab",
-  name: "read_fabrication_floor", description: "Machine queues, stock, batch layouts, restock.", mode: "read",
+  name: "read_fabrication_floor", description: "Machine queues, stock, batch layouts, restock, and not_on_floor: printer records that look networked but are linked to no device. Each Bambu connection in `connections` also carries `sign_in_expired` (its stored sign-in was refused: the fix is digifab:sign-in-to-bambu-again) and `unlinked_devices` (printers its account lists that no machine record is linked to: link one with digifab:link-device); `summary` counts both.", mode: "read",
   paging: { by: "one-call", why: "Complete current floor state, not job history." }, params: {},
   execute: async api => {
     const [floor, fleet] = await Promise.all([api.request("GET", "/modules/digifab/floor"), api.request("GET", "/modules/digifab/fleet")]);

@@ -805,7 +805,7 @@ function OrderDetailModal({ orderId, onClose }: { orderId: string | null; onClos
     >
       {o ? (
         <div className="space-y-4">
-          <EntityActionsBar entityKind="purchases:order" entityId={o.id} />
+          <EntityActionsBar entityKind="purchases:order" entityId={o.id} entityLabel={o.order_number ? `${o.vendor || "Order"} #${o.order_number}` : o.vendor || "Order"} />
           {o.stock_pending && <p role="status" className="text-sm text-muted">Delivery recorded. Stock updates are pending and will be retried automatically.</p>}
           {receiptFileId && (
             <button

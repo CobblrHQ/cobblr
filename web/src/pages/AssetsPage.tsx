@@ -818,6 +818,7 @@ export function AssetDetailModal({
               <EntityActionsBar
                 entityKind={ENTITY_KIND}
                 entityId={a.id}
+                entityLabel={a.name}
                 overflowActionIds={["assets:archive"]}
                 excludeActionIds={[
                   // A thing that was sold or given away comes back through

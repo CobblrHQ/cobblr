@@ -665,7 +665,7 @@ function RecordView({
           )}
         </div>
       </div>
-      <EntityActionsBar entityKind={kind} entityId={id} excludeActionIds={excludeActionIds} />
+      <EntityActionsBar entityKind={kind} entityId={id} entityLabel={ent.data.title} excludeActionIds={excludeActionIds} />
       {fields.length > 0 && (
         <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
           {fields.map(([k, v]) => (

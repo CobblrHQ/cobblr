@@ -61,7 +61,7 @@ function credsFrom(d: { api_key?: string | null; username?: string | null; passw
 
 /** Build a live driver from an internal connection row (decrypts creds). The
  *  digifab db is still needed for the installed-driver (digifab_drivers) lookup. */
-async function buildDriver(db: Kysely<DigifabDB>, orgId: string, row: DeviceConnectionInternal): Promise<MachineDriver> {
+export async function buildDriver(db: Kysely<DigifabDB>, orgId: string, row: DeviceConnectionInternal): Promise<MachineDriver> {
   let creds: Record<string, unknown> = {};
   if (row.credentials_enc) {
     creds = await platform().integrations.decryptCredentials(orgId, row.credentials_enc);
@@ -85,16 +85,53 @@ async function buildDriver(db: Kysely<DigifabDB>, orgId: string, row: DeviceConn
   );
 }
 
-async function safeUrl(res: import("express").Response, url: string): Promise<boolean> {
-  // Only police http(s); non-http sentinels (mock://) never get fetched.
-  if (!/^https?:\/\//i.test(url)) return true;
+/** Why this address may not be a machine's, or null. Only http(s) is policed;
+ *  non-http sentinels (mock://) never get fetched. */
+export async function unsafeMachineUrl(url: string): Promise<string | null> {
+  if (!/^https?:\/\//i.test(url)) return null;
   try {
     await assertSafeMachineUrl(url);
-    return true;
+    return null;
   } catch (e) {
-    res.status(400).json({ error: { code: "unsafe_url", message: (e as Error).message } });
-    return false;
+    return (e as Error).message;
   }
+}
+
+async function safeUrl(res: import("express").Response, url: string): Promise<boolean> {
+  const why = await unsafeMachineUrl(url);
+  if (why === null) return true;
+  res.status(400).json({ error: { code: "unsafe_url", message: why } });
+  return false;
+}
+
+export type NewConnection = z.infer<typeof ConnectionCreate>;
+
+/** The one way a machine connection is made: the Add dialog, the bridge setup
+ *  and digifab:add-connection all end here, so the checks and the encrypted
+ *  place a bridge machine's config is kept cannot differ between them. */
+export async function createMachineConnection(
+  db: Kysely<DigifabDB>,
+  orgId: string,
+  input: NewConnection,
+): Promise<{ ok: true; row: Awaited<ReturnType<ReturnType<typeof store>["create"]>> } | { ok: false; status: number; code: string; message: string }> {
+  if (!(await availableDriverKeys(db)).includes(input.type)) {
+    return { ok: false, status: 400, code: "unknown_driver", message: `no driver "${input.type}" installed` };
+  }
+  const unsafe = await unsafeMachineUrl(input.base_url);
+  if (unsafe !== null) return { ok: false, status: 400, code: "unsafe_url", message: unsafe };
+  // For an edge_adapter machine, the config (driver + host + API key) is what
+  // the bridge needs to reach the machine — store it ENCRYPTED in creds (it can
+  // hold a printer API key), not the plaintext public config column.
+  const isEdge = input.type === "edge_adapter";
+  const row = await store().create(orgId, {
+    type: input.type,
+    label: input.label,
+    base_url: input.base_url,
+    creds: { ...credsFrom(input), ...(isEdge && input.config ? { edge: input.config } : {}) },
+    config: isEdge ? (input.config ? publicBridgeConfig(input.config) : undefined) : input.config,
+  });
+  void platform().events.emit("digifab.connection.created", { orgId, rowId: row.id });
+  return { ok: true, row };
 }
 
 connectionsRouter.get(
@@ -123,22 +160,9 @@ connectionsRouter.post(
     const ctx = tenantContext(req);
     const control=(parsed.data.config?.config || parsed.data.config) as {control_enabled?:boolean}|undefined;
     if(control?.control_enabled===true&&!await platform().auth.userHasRole({orgId:ctx.org.id,userId:sessionUser(req)?.id || "",minRole:"owner"}))return void res.status(403).json({error:{code:"owner_required",message:"Only the owner can enable instrument control."}});
-    if (!(await availableDriverKeys(tenantDb(req))).includes(parsed.data.type)) {
-      return void res.status(400).json({ error: { code: "unknown_driver", message: `no driver "${parsed.data.type}" installed` } });
-    }
-    if (!(await safeUrl(res, parsed.data.base_url))) return;
-    // For an edge_adapter machine, the config (driver + host + API key) is what
-    // the bridge needs to reach the machine — store it ENCRYPTED in creds (it can
-    // hold a printer API key), not the plaintext public config column.
-    const isEdge = parsed.data.type === "edge_adapter";
-    const row = await store().create(ctx.org.id, {
-      type: parsed.data.type,
-      label: parsed.data.label,
-      base_url: parsed.data.base_url,
-      creds: { ...credsFrom(parsed.data), ...(isEdge && parsed.data.config ? { edge: parsed.data.config } : {}) },
-      config: isEdge ? (parsed.data.config ? publicBridgeConfig(parsed.data.config) : undefined) : parsed.data.config,
-    });
-    void platform().events.emit("digifab.connection.created", { orgId: ctx.org.id, rowId: row.id });
+    const made = await createMachineConnection(tenantDb(req), ctx.org.id, parsed.data);
+    if (!made.ok) return void res.status(made.status).json({ error: { code: made.code, message: made.message } });
+    const row = made.row;
     res.status(201).json(row);
   }),
 );
@@ -190,43 +214,52 @@ connectionsRouter.patch(
   }),
 );
 
+/** Remove a connection and everything hanging off it. The route and the Undo
+ *  of digifab:add-connection both end here. */
+export async function deleteMachineConnection(
+  db: Kysely<DigifabDB>,
+  orgId: string,
+  id: string,
+): Promise<{ ok: true } | { ok: false; status: number; code: string; message: string }> {
+  const layout = await db.selectFrom("digifab_laser_plans").select("id").where("connection_id", "=", id).where("run_id", "is not", null).executeTakeFirst();
+  if (layout) return { ok: false, status: 409, code: "laser_run_exists", message: "Keep the connection used by a saved laser production run. Disable it instead of deleting it." };
+  // Clean up everything hanging off the connection (the FKs were deliberately
+  // dropped in 0008). Orphans weren't cosmetic: a live job kept a dead poll
+  // loop, and a pool member pointing at a dead connection made every assign
+  // pass build-and-fail a driver forever.
+  const live = await db
+    .selectFrom("digifab_jobs")
+    .select(["id", "status", "connection_id", "target_device"])
+    .where("connection_id", "=", id)
+    .where("status", "not in", ["completed", "failed", "cancelled"])
+    .execute();
+  for (const j of live) {
+    // Same gate: if the job was on a machine, something is still on that bed.
+    // (The links are deleted below, so this mostly matters when a connection
+    // is re-added to the same hardware — the bed does not forget.)
+    await markJobTerminal(db, j, "cancelled", { error: "connection removed" });
+    await reverseBuildIfCommitted(db, orgId, j.id, "connection removed");
+  }
+  await db.deleteFrom("digifab_laser_profiles").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_laser_plans").where("connection_id", "=", id).where("run_id", "is", null).execute();
+  await db.deleteFrom("digifab_device_links").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_pool_members").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_device_attention").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_device_settings").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_device_snapshots").where("connection_id", "=", id).execute();
+  await store().remove(orgId, id);
+  void platform().events.emit("digifab.connection.deleted", { orgId, rowId: id });
+  return { ok: true };
+}
+
 // AI-REACH: exempt — deletes a manager's stored credentials for good and cuts
 // every machine on it off; no undo can bring a secret back
 connectionsRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin")) return;
-    const ctx = tenantContext(req);
-    const id = req.params.id!;
-    const db = tenantDb(req);
-    const layout = await db.selectFrom("digifab_laser_plans").select("id").where("connection_id", "=", id).where("run_id", "is not", null).executeTakeFirst();
-    if (layout) return void res.status(409).json({ error: { code: "laser_run_exists", message: "Keep the connection used by a saved laser production run. Disable it instead of deleting it." } });
-    // Clean up everything hanging off the connection (the FKs were deliberately
-    // dropped in 0008). Orphans weren't cosmetic: a live job kept a dead poll
-    // loop, and a pool member pointing at a dead connection made every assign
-    // pass build-and-fail a driver forever.
-    const live = await db
-      .selectFrom("digifab_jobs")
-      .select(["id", "status", "connection_id", "target_device"])
-      .where("connection_id", "=", id)
-      .where("status", "not in", ["completed", "failed", "cancelled"])
-      .execute();
-    for (const j of live) {
-      // Same gate: if the job was on a machine, something is still on that bed.
-      // (The links are deleted below, so this mostly matters when a connection
-      // is re-added to the same hardware — the bed does not forget.)
-      await markJobTerminal(db, j, "cancelled", { error: "connection removed" });
-      await reverseBuildIfCommitted(db, ctx.org.id, j.id, "connection removed");
-    }
-    await db.deleteFrom("digifab_laser_profiles").where("connection_id", "=", id).execute();
-    await db.deleteFrom("digifab_laser_plans").where("connection_id", "=", id).where("run_id", "is", null).execute();
-    await db.deleteFrom("digifab_device_links").where("connection_id", "=", id).execute();
-    await db.deleteFrom("digifab_pool_members").where("connection_id", "=", id).execute();
-    await db.deleteFrom("digifab_device_attention").where("connection_id", "=", id).execute();
-    await db.deleteFrom("digifab_device_settings").where("connection_id", "=", id).execute();
-    await db.deleteFrom("digifab_device_snapshots").where("connection_id", "=", id).execute();
-    await store().remove(ctx.org.id, id);
-    void platform().events.emit("digifab.connection.deleted", { orgId: ctx.org.id, rowId: id });
+    const out = await deleteMachineConnection(tenantDb(req), tenantContext(req).org.id, req.params.id!);
+    if (!out.ok) return void res.status(out.status).json({ error: { code: out.code, message: out.message } });
     res.status(204).end();
   }),
 );
@@ -240,13 +273,17 @@ export async function testMachineConnection(
   db: Kysely<DigifabDB>,
   orgId: string,
   ref: string,
+  /** The page's Test stamps when the connection was last tried; the assistant's asks and writes nothing. */
+  opts: { record: boolean } = { record: true },
 ): Promise<{ found: false } | { found: true; id: string; result: Awaited<ReturnType<MachineDriver["testConnection"]>> }> {
   const row = await store().getInternal(orgId, ref);
   if (!row) return { found: false };
   const driver = await buildDriver(db, orgId, row);
   const result = await driver.testConnection();
-  await store().setProbe(orgId, row.id, result.capabilities as unknown as Record<string, unknown>, result.ok ? "ok" : `error: ${result.detail ?? "unknown"}`);
-  void platform().events.emit("digifab.connection.tested", { orgId, rowId: row.id, ok: result.ok });
+  if (opts.record) {
+    await store().setProbe(orgId, row.id, result.capabilities as unknown as Record<string, unknown>, result.ok ? "ok" : `error: ${result.detail ?? "unknown"}`);
+    void platform().events.emit("digifab.connection.tested", { orgId, rowId: row.id, ok: result.ok });
+  }
   return { found: true, id: row.id, result };
 }
 

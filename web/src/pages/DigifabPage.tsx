@@ -24,8 +24,11 @@ import { useCan, useRoleAtLeast } from "../lib/can";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { PrintUpdatesPanel } from "./PrintUpdatesPanel";
 import { Combobox } from "../components/Combobox";
+import { BambuSignInAgainButton, BambuSignInAgainModal } from "../components/BambuSignInAgain";
+import { bambuSignInExpired } from "../lib/bambu-sign-in";
 import { CreateConnectionModal, FleetView, PrintDetailModal, LIBRARY_DRAG_MIME, fetchAllMachines } from "../features/digifab/fleet";
 import { useReprint } from "../features/digifab/useReprint";
+import { ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { centsFromAmount, formatMoney } from "@cobblr/platform-contract/money";
 import { HourRateEditor } from "../features/digifab/HourRate";
@@ -71,6 +74,15 @@ export function DigifabPage({
   // A link to one job (?job=, the job's detail route) opens on the floor,
   // where its queue is, whatever tab was last open (#7903).
   const [params] = useSearchParams();
+  // ?bambu_sign_in=<connection id>: the link the assistant's sign-in-again action
+  // answers with opens Sign in again on that connection.
+  const [signInAgainId, setSignInAgainId] = useState<string | null>(() => params.get("bambu_sign_in"));
+  // ?connect=<kind>&name=&host=&machine=: the link the assistant's Add a machine
+  // connection answers with for a printer that needs a key or code typed here,
+  // and the link behind Connect on a printer that is not on the floor yet.
+  const [connectPreset, setConnectPreset] = useState<ConnectPreset | null>(() => params.has("connect")
+    ? { kind: params.get("connect") || null, name: params.get("name") ?? "", host: params.get("host") ?? "", machineId: params.get("machine") || null, bridge: params.get("bridge") }
+    : null);
   const [tab, setTab] = useState<"floor" | "setup">(() =>
     setupOnly ? "setup" : !params.get("job") && localStorage.getItem("cobblr.digifab.tab") === "setup" ? "setup" : "floor");
   const pickTab = (t: "floor" | "setup") => {
@@ -231,6 +243,7 @@ export function DigifabPage({
               answers, and each one arriving pushed the buttons below it
               (#7794): drawn together once the floor has stopped asking. */}
           <OnceQuiet className="space-y-4">
+            {digifabEnabled === true && <NotOnTheFloor slug={activeSlug} />}
             {(list.isLoading || items.length > 0) && <FleetView slug={activeSlug} />}
             {items.length > 0 && <ProductionRunsSection slug={activeSlug} />}
             {items.length > 0 && <PrintQueueSection connections={items} />}
@@ -343,6 +356,12 @@ export function DigifabPage({
                     {c.last_sync_status === "ok" ? "✓ reachable" : c.last_sync_status}
                   </div>
                 )}
+                {setsUp && c.type === "bambu" && bambuSignInExpired(c.last_sync_status) && (
+                  <div><BambuSignInAgainButton connectionId={c.id} label={c.label} className="min-h-11 inline-flex items-center rounded bg-cobble-600 px-3 text-sm font-medium text-white hover:bg-cobble-700" /></div>
+                )}
+                {setsUp && c.type === "bambu" && !bambuSignInExpired(c.last_sync_status) && (
+                  <div><BambuSignInAgainButton connectionId={c.id} label={c.label} className="min-h-11 inline-flex items-center rounded border border-line px-3 text-sm text-accent hover:bg-subtle dark:border-slate-600" /></div>
+                )}
               </div>
               {canTest && <button
                 aria-label="Test connection"
@@ -395,6 +414,11 @@ export function DigifabPage({
         </>
       )}
 
+      {setsUp && connectPreset && <ConnectPrinterModal slug={activeSlug} preset={connectPreset} onClose={() => setConnectPreset(null)} />}
+      {setsUp && signInAgainId && (() => {
+        const target = items.find((c) => c.id === signInAgainId && c.type === "bambu");
+        return target ? <BambuSignInAgainModal connectionId={target.id} label={target.label} onClose={() => setSignInAgainId(null)} /> : null;
+      })()}
       {editConn && (
         <ConnectionEditModal
           connection={editConn}

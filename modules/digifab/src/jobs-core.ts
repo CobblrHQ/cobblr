@@ -233,7 +233,14 @@ export async function buildDriverById(
       apiKey: (creds.apiKey as string | undefined) ?? null,
       username: (creds.username as string | undefined) ?? null,
       password: (creds.password as string | undefined) ?? null,
-      extra: { creds },
+      extra: {
+        creds,
+        rememberDevices: async (devices) => {
+          const current = await platform().devices.connections().get(orgId, conn.id);
+          const config = { ...(current?.config ?? {}), devices: devices.map((d) => ({ serial: d.serial, name: d.name, model: d.model || null })) };
+          await platform().devices.connections().update(orgId, conn.id, { config, creds: { devices } });
+        },
+      },
     },
     conn.id,
     buildEdgeRelay(orgId, conn.base_url, creds.edge as { driver?: unknown; config?: unknown } | undefined, creds.shared as { owner_org?: unknown } | undefined),

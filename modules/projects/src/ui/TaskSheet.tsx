@@ -221,7 +221,7 @@ export function TaskSheet({ taskId, onClose }: { taskId: string; onClose: () => 
           <MutationError mutation={update} className="block" />
 
           <div className="flex items-center gap-2 border-t border-line dark:border-slate-700 pt-3">
-            <EntityActionsBar entityKind="projects:task" entityId={t.id} />
+            <EntityActionsBar entityKind="projects:task" entityId={t.id} entityLabel={t.title} />
             <button disabled={remove.isPending}
               type="button"
               className="ml-auto inline-flex items-center gap-1 text-xs text-ember-600 hover:text-ember-700 dark:text-ember-400 dark:hover:text-ember-300"

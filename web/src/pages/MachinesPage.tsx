@@ -1342,7 +1342,7 @@ export function MachineDetailModal({
             </div>
             <div className="min-w-0 space-y-3">
             <div className="space-y-2">
-              <EntityActionsBar entityKind={ENTITY_KIND} entityId={m.id} />
+              <EntityActionsBar entityKind={ENTITY_KIND} entityId={m.id} entityLabel={m.name} />
               <div className="flex flex-wrap gap-3">
                 {printerKind !== null && (
                   <label className="block">

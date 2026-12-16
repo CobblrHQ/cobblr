@@ -216,6 +216,8 @@ export interface DigifabDeviceTemp {
 export type BambuMode = "cloud" | "lan" | "hybrid";
 export interface BambuModeCapabilities { monitor: boolean; control: boolean; available: boolean; note: string }
 export interface BambuDiscoveredDevice { dev_id: string; name: string; model?: string; online: boolean; print_status?: string }
+/** A printer on the account after Sign in again: new to the connection, and whether a machine record is linked to it. */
+export interface BambuSignedInDevice extends BambuDiscoveredDevice { is_new: boolean; linked: boolean }
 export type BambuLoginResponse =
   | { status: "need_email_code"; session: string }
   | { status: "need_tfa"; session: string }
@@ -300,6 +302,12 @@ export interface DigifabFleetConnection {
   stale?: boolean;
   /** The last live refresh failed: why. Its devices are the manager's last word. */
   unreachable?: string | null;
+  /** A Bambu connection's account email, for what the floor says about its sign-in. */
+  account_email?: string | null;
+  /** Bambu no longer accepts this connection's stored sign-in. */
+  sign_in_expired?: boolean;
+  /** Printers this connection lists that no machine record is linked to. */
+  unlinked_devices?: Array<{ id: string; name: string }>;
   devices: DigifabFleetDevice[];
 }
 
@@ -316,6 +324,8 @@ export interface DigifabFleet {
     connections: number;
     connections_down: number;
     needs_attention: number;
+    sign_in_expired?: number;
+    unlinked_devices?: number;
   };
 }
 
@@ -610,6 +620,16 @@ export interface FabricationFloor {
  pools: Array<{ id: string; name: string }>; members: Array<{ pool_id: string; connection_id: string; remote_device_id: string }>;
  laser_materials: Array<{ material: string; thickness_mm: number }>;
  laser_devices: Array<{ connection_id: string; device_id: string }>;
+ not_on_floor?: NotOnFloorPrinter[];
+}
+
+/** A printer record that looks networked and is linked to no device on the farm. */
+export interface NotOnFloorPrinter {
+  machine_id: string; name: string; kind: string | null; kind_label: string | null; host: string;
+  /** What the app must ask for first (a key, a code), or null. */
+  needs: string | null;
+  connect_path: string;
+  device_id: string | null;
 }
 
 export interface BenchCapture {channels:string[];samplerate:number;duration_ms:number;trigger?:string;decoder?:"uart"|"i2c"|"spi"|"can"|"onewire_link";decoder_options?:Record<string,string>;data_b64?:string}
@@ -749,6 +769,8 @@ export const digifabApi = {
       `/orgs/${slug}/modules/digifab/bambu/create`,
       body,
     ),
+  bambuSignInAgain: (slug: string, body: { session: string; connection_id: string }) =>
+    request<{ connection: DigifabConnection; devices: BambuSignedInDevice[] }>("POST", `/orgs/${slug}/modules/digifab/bambu/sign-in-again`, body),
   getBambuCapabilities: (slug: string) =>
     request<{ modes: Record<BambuMode, BambuModeCapabilities> }>("GET", `/orgs/${slug}/modules/digifab/bambu/capabilities`),
   sendBambuCommand: (slug: string, body: { connection_id: string; serial: string; command: "pause" | "resume" | "stop" | "light_on" | "light_off" | "nudge" }) =>

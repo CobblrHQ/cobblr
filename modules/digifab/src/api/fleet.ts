@@ -34,7 +34,7 @@ import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
 import { lentDeviceRefs } from "../lent-machines.js";
-import { classify, fleetState } from "../state.js";
+import { bambuSignInExpired, classify, fleetState, summarizeFloor, unlinkedDevices } from "../state.js";
 import { offeredStationKind } from "../station-offer.js";
 import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
 import { sql, type Kysely } from "kysely";
@@ -182,11 +182,14 @@ fleetRouter.get(
     const lent = await lentDeviceRefs(db, orgId).catch(() => new Map<string, string>());
 
     const connections = await platform().db.fanOut(orgId, conns, async (c) => {
+        // A Bambu account's printers are listed by the cloud, so one it gained is on no machine record until linked; the sign-in is the account's, shown at its group. Only this read's own answer says it is expired: a stale last-sync note would outlive the fix.
+        const account = c.type === "bambu" ? { account_email: String((c.config as { account_email?: unknown } | null)?.account_email ?? "") || null } : {};
+        const signIn = (said: string | null | undefined) => (c.type === "bambu" ? { sign_in_expired: bambuSignInExpired(said) } : {});
         try {
           const bridge = c.type === "edge_adapter" ? (await readBridgeConfig(orgId, c.id)).bridge : undefined;
           const driver = await buildDriverById(db, orgId, c.id);
           if (!driver) {
-            return { connection_id: c.id, label: c.label, type: c.type, error: "driver unavailable", fetched_at: null, devices: [] };
+            return { connection_id: c.id, label: c.label, type: c.type, ...account, ...signIn(null), error: "driver unavailable", fetched_at: null, devices: [] };
           }
           const { devices, at, stale, unreachable } = await fetchDevicesCached(db, driver, c.id, finishedByConnection.get(c.id));
           // The manager stopped answering: every device below is its last word, said at `at`.
@@ -298,12 +301,16 @@ fleetRouter.get(
               next_job: next ? { id: next.id, file_ref: next.file_ref, metadata: next.metadata, pooled: !!next.target_pool } : null,
             };
           });
-          return { connection_id: c.id, label: c.label, type: c.type, bridge, error: null, fetched_at: new Date(at).toISOString(), stale, unreachable, devices: mapped };
+          const unlinked = c.type === "bambu" ? unlinkedDevices(devices, new Set(links.filter((l) => l.connection_id === c.id).map((l) => l.remote_device_id))).map((d) => ({ id: d.id, name: d.name })) : [];
+          return { connection_id: c.id, label: c.label, type: c.type, ...account, ...signIn(unreachable), unlinked_devices: unlinked, bridge, error: null, fetched_at: new Date(at).toISOString(), stale, unreachable, devices: mapped };
         } catch (err) {
           return {
             connection_id: c.id,
             label: c.label,
             type: c.type,
+            ...account,
+            ...signIn((err as Error).message),
+            unlinked_devices: [],
             error: (err as Error).message?.slice(0, 160) || "unreachable",
             fetched_at: null,
             devices: [],
@@ -313,17 +320,7 @@ fleetRouter.get(
       { atOnce: MAX_CONCURRENT_LISTS },
     );
 
-    const all = connections.flatMap((c) => c.devices);
-    const summary = {
-      devices: all.length,
-      printing: all.filter((d) => d.klass === "printing").length,
-      idle: all.filter((d) => d.klass === "idle").length,
-      offline: all.filter((d) => d.klass === "offline").length,
-      error: all.filter((d) => d.klass === "error").length,
-      connections: connections.length,
-      connections_down: connections.filter((c) => c.error).length,
-      needs_attention: all.filter((d) => d.needs_attention).length,
-    };
+    const summary = summarizeFloor(connections);
 
     // Any connection served from a stale cache → the client knows a quick
     // follow-up refetch will have fresher state (the detached refresh is

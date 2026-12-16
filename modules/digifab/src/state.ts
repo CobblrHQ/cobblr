@@ -31,3 +31,47 @@ export function fleetState(deviceState: string, jobStatus?: string | null): stri
   if (jobStatus === "paused") return "Paused";
   return deviceState;
 }
+
+export interface FloorSummaryDevice {
+  klass: DeviceClass;
+  out_of_contact?: unknown;
+  needs_attention?: unknown;
+}
+export interface FloorSummaryConnection {
+  error: string | null;
+  unreachable?: string | null;
+  /** A Bambu connection whose stored sign-in Bambu no longer accepts. */
+  sign_in_expired?: boolean;
+  /** Printers the connection lists that no machine record is linked to. */
+  unlinked_devices?: unknown[];
+  devices: FloorSummaryDevice[];
+}
+
+/** The words the Bambu driver uses when the account refused the stored token. */
+export function bambuSignInExpired(...said: Array<string | null | undefined>): boolean {
+  return said.some((m) => !!m && /sign-in has expired|sign in again|no Bambu sign-in stored/i.test(m));
+}
+
+/** The printers a connection lists that are linked to no machine record: what the
+ *  floor offers Link and Add to, so a printer an account gained is never invisible. */
+export function unlinkedDevices<T extends { id: string; stage?: string | null }>(devices: T[], linkedDeviceIds: ReadonlySet<string>): T[] {
+  return devices.filter((d) => !linkedDeviceIds.has(d.id) && d.stage !== "Not in Bambu's list");
+}
+
+export function summarizeFloor(connections: FloorSummaryConnection[]) {
+  const all = connections.flatMap((c) => c.devices);
+  // A device out of contact shows its last reading, so its class is not now: it counts offline only.
+  const klassOf = (d: FloorSummaryDevice): DeviceClass => (d.out_of_contact ? "offline" : d.klass);
+  return {
+    devices: all.length,
+    printing: all.filter((d) => klassOf(d) === "printing").length,
+    idle: all.filter((d) => klassOf(d) === "idle").length,
+    offline: all.filter((d) => klassOf(d) === "offline").length,
+    error: all.filter((d) => klassOf(d) === "error").length,
+    connections: connections.length,
+    connections_down: connections.filter((c) => c.error || c.unreachable).length,
+    needs_attention: all.filter((d) => d.needs_attention).length,
+    sign_in_expired: connections.filter((c) => c.sign_in_expired).length,
+    unlinked_devices: connections.reduce((n, c) => n + (c.unlinked_devices?.length ?? 0), 0),
+  };
+}

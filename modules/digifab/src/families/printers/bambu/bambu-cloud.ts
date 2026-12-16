@@ -117,7 +117,7 @@ export function tokenFromSetCookie(setCookies: string[]): string | null {
 const AGENT_UA = "bambu_network_agent/01.09.05.01";
 
 export class BambuCloudError extends Error {
-  constructor(message: string, readonly cloudflare = false) { super(message); this.name = "BambuCloudError"; }
+  constructor(message: string, readonly cloudflare = false, readonly status?: number, readonly network = false) { super(message); this.name = "BambuCloudError"; }
 }
 
 async function bambuPost(url: string, body: unknown, auth?: string): Promise<Response> {
@@ -127,7 +127,7 @@ async function bambuPost(url: string, body: unknown, auth?: string): Promise<Res
   try {
     res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: requestSignal() });
   } catch (e) {
-    throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`);
+    throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`, false, undefined, true);
   }
   if ((res.status === 403 || res.status === 429)) {
     const txt = await res.text().catch(() => "");
@@ -141,7 +141,7 @@ async function bambuGet(url: string, auth: string): Promise<Response> {
   try {
     res = await fetch(url, { method: "GET", headers: { "User-Agent": AGENT_UA, Accept: "application/json", Authorization: `Bearer ${auth}` }, signal: requestSignal() });
   } catch (e) {
-    throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`);
+    throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`, false, undefined, true);
   }
   if (res.status === 403 || res.status === 429) {
     const txt = await res.text().catch(() => "");
@@ -189,15 +189,16 @@ export class BambuCloud {
   /** List the account's printers (each carries its LAN access code). */
   async listDevices(token: string): Promise<BambuCloudDevice[]> {
     const res = await bambuGet(bambuUrl("bind", this.region), token);
-    if (!res.ok) throw new BambuCloudError(`Couldn't list printers (${res.status})`);
+    if (!res.ok) throw new BambuCloudError(`Couldn't list printers (${res.status})`, false, res.status);
     return parseDevices(await res.json().catch(() => ({})));
   }
 
   /** Raw cloud print-history (model name, cover, weight, time, status, …). Full
-   *  JSON kept verbatim — best-effort; returns { error } on a non-ok response. */
+   *  JSON kept verbatim. A non-ok response throws, so a refusal is never read as
+   *  an empty history. */
   async rawTasks(token: string, limit = 30): Promise<unknown> {
     const res = await bambuGet(`${bambuUrl("tasks", this.region)}?limit=${limit}`, token);
-    if (!res.ok) return { error: res.status, where: "tasks" };
+    if (!res.ok) throw new BambuCloudError(`Couldn't read the print history (${res.status})`, false, res.status);
     return (await res.json().catch(() => ({}))) as unknown;
   }
 

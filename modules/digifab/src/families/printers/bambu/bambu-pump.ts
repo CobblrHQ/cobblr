@@ -21,8 +21,8 @@ import mqtt, { type MqttClient } from "mqtt";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "../../../db.js";
-import { bambuMqttHost, BAMBU_REGIONS, usernameFromToken, BambuCloud, type BambuRegion } from "./bambu-cloud.js";
-import { mapCloudPrintStatus } from "./bambu-cloud-driver.js";
+import { bambuMqttHost, BAMBU_REGIONS, usernameFromToken, BambuCloud, BambuCloudError, type BambuRegion } from "./bambu-cloud.js";
+import { mapCloudPrintStatus, explainBambuListFailure } from "./bambu-cloud-driver.js";
 import { putBambuStatus, type BambuLiveStatus } from "./bambu-status-store.js";
 import { evaluatePrintRules } from "../print-rules.js";
 
@@ -361,6 +361,12 @@ function openClient(connId: string, orgId: string, region: string, user: string,
   client.on("error", (err) => console.warn(`[digifab] bambu pump — mqtt error (${connId}):`, err.message));
 }
 
+/** Drop the live stream for a connection so the next reconcile reopens it with
+ *  the credentials now stored (a fresh sign-in). */
+export function dropBambuStream(connId: string): void {
+  closeClient(connId);
+}
+
 function closeClient(connId: string): void {
   const pc = clients.get(connId);
   if (!pc) return;
@@ -498,11 +504,38 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
 /** Fetch the cloud print-history, dump it to the logs (so we can see every field),
  *  and store every task raw (keyed by task id) — the model name, cover, weight,
  *  time live here, not in the MQTT report. */
-async function dumpAndStoreCloudTasks(connId: string, orgId: string, region: string, token: string): Promise<void> {
+const HISTORY_ERROR = "error: print history: ";
+
+/** Say on the connection why the print history could not be read, or clear that
+ *  note once it can. Written only when it changes: the pump asks on every
+ *  reconnect. An empty answer is a quiet success, not a note. */
+async function noteHistoryState(orgId: string, connId: string, message: string | null): Promise<void> {
+  const store = platform().devices.connections();
+  const conn = await store.get(orgId, connId);
+  if (!conn) return;
+  const had = typeof conn.last_sync_status === "string" && conn.last_sync_status.startsWith(HISTORY_ERROR);
+  if (message === null) {
+    if (had) await store.setProbe(orgId, connId, conn.capabilities, "ok");
+    return;
+  }
+  const status = HISTORY_ERROR + message;
+  if (conn.last_sync_status !== status) await store.setProbe(orgId, connId, conn.capabilities, status);
+}
+
+export async function dumpAndStoreCloudTasks(connId: string, orgId: string, region: string, token: string, cloud?: BambuCloud): Promise<void> {
   const r = (BAMBU_REGIONS as readonly string[]).includes(region) ? (region as BambuRegion) : "Other";
-  const raw = await new BambuCloud(r).rawTasks(token, 50);
+  let raw: unknown;
+  try {
+    raw = await (cloud ?? new BambuCloud(r)).rawTasks(token, 50);
+    if (!raw || typeof raw !== "object" || !Array.isArray((raw as { hits?: unknown }).hits)) throw new Error("Bambu answered the print history in a shape Cobblr does not know");
+  } catch (e) {
+    const message = e instanceof Error && !(e instanceof BambuCloudError) ? e.message : explainBambuListFailure(e, "print history");
+    await noteHistoryState(orgId, connId, message).catch(() => {});
+    throw new Error(message);
+  }
   console.log(`[bambu-dump] CLOUD TASKS ${connId}:`, JSON.stringify(raw).slice(0, 14000));
-  const hits = raw && typeof raw === "object" && Array.isArray((raw as { hits?: unknown }).hits) ? (raw as { hits: Record<string, unknown>[] }).hits : [];
+  const hits = (raw as { hits: Record<string, unknown>[] }).hits;
+  await noteHistoryState(orgId, connId, null).catch(() => {});
   if (hits.length === 0) return;
   const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
   let stored = 0;

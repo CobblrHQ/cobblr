@@ -460,7 +460,7 @@ export function RecordDetailModal({
                   void qc.invalidateQueries({ queryKey: ["records", activeSlug] });
                 }}
               />
-              <EntityActionsBar entityKind={ENTITY_KIND} entityId={r.id} />
+              <EntityActionsBar entityKind={ENTITY_KIND} entityId={r.id} entityLabel={r.name} />
             </div>
             <div className="min-w-0 space-y-4">
               {/* Native fields are just the universal base; everything

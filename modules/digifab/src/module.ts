@@ -10,7 +10,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.45.9",
+  version: "0.46.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -627,6 +627,8 @@ export default defineModule({
         changes: "records",
         // ADMIN-ONLY: the page's own route POST /connections/:id/test is owner or admin (connections.ts)
         runBy: "admin",
+        // Asks the manager whether it answers; sends nothing to a machine and stamps nothing (the page's Test does stamp when it was last tried).
+        effect: "none",
         examples: ["is the OctoPrint connection still working", "check the Duet link"],
         label: "Test a machine connection",
         description: "Check that a machine manager (OctoPrint, Duet, Klipper, a Bambu account, a bridge) still answers with the credentials stored for it, and say what it found. The credentials are never shown; nothing is sent to a machine.",
@@ -696,6 +698,120 @@ export default defineModule({
           pool: { label: "Pool", type: "text", oneOf: "target" },
           rate: { label: "Cost of an hour (empty removes it)", type: "number" },
           currency: { label: "Currency", type: "text" },
+        },
+      },
+      {
+        // UI-SCREEN: /configuration/digifab
+        group: "more",
+        id: "digifab:sign-in-to-bambu-again",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's POST /bambu/sign-in-again is owner or admin, the same tier that adds or edits a connection (families/printers/api/bambu.ts)
+        runBy: "admin",
+        examples: ["My Bambu sign-in expired, how do I sign in again", "Sign in to the Bambu connection again", "Bambu says the sign-in has expired"],
+        label: "Sign in to Bambu again",
+        description: "Answers with the link to the page that signs in to a Bambu connection again. The password and the emailed code are typed there, never to the assistant.",
+        scope: "workspace",
+        invokeHandler: "digifab.sign-in-to-bambu-again",
+        userInvokable: true,
+        argsSchema: { connection: { label: "Bambu connection", type: "text", required: true } },
+      },
+      {
+        // UI-SCREEN: /configuration/digifab
+        group: "more",
+        id: "digifab:add-connection",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route POST /connections is owner or admin (connections.ts)
+        runBy: "admin",
+        undoable: true,
+        examples: ["Add the Duet at 192.0.2.85 to the farm", "Connect Larry to the farm"],
+        label: "Add a machine connection",
+        description: "Adds a printer on the shop network to the farm through a bridge: its kind (Duet or Klipper), a name and its address, and optionally the machine record it is, which it links. It takes no password, key or access code: a printer that needs one (PrusaLink, OctoPrint, Bambu) is refused with the link to the page that asks for it.",
+        scope: "workspace",
+        invokeHandler: "digifab.add-connection",
+        userInvokable: true,
+        argsSchema: {
+          kind: { label: "Kind of machine: duet (RepRapFirmware), moonraker (Klipper), snapmaker-u1 or sdcp", type: "text", required: true },
+          label: { label: "Name for the connection", type: "text", required: true },
+          host: { label: "The printer's IP address or hostname", type: "text", required: true },
+          port: { label: "Port, when it is not the usual one", type: "text" },
+          bridge: { label: "Which bridge reaches it (its name), when the workspace has more than one", type: "text" },
+          machine: { label: "The machine record it is (its name or id), to link it", type: "text" },
+        },
+      },
+      {
+        // UI-SCREEN: /configuration/digifab
+        group: "more",
+        id: "digifab:remove-added-connection",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route DELETE /connections/:id is owner or admin (connections.ts)
+        runBy: "admin",
+        examples: ["Undo adding the Duet connection"],
+        label: "Take back an added connection",
+        description: "The Undo of Add a machine connection: removes the connection that was just added, with its link. It only removes one that holds no secret and has run no job.",
+        scope: "workspace",
+        invokeHandler: "digifab.remove-added-connection",
+        userInvokable: false,
+        internal: true,
+        effect: "writes",
+        argsSchema: { connection: { label: "The connection that was added", type: "text", required: true } },
+      },
+      {
+        // UI-SCREEN: /configuration/digifab
+        group: "more",
+        id: "digifab:refresh-connection-devices",
+        changes: "records",
+        // ADMIN-ONLY: the page's own route GET /connections/:id/printers lists a manager's printers for an owner or admin's setup
+        runBy: "admin",
+        // Asks the manager; stores nothing and sends nothing to a machine.
+        effect: "none",
+        examples: ["Refresh the devices on the Bambu connection", "What printers does the bridge see now"],
+        label: "Refresh a connection's devices",
+        description: "Asks a machine connection's manager (a bridge, a Duet, a Bambu account) which printers it has right now and says what it answered, or why it could not. Nothing is sent to a machine.",
+        scope: "workspace",
+        invokeHandler: "digifab.refresh-connection-devices",
+        userInvokable: true,
+        argsSchema: { connection: { label: "Which connection (its name)", type: "text", required: true } },
+      },
+      {
+        // UI-SCREEN: /machines
+        group: "more",
+        id: "digifab:link-device",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route POST /links is owner or admin (links.ts)
+        runBy: "admin",
+        undoable: true,
+        examples: ["Link the P1P with serial 01S00C410300009 to its record", "Link Larry's Duet to the RailCore record"],
+        label: "Link a device to a machine record",
+        description: "Says that a printer a connection lists is a machine record, so jobs for the record go to that printer and the record shows on the farm. Name the device, or for a Bambu give its serial number; leave both out to match the record's own serial number.",
+        scope: "workspace",
+        invokeHandler: "digifab.link-device",
+        userInvokable: true,
+        argsSchema: {
+          machine: { label: "The machine record (its name or id)", type: "text", required: true },
+          connection: { label: "Which connection (its name); leave out to search them all", type: "text" },
+          device: { label: "The device on that connection (its name or id)", type: "text" },
+          serial: { label: "The printer's serial number, for a Bambu", type: "text" },
+        },
+      },
+      {
+        // UI-SCREEN: /machines
+        group: "more",
+        id: "digifab:unlink-device",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route DELETE /links/:id is owner or admin (links.ts)
+        runBy: "admin",
+        examples: ["Undo linking the P1P to its record"],
+        label: "Take back a device link",
+        description: "The Undo of Link a device to a machine record: puts the printer back to the record it was linked to before, or to none.",
+        scope: "workspace",
+        invokeHandler: "digifab.unlink-device",
+        userInvokable: false,
+        internal: true,
+        effect: "writes",
+        argsSchema: {
+          connection: { label: "The connection id", type: "text", required: true },
+          device: { label: "The device id", type: "text", required: true },
+          machine: { label: "The record it was linked to before (leave out for none)", type: "text" },
         },
       },
     ],

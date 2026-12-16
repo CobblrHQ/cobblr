@@ -57,12 +57,26 @@ function coerceRegion(v: unknown): BambuRegion {
   return (BAMBU_REGIONS as readonly string[]).includes(s) ? (s as BambuRegion) : "North America";
 }
 
+/** What a failed account listing means, in words a person can act on. */
+export function explainBambuListFailure(e: unknown, what = "printer list"): string {
+  if (e instanceof BambuCloudError) {
+    if (e.cloudflare) return "Bambu's website blocked the request. Try again later";
+    if (e.status === 401 || e.status === 403) return "Bambu says the sign-in has expired. Sign in again";
+    if (e.status === 429) return "Bambu is limiting requests right now. Try again later";
+    if (e.network) return "Couldn't reach Bambu's cloud (network problem or timeout). Try again shortly";
+    if (e.status) return `Bambu's cloud answered with an error (${e.status}). Try again later`;
+  }
+  return `Couldn't read the ${what} from Bambu: ${(e as Error)?.message ?? "unknown error"}`;
+}
+
 interface StoredDevice { serial: string; name?: string; model?: string }
 
 export class BambuCloudDriver implements MachineDriver {
   private region: BambuRegion;
   private token: string;
   private stored: StoredDevice[];
+  private storedFull: Array<{ serial: string; accessCode: string; name: string; model: string }>;
+  private remember?: NonNullable<NonNullable<ManagerConfig["extra"]>["rememberDevices"]>;
   private cloud: BambuCloud;
 
   constructor(cfg: ManagerConfig, private connId = "") {
@@ -72,6 +86,10 @@ export class BambuCloudDriver implements MachineDriver {
     this.stored = Array.isArray(c.devices)
       ? (c.devices as Record<string, unknown>[]).map((d) => ({ serial: String(d.serial ?? ""), name: typeof d.name === "string" ? d.name : undefined, model: typeof d.model === "string" ? d.model : undefined })).filter((d) => d.serial)
       : [];
+    this.storedFull = Array.isArray(c.devices)
+      ? (c.devices as Record<string, unknown>[]).map((d) => ({ serial: String(d.serial ?? ""), accessCode: String(d.accessCode ?? ""), name: String(d.name ?? d.serial ?? ""), model: String(d.model ?? "") })).filter((d) => d.serial)
+      : [];
+    this.remember = cfg.extra?.rememberDevices;
     this.cloud = new BambuCloud(this.region);
   }
 
@@ -86,25 +104,47 @@ export class BambuCloudDriver implements MachineDriver {
     }
   }
 
-  /** Every printer on the account, with live cloud state. Falls back to the
-   *  stored device list (names/models, state unknown) if the cloud is briefly
-   *  unreachable, so links don't disappear from the cockpit. */
+  /** Every printer on the account, with live cloud state. A printer the cloud
+   *  returns that we do not hold is added and kept on the connection. One the
+   *  cloud no longer returns stays in the list, marked as not heard from. A
+   *  failed listing THROWS a plain-words reason: the fleet then serves its last
+   *  list as out of contact, never as a fresh fetch. */
   async listDevices(): Promise<RemoteDevice[]> {
+    if (!this.token) throw new Error("This connection has no Bambu sign-in stored. Sign in again");
+    let cloudDevices;
     try {
-      const devices = await this.cloud.listDevices(this.token);
-      if (devices.length) {
-        return devices.map((d) => ({
-          id: d.dev_id,
-          name: d.name,
-          enabled: true,
-          state: mapCloudPrintStatus(d.print_status, d.online),
-          tags: [],
-        }));
-      }
-    } catch {
-      // cloud momentarily unreachable → fall back to the stored set as unknown
+      cloudDevices = await this.cloud.listDevices(this.token);
+    } catch (e) {
+      throw new Error(explainBambuListFailure(e));
     }
-    return this.stored.map((d) => ({ id: d.serial, name: d.name ?? d.serial, enabled: true, state: "unknown", tags: [] }));
+    const seen = new Set(cloudDevices.map((d) => d.dev_id));
+    const known = new Set(this.stored.map((d) => d.serial));
+    const added = cloudDevices.filter((d) => !known.has(d.dev_id));
+    if (added.length && this.remember) {
+      const accessCodes = new Map(this.storedFull.map((d) => [d.serial, d.accessCode]));
+      const all = [
+        ...this.stored.map((d) => ({ serial: d.serial, accessCode: accessCodes.get(d.serial) ?? "", name: d.name ?? d.serial, model: d.model ?? "" })),
+        ...added.map((d) => ({ serial: d.dev_id, accessCode: d.access_code ?? "", name: d.name, model: d.model ?? "" })),
+      ];
+      try {
+        await this.remember(all);
+        this.stored = [...this.stored, ...added.map((d) => ({ serial: d.dev_id, name: d.name, model: d.model }))];
+        this.storedFull = all;
+      } catch (e) {
+        console.warn("[digifab] bambu cloud — could not store new printers:", (e as Error).message);
+      }
+    }
+    const live: RemoteDevice[] = cloudDevices.map((d) => ({
+      id: d.dev_id,
+      name: d.name,
+      enabled: true,
+      state: mapCloudPrintStatus(d.print_status, d.online),
+      tags: [],
+    }));
+    const gone: RemoteDevice[] = this.stored
+      .filter((d) => !seen.has(d.serial))
+      .map((d) => ({ id: d.serial, name: d.name ?? d.serial, enabled: true, state: "unknown", stage: "Not in Bambu's list", tags: [] }));
+    return [...live, ...gone];
   }
 
   async setDeviceEnabled(): Promise<void> {

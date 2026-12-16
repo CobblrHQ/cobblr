@@ -2,6 +2,13 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-16
+
+### Features
+- Bambu's Sign in again is up front: the floor says when a sign-in has expired with a button, the account email is filled in, and printers an account lists that have no record show in an Unlinked printers row to link or add.
+- You can sign in again on a Bambu connection whose sign-in expired, right beside its error, and its printers, links and history stay.
+- Printers in your records that look networked but are on no connection now show on the floor under Not on the floor yet, each with Connect filled in from the record, and the assistant can add a farm connection that needs no password, test or refresh a connection, and link a device to a machine record.
+
 ## 2026-12-14
 
 ### Fixes
