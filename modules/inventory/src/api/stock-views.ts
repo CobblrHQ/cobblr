@@ -17,7 +17,7 @@ import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { HOLDING_OF } from "@cobblr/platform-contract/holdings";
 import { instanceOf, sessionUser, tenantContext, tenantDb, type InventoryDB } from "../db.js";
 import { isLowStock, onHandCount, openUnitsFor } from "../on-hand.js";
-import { batchesFrom, servedLots, sortBatches, type Batch } from "../batches.js";
+import { servedLots, sortBatches, type Batch } from "../batches.js";
 import { asyncHandler, badBody } from "./util.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 

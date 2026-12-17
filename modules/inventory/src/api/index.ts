@@ -13,6 +13,7 @@ import { recountRouter, registerRecountActions } from "./recount-actions.js";
 //   - Inventory's entity-kind resolvers register with the platform
 //     so platform.entities.lookup("inventory:part", id) works.
 
+import { registerPartIdentityFields } from "./identity-fields.js";
 import { registerTargetLineHandlers } from "./target-lines.js";
 import { Router } from "express";
 import { sql, type Kysely } from "kysely";
@@ -43,6 +44,8 @@ import { registerCategoryWriter } from "./category-writer.js";
 import { registerReplaceClock } from "./replace-clock.js";
 import { registerInstalledParts } from "./installed.js";
 
+// A part is found by its serial number (a lasered serial resolves to its part): a page locks it until a person unlocks it.
+registerPartIdentityFields();
 registerInventoryResolvers();
 registerInventoryActionHandlers();
 registerMaterialActions();

@@ -197,6 +197,14 @@ export interface PlatformWebApi {
    *  useFieldPresentation; a host without it shows the presentation as
    *  unreadable rather than as "nothing configured". */
   listNativeFieldOverrides?(slug: string, kind: string): Promise<{ items: Array<{ name: string; display_label: string | null; hidden: boolean }> }>;
+  /** Which of a kind's fields are identity fields (GET /:slug/identity-fields):
+   *  other things find the record by them, so a page keeps them locked until
+   *  unlocked. Optional: a host without it locks nothing. */
+  identityFields?(slug: string, kind: string): Promise<{ fields: string[] }>;
+  /** What holds the record by an identity field's value (the confirm names it). */
+  identityDependents?(slug: string, p: { kind: string; id: string; field: string; value: string }): Promise<{ links: Array<{ subject: string; sentence: string }> }>;
+  /** What is wrong with the record's identity now, said on the record. */
+  identityProblems?(slug: string, kind: string, id: string): Promise<{ problems: string[] }>;
   /** Which faces a collection wears (GET /:slug/faces). Optional so a host
    *  without it shows every face, as before. */
   listFaces?(slug: string, kind: string): Promise<{ kind: string; traits?: Record<string, string>; faces: string[]; explicit: string[]; offers?: string[] }>;

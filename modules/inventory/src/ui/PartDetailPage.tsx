@@ -759,7 +759,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
               : null,
             !hide("manufacturer") ? usedValueFieldItem("manufacturer", { label: fp.label("manufacturer", "Manufacturer"), kind: entityKind, field: "manufacturer", value: p.manufacturer ?? null, placeholder: "—", onCommit: (v) => update.mutate({ manufacturer: v || null }) }) : null,
             !hide("supplier_url") ? editFieldItem("supplier_url", { label: fp.label("supplier_url", "Supplier URL"), value: p.supplier_url ?? "", placeholder: "—", type: "url", onCommit: (v) => update.mutate({ supplier_url: v || null }) }) : null,
-            !hide("serial_number") ? editFieldItem("serial_number", { label: fp.label("serial_number", "Serial number"), value: p.serial_number ?? "", placeholder: "—", onCommit: (v) => update.mutate({ serial_number: v || null }) }) : null,
+            !hide("serial_number") ? editFieldItem("serial_number", { label: fp.label("serial_number", "Serial number"), value: p.serial_number ?? "", placeholder: "—", identity: { kind: entityKind, recordId: p.id, field: "serial_number" }, onCommit: (v) => update.mutate({ serial_number: v || null }) }) : null,
             !hide("model_number") ? editFieldItem("model_number", { label: fp.label("model_number", "Model number"), value: p.model_number ?? "", placeholder: "—", onCommit: (v) => update.mutate({ model_number: v || null }) }) : null,
             // The individual's holder. Generic + relabelable (a library calls it
             // "Borrower", IT "Assigned to"); see per-unit-assignment.md.

@@ -24,7 +24,11 @@ const MAX_DESCRIPTION_CHARS = 1000;
 // group_keys went out as "any object" and now say the fields they take,
 // which is what lets a schema-following model call them at all. Its two
 // descriptions were tightened first; the shape itself is the rest.
-const MAX_TOTAL_SCHEMA_CHARS = 17_450;
+// Raised to 17,530 on 2026-12-17 (#9910): invoke_action takes the owner's
+// `authorization` ({words, request_id}) so an assistant the owner allowed can
+// start a print on their words. invoke_action's own text was tightened first
+// (it is 160 chars shorter apart from that field); the 80 left is the field.
+const MAX_TOTAL_SCHEMA_CHARS = 17_530;
 // Tools sent only when the workspace can use them (`sentWhen`) are not on
 // every turn, so they have their own, smaller budget instead of taking room
 // from the set that is. The service tools (list_services, invoke_service,

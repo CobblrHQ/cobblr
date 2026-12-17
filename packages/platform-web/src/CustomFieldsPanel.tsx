@@ -16,6 +16,8 @@ import { ColourInput } from "./ColourInput";
 import { useMemo, useState } from "react";
 import { useFieldDraft } from "./use-field-draft";
 import { MovedUnderNote } from "./EditField";
+import { SavedMark, useSavedMark } from "./saved-mark";
+import { UnlockButton, useIdentityGuard } from "./identity-lock";
 import { useQuery } from "@tanstack/react-query";
 import { fieldValueProblem } from "@cobblr/platform-contract/entity-metadata";
 import { choiceLearns } from "@cobblr/platform-contract/field-choices";
@@ -356,7 +358,37 @@ export function FieldValueEditor({
   // modal can't disagree on a field's control — the bug where a boolean
   // fell through to a text box showing "false".
   const control = fieldControl(def);
-  const inner =
+  // A saved record's field saves as it is left: it says so where it is, and
+  // can be put back. A draft (a create form, a bulk set) saves nothing yet.
+  const autosaves = !!entityId && !draftOnly && control !== "secret" && control !== "computed" && control !== "server-managed";
+  const saved = useSavedMark(value);
+  const guard = useIdentityGuard(autosaves ? { kind, recordId: entityId!, field: def.name } : undefined);
+  const text = (v: unknown) => (v == null ? "" : typeof v === "object" ? JSON.stringify(v) : String(v));
+  const sendCommit = (v: unknown) => {
+    if (!autosaves) return onCommit(v);
+    if (guard && text(v) !== text(value)) {
+      void guard.confirmChange(def.display_label, text(value), text(v)).then((ok) => {
+        guard.lock();
+        if (ok) {
+          saved.willSave();
+          onCommit(v);
+        }
+      });
+      return;
+    }
+    saved.willSave();
+    onCommit(v);
+  };
+  const lockedRow = guard?.locked ? (
+    <div className="block min-w-0" data-testid="identity-locked-field">
+      <span className="block text-sm">{def.display_label}</span>
+      <span className="flex items-center gap-2">
+        <input className="input w-full" aria-label={def.display_label} value={text(value)} readOnly />
+        {!guard.pending && <UnlockButton label={def.display_label} onUnlock={guard.unlock} />}
+      </span>
+    </div>
+  ) : null;
+  const inner = lockedRow ??
     control === "secret" ? (
       <div role="group" aria-label={def.display_label} className="space-y-1"><div className="block text-sm">{def.display_label}</div><SecretField value={value} field={def.name} kind={kind} recordId={entityId} onCommit={onCommit} /></div>
     ) : control === "computed" ? (
@@ -368,14 +400,14 @@ export function FieldValueEditor({
       <ServerManagedRow def={def} value={value} />
     ) : control === "relation" ? (
       // Reference to another entity — a picker over the def's ref_kind.
-      <RelationRow def={def} value={value} onCommit={onCommit} />
+      <RelationRow def={def} value={value} onCommit={sendCommit} />
     ) : control === "member" || control === "person" ? (
       // A person: a picker by name. Without this branch the row fell through
       // to a text box showing the stored id.
-      <PeopleRow def={def} value={value} onCommit={onCommit} kind={control} />
+      <PeopleRow def={def} value={value} onCommit={sendCommit} kind={control} />
     ) : control === "color" ? (
       // Colour branch — a real swatch picker (type a hex/name OR pick).
-      <ColorRow def={def} value={value} onCommit={onCommit} />
+      <ColorRow def={def} value={value} onCommit={sendCommit} />
     ) : control === "choice" ? (
       // Dropdown branch — a `choices` list, plus the optional one-off clarifier
       // that keeps the long tail (a specific seller) out of the curated list.
@@ -383,7 +415,7 @@ export function FieldValueEditor({
         def={def}
         kind={kind}
         value={value}
-        onCommit={onCommit}
+        onCommit={sendCommit}
         note={note}
         onCommitNote={onCommitNote}
         detailField={detailField}
@@ -391,16 +423,16 @@ export function FieldValueEditor({
       />
     ) : control === "checkbox" ? (
       // Boolean — a real checkbox, not a text box.
-      <BoolRow def={def} value={value} onCommit={onCommit} />
+      <BoolRow def={def} value={value} onCommit={sendCommit} />
     ) : control === "markdown" ? (
       // Rich text — the Markdown editor (Write/Preview split).
-      <MarkdownRow def={def} value={value} onCommit={onCommit} />
+      <MarkdownRow def={def} value={value} onCommit={sendCommit} />
     ) : control === "address" ? (
       // Where it happens: the workspace's own places first, free text always.
-      <AddressPicker label={def.display_label} value={value} required={!!def.required} onCommit={onCommit} />
+      <AddressPicker label={def.display_label} value={value} required={!!def.required} onCommit={sendCommit} />
     ) : control === "money" ? (
       // An amount: the currency symbol, grouped digits, never cents.
-      <MoneyRow def={def} value={value} onCommit={onCommit} currency={currency} onCurrencyChange={onCurrencyChange} />
+      <MoneyRow def={def} value={value} onCommit={sendCommit} currency={currency} onCurrencyChange={onCurrencyChange} />
     ) : (
       // number / date / url / text
       <PlainRow
@@ -408,7 +440,7 @@ export function FieldValueEditor({
         value={value}
         fallbackValue={fallbackValue}
         fallbackLabel={fallbackLabel}
-        onCommit={onCommit}
+        onCommit={sendCommit}
       />
     );
   // Where the value came from, when a record said it: "from order" opens the
@@ -425,10 +457,18 @@ export function FieldValueEditor({
     ) : null;
   // The bundle-authored plain-language hint, rendered under any field type so
   // jargon fields (colorway, dye lot…) explain themselves.
-  if (!def.help && !source) return inner;
+  const mark = autosaves ? <SavedMark state={saved} label={def.display_label} onUndo={(was) => onCommit(was ?? null)} /> : null;
+  const relock = guard && !guard.locked ? (
+    <button type="button" data-testid="identity-lock" onClick={guard.lock} className="text-xs text-muted hover:underline">
+      Lock again
+    </button>
+  ) : null;
+  if (!def.help && !source && !mark && !relock) return inner;
   return (
     <div className="space-y-1">
       {inner}
+      {relock}
+      {mark}
       {source}
       {def.help && <HelpText text={def.help} />}
     </div>

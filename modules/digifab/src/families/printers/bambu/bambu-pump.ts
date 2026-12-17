@@ -11,8 +11,8 @@
 // client subscribes to `device/<serial>/report`, asks for a full `pushall` on
 // connect, then merges the deltas Bambu streams and writes the latest snapshot.
 //
-// Monitor-only, like the cloud driver: we never publish a control command, only
-// subscribe + the one pushall request. Cross-tenant pool discipline: the message
+// Monitor-only here: the pump itself only subscribes and asks for the pushall and
+// get_version snapshots; commands are published by the driver through publishBambu. Cross-tenant pool discipline: the message
 // handler writes through the cached tenant pool; a closed client releases it.
 
 // sweep-pools: deferred-release ok — polls only orgs with live Bambu
@@ -25,6 +25,8 @@ import { bambuMqttHost, BAMBU_REGIONS, usernameFromToken, BambuCloud, BambuCloud
 import { mapCloudPrintStatus, explainBambuListFailure } from "./bambu-cloud-driver.js";
 import { putBambuStatus, type BambuLiveStatus } from "./bambu-status-store.js";
 import { evaluatePrintRules } from "../print-rules.js";
+import { ensureCameraFeed } from "../camera/camera-feed.js";
+import { firmwareFromVersionReport } from "./bambu-lock.js";
 
 /** The print name from a Bambu report — the friendly subtask name, else the
  *  gcode filename (path + extension stripped). Used as both {{model}} and the
@@ -48,6 +50,8 @@ async function fireRulesFor(
   model: string | null,
 ): Promise<void> {
   try {
+    // A printer printing, started at its screen or in Bambu Studio or from Cobblr: its camera feed runs.
+    if (status.state === "printing") await ensureCameraFeed(db, orgId, connId, serial).catch(() => false);
     const link = await db
       .selectFrom("digifab_device_links")
       .select(["remote_device_name", "machine_label"])
@@ -93,6 +97,8 @@ interface PumpClient {
   printStart: Map<string, { file: string | null; at: Date }>;
   token: string;
   dumped: Set<string>; // serials whose full report we've logged once (debug)
+  // Firmware per printer, from the get_version answer (an `info` message, not a `print` one).
+  firmware: Map<string, string>;
 }
 
 // Keyed by connection id (a globally-unique uuid → tenant-safe).
@@ -186,6 +192,18 @@ export function publishBambu(connId: string, serial: string, payload: Record<str
     console.warn(`[digifab] bambu publish failed (${serial}):`, (e as Error).message);
     return false;
   }
+}
+
+/** What the pump last heard from one printer: its firmware (from the get_version
+ *  answer) and its print state. Null when this process holds no stream for it. */
+export function bambuLiveFacts(connId: string, serial: string): { firmware: string | null; gcodeState: string | null } | null {
+  const pc = clients.get(connId);
+  if (!pc || !pc.serials.has(serial) || !pc.client.connected) return null;
+  const merged = pc.accum.get(serial) ?? {};
+  return {
+    firmware: pc.firmware.get(serial) ?? null,
+    gcodeState: typeof merged.gcode_state === "string" ? merged.gcode_state : null,
+  };
 }
 
 /** Named-command convenience (the experimental cloud-test endpoint). */
@@ -333,7 +351,7 @@ function openClient(connId: string, orgId: string, region: string, user: string,
     clientId: `cobblr_${connId.slice(0, 8)}_${Date.now().toString(36)}`,
     protocolVersion: 4,
   });
-  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, dumped: new Set() };
+  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, dumped: new Set(), firmware: new Map() };
   clients.set(connId, pc);
 
   client.on("connect", () => {
@@ -342,6 +360,8 @@ function openClient(connId: string, orgId: string, region: string, user: string,
       client.subscribe(`device/${serial}/report`, { qos: 0 });
       // Ask for a full snapshot now; subsequent messages are deltas.
       client.publish(`device/${serial}/request`, JSON.stringify({ pushing: { sequence_id: "0", command: "pushall" } }));
+      // And what firmware it runs: whether a cloud start is possible depends on it.
+      client.publish(`device/${serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
     }
     // Capture EVERYTHING from the cloud history (model name, cover, weight, time)
     // — dump it to the logs once + store every task raw, keyed by task id.
@@ -388,6 +408,11 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
     msg = JSON.parse(payload.toString("utf8"));
   } catch {
     return;
+  }
+  const info = (msg as { info?: Record<string, unknown> }).info;
+  if (info && typeof info === "object" && info.command === "get_version") {
+    const fw = firmwareFromVersionReport(info);
+    if (fw) pc.firmware.set(serial, fw);
   }
   if (!msg.print || typeof msg.print !== "object") return;
   const merged = { ...(pc.accum.get(serial) ?? {}), ...msg.print };

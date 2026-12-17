@@ -99,6 +99,67 @@ export const printersManifest: FamilyManifest = {
       part: "printers",
       group: "make",
       // UI-SCREEN: /digifab
+      id: "digifab:answer-camera-watch",
+      changes: "workspace",
+      // ADMIN-ONLY: the floor's own route PUT /failure/camera-watch is owner or admin (api/failure.ts)
+      runBy: "admin",
+      examples: ["keep an eye on the printers for spaghetti", "stop watching the printers' cameras", "yes, watch the printers"],
+      undoable: false,
+      label: "Watch every printer's camera for failures",
+      description:
+        "Answer whether every printer's camera is watched for print failures, and so whether a printer that joins the farm is. Yes turns failure detection on; a printer's own switch still turns that printer off. Asked once of a workspace that never chose.",
+      scope: "workspace",
+      invokeHandler: "digifab.answer-camera-watch",
+      userInvokable: true,
+      argsSchema: {
+        watch: { label: "Yes (true) to watch every printer's camera, no (false) not to", type: "boolean", required: true },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-camera-watch",
+      changes: "workspace",
+      // ADMIN-ONLY: the card's own route PUT /failure/:connectionId/:deviceId/camera-watch is owner or admin (api/failure.ts)
+      runBy: "admin",
+      examples: ["stop watching the Mk4's camera", "watch the Bambu for failures again"],
+      undoable: true,
+      label: "Switch a printer's camera watch",
+      description:
+        "Turn one printer's failure watch on or off, or let it follow what the workspace chose (default). Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-camera-watch",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+        watch: { label: "on, off, or default", type: "text", required: true, choices: ["on", "off", "default"].map(value => ({ value, label: value })) },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:find-camera",
+      changes: "records",
+      runBy: "member",
+      examples: ["look for the Bambu's camera again", "does the Mk4 have a camera"],
+      label: "Look for a printer's camera",
+      description:
+        "Look again for a printer's camera from what its driver reports and say whether it is found, none, or found only through the bridge. Takes no picture of the printer. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.find-camera",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
       id: "digifab:test-detector",
       changes: "records",
       // ADMIN-ONLY: the page's own route POST /failure/detectors/:id/test is owner or admin (failure.ts)

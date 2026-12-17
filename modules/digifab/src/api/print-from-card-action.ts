@@ -1,0 +1,57 @@
+// Print a file from a Bambu printer's card (digifab:print-from-card): the handler its manifest entry names. Wired in ./index.ts.
+// Starts a file already on the printer's card over the Bambu cloud. The driver
+// decides: only a printer whose firmware is before Bambu's lock, and only when
+// it is not busy. The action is declared `physical`, so every door asks a person first,
+// except an assistant the workspace owner switched on, which sends the owner's words
+// (api/src/platform/assistant-start.ts); every refusal below runs for it unchanged.
+import { platform } from "@cobblr/platform-contract";
+import type { Kysely } from "kysely";
+import type { DigifabDB } from "../db.js";
+import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
+import { buildDriver } from "./connections.js";
+import { machineHoldRefusal } from "../core/holds.js";
+import { bedClearRecorded } from "./bed-clear.js";
+import { devicesOf } from "./link-device-action.js";
+
+type Dev = Pick<RemoteDevice, "id" | "name">;
+
+/** The one printer a name or serial means, or the sentence for why not. Pure. */
+export function pickBambuDevice(devices: Dev[], ref: string): { ok: true; device: Dev } | { ok: false; message: string } {
+  const r = ref.trim().toLowerCase();
+  if (!r) return { ok: false, message: "Say which printer (its name or serial number)." };
+  const found = devices.filter((d) => d.id.toLowerCase() === r || d.name.toLowerCase() === r);
+  if (found.length === 1) return { ok: true, device: found[0]! };
+  if (found.length > 1) return { ok: false, message: `More than one printer is called "${ref}": ${found.map((d) => d.id).join(", ")}. Use the serial number.` };
+  return { ok: false, message: `No printer called "${ref}" on that connection. It lists: ${devices.map((d) => d.name).join(", ") || "none"}.` };
+}
+
+export function registerPrintFromCardAction(): void {
+  platform().actions.registerHandler("digifab.print-from-card", async (ctx) => {
+    const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const file = text(ctx.args?.file);
+    const connectionArg = text(ctx.args?.connection);
+    const deviceArg = text(ctx.args?.device);
+    if (!file) return { ok: false, error: "Say which file on the printer's card to print (file)." };
+    const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<DigifabDB>;
+    const conns = (await platform().devices.connections().list(ctx.orgId)).filter((c) => c.type === "bambu" && c.enabled !== false);
+    const wanted = connectionArg.toLowerCase();
+    const matches = wanted ? conns.filter((c) => c.id === connectionArg || c.label.toLowerCase() === wanted) : conns;
+    if (matches.length !== 1) {
+      return { ok: false, error: matches.length ? `Name the Bambu connection: ${matches.map((c) => c.label).join(", ")}.` : "This workspace has no Bambu connection." };
+    }
+    const connection = matches[0]!;
+    const seen = await devicesOf(db, ctx.orgId, connection.id);
+    if (!seen.ok) return { ok: false, error: `Could not read ${connection.label}'s printers: ${seen.message}` };
+    const picked = pickBambuDevice(seen.devices, deviceArg);
+    if (!picked.ok) return { ok: false, error: picked.message };
+    const row = await platform().devices.connections().getInternal(ctx.orgId, connection.id);
+    if (!row) return { ok: false, error: "The connection is not there." };
+    const driver: MachineDriver = await buildDriver(db, ctx.orgId, row);
+    const held = await machineHoldRefusal(db, connection.id, picked.device.id);
+    if (held) return { ok: false, error: held };
+    const bedClear = ctx.args?.bed_clear === true || (await bedClearRecorded(db, connection.id, picked.device.id).catch(() => false));
+    const sent = await driver.printFile!(picked.device.id, file, { bedClear });
+    if (!sent.ok) return { ok: false, error: sent.detail ?? "The start was not sent." };
+    return { ok: true, summary: `${sent.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
+  });
+}

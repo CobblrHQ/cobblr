@@ -446,6 +446,22 @@ export const integrationsApi = {
       }>;
     }>("GET", "/me/oauth-grants"),
   revokeOAuthGrant: (id: string) => request<void>("DELETE", `/me/oauth-grants/${id}`),
+  /** Your own assistant connections that reach this workspace, each with the
+   *  owner's "may start prints" switch. Owner only. */
+  assistantConnections: (slug: string) =>
+    request<{
+      items: Array<{
+        kind: "token" | "grant";
+        id: string;
+        name: string;
+        how: "api-token" | "connector";
+        access: string | null;
+        last_used_at: string | null;
+        may_start_prints: boolean;
+      }>;
+    }>("GET", `/orgs/${slug}/assistant-connections`),
+  setAssistantMayStart: (slug: string, kind: "token" | "grant", id: string, enabled: boolean) =>
+    request<{ ok: true; may_start_prints: boolean }>("PUT", `/orgs/${slug}/assistant-connections/${kind}/${id}/may-start-prints`, { enabled }), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
   // Personal (user-scoped) connections — BYO AI creds routed to your workspaces.
   listConnections: () =>

@@ -15,6 +15,8 @@ import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
+import { currentPicture, type CameraReader } from "./camera/camera-feed.js";
+import { takeCameraPicture } from "./camera/take-picture.js";
 
 export type Cadence = { type: "percent" | "minutes" | "layers"; every: number };
 export type RuleEvents = { started?: boolean; progress?: boolean; completed?: boolean; failed?: boolean };
@@ -182,12 +184,15 @@ export function cadenceDue(
   return false;
 }
 
-/** Best-effort live camera frame for a printer (LAN Bambu over the bridge). */
+/** Best-effort live camera frame for a printer: the one the camera feed just took (so a rule's photo and the
+ *  failure watch's reading are the same picture, and the camera is asked once), else one picture from the
+ *  printer's camera, whichever way it is reached (a Bambu on the cloud only still has one). */
 async function grabPhoto(orgId: string, connectionId: string, serial: string): Promise<Buffer | null> {
+  const shared = currentPicture(connectionId, serial);
+  if (shared) return shared;
   try {
-    const driver = await bambuLanDriverFor(orgId, connectionId, serial);
-    if (!driver?.getCameraFrame) return null;
-    return await driver.getCameraFrame();
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    return await takeCameraPicture(db, orgId, connectionId, serial);
   } catch {
     return null;
   }
@@ -532,4 +537,45 @@ async function upsertState(
     .onConflict((oc) => oc.columns(["rule_id", "serial"]).doUpdateSet(row))
     .execute()
     .catch(() => {});
+}
+
+
+// ── the print-update rules as a reader of the camera feed ────────────────────
+export const PRINT_UPDATE_READER_ID = "print-updates";
+/** A rule's photo is the feed's current picture; a minute old is fresh enough for a progress post. */
+export const PRINT_UPDATE_PICTURE_SEC = 60;
+
+/** Does an enabled rule with a photo cover this printer? */
+async function photoRuleCovers(db: Kysely<DigifabDB>, connId: string, deviceId: string): Promise<boolean> {
+  const rules = await db
+    .selectFrom("digifab_print_rules as r")
+    .innerJoin("digifab_channels as c", "c.id", "r.channel_id")
+    .select(["r.scope_type", "r.scope_value", "r.message"])
+    .where("r.enabled", "=", true)
+    .where("c.enabled", "=", true)
+    .execute()
+    .catch(() => []);
+  const me = `${connId}:${deviceId}`;
+  return rules.some((r) => (r.scope_type === "all" || (r.scope_type === "printer" && r.scope_value === me)) && ((r.message ?? {}) as RuleMessage).photo !== false);
+}
+
+/** The print-update rules as the feed's second reader. They want a picture while a rule that posts a photo
+ *  covers the printer, so a post carries the same picture the failure watch scored. A printer whose
+ *  telemetry the Bambu pump already feeds the rules keeps that path; every other printer's rules are fed
+ *  here, from the feed's look at the printer, so a Klipper, Duet, PrusaLink or OctoPrint printer posts too. */
+export function printUpdateReader(): CameraReader {
+  const pumpFed = async (orgId: string, connId: string) => (await platform().devices.connections().get(orgId, connId).catch(() => null))?.type === "bambu";
+  const evaluate = async (db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string, prevState: string | null, print: import("./camera/camera-feed.js").FeedPrint, printKey: string | null) => {
+    if (await pumpFed(orgId, connId)) return;
+    await evaluatePrintRules(db, orgId, connId, deviceId, {
+      deviceName: print.name ?? deviceId, state: print.state, prevState, percent: print.percent, layer: print.layer, total_layers: print.totalLayers,
+      remaining_min: print.remainingMin, model: print.file, nozzle: print.nozzle, bed: print.bed, jobKey: printKey,
+    });
+  };
+  return {
+    id: PRINT_UPDATE_READER_ID,
+    wantsEvery: async (db, _orgId, connId, deviceId) => ((await photoRuleCovers(db, connId, deviceId)) ? PRINT_UPDATE_PICTURE_SEC : null),
+    accept: (db, picture) => evaluate(db, picture.orgId, picture.connId, picture.deviceId, "printing", picture.print, picture.printKey),
+    stateChanged: (db, c) => evaluate(db, c.orgId, c.connId, c.deviceId, c.prev, c.print, c.printKey),
+  };
 }

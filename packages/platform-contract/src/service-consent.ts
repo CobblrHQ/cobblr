@@ -149,6 +149,13 @@ export function serviceWaitsForAPerson(effect: ServiceEffect | string): boolean 
   return serviceConsent(effect, "cobb", { writeMode: "auto" }).verdict !== "run";
 }
 
+/** Whether an effect is the one that starts or moves a machine. The owner's
+ *  start switch (assistant-start.ts) opens only an action that is this, so a
+ *  declaration of `ownerMayAllow` on a non-physical action opens nothing. */
+export function isPhysicalEffect(effect: ServiceEffect | string | null | undefined): boolean {
+  return effect === "physical";
+}
+
 // What a yes given ahead of its moment can wait for (services.md section 9:
 // "power off after this print"). The owner of a kind of thing registers it:
 // the event that says the thing is finished, the payload field that names

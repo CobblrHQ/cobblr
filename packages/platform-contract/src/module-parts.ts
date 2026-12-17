@@ -3,6 +3,7 @@ import { ActionGroupReference } from "@cobblr/platform-contract/action-groups-sc
 import { EntityFieldRole, FaceSchema, FieldRoleSchema } from "@cobblr/platform-contract/entity-fields";
 import { ORG_ROLES, roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { SERVICE_EFFECTS } from "@cobblr/platform-contract/services";
+import { OWNER_MAY_ALLOW } from "@cobblr/platform-contract/assistant-start";
 
 // ─────────────────────── Pillar B: actions ─────────────────────────
 //
@@ -318,6 +319,11 @@ export const EntityAction = z.object({
    *  capability declares. Absent reads as `writes`. `physical` is never run
    *  without a person's confirm, from any door. */
   effect: z.enum(SERVICE_EFFECTS).optional(),
+  /** The one thing the workspace owner may let an assistant connection do with
+   *  this action, by a switch on that connection: `start-a-print`. Closed, and
+   *  pinned by name (scripts/lib/owner-unlockable-actions-pinned.test.ts).
+   *  Only an action that is also `effect: "physical"` is ever opened by it. */
+  ownerMayAllow: z.enum(OWNER_MAY_ALLOW).optional(),
   /** What this action does to a dated thing that is due, when it is one of
    *  the verbs that settle it: `used` (it is gone, used), `discarded` (it went
    *  off and was thrown out), `still-good` (checked, fine, due again later).

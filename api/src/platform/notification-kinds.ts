@@ -51,6 +51,7 @@ export const KERNEL_NOTIFICATION_KINDS: readonly NotificationKindDecl[] = [
   { eventType: "core-scan.email.shipment_unmatched", scope: "account", label: "Tracking number not added", description: `A shipping notice you forwarded named an order ${productName()} could not match, so its tracking number was not added.` },
   { eventType: "core-scan.email.no_receipt", scope: "account", label: "No receipt in that email", description: `An email you sent in had no receipt ${productName()} could read.` },
   { eventType: "platform.assistant.change_held", label: "Assistant wants to delete something", description: "An assistant asked to delete a record, and it waits for your yes." },
+  { eventType: "platform.assistant.print_started", label: "Assistant started a print", description: "An assistant you allowed to start prints started one, with the words it says you gave it." },
   { eventType: "platform.service.awaiting_confirm", label: "Service waiting for your yes", description: "An automation or a module asked for a service that runs only once someone says yes." },
   { eventType: "platform.service.stuck", label: "Service run stuck", description: "A service run stopped moving, and what you can do about it." },
   { eventType: "platform.external_messages.replied", label: "Reply to an automation's message", description: "Someone outside the workspace answered an automation's message: they got it, or bought it." },

@@ -49,6 +49,84 @@ function tidyProfile(s: string | null | undefined): string | null {
   return out.replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim() || null;
 }
 
+export type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number };
+
+/** What the printer itself last reported (digifab_bambu_status.report): the
+ *  fields that say whether a task ran. */
+export type PrinterReport = Record<string, unknown>;
+
+export type TaskOutcome = { status: "completed" | "failed" | "cancelled" | "printing" | "unknown"; ran: boolean };
+
+/** Bambu's cloud task `status`, each code named. Only 2 is a finished print;
+ *  a code not listed here is "unknown", never completed (#9905). */
+export function cloudTaskStatus(code: unknown): TaskOutcome["status"] {
+  switch (Number(code)) {
+    case 1: return "printing";
+    case 2: return "completed";
+    case 3: return "failed";
+    case 4: return "cancelled";
+    default: return "unknown";
+  }
+}
+
+const started = (v: unknown) => Number.isFinite(Number(v)) && Number(v) > 0;
+
+/** The outcome of one cloud task. Where the printer's own report names the same
+ *  task, the printer wins: a task it stopped at layer 0 / 0% with no start time
+ *  never ran, whatever the slicer estimate says. */
+export function taskOutcome(raw: Record<string, unknown>, report?: PrinterReport | null): TaskOutcome {
+  let status = cloudTaskStatus(raw.status);
+  let ran = status === "completed" || status === "printing" || (status === "failed" && started(raw.startTime ? Date.parse(String(raw.startTime)) : 0));
+  const id = String(raw.id ?? "");
+  if (report && id && String(report.task_id ?? "") === id) {
+    const state = String(report.gcode_state ?? "").toUpperCase();
+    const neverRan = !started(report.mc_percent) && !started(report.layer_num) && !started(report.gcode_start_time);
+    if (state === "FAILED" || state === "CANCELLED" || state === "CANCELED") {
+      if (neverRan) { status = "cancelled"; ran = false; } else { status = "failed"; ran = true; }
+    } else if (state === "FINISH") {
+      status = "completed"; ran = true;
+    }
+  }
+  return { status, ran };
+}
+
+/** One Bambu cloud task as a history row. It names its printer by connection and
+ *  serial (`deviceId` in Bambu's task), read from what is stored, so rows stored
+ *  before this was read name their printer too. Filament and time are Bambu's
+ *  slicer estimates (a failed task keeps the whole file's weight), so they are
+ *  reported only for a print that completed; a failed one reports the time it
+ *  actually ran. */
+export function cloudTaskItem(t: { connection_id: string; task_id: string; raw: unknown; captured_at: Date | string }, report?: PrinterReport | null): Item & { printer: { connection_id: string; device_id: string | null } } {
+  const r = t.raw as Record<string, unknown>;
+  const serial = (r.deviceId as string) || null;
+  const name = (r.designTitleTranslated as string) || (r.designTitle as string) || (r.title as string) || "(print)";
+  const at = r.endTime ? new Date(r.endTime as string).toISOString() : new Date(t.captured_at).toISOString();
+  const outcome = taskOutcome({ ...r, id: r.id ?? t.task_id }, report);
+  const elapsed = r.startTime && r.endTime ? Math.max(0, (new Date(r.endTime as string).getTime() - new Date(r.startTime as string).getTime()) / 1000) : 0;
+  const dur = outcome.status === "completed" ? Number(r.costTime) || elapsed : outcome.ran ? elapsed : 0;
+  return {
+    id: `task:${t.task_id}`,
+    file_ref: name,
+    sub_label: tidyProfile(r.title as string),
+    cover: (r.cover as string) || null,
+    device: (r.deviceName as string) || "—",
+    connection_id: t.connection_id,
+    device_id: serial,
+    status: outcome.status,
+    // A cloud task has no bed-clear verdict.
+    outcome: null,
+    good_qty: null,
+    scrap_qty: null,
+    filament_g: outcome.status === "completed" ? (r.weight != null ? Number(r.weight) : null) : 0,
+    // A cloud task names no spool, so it cannot be priced.
+    cost: null,
+    cost_currency: null,
+    at,
+    duration_s: dur,
+    printer: { connection_id: t.connection_id, device_id: serial },
+  };
+}
+
 historyRouter.get(
   "/",
   asyncHandler(async (req, res) => {
@@ -160,38 +238,14 @@ historyRouter.get(
     // richer than the MQTT-observed rows: model name (translated), cover thumbnail,
     // weight, duration. One row per cloud task; supersedes digifab_observed_prints
     // for Bambu (which the pump can no longer name well).
-    type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number };
     const taskRows = await db.selectFrom("digifab_bambu_tasks").select(["connection_id", "task_id", "raw", "captured_at"]).execute();
-    const taskItems: Array<Item & { printer: { connection_id: string; device_id: string | null } }> = taskRows
-      .map((t) => {
-        const r = t.raw as Record<string, unknown>;
-        const serial = (r.deviceId as string) || null;
-        const name = (r.designTitleTranslated as string) || (r.designTitle as string) || (r.title as string) || "(print)";
-        const at = r.endTime ? new Date(r.endTime as string).toISOString() : new Date(t.captured_at).toISOString();
-        const dur = Number(r.costTime) || (r.startTime && r.endTime ? (new Date(r.endTime as string).getTime() - new Date(r.startTime as string).getTime()) / 1000 : 0);
-        return {
-          id: `task:${t.task_id}`,
-          file_ref: name,
-          sub_label: tidyProfile(r.title as string),
-          cover: (r.cover as string) || null,
-          device: (r.deviceName as string) || "—",
-          connection_id: null,
-          device_id: null,
-          status: r.status === 3 ? "failed" : "completed",
-          // A cloud task has no bed-clear verdict.
-          outcome: null,
-          good_qty: null,
-          scrap_qty: null,
-          filament_g: r.weight != null ? Number(r.weight) : null,
-          // A cloud task names no spool, so it cannot be priced.
-          cost: null,
-          cost_currency: null,
-          at,
-          duration_s: dur,
-          printer: { connection_id: t.connection_id, device_id: serial },
-        };
-      })
-      .filter((t) => new Date(t.at) > since);
+    const reportRows = await db.selectFrom("digifab_bambu_status").select(["connection_id", "serial", "report"]).execute();
+    const reportOf = (connId: string, serial: string | null): PrinterReport | null => {
+      const rep = reportRows.find((x) => x.connection_id === connId && x.serial === serial)?.report as unknown;
+      if (typeof rep === "string") { try { return JSON.parse(rep) as PrinterReport; } catch { return null; } }
+      return (rep as PrinterReport | null) ?? null;
+    };
+    const taskItems = taskRows.map((t) => cloudTaskItem(t, reportOf(t.connection_id, ((t.raw as Record<string, unknown>)?.deviceId as string) || null))).filter((t) => new Date(t.at) > since);
     const taskHours = taskItems.reduce((h, t) => h + t.duration_s / 3600, 0);
 
     // by-device: jobs + cloud tasks, one row per printer. A printer is its

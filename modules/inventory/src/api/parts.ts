@@ -33,7 +33,7 @@ import { disclosureHandler, fieldsShowStockSignal, latchInstanceStock } from "./
 import { computeReconcile } from "../reconcile.js";
 import { stockMoved } from "./stock-moved.js";
 import { goneStockRefusal, isGone, arrivingLots, withBatches } from "./action-handlers.js";
-import { isLowStock, modelIsLow, modelOfUnit, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
+import { isLowStock, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
 import { consumptionUnitOf } from "../consumption-unit.js";
 import { attachHoldings, holdingsCtx, liftHoldingsToCards, releaseForDelete, spreadIdentity } from "./holdings.js";
 import { annotateInstalled } from "./installed.js";

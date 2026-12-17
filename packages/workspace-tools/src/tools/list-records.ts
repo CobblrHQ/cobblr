@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { apiErrorMessage, toolFail, toolOk } from "../api.js";
 import { explainRecords } from "../field-meanings.js";
+import { FIELDS_PARAM, asked as fieldsAsked, projectRows } from "../fields.js";
 import { fetchKinds } from "../kinds.js";
 import { CURSOR_PARAM, decodeCursor, pageEnd } from "../paging.js";
 import { LIST_LIMIT_MAX, LIST_Q_MEANS, type WorkspaceTool, labelMatches, listRefusal, pageWithTruth, scanByText, severalMatch, splitContains } from "../tool-kit.js";
@@ -23,6 +24,7 @@ const tool: WorkspaceTool = {
     limit: z.number().optional().describe(`Max results (default 20, max ${LIST_LIMIT_MAX})`),
     include_retired: z.boolean().optional().describe("Include archived records, for old things."),
     lent_out: z.boolean().optional().describe("Only things lent out now: who has each, when due back."),
+    fields: FIELDS_PARAM,
     cursor: CURSOR_PARAM,
   },
   execute: async (api, args) => {
@@ -51,7 +53,7 @@ const tool: WorkspaceTool = {
       const refusedGroup = listRefusal(grouped.body, String(args.kind));
       return refusedGroup ? toolFail(refusedGroup) : toolOk(grouped.body);
     }
-    const cur = decodeCursor<{ k: string; o: number; q?: string; r?: boolean; s?: boolean; p?: Record<string, "empty" | "has_value">; c?: Record<string, string>; n?: Record<string, string> }>("list_records", args.cursor);
+    const cur = decodeCursor<{ k: string; o: number; q?: string; r?: boolean; s?: boolean; f?: string[]; p?: Record<string, "empty" | "has_value">; c?: Record<string, string>; n?: Record<string, string> }>("list_records", args.cursor);
     if (!cur.ok) return toolFail(cur.error);
     const st = cur.state;
     const kind = st?.k ?? String(args.kind ?? "");
@@ -71,8 +73,13 @@ const tool: WorkspaceTool = {
     for (const [field, value] of Object.entries(presence)) presenceQuery.set(`presence[${field}]`, value);
     for (const [field, value] of Object.entries(contains)) presenceQuery.set(`contains[${field}]`, value);
     for (const [field, value] of Object.entries(notContains)) presenceQuery.set(`not_contains[${field}]`, value);
-    const state = (o: number, s?: boolean) => ({ k: kind, o, ...(Object.keys(presence).length ? { p: presence } : {}), ...(Object.keys(contains).length ? { c: contains } : {}), ...(Object.keys(notContains).length ? { n: notContains } : {}), ...(qText ? { q: qText } : {}), ...(includeRetired ? { r: true } : {}), ...(s ? { s: true } : {}) });
+    const wanted = fieldsAsked(args) ?? st?.f ?? null;
+    const state = (o: number, s?: boolean) => ({ k: kind, o, ...(wanted ? { f: wanted } : {}), ...(Object.keys(presence).length ? { p: presence } : {}), ...(Object.keys(contains).length ? { c: contains } : {}), ...(Object.keys(notContains).length ? { n: notContains } : {}), ...(qText ? { q: qText } : {}), ...(includeRetired ? { r: true } : {}), ...(s ? { s: true } : {}) });
     const kinds = () => fetchKinds(api).catch(() => []);
+    const shaped = async (body: unknown) => {
+      const ks = await kinds();
+      return explainRecords(projectRows(body, { fields: wanted }, ks), ks) as Record<string, unknown>;
+    };
     if (!st?.s) {
       const q = qText ? `&q=${encodeURIComponent(qText)}` : "";
       const retired = includeRetired ? "&include_retired=1" : "";
@@ -90,7 +97,7 @@ const tool: WorkspaceTool = {
         // if it had run: these records are NOT narrowed by it.
         const unrun = Array.isArray((res.body as { unapplied?: unknown[] })?.unapplied) ? ((res.body as { unapplied: Array<{ col: string; op: string; value?: unknown }> }).unapplied) : [];
         return toolOk({
-          ...(explainRecords(shownPage, await kinds()) as Record<string, unknown>),
+          ...(await shaped(shownPage)),
           ...(qText && Array.isArray(page.items) ? severalMatch(page.items, qText) : {}),
           ...(unrun.length ? { not_filtered_by: unrun.map((p) => `${p.col} ${p.op.replace("_", " ")}${p.value === undefined ? "" : ` "${String(p.value)}"`}: this collection cannot filter that way, so these records are not narrowed by it`) } : {}),
           ...pageEnd("list_records", more ? state(end) : null),
@@ -110,7 +117,7 @@ const tool: WorkspaceTool = {
       const items = near.status < 400 && Array.isArray((near.body as { items?: unknown[] }).items) ? ((near.body as { items: unknown[] }).items) : [];
       if (items.length > 0) {
         return toolOk({
-          ...(explainRecords({ ...(near.body as Record<string, unknown>), items: labelMatches(items, qText) }, await kinds()) as Record<string, unknown>),
+          ...(await shaped({ ...(near.body as Record<string, unknown>), items: labelMatches(items, qText) })),
           matched_by: `a near spelling of "${qText}": nothing held the words exactly as typed, so say what you found by its own name and check it is the one meant`,
           ...severalMatch(items, qText),
           ...pageEnd("list_records", null),
@@ -120,7 +127,7 @@ const tool: WorkspaceTool = {
     if (!scan) return toolOk({ ...(explainRecords({ shown: 0, total: 0, partial: false, items: [] }, await kinds()) as Record<string, unknown>), ...pageEnd("list_records", null) });
     const scanned = Array.isArray(scan.body.items) ? { ...scan.body, items: labelMatches(scan.body.items as unknown[], qText) } : scan.body;
     return toolOk({
-      ...(explainRecords(scanned, await kinds()) as Record<string, unknown>),
+      ...(await shaped(scanned)),
       ...(Array.isArray(scan.body.items) ? severalMatch(scan.body.items as unknown[], qText) : {}),
       ...pageEnd("list_records", scan.next === null ? null : state(scan.next, true)),
     });

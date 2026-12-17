@@ -11,6 +11,9 @@ import { tenantDb, tenantContext } from "../../../db.js";
 import { asyncHandler, requireRole } from "../../../api/util.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { readFailureConfig, detectOnce, ewmUpdate, crossed } from "../failure-detect.js";
+import { answerCameraWatch, setPrinterCameraWatch } from "../camera/camera-watch.js";
+import { findPrinterCameraNow } from "../camera/camera-sweep.js";
+import { cameraLabel } from "../camera/find-camera.js";
 import type { DetectorManifest } from "../detectors/manifest.js";
 import { detectorCatalog, resolveDetector } from "../detectors/registry.js";
 import {
@@ -65,6 +68,45 @@ failureRouter.put(
     const parsed = ConfigBody.safeParse(req.body);
     if (!parsed.success) return void res.status(400).json({ error: { code: "bad_body", message: "invalid failure-detection config" } });
     res.json(await writeFailureConfig(tenantDb(req), parsed.data));
+  }),
+);
+
+// ── cameras: the workspace's answer, a printer's own switch, and finding a camera again (#9891) ──
+const CameraWatchBody = z.object({ watch: z.boolean() });
+const PrinterCameraWatchBody = z.object({ watch: z.boolean().nullable() }); // none-refused-ok: null is the answer "follow the workspace"
+
+// AI-ACTION: digifab:answer-camera-watch
+failureRouter.put(
+  "/camera-watch",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:answer-camera-watch"))) return;
+    const parsed = CameraWatchBody.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: { code: "bad_body", message: "watch is true or false" } });
+    await answerCameraWatch(tenantDb(req), parsed.data.watch);
+    res.json(await readFailureConfig(tenantDb(req)));
+  }),
+);
+
+// AI-ACTION: digifab:set-camera-watch
+failureRouter.put(
+  "/:connectionId/:deviceId/camera-watch",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:set-camera-watch"))) return;
+    const parsed = PrinterCameraWatchBody.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: { code: "bad_body", message: "watch is true, false or null" } });
+    await setPrinterCameraWatch(tenantDb(req), req.params.connectionId!, req.params.deviceId!, parsed.data.watch);
+    res.json({ ok: true, watch: parsed.data.watch });
+  }),
+);
+
+// AI-ACTION: digifab:find-camera
+failureRouter.post(
+  "/:connectionId/:deviceId/find-camera",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:find-camera"))) return;
+    const found = await findPrinterCameraNow(tenantDb(req), tenantContext(req).org.id, req.params.connectionId!, req.params.deviceId!);
+    if (!found) return void res.status(404).json({ error: { code: "not_found", message: "that printer is not on the floor, or its connection did not answer" } });
+    res.json({ ...found, label: cameraLabel(found) });
   }),
 );
 

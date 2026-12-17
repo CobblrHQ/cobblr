@@ -3,7 +3,9 @@
 // the account (each linkable to a machine, the same model as FDM Monster).
 // Cloud SUBMIT is blocked by design: Bambu's Authorization Control gates remote
 // print-initiation behind their signed clients, so uploads/submits raise a clear
-// capability error pointing the user at LAN + Developer Mode. Live telemetry
+// capability error pointing the user at LAN + Developer Mode. The one exception is a
+// printer whose reported firmware is before the lock (bambu-lock.ts): it may be sent
+// a start for a file already on its card (printFile, "Print a file from the card"). Live telemetry
 // (temps/progress) and light/pause/stop come from the hosted MQTT pump; the LAN
 // edge-bridge adds full control + camera (per-printer hybrid).
 //
@@ -16,7 +18,9 @@ import type {
   ControlDef, CommandResult,
 } from "../../../drivers/types.js";
 import { BambuCloud, BambuCloudError, type BambuRegion, BAMBU_REGIONS } from "./bambu-cloud.js";
-import { publishBambu } from "./bambu-pump.js";
+import { publishBambu, bambuLiveFacts } from "./bambu-pump.js";
+import { CONTROL_BLOCKED, cloudStartGate } from "./bambu-lock.js";
+import { startFromCard, type BambuTransport } from "./bambu-start-from-card.js";
 
 /** Live controls a cloud Bambu exposes over MQTT. The printer's Authorization
  *  Control may still reject them (a printer-side decision); declaring them lets
@@ -32,9 +36,13 @@ const BAMBU_CONTROLS: ControlDef[] = [
   { id: "bed_temp", label: "Bed", kind: "number", group: "temperature", unit: "°C", min: 0, max: 120 },
 ];
 
-const CONTROL_BLOCKED =
-  "Starting a print over the Bambu cloud isn't allowed — Bambu's Authorization Control " +
-  "blocks third-party print initiation. Add LAN access (Developer Mode + edge-bridge) to send jobs.";
+const NO_CLOUD_UPLOAD =
+  "Cobblr cannot upload a file to this printer over the Bambu cloud. Put the file on the printer's card, then use Print a file from the card.";
+
+/** Rendered as a file-name field with a Start button; it runs through printFile (the fleet's /print route), not /control. */
+const START_FROM_CARD: ControlDef = { id: "start_from_card", label: "Print a file from the card", kind: "action", group: "print", input: "card-file" };
+
+const PUMP_TRANSPORT: BambuTransport = { publish: publishBambu, live: bambuLiveFacts };
 
 /** Bambu cloud print_status → our JobState / device state. */
 export function mapCloudPrintStatus(status: string | undefined, online: boolean): string {
@@ -79,7 +87,7 @@ export class BambuCloudDriver implements MachineDriver {
   private remember?: NonNullable<NonNullable<ManagerConfig["extra"]>["rememberDevices"]>;
   private cloud: BambuCloud;
 
-  constructor(cfg: ManagerConfig, private connId = "") {
+  constructor(cfg: ManagerConfig, private connId = "", private transport: BambuTransport = PUMP_TRANSPORT) {
     const c = (cfg.extra?.creds ?? {}) as Record<string, unknown>;
     this.region = coerceRegion(c.region);
     this.token = String(c.token ?? "");
@@ -167,16 +175,34 @@ export class BambuCloudDriver implements MachineDriver {
 
   // ── control (blocked in cloud mode) ──────────────────────────────────────
   async uploadFile(): Promise<UploadResult> { throw new Error(CONTROL_BLOCKED); }
-  async submitJob(_args: SubmitArgs): Promise<SubmitResult> { throw new Error(CONTROL_BLOCKED); }
+  /** A start by file id needs an upload, which the cloud path does not do. A
+   *  printer that is after the lock gets the lock's reason; one before it is
+   *  told to use the file already on its card. */
+  async submitJob(args: SubmitArgs): Promise<SubmitResult> {
+    const serial = args.deviceId ?? "";
+    const gate = serial ? cloudStartGate(this.modelOf(serial), this.transport.live(this.connId, serial)?.firmware) : null;
+    throw new Error(gate?.allowed ? NO_CLOUD_UPLOAD : (gate?.message ?? CONTROL_BLOCKED));
+  }
+
+  private modelOf(serial: string): string {
+    return this.storedFull.find((d) => d.serial === serial)?.model ?? this.stored.find((d) => d.serial === serial)?.model ?? "";
+  }
+
+  /** Start a file already on the printer's card. Refuses (never publishes) for a
+   *  printer on or after the lock, an unknown firmware, or a busy printer. */
+  async printFile(deviceId: string, file: string, opts: { bedClear?: boolean; plate?: number } = {}): Promise<CommandResult> {
+    const name = this.storedFull.find((d) => d.serial === deviceId)?.name ?? this.stored.find((d) => d.serial === deviceId)?.name;
+    return startFromCard(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), file, plate: opts.plate ?? 1, name, bedClear: opts.bedClear === true });
+  }
   async resolvePlacement(): Promise<PlacementResolution> {
     return { kind: "none", matchedName: null, deviceIds: [] };
   }
 
   // Live control over the cloud MQTT the pump holds. STARTING a print is still
-  // blocked (file upload is gated) — but pause/resume/stop/jog/light/temps are
+  // blocked for most printers (file upload is gated) — but pause/resume/stop/jog/light/temps are
   // simple commands the app sends on the same broker, so we offer them.
   listControls(): ControlDef[] {
-    return BAMBU_CONTROLS;
+    return [...BAMBU_CONTROLS, START_FROM_CARD];
   }
 
   async runControl(deviceId: string, id: string, params: Record<string, unknown>): Promise<CommandResult> {
@@ -199,7 +225,7 @@ export class BambuCloudDriver implements MachineDriver {
       case "bed_temp": payload = gcode(`M140 S${Math.round(Number(params.value) || 0)}`); break;
       default: return { ok: false, detail: `unknown control "${id}"` };
     }
-    const sent = publishBambu(this.connId, deviceId, payload);
+    const sent = this.transport.publish(this.connId, deviceId, payload);
     return sent ? { ok: true, ref: id } : { ok: false, detail: "no live cloud stream for this printer" };
   }
 }

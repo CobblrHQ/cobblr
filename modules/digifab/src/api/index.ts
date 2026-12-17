@@ -59,9 +59,12 @@ import { registerMakePoolAction } from "./make-pool-action.js";
 import { registerRemovePoolAction } from "./remove-pool-action.js";
 import { registerRemoveFromPoolAction } from "./remove-from-pool-action.js";
 import { registerHoldRunAction } from "./hold-run-action.js";
+import { registerDigifabIdentityFields } from "./identity-fields.js";
 import { registerArrangeFloorAction } from "./arrange-floor-action.js";
 
 registerArrangeFloorAction();
+
+registerDigifabIdentityFields();
 
 registerHoldRunAction();
 
@@ -88,6 +91,9 @@ import { registerRemoveAddedConnectionAction } from "./remove-added-connection-a
 import { registerUnlinkDeviceAction } from "./unlink-device-action.js";
 import { registerRefreshConnectionDevicesAction } from "./refresh-connection-devices-action.js";
 import { registerLinkDeviceAction } from "./link-device-action.js";
+import { registerPrintFromCardAction } from "./print-from-card-action.js";
+
+registerPrintFromCardAction();
 
 registerLinkDeviceAction();
 

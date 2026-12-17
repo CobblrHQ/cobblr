@@ -10,7 +10,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.46.0",
+  version: "0.50.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -812,6 +812,30 @@ export default defineModule({
           connection: { label: "The connection id", type: "text", required: true },
           device: { label: "The device id", type: "text", required: true },
           machine: { label: "The record it was linked to before (leave out for none)", type: "text" },
+        },
+      },
+      {
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:print-from-card",
+        changes: "records",
+        // ADMIN-ONLY: sends a start to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        ownerMayAllow: "start-a-print",
+        undoable: false,
+        examples: ["Print bracket.3mf from the card on the P1P", "Start the file on Bambi's card"],
+        label: "Print a file from a Bambu printer's card",
+        description: "Starts a file that is already on a Bambu printer's card, over the Bambu cloud. Only for a printer whose firmware is before Bambu's Authorization Control lock; refuses a printer that is printing, paused or busy, and one that just finished or failed a print unless bed_clear is true or a bed-clear verdict is recorded. This physically starts the machine, so it asks a person first, from every door but one: an assistant the workspace owner has switched on (May start prints when I tell it to) may run it with the owner's quoted go-ahead (authorization), device, file and bed_clear true in the call. Args: connection (the Bambu connection, when there is more than one), device (the printer's name or serial), file (the .3mf name as it is on the card).",
+        scope: "workspace",
+        invokeHandler: "digifab.print-from-card",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name)", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          file: { label: "The file on the card (a .3mf name)", type: "text", required: true },
+          bed_clear: { label: "The bed is clear (required when the printer has just finished or failed a print, unless a bed-clear verdict is recorded)", type: "boolean" },
         },
       },
     ],

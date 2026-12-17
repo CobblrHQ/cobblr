@@ -1,5 +1,9 @@
 // AI print-failure detection — the "is this print turning into spaghetti?" watch.
 //
+// The watch is the FIRST READER of the camera feed (./camera/camera-feed.ts): the feed takes one picture per
+// printer while it prints, whoever started the print, and hands it here when this reader is due. This file
+// scores that picture, folds the score, and pauses and alerts when it crosses the threshold.
+//
 // SHAPE (own model, no per-inference token cost by default):
 //   • Detection runs behind a REGISTRY of detector packages (./detectors/*),
 //     picked by the workspace's `backend` setting:
@@ -11,8 +15,7 @@
 //                    generic LAN box) the operator points at a base URL; declared
 //                    by a per-folder manifest, nothing hardcoded here.
 //     `auto` = edge if the bridge offers it, else llm.
-//   • A self-perpetuating core-queue loop (mirrors the file-warmer) samples each
-//     PRINTING device every `sample_interval_sec`, folds the probability into an
+//   • The feed hands a picture every `sample_interval_sec` while the device prints; each is scored, folded into an
 //     exponentially-weighted score, and when it crosses `threshold` (and
 //     auto_pause is on) PAUSES the job, flags the printer for attention, and
 //     emits `digifab.print.failure_suspected` (→ the notification channels).
@@ -23,7 +26,7 @@
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "../../db.js";
-import { buildDriverById } from "../../jobs-core.js";
+import { buildDriverById, runControlWithCloudFallback } from "../../jobs-core.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { getSnapshot } from "../../snapshot-store.js";
 import type { MachineDriver } from "../../drivers/types.js";
@@ -31,12 +34,13 @@ import { resolveDetector, runDetector } from "./detectors/registry.js";
 import { ownedDeviceRefs } from "./detectors/owned.js";
 import type { DetectorContext } from "./detectors/types.js";
 import { inspectPlan, readThrough } from "./detectors/inspect-plan.js";
+import { currentPicture, ensureCameraFeed, type CameraReader, type Picture } from "./camera/camera-feed.js";
+import { printerWatchSwitches, watchState } from "./camera/camera-watch.js";
 // The vision constants + classify-image parse moved to the `llm` detector
 // package; re-export for back-compat (older imports referenced them here).
 export { FAILURE_LABELS, FAILURE_PROMPT, parseFailureProbability } from "./detectors/vision.js";
 
-export const FAILURE_WATCH_QUEUE = "digifab.failure-watch";
-const WATCH_ALIVE_MS = 90_000; // a heartbeat fresher than this → a loop is alive
+export const FAILURE_READER_ID = "failure-watch";
 
 // EWM smoothing: a single bad frame shouldn't trip the alarm, but a genuine
 // failure should cross within a few samples. 0.4 → ~3 consistent bad frames to
@@ -62,8 +66,10 @@ export interface FailureConfig {
   backend: FailureBackend;
   /** When backend='detector', the digifab_detectors row to use. */
   detector_id: string | null;
+  /** What a printer with no switch of its own gets. Null: the workspace never chose, so it is asked (#9891). */
+  camera_watch_default: boolean | null;
 }
-const DEFAULT_CONFIG: FailureConfig = { enabled: false, threshold: 0.6, sample_interval_sec: 30, auto_pause: true, backend: "auto", detector_id: null };
+const DEFAULT_CONFIG: FailureConfig = { enabled: false, threshold: 0.6, sample_interval_sec: 30, auto_pause: true, backend: "auto", detector_id: null, camera_watch_default: null };
 const BACKENDS: FailureBackend[] = ["auto", "edge", "llm", "detector"];
 
 export async function readFailureConfig(db: Kysely<DigifabDB>): Promise<FailureConfig> {
@@ -76,6 +82,7 @@ export async function readFailureConfig(db: Kysely<DigifabDB>): Promise<FailureC
     auto_pause: !!row.auto_pause,
     backend: (BACKENDS.includes(row.backend as FailureBackend) ? row.backend : "auto") as FailureBackend,
     detector_id: row.detector_id ?? null,
+    camera_watch_default: row.camera_watch_default ?? null,
   };
 }
 
@@ -89,6 +96,9 @@ async function edgeDriverFor(db: Kysely<DigifabDB>, orgId: string, connId: strin
 /** One live frame for the vision path: the LAN camera (over the bridge), else
  *  the most recent relayed snapshot. */
 async function grabFrame(db: Kysely<DigifabDB>, driver: MachineDriver | null, connId: string, deviceId: string): Promise<Buffer | null> {
+  // The picture the camera feed just took serves this reading: the printer's camera is asked once, not once per reader.
+  const shared = currentPicture(connId, deviceId, 30_000);
+  if (shared) return shared;
   if (driver?.getCameraFrame) {
     try {
       const f = await driver.getCameraFrame();
@@ -224,154 +234,122 @@ export async function detectOnce(
 }
 
 // ── watch state ──────────────────────────────────────────────────────────────
-/** The Cobblr job printing on a device right now (the pausable handle), or null. */
-async function printingJob(db: Kysely<DigifabDB>, connId: string, deviceId: string) {
-  return db
-    .selectFrom("digifab_jobs")
-    .select(["id", "remote_job_id", "status", "file_ref"])
-    .where("connection_id", "=", connId)
-    .where("target_device", "=", deviceId)
-    .where("status", "=", "printing")
-    .orderBy("updated_at", "desc")
-    .executeTakeFirst();
+/** What the watch does about a failing print, so a test can stand its own printer in for the real one. */
+export interface FailureActions {
+  /** Ask the printer to pause this print. Throws when it cannot be reached. */
+  pause(db: Kysely<DigifabDB>, picture: Picture): Promise<void>;
+  /** Score one picture: the probability and who read it, or null for no reading. */
+  detect(db: Kysely<DigifabDB>, picture: Picture, cfg: FailureConfig): Promise<DetectResult | null>;
 }
 
-async function touchWatch(db: Kysely<DigifabDB>, connId: string, deviceId: string): Promise<void> {
+/** Pause a print: Cobblr's own job through its manager, or any print (one nobody started from Cobblr)
+ *  through the printer's own pause control. */
+async function pausePrint(db: Kysely<DigifabDB>, picture: Picture): Promise<void> {
+  const { orgId, connId, deviceId, cobblrJobId } = picture;
+  if (cobblrJobId) {
+    const job = await db.selectFrom("digifab_jobs").select(["remote_job_id"]).where("id", "=", cobblrJobId).executeTakeFirst();
+    const driver = await buildDriverById(db, orgId, connId);
+    if (driver?.pauseJob && job?.remote_job_id) return void (await driver.pauseJob(job.remote_job_id));
+  }
+  const lan = await bambuLanDriverFor(orgId, connId, deviceId).catch(() => null);
+  const primary = lan ?? (await buildDriverById(db, orgId, connId));
+  if (!primary?.runControl) throw new Error("this printer has no pause control");
+  const r = await runControlWithCloudFallback({ primary, lanPrimary: !!lan, buildCloud: () => buildDriverById(db, orgId, connId), deviceId, id: "pause", params: {} });
+  if (!r.ok) throw new Error(r.detail || "the printer did not accept Pause");
+}
+
+const productionActions: FailureActions = {
+  pause: pausePrint,
+  detect: (db, picture, cfg) => detectOnce(db, picture.orgId, picture.connId, picture.deviceId, cfg),
+};
+
+/** Score one picture of a printing printer, fold it into the print's score, and trip once per print. The
+ *  watch's whole decision, for a print Cobblr started and for one nobody did. */
+export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, actions: FailureActions = productionActions): Promise<void> {
+  const { orgId, connId, deviceId } = picture;
+  const cfg = await readFailureConfig(db);
+  if (!cfg.enabled) return;
+  const prev = await db.selectFrom("digifab_failure_watch").selectAll().where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+
+  // A new print resets the score and the paused flag.
+  const sameJob = prev?.job_key === picture.printKey;
+  let score = sameJob ? Number(prev!.score) : 0;
+  let samples = sameJob ? Number(prev!.samples) : 0;
+  let pausedAt = sameJob ? prev!.paused_at : null;
+  if (pausedAt) return;
+
+  const res = await actions.detect(db, picture, cfg);
   const now = new Date();
+  if (res) {
+    score = ewmUpdate(score, res.probability);
+    samples += 1;
+  }
+
+  // Trip once per print: pause + attention + notify.
+  if (res && cfg.auto_pause && crossed(score, cfg.threshold)) {
+    pausedAt = now;
+    try {
+      await actions.pause(db, picture);
+    } catch {
+      /* couldn't reach the printer: still flag it so a human looks */
+    }
+    const job = picture.cobblrJobId ? await db.selectFrom("digifab_jobs").select(["id", "file_ref"]).where("id", "=", picture.cobblrJobId).executeTakeFirst() : null;
+    if (job) await db.updateTable("digifab_jobs").set({ status: "paused", updated_at: now }).where("id", "=", job.id).execute();
+    await db
+      .insertInto("digifab_device_attention")
+      .values({ connection_id: connId, remote_device_id: deviceId, job_id: job?.id ?? null, reason: "failure-suspected", note: `AI failure score ${score.toFixed(2)}` })
+      .onConflict((oc) => oc.columns(["connection_id", "remote_device_id"]).doNothing())
+      .execute();
+    void platform().events.emit("digifab.print.failure_suspected", {
+      orgId,
+      connectionId: connId,
+      deviceId,
+      jobId: job?.id ?? null,
+      fileRef: job?.file_ref ?? picture.print.file,
+      score,
+      source: res.source,
+    });
+  }
+
+  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? null, last_source: res?.source ?? null, paused_at: pausedAt, last_sample_at: now, watch_at: now, updated_at: now };
   await db
     .insertInto("digifab_failure_watch")
-    .values({ connection_id: connId, device_id: deviceId, watch_at: now })
-    .onConflict((oc) => oc.columns(["connection_id", "device_id"]).doUpdateSet({ watch_at: now }))
+    .values({ connection_id: connId, device_id: deviceId, ...row })
+    .onConflict((oc) => oc.columns(["connection_id", "device_id"]).doUpdateSet(row))
     .execute();
 }
 
-/** Start the watch loop for a device that just started printing, unless one is
- *  already alive. Cheap + idempotent — safe to call on every poll. No-op when
- *  detection is disabled for the workspace. */
-export async function ensureFailureWatch(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<void> {
-  const cfg = await readFailureConfig(db);
-  if (!cfg.enabled) return;
-  // Single-owner: if an external detector owns this printer, IT does detection —
-  // Cobblr must not also sample the same camera (the double-pull we're avoiding).
-  if ((await ownedDeviceRefs(db)).has(`${connId}:${deviceId}`)) return;
-  const w = await db
-    .selectFrom("digifab_failure_watch")
-    .select("watch_at")
-    .where("connection_id", "=", connId)
-    .where("device_id", "=", deviceId)
-    .executeTakeFirst();
-  if (w?.watch_at && Date.now() - new Date(w.watch_at).getTime() < WATCH_ALIVE_MS) return; // a loop is alive
-  await touchWatch(db, connId, deviceId);
-  await platform().queue.enqueue({ orgId, queue: FAILURE_WATCH_QUEUE, payload: { connId, deviceId }, runAt: new Date(Date.now() + 1000) });
-}
-
-let watcherRegistered = false;
-export function registerFailureWatcher(): void {
-  if (watcherRegistered) return;
-  watcherRegistered = true;
-  platform().queue.registerWorker(FAILURE_WATCH_QUEUE, async (job) => {
-    const { connId, deviceId } = (job.payload ?? {}) as { connId?: string; deviceId?: string };
-    if (!connId || !deviceId) return;
-    const db = (await platform().tenants.getDb(job.orgId)) as Kysely<DigifabDB>;
-    try {
+/** The failure watch as a reader of the camera feed. */
+export function failureReader(actions: FailureActions = productionActions): CameraReader {
+  return {
+    id: FAILURE_READER_ID,
+    async wantsEvery(db, _orgId, connId, deviceId) {
       const cfg = await readFailureConfig(db);
-      if (!cfg.enabled) return; // disabled → let the loop die
-
-      const active = await printingJob(db, connId, deviceId);
-      const prev = await db
-        .selectFrom("digifab_failure_watch")
-        .selectAll()
-        .where("connection_id", "=", connId)
-        .where("device_id", "=", deviceId)
-        .executeTakeFirst();
-
-      // Not printing anymore → stop sampling (keep the row so the fleet can show
-      // the last verdict until the next print). Don't re-enqueue.
-      if (!active) {
-        if (prev) await db.updateTable("digifab_failure_watch").set({ watch_at: null, updated_at: new Date() }).where("connection_id", "=", connId).where("device_id", "=", deviceId).execute();
-        return;
+      if (!cfg.enabled) return null;
+      // Single-owner: a printer an external detector owns is watched by it, and Cobblr must not also pull its camera.
+      const owned = (await ownedDeviceRefs(db)).has(`${connId}:${deviceId}`);
+      const camera = await db.selectFrom("digifab_printer_cameras").select("state").where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+      const switches = await printerWatchSwitches(db);
+      const watched = watchState({ cfg, printerSwitch: switches.get(`${connId}:${deviceId}`) ?? null, camera: camera ? { state: camera.state as "found" | "none" | "unknown" } : null, ownedByDetector: owned });
+      if (!watched.watching || owned) return null;
+      // Once it has tripped on this print there is nothing more to look for.
+      const feed = await db.selectFrom("digifab_camera_feed").select("print_key").where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+      const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+      if (w?.paused_at && feed?.print_key && w.job_key === feed.print_key) return null;
+      return cfg.sample_interval_sec;
+    },
+    accept: (db, picture) => watchPicture(db, picture, actions),
+    async stateChanged(db, change) {
+      // The print ended: the loop is over, the last verdict stays on the card until the next print.
+      if (!change.print.printing) {
+        await db.updateTable("digifab_failure_watch").set({ watch_at: null, updated_at: new Date() }).where("connection_id", "=", change.connId).where("device_id", "=", change.deviceId).execute();
       }
-
-      // A new print → reset the score + the paused flag.
-      const sameJob = prev?.job_key === active.id;
-      let score = sameJob ? Number(prev!.score) : 0;
-      let samples = sameJob ? Number(prev!.samples) : 0;
-      let pausedAt = sameJob ? prev!.paused_at : null;
-
-      const res = await detectOnce(db, job.orgId, connId, deviceId, cfg);
-      const now = new Date();
-      if (res) {
-        score = ewmUpdate(score, res.probability);
-        samples += 1;
-      }
-
-      // Trip once per print: pause + attention + notify.
-      if (res && !pausedAt && cfg.auto_pause && crossed(score, cfg.threshold)) {
-        pausedAt = now;
-        try {
-          const driver = await buildDriverById(db, job.orgId, connId);
-          if (driver?.pauseJob && active.remote_job_id) await driver.pauseJob(active.remote_job_id);
-        } catch {
-          /* couldn't reach the manager — still flag it so a human looks */
-        }
-        await db.updateTable("digifab_jobs").set({ status: "paused", updated_at: now }).where("id", "=", active.id).execute();
-        await db
-          .insertInto("digifab_device_attention")
-          .values({ connection_id: connId, remote_device_id: deviceId, job_id: active.id, reason: "failure-suspected", note: `AI failure score ${score.toFixed(2)}` })
-          .onConflict((oc) => oc.columns(["connection_id", "remote_device_id"]).doNothing())
-          .execute();
-        void platform().events.emit("digifab.print.failure_suspected", {
-          orgId: job.orgId,
-          connectionId: connId,
-          deviceId,
-          jobId: active.id,
-          fileRef: active.file_ref,
-          score,
-          source: res.source,
-        });
-      }
-
-      await db
-        .insertInto("digifab_failure_watch")
-        .values({
-          connection_id: connId,
-          device_id: deviceId,
-          job_key: active.id,
-          score,
-          samples,
-          last_probability: res?.probability ?? null,
-          last_source: res?.source ?? null,
-          paused_at: pausedAt,
-          last_sample_at: now,
-          watch_at: now,
-          updated_at: now,
-        })
-        .onConflict((oc) =>
-          oc.columns(["connection_id", "device_id"]).doUpdateSet({
-            job_key: active.id,
-            score,
-            samples,
-            last_probability: res?.probability ?? null,
-            last_source: res?.source ?? null,
-            paused_at: pausedAt,
-            last_sample_at: now,
-            watch_at: now,
-            updated_at: now,
-          }),
-        )
-        .execute();
-
-      // Keep sampling while it's still printing and we haven't already tripped.
-      if (!pausedAt) {
-        await platform().queue.enqueue({
-          orgId: job.orgId,
-          queue: FAILURE_WATCH_QUEUE,
-          payload: { connId, deviceId },
-          runAt: new Date(Date.now() + Math.max(5, cfg.sample_interval_sec) * 1000),
-        });
-      }
-    } finally {
-      await platform().tenants.releaseIdleDb(job.orgId);
-    }
-  });
+    },
+  };
 }
+
+/** A printer is printing: make sure its camera feed is running (the feed itself decides who wants pictures). */
+export async function ensureFailureWatch(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<void> {
+  await ensureCameraFeed(db, orgId, connId, deviceId);
+}
+

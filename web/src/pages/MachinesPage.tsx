@@ -1,6 +1,6 @@
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../lib/can";
-import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, BackdropLayer, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, IdentityProblems, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, BackdropLayer, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
 // /machines — list view for the machines module, with a detail
 // modal launched per row. URL pattern:
 //
@@ -1391,7 +1391,7 @@ export function MachineDetailModal({
               !fp.hidden("family") ? editFieldItem("family", { label: fp.label("family", "Family"), value: m.family ?? "", onCommit: (v) => update.mutate({ family: v || null }) }) : null,
               !fp.hidden("type") && (m.type || !instance) ? editFieldItem("type", { label: fp.label("type", "Type"), value: m.type ?? "", onCommit: (v) => update.mutate({ type: v || null }) }) : null,
               !fp.hidden("manufacturer") ? usedValueFieldItem("manufacturer", { label: fp.label("manufacturer", "Manufacturer"), kind: instance ? `${instance}:item` : ENTITY_KIND, field: "manufacturer", value: m.manufacturer ?? null, onCommit: (v) => update.mutate({ manufacturer: v || null }) }) : null,
-              !fp.hidden("serial_number") && (m.serial_number || !instance) ? editFieldItem("serial_number", { label: fp.label("serial_number", "Serial number"), value: m.serial_number ?? "", onCommit: (v) => update.mutate({ serial_number: v || null }) }) : null,
+              !fp.hidden("serial_number") && (m.serial_number || !instance) ? editFieldItem("serial_number", { label: fp.label("serial_number", "Serial number"), value: m.serial_number ?? "", identity: { kind: customKind, recordId: m.id, field: "serial_number" }, onCommit: (v) => update.mutate({ serial_number: v || null }) }) : null,
               // What it runs (#6887): typed here, or reported by its printer's driver.
               !fp.hidden("firmware_version") ? editFieldItem("firmware_version", { label: fp.label("firmware_version", "Firmware"), value: m.firmware_version ?? "", onCommit: (v) => update.mutate({ firmware_version: v || null }) }) : null,
               !fp.hidden("software_version") && (m.software_version || !instance) ? editFieldItem("software_version", { label: fp.label("software_version", "Software"), value: m.software_version ?? "", onCommit: (v) => update.mutate({ software_version: v || null }) }) : null,
@@ -1413,6 +1413,8 @@ export function MachineDetailModal({
           </FacesOn>
 
           <VersionProvenance machine={m} />
+
+          <IdentityProblems kind={customKind} recordId={m.id} stamp={`${m.serial_number ?? ""}|${String(m.metadata?.local_ip ?? "")}`} />
 
           {/* One record standing for several identical machines, or one of
               them named under it (#3817). A single machine offers joining a

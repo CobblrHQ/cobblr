@@ -11,6 +11,7 @@
 
 import { actionRunsUnconfirmed, effectNeedsAPerson } from "@cobblr/platform-contract/action-consent";
 import { meta } from "../db/meta.js";
+import { START_SWITCH_WHERE } from "@cobblr/platform-contract/assistant-start";
 import { productName } from "./product-name.js";
 import { hasUndo } from "./actions.js";
 
@@ -23,6 +24,9 @@ export interface ActionSafety {
   /** It has an Undo in the app, though it is not one an AI may run
    *  unconfirmed (a tag merge reaches every record carrying the tag). */
   undoInApp: boolean;
+  /** What the workspace owner may let a connection do with it, when the
+   *  manifest says (`start-a-print`), or null. */
+  ownerMayAllow: string | null;
 }
 
 /** How a refusal names what an action does. A label, not a decision. */
@@ -36,11 +40,11 @@ export async function actionSafety(actionId: string): Promise<ActionSafety | nul
   if (!actionId) return null;
   const row = await meta
     .selectFrom("entity_actions")
-    .select(["id", "label", "undoable", "effect", "invoke_handler"])
+    .select(["id", "label", "undoable", "effect", "invoke_handler", "owner_may_allow"])
     .where("id", "=", actionId)
     .executeTakeFirst();
   return row
-    ? { id: row.id, label: row.label, undoable: row.undoable === true, effect: row.effect, undoInApp: !!row.invoke_handler && hasUndo(row.invoke_handler) }
+    ? { id: row.id, label: row.label, undoable: row.undoable === true, effect: row.effect, undoInApp: !!row.invoke_handler && hasUndo(row.invoke_handler), ownerMayAllow: row.owner_may_allow }
     : null;
 }
 
@@ -50,14 +54,15 @@ export async function actionSafety(actionId: string): Promise<ActionSafety | nul
  *  this connection cannot show one a confirmation. Actions declare that for
  *  themselves (`undoable` in the manifest), defaulting to false, so a new
  *  action is cautious until someone decides otherwise. */
-export function actionRefusal(action: { id: string; label?: string | null; undoable?: boolean; effect?: string | null; undoInApp?: boolean } | null): string | null {
+export function actionRefusal(action: { id: string; label?: string | null; undoable?: boolean; effect?: string | null; undoInApp?: boolean; ownerMayAllow?: string | null } | null): string | null {
   if (!action) return null; // unknown id — let the invoke route give its own error
   // The one rule every door reads; the in-app auto chat asks the same question.
   if (actionRunsUnconfirmed(action)) return null;
   const name = action.label ? `"${action.label}"` : action.id;
   if (effectNeedsAPerson(action.effect)) {
     const what = EFFECT_WORDS[action.effect ?? ""] ?? "acts outside the workspace";
-    return `${name} ${what}, so a person always confirms it, and this connection has no way to show a confirmation. Run it from ${productName()}, where the confirm step appears.`;
+    const owner = action.ownerMayAllow ? ` ${START_SWITCH_WHERE}` : "";
+    return `${name} ${what}, so a person always confirms it, and this connection has no way to show a confirmation. Run it from ${productName()}, where the confirm step appears.${owner}`;
   }
   // Saying "cannot be undone" of an action with an Undo one tap away in the
   // app is false, and it was what an assistant told its person (#7825).

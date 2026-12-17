@@ -201,6 +201,12 @@ export function useActiveWorkspaceSlug(): string | null {
   return useContext(Ctx)?.orgSlug ?? null;
 }
 
+/** The host's context, or null where a surface is mounted without one (a test
+ *  of a single field): a control that only adds a guard then draws without it. */
+export function useOptionalPlatformWeb(): PlatformWebCtx | null {
+  return useContext(Ctx);
+}
+
 export function usePlatformWeb(): PlatformWebCtx {
   const v = useContext(Ctx);
   if (!v) throw new Error("usePlatformWeb called outside PlatformWebProvider");

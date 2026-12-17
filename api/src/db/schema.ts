@@ -387,6 +387,39 @@ interface ApiTokensTable {
   parent_token_id: string | null;
 }
 
+/** The owner's switch for one assistant connection in one workspace. */
+export interface AssistantStartSwitchesTable {
+  org_id: string;
+  connection_kind: "token" | "grant";
+  connection_id: string;
+  may_start_prints: Generated<boolean>;
+  set_by: string | null;
+  set_at: Generated<Date>;
+}
+
+/** One owner go-ahead and the one start it may spend. */
+export interface AssistantStartClaimsTable {
+  id: Generated<string>;
+  org_id: string;
+  connection_kind: "token" | "grant";
+  connection_id: string;
+  request_id: string;
+  state: Generated<"claimed" | "started" | "refused">;
+  user_id: string | null;
+  api_token_id: string | null;
+  action_id: string;
+  words: string;
+  words_key: string;
+  device_ref: string;
+  device_serial: string | null;
+  file: string;
+  args_key: string;
+  outcome: string | null;
+  result: unknown | null;
+  created_at: Generated<Date>;
+  settled_at: Date | null;
+}
+
 export interface OauthClientsTable {
   id: Generated<string>;
   client_id: string;
@@ -1150,6 +1183,9 @@ export interface EntityActionsTable {
    *  null when undeclared. `physical` and `spends` always need a person's
    *  yes (actionRunsUnconfirmed). */
   effect: string | null;
+  /** The one thing the owner may let an assistant connection do with it
+   *  ('start-a-print'), or null. See platform-contract assistant-start.ts. */
+  owner_may_allow: string | null;
   /** How a person asks for this, in their own words. Rides in the assistant's
    *  prompt so a model can map a sentence to an action. */
   examples: Generated<unknown>;
@@ -2098,6 +2134,8 @@ export interface MetaDB {
   api_tokens: ApiTokensTable;
   personal_exports: PersonalExportsTable;
   oauth_clients: OauthClientsTable;
+  assistant_start_switches: AssistantStartSwitchesTable;
+  assistant_start_claims: AssistantStartClaimsTable;
   oauth_grants: OauthGrantsTable;
   oauth_codes: OauthCodesTable;
   oauth_refresh_tokens: OauthRefreshTokensTable;

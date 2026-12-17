@@ -223,6 +223,8 @@ export interface DigifabDeviceSettingsTable {
   /** What an hour of this printer costs, in hour_rate_currency (0078). */
   hour_rate: string | null;
   hour_rate_currency: string | null;
+  /** This printer's own camera-watch switch (0101): null follows the workspace, false is its off switch. */
+  camera_watch: boolean | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -396,6 +398,8 @@ export interface DigifabDB {
   digifab_device_versions: DigifabDeviceVersionsTable;
   digifab_failure_config: DigifabFailureConfigTable;
   digifab_failure_watch: DigifabFailureWatchTable;
+  digifab_printer_cameras: DigifabPrinterCamerasTable;
+  digifab_camera_feed: DigifabCameraFeedTable;
   digifab_detectors: DigifabDetectorsTable;
   digifab_makes: DigifabMakesTable;
   digifab_make_steps: DigifabMakeStepsTable;
@@ -430,6 +434,33 @@ export interface DigifabFailureConfigTable {
   backend: Generated<string>; // auto | edge | llm | detector
   /** When backend='detector', the digifab_detectors row to use. */
   detector_id: string | null;
+  /** What a printer with no choice of its own gets (0101). Null: the workspace never chose, so it is asked. */
+  camera_watch_default: boolean | null;
+  updated_at: Generated<Date>;
+}
+
+/** What each driver reported about one printer's camera (0101). */
+export interface DigifabPrinterCamerasTable {
+  connection_id: string;
+  device_id: string;
+  state: Generated<string>; // found | none | unknown
+  via_bridge: Generated<boolean>;
+  source: string | null;
+  note: string | null;
+  checked_at: Generated<Date>;
+  created_at: Generated<Date>;
+}
+
+/** The one shared picture-taker per printer (0101). */
+export interface DigifabCameraFeedTable {
+  connection_id: string;
+  device_id: string;
+  print_key: string | null;
+  last_state: string | null;
+  watch_until: Date | null;
+  last_picture_at: Date | null;
+  pictures: Generated<number>;
+  delivered: Generated<Record<string, string>>;
   updated_at: Generated<Date>;
 }
 

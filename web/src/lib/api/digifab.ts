@@ -54,6 +54,8 @@ export interface DigifabFailureConfig {
   auto_pause: boolean;
   backend: "auto" | "edge" | "llm" | "detector";
   detector_id: string | null;
+  /** What a printer with no switch of its own gets; null until the workspace answers. */
+  camera_watch_default?: boolean | null;
 }
 export interface DigifabFailureStatus {
   watching: boolean; score: number; samples: number;
@@ -172,6 +174,8 @@ export interface DigifabControl {
   kind: "action" | "toggle" | "jog" | "number";
   group?: "print" | "motion" | "temperature" | "accessory";
   destructive?: boolean;
+  /** "card-file": a typed name of a file on the printer's card, started through the print route. */
+  input?: "card-file";
   axes?: string[];
   steps?: number[];
   unit?: string;
@@ -267,6 +271,10 @@ export interface DigifabFleetDevice {
   camera_source?: "bridge" | "address" | "manager" | null;
   /** AI failure-watch: live rolling score while printing + whether it auto-paused. */
   failure?: { score: number; watching: boolean; paused: boolean } | null;
+  /** What the printer's driver reported about its camera: found, none, or found only through the bridge. */
+  camera_finding?: DigifabCameraFinding;
+  /** Whether this printer's camera is watched for failures, and by which detector. */
+  camera_watch?: DigifabCameraWatch;
   /** An external detector owns this printer's detection + camera — Cobblr stands
    *  down its own watch/assignment/camera pull for it. */
   managed_by_detector?: boolean;
@@ -611,6 +619,17 @@ export interface LaserPlanRecord { id: string; connection_id: string; remote_dev
 export interface LaserJobLayout { plan_id: string; sheet_id: string; quantity: number; design: LaserDesign; parts: LaserPlacement[]; footprints: LaserRect[]; expected?: Array<LaserProfileRecord["profile"] & { index: number; layer: string }> }
 
 export interface MaterialDispatch { id: string; library_id: string; status: string; error: string | null; plan_ids: string[]; request: { quantity: number; material: string; thickness_mm: number } }
+export interface DigifabCameraFinding {
+  state: "found" | "none" | "unknown"; via_bridge: boolean; source: string | null; note: string; label: string; checked_at: string | null;
+}
+export interface DigifabCameraWatch {
+  watching: boolean; why: string; printer_switch: boolean | null; label: string;
+  detector: { kind: "edge" | "llm" | "detector" | "auto"; label: string };
+  taking_pictures: boolean; last_picture_at: string | null;
+}
+/** The workspace's standing on watching cameras: what a printer with no choice gets, and whether it was asked. */
+export interface DigifabCameraWatchStanding { default: boolean | null; detection_on: boolean; prompt: { pending: boolean; question: string } }
+
 export interface FabricationFloor {
  jobs: Array<{ id: string; connection_id: string | null; target_device: string | null; target_pool: string | null; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; eta_sec: number | null; blocked: string | null }>;
  batches: MaterialDispatch[]; layouts: LaserPlanRecord[];
@@ -621,6 +640,7 @@ export interface FabricationFloor {
  laser_materials: Array<{ material: string; thickness_mm: number }>;
  laser_devices: Array<{ connection_id: string; device_id: string }>;
  not_on_floor?: NotOnFloorPrinter[];
+ camera_watch?: DigifabCameraWatchStanding;
 }
 
 /** A printer record that looks networked and is linked to no device on the farm. */
@@ -783,8 +803,8 @@ export const digifabApi = {
       "GET",
       `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/files${refresh ? "?refresh=1" : ""}`,
     ),
-  printDigifabFile: (slug: string, connId: string, deviceId: string, name: string) =>
-    request<{ ok: boolean; ref?: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name }),
+  printDigifabFile: (slug: string, connId: string, deviceId: string, name: string, bedClear?: boolean) =>
+    request<{ ok: boolean; ref?: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name, ...(bedClear ? { bed_clear: true } : {}) }),
   getDigifabFileInfo: (slug: string, connId: string, deviceId: string, name: string) =>
     request<{ info: DigifabFileInfo | null; cached: boolean; stale?: boolean }>(
       "GET",
@@ -863,6 +883,13 @@ export const digifabApi = {
     request<{ ok: boolean }>("POST", `/orgs/${slug}/modules/digifab/edge-shares/${id}/revoke`, {}),
   getDigifabHistory: (slug: string, days = 30) =>
     request<DigifabHistory>("GET", `/orgs/${slug}/modules/digifab/history?days=${days}`),
+  // ── Every printer's camera, found and watched (#9891) ──────────────────────
+  answerCameraWatch: (slug: string, watch: boolean) =>
+    request<DigifabFailureConfig>("PUT", `/orgs/${slug}/modules/digifab/failure/camera-watch`, { watch }),
+  setPrinterCameraWatch: (slug: string, connId: string, deviceId: string, watch: boolean | null) =>
+    request<{ ok: boolean; watch: boolean | null }>("PUT", `/orgs/${slug}/modules/digifab/failure/${connId}/${encodeURIComponent(deviceId)}/camera-watch`, { watch }),
+  findPrinterCamera: (slug: string, connId: string, deviceId: string) =>
+    request<DigifabCameraFinding>("POST", `/orgs/${slug}/modules/digifab/failure/${connId}/${encodeURIComponent(deviceId)}/find-camera`, {}),
   // ── AI print-failure detection ────────────────────────────────────────────
   getDigifabFailureConfig: (slug: string) =>
     request<DigifabFailureConfig>("GET", `/orgs/${slug}/modules/digifab/failure/config`),

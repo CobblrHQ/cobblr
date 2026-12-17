@@ -11,8 +11,8 @@ const tool: WorkspaceTool = {
   paging: { by: "one-call", why: "counts in code over every record (walks the kind itself); returns numbers, not rows" },
   params: {
     kind: z.string().describe("Entity kind id, e.g. inventory:part (see list_record_kinds)"),
-    group_by: z.string().optional().describe("Field key to group by (title, or any field key from the kind's fields)"),
-    q: z.string().optional().describe("Text filter, matched against EVERY text field of each record (name, brand, notes, custom fields), case-insensitive"),
+    group_by: z.string().optional().describe("Field key to group by"),
+    q: z.string().optional().describe("Text filter over every text field, case-insensitive"),
     include_retired: z.boolean().optional().describe("Also count archived/retired records (off by default)"),
   },
   execute: async (api, args) => {

@@ -5,20 +5,24 @@ import { type WorkspaceTool } from "../tool-kit.js";
 const tool: WorkspaceTool = {
   name: "invoke_action",
   description:
-    "Run an action from list_actions. Entity actions need entity_kind and entity_id; workspace actions omit both. Pass its args.",
+    "Run an action from list_actions. Entity actions need entity_kind and entity_id. Pass its args.",
   mode: "write",
   params: {
-    action_id: z.string().describe("Action id, e.g. inventory:adjust-stock or labels:set-code"),
+    action_id: z.string().describe("Action id, e.g. labels:set-code"),
     entity_kind: z
       .string()
       .optional()
-      .describe("The record's kind id — required for an entity action, omit for a workspace action"),
+      .describe("Record kind id; omit for a workspace action"),
     entity_id: z
       .string()
       .optional()
       .describe("The record's id (an entity action)"),
-    args: z.record(z.unknown()).optional().describe("Action arguments, by name, from the action's `args` in list_actions. Values may be any JSON — a string, a number, or a LIST (e.g. reorder takes ids: [\"…\",\"…\"])."),
+    args: z.record(z.unknown()).optional().describe("Arguments by name, from list_actions. Any JSON, lists too."),
     undo_id: z.string().optional().describe("An Undo's undo_id"),
+    authorization: z
+      .object({ words: z.string(), request_id: z.string() })
+      .optional()
+      .describe("Owner's quoted words + a fresh id (starts_on_owners_words)"),
   },
   execute: async (api, args) => {
     const entityKind = typeof args.entity_kind === "string" && args.entity_kind.trim() ? args.entity_kind.trim() : undefined;
@@ -31,6 +35,7 @@ const tool: WorkspaceTool = {
       ...(entityId ? { entityId } : {}),
       args: (args.args as Record<string, unknown> | undefined) ?? undefined,
       ...(typeof args.undo_id === "string" && args.undo_id ? { undo_id: args.undo_id } : {}),
+      ...(args.authorization && typeof args.authorization === "object" ? { authorization: args.authorization } : {}),
     });
     if (res.status >= 400) return toolFail(apiErrorMessage(res, "action failed"));
     // The route answers 200 when the action was INVOKED; whether the operation

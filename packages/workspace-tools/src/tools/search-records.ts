@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { apiErrorMessage, toolFail, toolOk } from "../api.js";
 import { explainRecords } from "../field-meanings.js";
+import { FIELDS_PARAM, asked as fieldsAsked, projectRows } from "../fields.js";
 import { fetchKinds } from "../kinds.js";
 import { CURSOR_PARAM, decodeCursor, pageEnd } from "../paging.js";
 import { SEARCH_FALLBACK_PAGES, SEARCH_PER_KIND, type WorkspaceTool, noneFound, recordMatchesText, severalMatch, significantWords } from "../tool-kit.js";
@@ -14,13 +15,19 @@ const tool: WorkspaceTool = {
   params: {
     q: z.string().describe("Search text"),
     kinds: z.string().optional().describe("Comma-separated kind ids to restrict to"),
+    fields: FIELDS_PARAM,
     cursor: CURSOR_PARAM,
   },
   execute: async (api, args) => {
     // `w`: the one word a multiword search fell back to, carried so the
     // next page goes on through that word's results (#7147).
-    const cur = decodeCursor<{ q: string; k?: string; o: number; w?: string }>("search_records", args.cursor);
+    const cur = decodeCursor<{ q: string; k?: string; o: number; w?: string; f?: string[] }>("search_records", args.cursor);
     if (!cur.ok) return toolFail(cur.error);
+    const wanted = fieldsAsked(args) ?? cur.state?.f ?? null;
+    const shaped = async (body: unknown) => {
+      const known = await fetchKinds(api).catch(() => []);
+      return explainRecords(projectRows(body, { fields: wanted }, known), known) as Record<string, unknown>;
+    };
     const q = cur.state?.q ?? String(args.q ?? "").trim();
     if (!q) return toolFail("q is required");
     const kindList = cur.state ? (cur.state.k ?? "") : typeof args.kinds === "string" ? args.kinds.trim() : "";
@@ -54,11 +61,11 @@ const tool: WorkspaceTool = {
         if (every.length || !more) break;
       }
       return toolOk({
-        ...(explainRecords({ ...wide, q, items: every }, await fetchKinds(api).catch(() => [])) as Record<string, unknown>),
+        ...(await shaped({ ...wide, q, items: every })),
         matched_by: `every word of "${q}" (${words.join(", ")}); nothing held the words as one phrase`,
         ...(every.length === 0 && !more && from === 0 ? noneFound(wide, q) : {}),
         ...severalMatch(every, q),
-        ...pageEnd("search_records", more ? { q, ...(kindList ? { k: kindList } : {}), o: at, w: word } : null),
+        ...pageEnd("search_records", more ? { q, ...(kindList ? { k: kindList } : {}), ...(wanted ? { f: wanted } : {}), o: at, w: word } : null),
       });
     };
     if (cur.state?.w) return byEveryWord(cur.state.w, offset);
@@ -75,10 +82,10 @@ const tool: WorkspaceTool = {
     }
     const none = found.length === 0 && offset === 0 ? noneFound(body, q) : {};
     return toolOk({
-      ...(explainRecords(body, await fetchKinds(api).catch(() => [])) as Record<string, unknown>),
+      ...(await shaped(body)),
       ...none,
       ...severalMatch(found, q),
-      ...pageEnd("search_records", more ? { q, ...(kindList ? { k: kindList } : {}), o: offset + perKind } : null),
+      ...pageEnd("search_records", more ? { q, ...(kindList ? { k: kindList } : {}), ...(wanted ? { f: wanted } : {}), o: offset + perKind } : null),
     });
   },
 };

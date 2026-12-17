@@ -4,7 +4,7 @@ import type { Kysely } from "kysely";
 import { platform, SYSTEM_VIEWER, type EntityViewer } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
 import { materialFromFields } from "./laser-material.js";
-import { familyMaterialRefusal, familyPrinting } from "./core/families.js";
+import { familyFloorFields, familyMaterialRefusal, familyPrinting } from "./core/families.js";
 import { materialShortages, type FloorSheet } from "./material-dispatch.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 import { printersNotOnTheFloor } from "./farm-records.js";
@@ -65,6 +65,7 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
   db.selectFrom("digifab_pools").where(poolGroupCondition()).select(["id", "name"]).execute(), db.selectFrom("digifab_pool_members").select(["pool_id", "connection_id", "remote_device_id"]).execute(),
   printersNotOnTheFloor(db, orgId, viewer),
  ]);
+ const family = await familyFloorFields(db);
  const planIds = batches.flatMap(b => b.plan_ids);
  return {
   jobs: jobs.map(job => {
@@ -73,6 +74,7 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
    return { ...job, blocked: needsMaterial ? eligible.some(c => !familyMaterialRefusal(job, c.loaded)) ? null : familyMaterialRefusal(job, []) : null };
   }), batches, layouts: planIds.length ? await db.selectFrom("digifab_laser_plans").selectAll().where("id", "in", planIds).execute() : [], reorders: materialShortages(jobs, batches, stock), laser_devices: profiles.map(p => ({ connection_id: p.connection_id, device_id: p.remote_device_id })), stock: stock.materials, stock_complete: stock.complete, drawings, pools, members,
   not_on_floor: notOnFloor,
+  ...family,
   laser_materials: [...new Map(profiles.map(p => [`${p.profile.material.toLowerCase()}:${p.profile.thickness_mm}`, { material: p.profile.material, thickness_mm: p.profile.thickness_mm }])).values()],
  };
 }

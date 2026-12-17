@@ -100,7 +100,7 @@
   "web/src/pages/AiPage.tsx": 5,
   "web/src/pages/ApiRecipesPage.tsx": 5,
   "web/src/pages/AppsConfigPage.tsx": 4,
-  "web/src/pages/AssetsPage.tsx": 3,
+  "web/src/pages/AssetsPage.tsx": 2,
   "web/src/pages/AssistantSettingsPage.tsx": 9,
   "web/src/pages/AuthPage.tsx": 3,
   "web/src/pages/BackupPage.tsx": 2,

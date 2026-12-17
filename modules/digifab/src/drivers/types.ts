@@ -236,7 +236,7 @@ export interface MachineDriver {
   listFiles?(deviceId: string): Promise<RemoteFile[]>;
   /** OPTIONAL — start a file ALREADY on the machine's storage (no re-upload),
    *  e.g. one returned by listFiles. Undefined → not supported. */
-  printFile?(deviceId: string, name: string): Promise<CommandResult>;
+  printFile?(deviceId: string, name: string, opts?: { bedClear?: boolean }): Promise<CommandResult>;
   /** OPTIONAL — slicer metadata for one on-disk file (print-time/filament/layers),
    *  for the file list. Undefined → not supported. */
   fileInfo?(deviceId: string, name: string): Promise<RemoteFileInfo | null>;
@@ -284,6 +284,8 @@ export interface ControlDef {
   group?: "print" | "motion" | "temperature" | "accessory";
   /** Confirm before running (e.g. stop). */
   destructive?: boolean;
+  /** An action that also needs a typed value: "card-file" is the name of a file on the printer's card, sent as params.file. */
+  input?: "card-file";
   /** jog: which axes + the step options (mm). */
   axes?: string[];
   steps?: number[];

@@ -134,6 +134,10 @@ export interface DigifabFamily {
   stopControl?: FamilyControl;
   /** What the fleet card shows for a device beside the core's fields. */
   fleetFields?(device: RemoteDevice): Record<string, unknown>;
+  /** What the fleet card shows about each printer's camera and its watch (read once for the floor, then per device). */
+  fleetCameras?(db: Kysely<DigifabDB>): Promise<(connectionId: string, deviceId: string) => Record<string, unknown>>;
+  /** What the floor read says beyond its machines: a question the workspace has not answered yet. */
+  floorFields?(db: Kysely<DigifabDB>): Promise<Record<string, unknown>>;
   /** The driver of an installed manifest that carries its section. */
   manifestDriver?: { section: FamilyManifestSection; build(manifest: DriverManifest, cfg: ManagerConfig): MachineDriver };
   /** Its reviewed Start, for the review kinds it names. */
@@ -146,6 +150,8 @@ export interface DigifabFamily {
   managedDevices?(db: Kysely<DigifabDB>): Promise<ReadonlySet<string>>;
   /** A sent job the poll reads as printing on this machine. Best effort: the poll goes on whatever it throws. */
   onPrinting?(db: Kysely<DigifabDB>, orgId: string, connectionId: string, deviceId: string): Promise<void>;
+  /** A machine connection was just added to this workspace: the family looks at what it brought (#9891). */
+  onConnectionCreated?(orgId: string): void;
   /** The driver of a connection of the type it owns (a Bambu Lab account). */
   connectionDriver?: { type: string; build(cfg: ManagerConfig, connectionId: string): MachineDriver };
   /** A connection's fresh live readings, by device, or null when it keeps none for it. */
@@ -225,6 +231,17 @@ export function familyFleetFields(device: RemoteDevice): Record<string, unknown>
   return Object.assign({}, ...families.map((f) => f.fleetFields?.(device) ?? {}));
 }
 
+/** Every family's camera fields for the devices of one floor read. */
+export async function familyFleetCameras(db: Kysely<DigifabDB>): Promise<(connectionId: string, deviceId: string) => Record<string, unknown>> {
+  const each = await Promise.all(families.map((f) => f.fleetCameras?.(db)));
+  return (connectionId, deviceId) => Object.assign({}, ...each.map((fn) => fn?.(connectionId, deviceId) ?? {}));
+}
+
+/** Every family's extra fields of the floor read. */
+export async function familyFloorFields(db: Kysely<DigifabDB>): Promise<Record<string, unknown>> {
+  return Object.assign({}, ...(await Promise.all(families.map((f) => f.floorFields?.(db) ?? {}))));
+}
+
 export function familyStationKinds(): ReadonlySet<string> {
   return new Set(families.flatMap((f) => f.stationKinds));
 }
@@ -296,6 +313,10 @@ export async function familyManagedDevices(db: Kysely<DigifabDB>): Promise<Set<s
 }
 
 /** Tells every family a sent job is printing on this machine. */
+export function familyConnectionCreated(orgId: string): void {
+  for (const f of families) f.onConnectionCreated?.(orgId);
+}
+
 export async function familyOnPrinting(db: Kysely<DigifabDB>, orgId: string, connectionId: string, deviceId: string): Promise<void> {
   for (const f of families) await f.onPrinting?.(db, orgId, connectionId, deviceId);
 }

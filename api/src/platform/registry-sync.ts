@@ -59,6 +59,7 @@ export async function syncManifestRegistries(): Promise<{
     args_schema: unknown;
     undoable: boolean;
     effect: string | null;
+    owner_may_allow: string | null;
     examples: string[];
     version: string;
     position: number;
@@ -141,6 +142,7 @@ export async function syncManifestRegistries(): Promise<{
         args_schema: a.argsSchema ?? null,
         undoable: a.undoable ?? false,
         effect: a.effect ?? null,
+        owner_may_allow: a.ownerMayAllow ?? null,
         examples: a.examples ?? [],
         version: a.version ?? m.version,
         position,
@@ -177,6 +179,7 @@ export async function syncManifestRegistries(): Promise<{
       args_schema: a.args_schema,
       undoable: a.undoable ?? false,
       effect: null,
+      owner_may_allow: null,
       examples: a.examples ?? [],
       version: a.version,
       position,
@@ -311,6 +314,7 @@ export async function syncManifestRegistries(): Promise<{
         args_schema: a.args_schema ? sql`${JSON.stringify(a.args_schema)}::jsonb` : null,
         undoable: a.undoable,
         effect: a.effect,
+        owner_may_allow: a.owner_may_allow,
         examples: sql`${JSON.stringify(a.examples)}::jsonb`,
         position: a.position,
         face: a.face,
@@ -340,6 +344,7 @@ export async function syncManifestRegistries(): Promise<{
           args_schema: a.args_schema ? sql`${JSON.stringify(a.args_schema)}::jsonb` : null,
           undoable: a.undoable,
           effect: a.effect,
+          owner_may_allow: a.owner_may_allow,
           examples: sql`${JSON.stringify(a.examples)}::jsonb`,
           version: a.version,
           position: a.position,

@@ -7,8 +7,11 @@ import { registerAssetsResolvers } from "./resolvers.js";
 import { registerActionHandlers } from "./action-handlers.js";
 import { registerAssetsWriter } from "./sync-writer.js";
 import { registerLoansFromCustodyHeal } from "../heal-loans-from-custody.js";
+import { registerAssetIdentityFields } from "./identity-fields.js";
 import { registerRecordWearAction, registerWearFromMachineUse } from "./record-wear-action.js";
 
+// An asset is found by its serial number (the anti-theft proof of ownership): a page locks it until a person unlocks it.
+registerAssetIdentityFields();
 registerRecordWearAction();
 registerWearFromMachineUse();
 

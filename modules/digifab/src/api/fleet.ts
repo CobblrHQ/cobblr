@@ -1,4 +1,5 @@
 import { poolGroupCondition } from "../pool-groups.js";
+import { bedClearRecorded } from "./bed-clear.js";
 import { machineHoldRefusal } from "../core/holds.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
@@ -29,7 +30,7 @@ import { putSnapshot, getSnapshot, freshSnapshotKeys } from "../snapshot-store.j
 import { managerName, buildDriverById, runControlWithCloudFallback, recordJobOutcome } from "../jobs-core.js";
 import { familyOutcome } from "../core/families.js";
 import { ReviewRequired } from "../drivers/job-review.js";
-import { familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess } from "../core/families.js";
+import { familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetCameras, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess } from "../core/families.js";
 import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
@@ -178,6 +179,8 @@ fleetRouter.get(
     // Printers an external detector owns — Cobblr stands down its camera pull for
     // them (the detector handles detection); one query for the whole floor.
     const owned = await familyManagedDevices(db);
+    // Each printer's camera (what its driver reported) and whether it is watched, read once for the floor.
+    const cameraOf = await familyFleetCameras(db);
     // Printers lent out (record-loans.md): away, and the farm skips them.
     const lent = await lentDeviceRefs(db, orgId).catch(() => new Map<string, string>());
 
@@ -226,6 +229,7 @@ fleetRouter.get(
               // the last reading, not now. The card says so, with the time.
               out_of_contact: outOfContact,
               ...familyFleetFields(d),
+              ...cameraOf(c.id, d.id),
               laser_backend: d.raw?.laserBackend ?? null,
               laser_setup: d.raw?.laserSetup === true,
               tags: d.tags ?? [],
@@ -773,9 +777,10 @@ fleetRouter.post(
 );
 
 // Start a file ALREADY on the printer's storage (from the file list) — no upload.
-const PrintBody = z.object({ name: z.string().min(1).max(300) });
+const PrintBody = z.object({ name: z.string().min(1).max(300), bed_clear: z.boolean().optional() });
 // AI-REACH: exempt — starts a file already on the printer, a physical Start;
-// that stays a person's press at the machine
+// the assistant proposes a Bambu card start through digifab:print-from-card,
+// which a person confirms, and the rest stays a person's press at the machine
 fleetRouter.post(
   "/:connectionId/:deviceId/print",
   asyncHandler(async (req, res) => {
@@ -787,7 +792,8 @@ fleetRouter.post(
     if (held) return void res.status(409).json({ error: { code: "machine_held", message: held } });
     const driver = await fileDriverFor(tenantDb(req), tenantContext(req).org.id, req.params.connectionId!, req.params.deviceId!);
     if (!driver?.printFile) return void res.status(501).json({ error: { code: "unsupported", message: "this printer can't start an on-disk file here" } });
-    const r = await driver.printFile(req.params.deviceId!, parsed.data.name);
+    const bedClear = parsed.data.bed_clear === true || (await bedClearRecorded(tenantDb(req), req.params.connectionId!, req.params.deviceId!).catch(() => false));
+    const r = await driver.printFile(req.params.deviceId!, parsed.data.name, { bedClear });
     if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.detail ?? "the printer didn't accept the print" } });
     res.json({ ok: true, ref: r.ref });
   }),

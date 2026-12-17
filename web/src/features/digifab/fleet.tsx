@@ -46,6 +46,7 @@ import { useLater, Lightbox, SegmentedChoice, Modal, useToast, useConfirm, useIm
 import { Combobox } from "../../components/Combobox";
 import { fetchAllMachines, type LinkableMachine } from "./all-machines";
 import { BambuConnectionNotices } from "./UnlinkedPrinters";
+import { CameraWatchLine, CameraWatchPrompt } from "./CameraWatch";
 import type { ModulePageTabCtx, EntityDetailPanelCtx } from "../../panels/types";
 import { capitalise, machineWords, type MachineWords } from "../../lib/machine-words";
 import { withArticle } from "@cobblr/platform-contract/plural";
@@ -1030,6 +1031,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
         return (
           <>
             {!machineIds && <BambuConnectionNotices slug={slug} connections={data.connections} />}
+            {!machineIds && <CameraWatchPrompt slug={slug} hasPrinters={data.connections.some((c) => c.devices.some((x) => x.station_kind === "print" || !x.station_kind))} />}
             {sections.map((sec) => {
               const gridCls = dense ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5" : mode === "cams" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2";
               const tile = (d: FDev) => {
@@ -1622,6 +1624,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
           <ShieldCheck size={10} /> AI watch · {Math.round(d.failure.score * 100)}%
         </div>
       ) : null}
+      {!laser && !dense && <CameraWatchLine slug={slug} connId={connId} d={d} />}
       {d.lightburn_readiness && <div className="mt-2"><LightBurnReadiness readiness={d.lightburn_readiness} /></div>}
       {!laser && !dense && !selecting && d.linked_machine_id && <MachinePrintBatches slug={slug} machineId={d.linked_machine_id} />}
       {runsMachines && (laser || d.station_kind) && <Link className="inline-flex min-h-11 items-center mt-2 text-sm underline" to={`/station/machine/${connId}/${encodeURIComponent(d.id)}`}>Open machine station</Link>}
@@ -1924,6 +1927,22 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
     onError: (e) => toast.error(errorSentence(e, "Couldn't send")),
   });
   const controls = ctrls.data?.controls ?? [];
+  const [cardFile, setCardFile] = useState("");
+  const mayStart = useCan("digifab:print-from-card") === true;
+  const [bedClearTicked, setBedClearTicked] = useState(false);
+  const mayHoldAPart = ["FINISH", "FAILED"].includes(String(telemetry?.gcode_state ?? "").toUpperCase());
+  const bedClear = mayHoldAPart && bedClearTicked;
+  const startCard = useMutation({
+    mutationFn: (file: string) => api.printDigifabFile(slug, connId, deviceId, file, bedClear),
+    onSuccess: () => toast.success("Start sent - watch the printer"),
+    onError: (e) => toast.error(errorSentence(e, "Couldn't start the print")),
+  });
+  const doStartCard = async () => {
+    const file = cardFile.trim();
+    if (!file) return;
+    if (!(await confirm({ title: `Start ${file} on ${name}?`, message: mayHoldAPart ? "This starts the printer from the file already on its card. You said the bed is clear; check the right filament is loaded." : "This starts the printer from the file already on its card. Check the right filament is loaded.", confirmLabel: "Start print", destructive: true }))) return;
+    startCard.mutate(file);
+  };
   const doRun = async (c: typeof controls[number], params?: Record<string, unknown>) => {
     if (c.destructive && !(await confirm({ title: `${c.label} — ${name}?`, message: "This affects the running print.", confirmLabel: c.label, destructive: true }))) return;
     run.mutate({ id: c.id, params });
@@ -1964,7 +1983,16 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
                 ) : (
                   <div className="flex flex-wrap items-center gap-1.5">
                     {cs.map((c) =>
-                      c.kind === "action" ? (
+                      c.input === "card-file" ? (!mayStart ? null :
+                        <span key={c.id} className="inline-flex items-center gap-1.5 text-xs">
+                          <span className="text-muted dark:text-slate-400">{c.label}</span>
+                          <input value={cardFile} onChange={(e) => setCardFile(e.target.value)} placeholder="name.3mf" aria-label="File name on the printer's card" className="input !py-0.5 text-xs !w-40" />
+                          <button type="button" onClick={doStartCard} disabled={startCard.isPending || !cardFile.trim() || (mayHoldAPart && !bedClearTicked)} className={btn}>Start</button>
+                          {mayHoldAPart && (
+                            <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={bedClearTicked} onChange={(e) => setBedClearTicked(e.target.checked)} />The bed is clear</label>
+                          )}
+                        </span>
+                      ) : c.kind === "action" ? (
                         <button key={c.id} type="button" onClick={() => doRun(c)} disabled={run.isPending} className={c.destructive ? "text-xs px-2.5 py-1.5 rounded border border-ember-400 text-ember-600 dark:text-ember-400 hover:bg-ember-50 dark:hover:bg-ember-950/30 disabled:opacity-50" : btn}>{c.label}</button>
                       ) : c.kind === "toggle" ? (
                         <span key={c.id} className="inline-flex items-center gap-1 text-xs">

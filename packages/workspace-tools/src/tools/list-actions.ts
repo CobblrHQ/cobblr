@@ -39,6 +39,7 @@ const tool: WorkspaceTool = {
             args_schema?: Record<string, { label?: string; type?: string; required?: boolean; oneOf?: string; choices?: Choice[]; choicesFrom?: string }> | null;
             undoable?: boolean;
             refused_here?: string | null;
+            starts_on_owners_words?: { needs?: string[]; how?: string };
             user_invokable?: boolean;
             internal?: boolean;
             wire_only?: boolean;
@@ -105,6 +106,9 @@ const tool: WorkspaceTool = {
         // Why this connection cannot run it (it needs a person in the app):
         // listed so the person can be sent there, not refused after the ask.
         ...(a.refused_here ? { run_it_in_the_app: a.refused_here } : {}),
+        // The owner switched this connection on to start it, on their words:
+        // runnable here, and which fields the call needs beside its args.
+        ...(a.starts_on_owners_words ? { starts_on_owners_words: a.starts_on_owners_words } : {}),
         // How a person asks for it, so a sentence can be matched to an action
         // rather than guessed at from the id.
         ...(a.examples?.length ? { said_like: kind && !actionId ? a.examples.slice(0, 2) : a.examples } : {}),

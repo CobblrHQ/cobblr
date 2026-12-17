@@ -36,6 +36,8 @@ import { requireAuth } from "../auth/middleware.js";
 import { requireCapability, requireRole } from "../auth/capability.js";
 import { withTenant } from "../middleware/tenant.js";
 import { actionsOffRouter } from "./platform/actions-off.js";
+import { assistantConnectionsRouter } from "./platform/assistant-connections.js";
+import { identityFieldsRouter } from "./platform/identity-fields.js";
 import { meta } from "../db/meta.js";
 import { labelVia } from "./label-via.js";
 import { getTenantDb } from "../db/tenant.js";
@@ -51,6 +53,9 @@ import { AiCapabilities, type AiCapability } from "@cobblr/platform-contract";
 import { clearComputedDefsCache } from "../platform/computed-fields.js";
 import { issueUndos, judgeUndo, returnIssuedUndo, spendIssuedUndo } from "../platform/issued-undos.js";
 import { fromAPage } from "../platform/stale-edit.js";
+import { START_CALL_HOW, START_REQUIRED_FIELDS } from "@cobblr/platform-contract/assistant-start";
+import { runOneStart, startContextOf, type StartContext } from "../platform/assistant-start.js";
+import { actionSafety } from "../platform/ai-action-door.js";
 import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefusal, type InvokeAsker } from "../platform/may-invoke.js";
 import { UNDO_ONLY_NEEDS_ITS_UNDO, undoOnlyVerdict } from "../platform/undo-only.js";
 import { actionGateOf } from "../platform/action-gates.js";
@@ -110,6 +115,8 @@ function readsAsAssistant(req: { session?: { ai_door?: string | null }; headers:
 export const platformOrgRouter = Router({ mergeParams: true });
 // What a record, as it is now, would refuse (#7921 class 2).
 platformOrgRouter.use(actionsOffRouter);
+platformOrgRouter.use(assistantConnectionsRouter);
+platformOrgRouter.use(identityFieldsRouter);
 const allowSecretRead = makeSlidingWindowLimiter(60_000, 20);
 
 // ROLE: any member (revealSecretField checks the field grant before decrypting or auditing).
@@ -737,6 +744,7 @@ function askerOf(req: Request): InvokeAsker {
     userId: req.session!.id,
     role: req.tenant!.role,
     aiDoor: req.session?.ai_door ?? null,
+    apiTokenId: req.session?.auth_method === "api_token" ? req.session.api_token_id : null,
     appScope: req.session?.app_scope ?? null,
     appEditKinds: req.session?.app_edit_kinds ?? [],
     tokenAccess: req.session?.token_access ?? null,
@@ -761,6 +769,10 @@ const InvokeBody = z.object({
   undo_id: optionalUuid(),
   /** Ask every gate and stop: whether it would run for this person here. */
   dry_run: z.boolean().optional(),
+  /** The workspace owner's go-ahead for an assistant to start a print, as the
+   *  assistant quotes it (assistant-start.ts). Read only for an action that
+   *  declares `ownerMayAllow`; never passed on as an argument. */
+  authorization: z.object({ words: z.unknown().optional(), request_id: z.unknown().optional() }).nullish(),
 });
 
 /** The arguments a binding was given, under what this press adds. A button a
@@ -970,6 +982,18 @@ platformOrgRouter.post(
         res.status(denied.status).json(denied.body);
         return;
       }
+      // An action the owner may let an assistant start (assistant-start.ts):
+      // the door let this call past only because the owner's switch is on for
+      // this connection. It still carries the owner's words, a request id and
+      // everything the start needs, or it is refused by name here.
+      const start: StartContext = await startContextOf(asker, await actionSafety(parsed.data.actionId), {
+        authorization: parsed.data.authorization ?? null,
+        args: (parsed.data.args ?? null) as Record<string, unknown> | null,
+      });
+      if (start.applies && "refusal" in start) {
+        res.status(start.refusal.status).json({ error: { code: start.refusal.code, message: start.refusal.message } });
+        return;
+      }
 
       // A workspace-scoped action runs on the workspace, not a record — it
       // takes no entityKind/entityId and skips entity resolution. Read the
@@ -1071,8 +1095,11 @@ platformOrgRouter.post(
       // still a 500.
       let result: unknown;
       const watch: WriteWatch = { wrote: false };
-      try {
-        result = await watchingWrites(watch, async () => platform().actions.invoke(parsed.data.actionId, {
+      // One go-ahead, one start: an assistant's start is claimed before the
+      // handler can reach a driver, and settled by how the handler answers
+      // (runOneStart), so a second call with the same request id, at once or
+      // after a timeout, never starts a second print.
+      const invokeIt = () => watchingWrites(watch, async () => platform().actions.invoke(parsed.data.actionId, {
         orgId: req.tenant!.org.id,
         userId: req.session!.id,
         origin: requestOrigin(req),
@@ -1101,6 +1128,18 @@ platformOrgRouter.post(
           mimeType: uploadedFile(req)!.mimetype,
         } } : {}),
         }));
+      try {
+        if (start.applies && "request" in start) {
+          const ran = await runOneStart({ request: start.request, connection: start.connection }, invokeIt);
+          if (!ran.go) {
+            if ("replay" in ran) res.json({ ok: true, result: ran.replay, replayed: true });
+            else res.status(ran.refusal.status).json({ error: { code: ran.refusal.code, message: ran.refusal.message } });
+            return;
+          }
+          result = ran.result;
+        } else {
+          result = await invokeIt();
+        }
         undoMayHaveApplied = watch.wrote || (result as { ok?: unknown } | null)?.ok !== false;
       } catch (err) {
         undoMayHaveApplied = watch.wrote;
@@ -2554,6 +2593,12 @@ platformOrgRouter.get(
             // cannot show a confirmation reads this to know what it may run.
             undoable: a.undoable === true,
             effect: a.effect ?? null,
+            owner_may_allow: a.owner_may_allow ?? null,
+            // The owner switched this connection on for it: runnable here, on
+            // the owner's quoted words, and these are the fields the call needs.
+            ...(asker.aiDoor && a.owner_may_allow && !listedFor.get(a.id)
+              ? { starts_on_owners_words: { needs: [...START_REQUIRED_FIELDS], how: START_CALL_HOW } }
+              : {}),
             internal: a.internal === true,
             // The BUTTON flag: false means no button on the record's page,
             // and says nothing about the assistant (placing, tagging and

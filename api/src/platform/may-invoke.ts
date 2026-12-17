@@ -18,6 +18,7 @@ import { effectiveCapabilities } from "../auth/effective-capabilities.js";
 import { appTokenInvokeRefusal } from "../auth/middleware.js";
 import { accessMessage } from "../auth/token-access.js";
 import { actionRefusal, actionSafety } from "./ai-action-door.js";
+import { ownerHasOpenedIt } from "./assistant-start.js";
 import { actionChangesWorkspace, actionGateOf, kindActionsOfFace } from "./action-gates.js";
 import { isRequester } from "./actions.js";
 import { listEntries } from "../modules/registry.js";
@@ -31,6 +32,9 @@ export interface InvokeAsker {
   role: string;
   /** The assistant door this session is (an MCP token, a connector). */
   aiDoor?: string | null;
+  /** The API token behind this request, if one is: which connection's switch
+   *  the door reads for an action the owner may open. */
+  apiTokenId?: string | null;
   /** A managed app's token: what it may edit. */
   appScope?: string | null;
   appEditKinds?: readonly string[];
@@ -103,7 +107,12 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
   if (asker.aiDoor) {
     const safety = await once(asker, `safety:${actionId}`, () => actionSafety(actionId));
     const refused = opts.ownUndo && !effectNeedsAPerson(safety?.effect) ? null : actionRefusal(safety);
-    if (refused) return refuse(403, { code: "needs_a_person", message: refused });
+    // The one opening: an action whose manifest says the owner may let a
+    // connection start it, for a connection the owner switched on. Anything
+    // else that needs a person stays refused, with the switch on or off. The
+    // call still has to carry the owner's words (platform.ts, the claim).
+    const opened = !!refused && !!safety && !opts.ownUndo && (await ownerHasOpenedIt(asker, { effect: safety.effect, ownerMayAllow: safety.ownerMayAllow }));
+    if (refused && !opened) return refuse(403, { code: "needs_a_person", message: refused });
   }
   const undoOnly = undoOnlyRefusal(actionId, !!opts.ownUndo, asker);
   if (undoOnly) return undoOnly;

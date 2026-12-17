@@ -7,6 +7,7 @@ import { finishHistoryWrite } from "./history-writes.js";
 import { runHistoryWrite, type HistoryWrite } from "./record-history.js";
 import { refuseStaleEdit } from "./stale-edit.js";
 import { refuseBlindWrite } from "./blind-write.js";
+import { withIdentityChanges } from "./identity-changes-http.js";
 
 async function capture(req: Request, res: Response, next: NextFunction, kind: string, id: string): Promise<void> {
   const orgId = req.tenant!.org.id;
@@ -24,7 +25,7 @@ async function capture(req: Request, res: Response, next: NextFunction, kind: st
   res.json = ((body: unknown) => {
     if (res.statusCode >= 300) return json(body);
     void runHistoryWrite(write, async () => {
-      try { await finishHistoryWrite(write); json(body); }
+      try { await finishHistoryWrite(write); json(await withIdentityChanges(write, body)); }
       catch (err) { next(err); }
     });
     return res;

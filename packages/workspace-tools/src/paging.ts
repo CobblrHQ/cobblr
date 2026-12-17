@@ -20,7 +20,7 @@ export type Paging =
 
 /** How to page, said once on the parameter every cursor tool takes (the tool
  *  schemas are sent on every turn, so it is said in as few words as work). */
-export const PAGING_SENTENCE = "Pass next_cursor here while has_more is true.";
+export const PAGING_SENTENCE = "next_cursor, while has_more.";
 
 export const CURSOR_PARAM = z.string().optional().describe(PAGING_SENTENCE);
 

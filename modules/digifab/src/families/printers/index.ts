@@ -3,6 +3,7 @@
 // own controls, its print failure detection, and what it registers when the
 // api loads and at boot.
 // docs/modules/digifab-families.md says what has moved here and what is next.
+import { noteCameraOrg } from "./camera/camera-sweep.js";
 import type { DigifabFamily } from "../../core/families.js";
 import { bambuRouter } from "./api/bambu.js";
 import { loadedRouter } from "./api/loaded.js";
@@ -19,6 +20,9 @@ import { BambuCloudDriver } from "./bambu/bambu-cloud-driver.js";
 import { startBambuPump } from "./bambu/bambu-pump.js";
 import { getBambuStatusMap } from "./bambu/bambu-status-store.js";
 import { bambuTelemetry } from "./bambu/bambu-telemetry.js";
+import { registerAnswerCameraWatchAction } from "./api/answer-camera-watch-action.js";
+import { registerFindCameraAction } from "./api/find-camera-action.js";
+import { registerSetCameraWatchAction } from "./api/set-camera-watch-action.js";
 import { registerCheckForFailureAction } from "./api/check-for-failure-action.js";
 import { resinRouter } from "./api/resin.js";
 import { registerSetFailureDetectionAction } from "./api/set-failure-detection-action.js";
@@ -27,7 +31,9 @@ import { snapmakerRouter } from "./api/snapmaker.js";
 import { registerDetectorAdapters } from "./detectors/adapters.js";
 import { ownedDeviceRefs } from "./detectors/owned.js";
 import { registerDetectorServices } from "./detectors/services.js";
-import { ensureFailureWatch, registerFailureWatcher } from "./failure-detect.js";
+import { ensureFailureWatch } from "./failure-detect.js";
+import { registerCameraFeedAndReaders } from "./camera/index.js";
+import { cameraFleetFields, cameraFloorFields } from "./camera/fleet-camera.js";
 import { registerDetectorsToConnectionsHeal } from "./heal-detectors-to-connections.js";
 import { controlResinPrinter, registerResinControlAction } from "./resin-controls.js";
 import { registerResinPostprocessAction } from "./resin-postprocess.js";
@@ -57,6 +63,9 @@ export const printersFamily: DigifabFamily = {
     registerTestDetectorAction();
     registerCheckForFailureAction();
     registerSetFailureDetectionAction();
+    registerAnswerCameraWatchAction();
+    registerSetCameraWatchAction();
+    registerFindCameraAction();
     registerDetectorServices(); // the in-process print checks as inspect.print built-ins
     registerDetectorAdapters(); // PrintGuard, Obico, a LAN box: adapters on a person's connection
     registerPickPrinter(); // digifab:pick-printer (Services §14.3)
@@ -66,9 +75,10 @@ export const printersFamily: DigifabFamily = {
     // One-shot heal: detectors onto adapter connections (see
     // heal-detectors-to-connections.ts for the retirement condition).
     registerDetectorsToConnectionsHeal();
-    // AI print-failure watch: samples each printing device's camera, folds a
-    // failure score, auto-pauses and alerts when it crosses the threshold.
-    registerFailureWatcher();
+    // The camera feed: one picture-taker per printer while it prints, whoever started the print, and its
+    // readers (the failure watch, which scores each picture and auto-pauses and alerts on a failure; the
+    // print-update rules). The sweep finds a joined printer's camera and starts the feed.
+    registerCameraFeedAndReaders();
     // Live Bambu cloud telemetry: holds an MQTT subscription per cloud Bambu
     // account and writes real-time temps and progress into digifab_bambu_status.
     startBambuPump();
@@ -90,6 +100,11 @@ export const printersFamily: DigifabFamily = {
   deviceLan: { read: readBambuLanAccess, write: writeBambuLanAccess, remove: removeBambuLanAccess },
   // A detector marked `owns` runs its printers' watch and camera (the single-owner rule).
   managedDevices: (db) => ownedDeviceRefs(db),
+  // Each printer's camera and whether it is watched, and the one-time question, on the floor read.
+  fleetCameras: (db) => cameraFleetFields(db),
+  floorFields: (db) => cameraFloorFields(db),
+  // A connection was just added: look for its printers' cameras now, not at the next round.
+  onConnectionCreated: (orgId) => noteCameraOrg(orgId),
   // A live print: make sure its failure watch is running (a no-op when detection is off).
   onPrinting: (db, orgId, connectionId, deviceId) => ensureFailureWatch(db, orgId, connectionId, deviceId),
   // A resin print: its stock from review to outcome, behind the core's Start.

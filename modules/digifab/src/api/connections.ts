@@ -10,6 +10,7 @@
 // registry. See docs/architecture/core-devices-extraction.md §6.
 
 import { BenchConnectionConfig } from "../bench-config.js";
+import { familyConnectionCreated } from "../core/families.js";
 import { readBridgeConfig, publicBridgeConfig } from "../bridge-identity.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -131,6 +132,8 @@ export async function createMachineConnection(
     config: isEdge ? (input.config ? publicBridgeConfig(input.config) : undefined) : input.config,
   });
   void platform().events.emit("digifab.connection.created", { orgId, rowId: row.id });
+  // A printer that joins has its camera found now, not at the next round.
+  familyConnectionCreated(orgId);
   return { ok: true, row };
 }
 

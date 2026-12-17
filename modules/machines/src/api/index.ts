@@ -6,11 +6,14 @@ import { registerMachinesResolvers } from "./resolvers.js";
 import { registerMachinesActionHandlers } from "./action-handlers.js";
 import { registerMachinesWriter } from "./sync-writer.js";
 import { registerSetVersionTargetAction } from "./set-version-target-action.js";
+import { registerIdentityFields } from "@cobblr/platform-contract/identity-fields";
 import { registerToolLibraryFieldsHeal } from "../heal-tool-library-loan-fields.js";
 
 registerSetVersionTargetAction();
 registerToolLibraryFieldsHeal();
 
+// A machine is found by its serial number (a device link, stock charged to it): a page locks it until a person unlocks it.
+registerIdentityFields({ id: "machines:serial", kind: "machines:machine", fields: ["serial_number"], nouns: { serial_number: "serial" } });
 registerMachinesResolvers();
 platform().devices.registerMachineRecords({
   get: async (orgId, kind, id, userId) => {

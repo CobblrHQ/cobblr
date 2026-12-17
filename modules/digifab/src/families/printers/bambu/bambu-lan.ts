@@ -47,3 +47,19 @@ export async function bambuLanDriverFor(orgId: string, connectionRef: string, de
   if (!lan?.host || !lan?.access_code || bambuLanMode(lan) === "cloud") return null;
   return buildBambuLanDriver(orgId, deviceId, lan);
 }
+
+/** The edge-routed driver that takes this printer's camera picture. A printer's host and access code are
+ *  what its camera needs, whatever mode its telemetry and control run in: "all cloud" keeps a print's
+ *  files and controls off the LAN, it does not take the printer's camera from the shop's own pictures. */
+export async function bambuCameraDriverFor(orgId: string, connectionRef: string, deviceId: string): Promise<MachineDriver | null> {
+  const lan = await bambuLanAccessFor(orgId, connectionRef, deviceId);
+  return lan ? buildBambuLanDriver(orgId, deviceId, lan) : null;
+}
+
+/** The host and access code stored for a printer on a Bambu connection, in whatever mode, or null. */
+export async function bambuLanAccessFor(orgId: string, connectionRef: string, deviceId: string): Promise<BambuLan | null> {
+  const conn = await platform().devices.connections().getInternal(orgId, connectionRef);
+  if (!conn || conn.type !== "bambu" || !conn.credentials_enc) return null;
+  const lan = parseBambuLan(await platform().integrations.decryptCredentials(orgId, conn.credentials_enc))[deviceId];
+  return lan?.host && lan?.access_code ? lan : null;
+}

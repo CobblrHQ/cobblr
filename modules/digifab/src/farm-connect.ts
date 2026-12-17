@@ -84,14 +84,22 @@ export function recordField(r: Pick<MachineRecord, "fields">, name: string): str
 /** What kind of connection a printer record asks for, from how it describes
  *  itself: its kind, mainboard, firmware and maker. Null when it says nothing. */
 export function connectKindOf(r: Pick<MachineRecord, "fields">): string | null {
-  const said = ["printer_kind", "board", "firmware", "manufacturer", "type"].map((f) => recordField(r, f).toLowerCase()).join(" | ");
-  if (/duet|rrf|reprap/.test(said)) return "duet";
-  if (/snapmaker u1/.test(said)) return "snapmaker-u1";
-  if (/klipper|moonraker|mainsail|fluidd|voron/.test(said)) return "moonraker";
-  if (/octoprint/.test(said)) return "octoprint";
-  if (/prusa/.test(said)) return "prusalink";
-  if (/bambu/.test(said)) return "bambu";
-  return null;
+  const field = (f: string) => recordField(r, f).toLowerCase();
+  const kindFrom = (said: string): string | null => {
+    if (/duet|rrf|reprap/.test(said)) return "duet";
+    if (/snapmaker u1/.test(said)) return "snapmaker-u1";
+    if (/klipper|moonraker|mainsail|fluidd|voron/.test(said)) return "moonraker";
+    if (/octoprint/.test(said)) return "octoprint";
+    if (/prusa/.test(said)) return "prusalink";
+    if (/bambu/.test(said)) return "bambu";
+    return null;
+  };
+  const firmware = field("firmware");
+  if (firmware) {
+    const fromFirmware = kindFrom(firmware);
+    if (fromFirmware) return fromFirmware;
+  }
+  return kindFrom(["printer_kind", "board", "firmware", "manufacturer", "type"].map(field).join(" | "));
 }
 
 /** The address a record keeps for its printer: an IP or hostname, never a URL. */

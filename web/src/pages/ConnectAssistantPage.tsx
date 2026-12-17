@@ -5,7 +5,8 @@ import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Check, KeyRound, Link2, Plug } from "lucide-react";
+import { Check, KeyRound, Link2, Plug, Printer } from "lucide-react";
+import { START_SWITCH_LABEL, START_SWITCH_LIMIT } from "@cobblr/platform-contract/assistant-start";
 import { StatusRow, useLater, useToast, usePageTitle } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
@@ -16,7 +17,7 @@ const SECTION = "rounded-lg border border-line dark:border-slate-600 p-4";
 
 export function ConnectAssistantPage() {
   usePageTitle("Connect an AI assistant");
-  const { activeSlug } = useActiveOrg();
+  const { activeSlug, activeOrg } = useActiveOrg();
   const slug = activeSlug ?? "";
   const toast = useToast();
   const later = useLater();
@@ -138,7 +139,64 @@ export function ConnectAssistantPage() {
       ))}
 
       {signIn.data?.available && <ConnectedApps />}
+      {activeOrg?.role === "owner" && <MayStartPrints slug={slug} />}
     </div>
+  );
+}
+
+/** The owner's switch, one per assistant connection: may it start a print when
+ *  they tell it to. Off for every connection until they turn it on. */
+function MayStartPrints({ slug }: { slug: string }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const key = ["assistant-connections", slug];
+  const list = useQuery({ queryKey: key, queryFn: () => api.assistantConnections(slug) });
+  const set = useMutation({
+    mutationFn: (v: { kind: "token" | "grant"; id: string; enabled: boolean }) => api.setAssistantMayStart(slug, v.kind, v.id, v.enabled),
+    onSuccess: (_r, v) => {
+      toast.success(v.enabled ? "Turned on. That assistant may now start a print when you tell it to." : "Turned off. It can no longer start a print.");
+      void qc.invalidateQueries({ queryKey: key });
+    },
+    onError: (e) => toast.error(`Couldn't change it: ${errorSentence(e)}`),
+  });
+  const items = list.data?.items ?? [];
+  return (
+    <section className={SECTION + " space-y-2"} data-testid="may-start-prints">
+      <div className="flex items-center gap-2 text-sm font-medium text-content dark:text-slate-100">
+        <Printer size={15} className="text-cobble-500" /> {START_SWITCH_LABEL}
+      </div>
+      <p className="text-xs text-muted dark:text-slate-400">
+        Per assistant. Off until you turn it on. When it is on, that assistant can start a file already on a Bambu printer's card, but only with the words you gave it, and every refusal still holds: a held, busy or locked printer, or one that just finished with the bed not said to be empty. It starts nothing else.
+      </p>
+      <p className="text-xs text-amber-800 dark:text-amber-300" data-testid="may-start-limit">{START_SWITCH_LIMIT}</p>
+      {items.length === 0 ? (
+        <p className="text-xs text-muted dark:text-slate-400">{list.isLoading ? "Checking…" : "No assistant is connected to this workspace yet. Create a token or connect an app above."}</p>
+      ) : (
+        <ul className="divide-y divide-line dark:divide-slate-700">
+          {items.map((c) => (
+            <li key={`${c.kind}:${c.id}`} className="flex items-center gap-3 py-2">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm text-content dark:text-mortar-100">{c.name}</div>
+                <div className="text-[11px] text-muted dark:text-slate-400">
+                  {c.how === "connector" ? "Connected app" : "API token"} · {c.last_used_at ? `last used ${new Date(c.last_used_at).toLocaleDateString()}` : "not used yet"}
+                </div>
+              </div>
+              <label className="flex shrink-0 items-center gap-2 text-xs text-muted dark:text-slate-300">
+                <input
+                  type="checkbox"
+                  role="switch"
+                  aria-label={`${START_SWITCH_LABEL}: ${c.name}`}
+                  checked={c.may_start_prints}
+                  disabled={set.isPending}
+                  onChange={(e) => set.mutate({ kind: c.kind, id: c.id, enabled: e.target.checked })}
+                />
+                {c.may_start_prints ? "On" : "Off"}
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

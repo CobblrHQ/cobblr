@@ -34,6 +34,7 @@ import { RelationSelect, MemberSelect } from "./CustomFieldsPanel";
 import { PersonSelect, useMemberName, usePersonName } from "./PersonSelect";
 import { ChoiceCombobox } from "./ChoiceCombobox";
 import { ChoiceField } from "./ChoiceField";
+import { SavedMark, useSavedMark } from "./saved-mark";
 
 export type { EditableCellDef } from "./cellPlan";
 
@@ -99,6 +100,13 @@ export function EditableCell({
   const mainCurrency = useMoneyCurrency();
   const currency = fieldCurrency(metadata, def.name, mainCurrency);
   const [editing, setEditing] = useState(false);
+  // A cell saves as it is left: it says so beside itself, with Undo, like a field on a record page.
+  const saved = useSavedMark(value);
+  const mark = <SavedMark inline state={saved} label={def.display_label} onUndo={(was) => onCommit(isBlank(was) ? null : was)} />;
+  const send = (v: unknown) => {
+    saved.willSave();
+    onCommit(v);
+  };
 
   // An id-valued column displays its label, never the raw id. When the options
   // list can't resolve the id (loading / failed / missing row), the host's
@@ -151,13 +159,14 @@ export function EditableCell({
         <input
           type="checkbox"
           checked={checked}
-          onChange={(e) => onCommit(e.target.checked)}
+          onChange={(e) => send(e.target.checked)}
           className="accent-cobble-500 h-4 w-4 cursor-pointer"
           aria-label={def.display_label}
         />
         <span className="text-[11px] text-muted dark:text-slate-400">
           {boolLabel(checked, def.choices)}
         </span>
+        {mark}
       </span>
     );
   }
@@ -175,13 +184,17 @@ export function EditableCell({
         <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
           {children}
           <PencilButton label={def.display_label} onOpen={() => setEditing(true)} />
+          {mark}
         </span>
       );
     }
     return (
-      <Shell align={align} onOpen={() => setEditing(true)} label={def.display_label}>
-        {isBlank(shown) ? <span className="text-faint dark:text-slate-600">—</span> : display}
-      </Shell>
+      <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+        <Shell align={align} onOpen={() => setEditing(true)} label={def.display_label}>
+          {isBlank(shown) ? <span className="text-faint dark:text-slate-600">—</span> : display}
+        </Shell>
+        {mark}
+      </span>
     );
   }
 
@@ -194,7 +207,7 @@ export function EditableCell({
     // Blanking a required field is a cancel, not a write — the server rejects
     // the null anyway, and an error toast for a click-through is just noise.
     if (def.required && after === null && before !== null) return;
-    if (String(before) !== String(after)) onCommit(after);
+    if (String(before) !== String(after)) send(after);
   };
 
   // Host-supplied id candidates. Checked after the locks, so handing a locked

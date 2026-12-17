@@ -122,6 +122,8 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   workspace_capability_grants: { travels: "never", why: ACCESS },
   approval_requests: { travels: "never", why: "a request to a person in this workspace; it lapses rather than travels" },
   ai_held_changes: { travels: "never", why: "a change an assistant asked for, waiting on a person in this workspace; it lapses in a day and never replays somewhere else" },
+  assistant_start_switches: { travels: "never", why: "an owner's switch for one assistant connection on this server, naming a token or sign-in that exists only here; a restored workspace starts with every switch off" },
+  assistant_start_claims: { travels: "never", why: "the one-use go-aheads an assistant spent to start a print from this server; a restored workspace has none in flight, and a spent one must never replay" },
   issued_undos: { travels: "never", why: "an undo step handed to one person for their own run; it is theirs for a week and means nothing in another workspace" },
   request_replays: { travels: "never", why: "the answer to one person's write, kept a day so a repeat of it changes nothing more; a restored workspace starts with no writes in flight" },
   notifications: { travels: "never", why: PERSONAL },

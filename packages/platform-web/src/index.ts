@@ -120,6 +120,8 @@ export { MoneyInput, MoneyValueInput, type MoneyInputProps } from "./MoneyInput"
 export { AddressPicker, AddressView, type AddressPickerProps } from "./AddressPicker";
 export { packFields, fieldNeed, MIN_COL_PX, GAP_PX, type FieldNeed, type FieldSpace, type FieldPacking, type PackedCell, type PackOptions } from "./field-pack";
 export { FieldPack, fieldPackControlClass, type FieldPackItem } from "./FieldPack";
+export { SavedMark, useSavedMark } from "./saved-mark";
+export { IdentityProblems, UnlockButton, identityConfirmMessage, useIdentityGuard, type IdentityGuard, type IdentityRef } from "./identity-lock";
 export { EditField, EditSelect, FieldLabel, LabeledField, MovedUnderNote, editFieldNeed, editFieldItem, editFieldText, lengthNote, moneyFieldItem, usedValueFieldItem, type EditFieldProps } from "./EditField";
 export { relativeTime } from "./relativeTime";
 export { FieldRenderer, boolLabel, boolTruthy, NoImage } from "./FieldRenderer";

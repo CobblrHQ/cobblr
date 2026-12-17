@@ -34,6 +34,13 @@ export interface SavedEdit {
   headers: Record<string, string>;
 }
 
+// A field that draws its own mark (saved-mark.tsx) claims the save it just
+// made, so the corner toast does not say the same thing a second time. A save
+// from a surface with no mark (no claim) still gets the toast.
+const claims = new Set<object>();
+export const claimSavedEdit = (who: object): void => void claims.add(who);
+export const releaseSavedEdit = (who: object): void => void claims.delete(who);
+
 const listeners = new Set<(edit: SavedEdit) => void>();
 
 export function subscribeSavedEdit(listener: (edit: SavedEdit) => void): () => void {
@@ -83,5 +90,5 @@ export function savedEditOf(method: string, url: string, headers: HeadersInit | 
  *  is offered back. */
 export function noteSavedEdit(method: string, url: string, headers: HeadersInit | Record<string, string> | undefined, body: unknown, status: number): void {
   const edit = savedEditOf(method, url, headers, body, status);
-  if (edit) listeners.forEach((l) => l(edit));
+  if (edit && !claims.size) listeners.forEach((l) => l(edit));
 }

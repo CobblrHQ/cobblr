@@ -2,12 +2,30 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-17
+
+### Features
+- A field now says Saved with an Undo as it saves, and a machine's serial number and address stay locked until you press Edit, then ask before changing.
+- You can let one connected assistant start a print on a Bambu printer when you tell it to, with a switch per assistant that is off until you turn it on.
+- Every printer that joins the farm has its camera found and watched for failures, and a printer's card says what was found and who is watching.
+
+### Improvements
+- A money amount, its currency and a manufacturer picked on a record now say Saved with Undo, and an asset's or stock item's serial number stays locked until you press Edit.
+- The assistant's record search and list tools can return only the fields it asks for, so a question about two columns no longer reads thirty.
+
+### Fixes
+- A Bambu print cancelled before it started no longer shows in print history as completed. Where the printer itself reports the same task stopped at layer 0 with no start time, it is cancelled with 0 g and 0 s; a Bambu status Cobblr does not know is shown as unknown rather than completed; and a failed or cancelled print no longer reports the slicer's estimated filament and time as used.
+- Bambu cloud prints in print history now name their printer: each recent print carries its connection and the printer serial, including prints stored before, and a printer record whose firmware says Klipper is offered as a Klipper connection even when its board is a Duet.
+
 ## 2026-12-16
 
 ### Features
 - Bambu's Sign in again is up front: the floor says when a sign-in has expired with a button, the account email is filled in, and printers an account lists that have no record show in an Unlinked printers row to link or add.
 - You can sign in again on a Bambu connection whose sign-in expired, right beside its error, and its printers, links and history stay.
 - Printers in your records that look networked but are on no connection now show on the floor under Not on the floor yet, each with Connect filled in from the record, and the assistant can add a farm connection that needs no password, test or refresh a connection, and link a device to a machine record.
+
+### Improvements
+- A Bambu P1P or P1S on firmware before Bambu's lock can be started from Cobblr over the cloud: type the name of a file already on its card and press Start. Newer firmware, unknown firmware and busy printers are still refused.
 
 ## 2026-12-14
 

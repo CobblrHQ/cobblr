@@ -209,6 +209,12 @@ export const fieldsApi = {
     const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
     return request<{ items: NativeFieldOverride[] }>("GET", `/orgs/${slug}/native-field-overrides${qs}`);
   },
+  identityFields: (slug: string, kind: string) =>
+    request<{ fields: string[] }>("GET", `/orgs/${slug}/identity-fields?kind=${encodeURIComponent(kind)}`), // lint-fetch-mounts-ignore: mounted by identityFieldsRouter under platformOrgRouter, a sub-router the lint does not follow
+  identityDependents: (slug: string, p: { kind: string; id: string; field: string; value: string }) =>
+    request<{ links: Array<{ subject: string; sentence: string }> }>("GET", `/orgs/${slug}/identity-fields/dependents?${new URLSearchParams(p).toString()}`),
+  identityProblems: (slug: string, kind: string, id: string) =>
+    request<{ problems: string[] }>("GET", `/orgs/${slug}/identity-fields/problems?${new URLSearchParams({ kind, id }).toString()}`), // lint-fetch-mounts-ignore: same sub-router mount as identity-fields above
   putNativeFieldOverride: (
     slug: string,
     body: { entity_kind: string; name: string; display_label?: string | null; hidden?: boolean; position?: number; choices?: string[] | null },
