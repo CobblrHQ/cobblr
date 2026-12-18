@@ -7,6 +7,7 @@
 
 import { shareViewPathAllowed, SHARE_VIEW_BLOCKED, SHARE_VIEW_READ_ONLY } from "@cobblr/platform-contract/share-view";
 import { isMcpProxyCall } from "./mcp-proxy.js";
+import { aiDoorOf, DOOR_HEADER, type AiDoor } from "@cobblr/platform-contract/ai-door";
 import { isSelfCall, selfCallAssistant } from "../platform/self-fetch.js";
 import type { NextFunction, Request, Response } from "express";
 import { meta } from "../db/meta.js";
@@ -86,8 +87,11 @@ export interface SessionUser {
    *  show a person a confirmation: "mcp" (the MCP endpoint's own calls, or an
    *  API token the MCP server marks as its own) or "relay" (the in-app chat's
    *  read/write grant). Decided from what signed the request, never from a
-   *  client header alone, except that a header can only ever ADD it. */
-  ai_door?: "mcp" | "relay" | null;
+   *  client header alone, except that a header can only ever ADD it. A script
+   *  (cobblr_run) marks every request it makes "code", the same door as "mcp"
+   *  in everything but the owner's switches, which open for "mcp" only
+   *  (platform-contract ai-door.ts). */
+  ai_door?: AiDoor | null;
 }
 
 // H1 Tier B — server-side clamp for capability-scoped app tokens. The
@@ -588,13 +592,11 @@ export async function requireAuth(
       // one format without each reading the account (#3061).
       title_pref: user.title_pref ?? null,
       share_view: shareView,
-      ai_door:
-        mcpReadSlug !== null || mcpWriteSlug !== null
-          ? "relay"
-          : isMcpProxyCall(req.headers) ||
-              (authMethod === "api_token" && String(req.headers["x-cobblr-client"] ?? "").toLowerCase() === "mcp")
-            ? "mcp"
-            : null,
+      ai_door: aiDoorOf({
+        relay: mcpReadSlug !== null || mcpWriteSlug !== null,
+        mcp: isMcpProxyCall(req.headers) || (authMethod === "api_token" && String(req.headers["x-cobblr-client"] ?? "").toLowerCase() === "mcp"),
+        doorHeader: req.headers[DOOR_HEADER],
+      }),
     };
     // Wrap the rest of the request chain in actor context so any
     // deeply-nested activity.log() call automatically picks up

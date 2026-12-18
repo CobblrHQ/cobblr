@@ -2,11 +2,22 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-18
+
+### Security
+- An assistant can ask you to change a setting or start a print, but it can never answer its own request. Approve, Decline and Approve all take only your own signed-in answer: no assistant, API token or app can approve. An assistant raises a request only when it quotes your words, so it cannot flood you with requests. Each assistant reads back only the requests it raised itself, in its own workspace.
+
+### Features
+- An assistant can now ask you to change a setting, such as letting it start prints when you tell it to, and you approve or decline it from a notification or one Approvals page.
+- When an assistant is refused starting a print, you now get a Start / Don't start request to tap, and Bambu printers on the cloud take heater and filament commands.
+
 ## 2026-12-17
 
 ### Features
 - A field now says Saved with an Undo as it saves, and a machine's serial number and address stay locked until you press Edit, then ask before changing.
+- An assistant connected over MCP can now run a short read-only script that searches, joins and counts for it, so a question that took many tool calls takes one and only the answer comes back.
 - You can let one connected assistant start a print on a Bambu printer when you tell it to, with a switch per assistant that is off until you turn it on.
+- Printers with a camera can keep a timelapse of every print, whoever started it, with a video on the print's history entry. It is off until you turn it on, and print-update rules can now cover printers by tag or family and keep what they post.
 - Every printer that joins the farm has its camera found and watched for failures, and a printer's card says what was found and who is watching.
 
 ### Improvements

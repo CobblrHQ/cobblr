@@ -56,7 +56,7 @@ export async function ownPhotoColours(orgId: string, db: Kysely<WithholdDB>, ite
   return shares;
 }
 
-export type WithholdOutcome = "withheld" | "kept" | "measured" | "nothing";
+export type WithholdOutcome = "replaced" | "withheld" | "kept" | "measured" | "nothing";
 
 /** Measure the row's catalog picture when it has not been, then set it aside
  *  when it contradicts what the row says it looks like. A picture the person
@@ -110,6 +110,13 @@ export async function withholdContradictedPicture(orgId: string, db: Kysely<With
     .where(sql<boolean>`coalesce((suggested_metadata->>'catalog_image_user_set')::boolean, false) = false`)
     .execute();
   console.log(`[core-scan] org ${orgId} row ${itemId}: set its catalog picture aside (${why})`);
+  // The same answer's other pictures come before any search of the web: the
+  // listing that named the item is the surest source of what it looks like.
+  const { downloadListingPicture } = await import("./enrich.js");
+  if (await downloadListingPicture({ db: db as never, orgId, itemId }).catch(() => false)) {
+    await withholdContradictedPicture(orgId, db, itemId);
+    return "replaced";
+  }
   return "withheld";
 }
 

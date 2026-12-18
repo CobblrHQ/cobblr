@@ -54,6 +54,7 @@ import { clearComputedDefsCache } from "../platform/computed-fields.js";
 import { issueUndos, judgeUndo, returnIssuedUndo, spendIssuedUndo } from "../platform/issued-undos.js";
 import { fromAPage } from "../platform/stale-edit.js";
 import { START_CALL_HOW, START_REQUIRED_FIELDS } from "@cobblr/platform-contract/assistant-start";
+import { leaveStartRequest, refusalWithRequest } from "../platform/assistant-start-requests.js";
 import { runOneStart, startContextOf, type StartContext } from "../platform/assistant-start.js";
 import { actionSafety } from "../platform/ai-action-door.js";
 import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefusal, type InvokeAsker } from "../platform/may-invoke.js";
@@ -964,6 +965,18 @@ platformOrgRouter.post(
       const ownUndo = judged.id;
       const door = await doorRefusal(asker, parsed.data.actionId, target, { ownUndo: !!ownUndo });
       if (door) {
+        // A start the owner may unlock, refused for want of a person: leave
+        // the owner a request to tap, and tell the assistant it waits there.
+        if (door.status === 403 && door.body.error.code === "needs_a_person" && !parsed.data.dry_run && !ownUndo) {
+          const left = await leaveStartRequest(asker, await actionSafety(parsed.data.actionId), target.args, parsed.data.authorization ?? null);
+          if (left) {
+            door.body.error.message = refusalWithRequest(String(door.body.error.message ?? ""), left);
+            if ("id" in left) {
+              door.body.error.request_id = left.id;
+              door.body.error.request_expires_at = left.expiresAt;
+            }
+          }
+        }
         res.status(door.status).json(door.body);
         return;
       }

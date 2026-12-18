@@ -15,6 +15,7 @@ import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { tenantContext, tenantDb } from "../db.js";
 import { asyncHandler } from "./util.js";
+import { decorateHistory } from "../print-seams.js";
 
 export const historyRouter = Router({ mergeParams: true });
 
@@ -49,7 +50,7 @@ function tidyProfile(s: string | null | undefined): string | null {
   return out.replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim() || null;
 }
 
-export type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number };
+export type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number; timelapse?: unknown };
 
 /** What the printer itself last reported (digifab_bambu_status.report): the
  *  fields that say whether a task ran. */
@@ -308,6 +309,8 @@ historyRouter.get(
       })),
       ...taskItems.map(({ printer: _printer, ...t }) => t),
     ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50);
+    // The timelapse of each print, when it has one: the video and its thumbnail ride on the entry.
+    await decorateHistory(db, recentMerged as never);
 
     const taskCompleted = taskItems.filter((t) => t.status === "completed").length;
     const taskFailed = taskItems.filter((t) => t.status === "failed").length;

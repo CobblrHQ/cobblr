@@ -30,6 +30,7 @@ import { useState, useMemo, useEffect, useRef, useId, Fragment, type ReactNode }
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2, Wifi, Printer, Send, RefreshCw, AlertTriangle, Layers, X, Ban, Camera, Pause, Play, Thermometer, Sliders, ShieldCheck } from "lucide-react";
+import { TimelapsePlayer } from "./TimelapsePlayer";
 import { api, fetchAuthBlobUrl, type DigifabFleet, type DigifabFleetDevice, type DigifabDeviceClass, type DigifabHistory, type DigifabDeviceDetail, type DigifabFileInfo } from "../../lib/api";
 import { deviceBucket, fleetStatusChip, outOfContactLine } from "../../lib/fleet-status";
 import { BambuConnectWizard } from "../../components/BambuConnectWizard";
@@ -1206,6 +1207,7 @@ function RelaySnapshotFill({ slug, connId, deviceId, name, live }: { slug: strin
 /** Camera-wall fill for a printer whose camera rides the LAN bridge (Bambu
  *  hybrid): the same /camera frame-grab the cockpit uses, polled gently. The
  *  server-cached snapshot paints first so the tile is never blank. */
+const CAMERA_BACKOFF_MS = 120_000;
 function LanCameraFill({ slug, connId, deviceId, name, live, klass, address }: {
   slug: string; connId: string; deviceId: string; name: string; live: boolean; klass: DigifabDeviceClass;
   /** The frames come from a camera address saved for the machine, which the
@@ -1237,10 +1239,16 @@ function LanCameraFill({ slug, connId, deviceId, name, live, klass, address }: {
     };
     // Instant: last server-cached snapshot, then live frames replace it.
     void fetchAuthBlobUrl(api.digifabSnapshotPath(slug, connId, deviceId)).then((c) => { if (!current) swap(c, false); else if (c) URL.revokeObjectURL(c); });
-    const tick = async () => swap(await fetchAuthBlobUrl(api.digifabCameraPath(slug, connId, deviceId)), true);
+    // A camera that gives no frame (the printer is off or asleep) is asked about every 2 minutes, not every
+    // few seconds, until a frame comes back.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      const frame = await fetchAuthBlobUrl(api.digifabCameraPath(slug, connId, deviceId));
+      swap(frame, true);
+      if (alive) timer = setTimeout(tick, frame ? (live ? 5000 : 20000) : CAMERA_BACKOFF_MS);
+    };
     void tick();
-    const id = setInterval(tick, live ? 5000 : 20000);
-    return () => { alive = false; clearInterval(id); if (current) URL.revokeObjectURL(current); };
+    return () => { alive = false; clearTimeout(timer); if (current) URL.revokeObjectURL(current); };
   }, [slug, connId, deviceId, live]);
   if (!url) {
     let msg = "connecting…";
@@ -1250,10 +1258,10 @@ function LanCameraFill({ slug, connId, deviceId, name, live, klass, address }: {
       const agents = edge.data?.agents ?? [];
       const bridgeUp = agents.some((a) => a.last_seen_ms < staleMs);
       if (address) {
-        msg = "camera unreachable";
+        msg = "Camera can't be reached";
         hint = "no picture came from the camera address saved for it; check it is a snapshot or MJPEG address on your network";
       } else if (edge.isLoading) {
-        msg = "camera unreachable";
+        msg = "Camera can't be reached";
         hint = "checking the bridge…";
       } else if (!bridgeUp) {
         msg = "bridge offline";
@@ -1262,7 +1270,7 @@ function LanCameraFill({ slug, connId, deviceId, name, live, klass, address }: {
         msg = "printer unreachable";
         hint = "the bridge is connected, so it's probably the printer: powered off (maybe on purpose) or unplugged";
       } else {
-        msg = "camera unreachable";
+        msg = "Camera can't be reached";
         hint = "the printer itself is responding and the bridge is fine; check the camera / LAN-access settings";
       }
     }
@@ -2409,9 +2417,11 @@ function LanCameraView({ slug, connId, deviceId, name, onZoom }: { slug: string;
       if (cached && !current) { setUrl(cached); current = cached; }
       else if (cached) URL.revokeObjectURL(cached);
     });
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       const next = await fetchAuthBlobUrl(api.digifabCameraPath(slug, connId, deviceId));
       if (!alive) { if (next) URL.revokeObjectURL(next); return; }
+      timer = setTimeout(tick, next ? 3000 : CAMERA_BACKOFF_MS);
       if (!next) { if (!current) setFailed(true); return; }
       // Double-buffer: decode the new frame OFF-SCREEN, then swap. Swapping the
       // <img> src directly let it flash empty between frames — the refresh
@@ -2427,8 +2437,7 @@ function LanCameraView({ slug, connId, deviceId, name, onZoom }: { slug: string;
       probe.src = next;
     };
     void tick();
-    const id = setInterval(tick, 3000);
-    return () => { alive = false; clearInterval(id); if (current) URL.revokeObjectURL(current); };
+    return () => { alive = false; clearTimeout(timer); if (current) URL.revokeObjectURL(current); };
   }, [slug, connId, deviceId]);
   if (failed && !url) return <div className="text-[11px] text-faint italic">Camera not reachable over LAN yet (bridge online + LAN access on the printer?).</div>;
   if (!url) return <div className="text-[11px] text-faint">Connecting to the camera…</div>;
@@ -2804,6 +2813,11 @@ export function printResult(r: Pick<DigifabHistory["recent"][number], "status" |
   return r.scrap_qty ? `${r.good_qty ?? 0} good, ${r.scrap_qty} scrapped` : "came out good";
 }
 
+function TimelapseOfPrint({ timelapse }: { timelapse: NonNullable<DigifabHistory["recent"][number]["timelapse"]> }) {
+  const { activeSlug } = useActiveOrg();
+  return activeSlug ? <TimelapsePlayer slug={activeSlug} timelapse={timelapse} /> : null;
+}
+
 export function PrintDetailModal({ item, onClose, onZoom, onReprint, laser = false }: { laser?: boolean; item: DigifabHistory["recent"][number]; onClose: () => void; onZoom?: (src: string) => void; onReprint?: (r: DigifabHistory["recent"][number]) => void }) {
   const durMin = item.duration_s ? Math.round(item.duration_s / 60) : 0;
   const dur = durMin >= 60 ? `${Math.floor(durMin / 60)}h ${durMin % 60}m` : durMin > 0 ? `${durMin}m` : null;
@@ -2816,6 +2830,7 @@ export function PrintDetailModal({ item, onClose, onZoom, onReprint, laser = fal
           // photo-frame: the print's cover shown whole in its detail dialog, a viewer rather than a tile
           <img src={item.cover} alt="" className="w-full max-h-72 object-contain rounded bg-subtle dark:bg-slate-800 cursor-zoom-in" onClick={() => onZoom?.(item.cover!)} />
         )}
+        {item.timelapse && <TimelapseOfPrint timelapse={item.timelapse} />}
         <div>
           {row("Status", <span className={item.outcome === "scrap" ? "text-amber-600 dark:text-amber-400" : item.status === "completed" ? "text-moss-600" : item.status === "failed" ? "text-ember-600 dark:text-ember-400" : ""}>{laser ? laserState(item.status) : item.status}{printResult(item) ? `, ${printResult(item)}` : ""}</span>)}
           {row("Profile", item.sub_label)}

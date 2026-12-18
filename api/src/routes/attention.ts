@@ -13,6 +13,7 @@
 // uses (quickstart.ts precedent) — the host never reaches into module tables.
 // Small workspaces by design: caps at 15 instances × 200 items; the client
 // caches for 30s.
+import { listApprovals } from "../platform/assistant-approvals.js";
 import { listTidySuggestions } from "../platform/tidy-suggestions.js";
 import type { TidyCandidate } from "@cobblr/platform-contract";
 import { Router } from "express";
@@ -95,7 +96,7 @@ interface AttentionCollection {
 
 interface AttentionRow {
   suggestion?: { id: string; candidate: TidyCandidate };
-  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "suggested_edits" | "members_borrow" | "read_first";
+  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "suggested_edits" | "members_borrow" | "read_first" | "start_requests";
   label: string;
   count: number;
   /** Up to 3 item names, for the row's detail line. */
@@ -152,6 +153,7 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
         token,
       ),
       loans: listOpenLoans(req.tenant!.org.id).catch(() => []),
+      starts: req.session ? listApprovals(req.tenant!.org.id, req.session.id).catch(() => []) : Promise.resolve([]),
       maint: j<{
         items: Array<{ id: string; name: string; entity_module: string; entity_type: string; entity_id: string; entity_title?: string | null; scheduled_at: string | null; schedule_id?: string | null }>;
       }>(`/orgs/${slug}/modules/core-maintenance/entries?kind=scheduled&due_within_days=${WINDOW_DAYS}&limit=${ITEM_CAP}`, token),
@@ -184,6 +186,27 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
       if (card) rows.push(card);
     }
     for (const s of await listTidySuggestions(req.tenant!.org.id, req.tenant!.role)) rows.push({ kind: "tidy", label: s.candidate.why, count: s.candidate.records.length, sample: s.candidate.records.slice(0, 3).map((r) => r.name), route: s.candidate.action.route, suggestion: s });
+
+    // What assistants are waiting on this person for: a print they were refused
+    // starting, a setting they asked to change (assistant-approvals.ts). Only
+    // their own; the approvals page lists and answers them all together.
+    const waitingStarts = await sources.starts;
+    if (waitingStarts.length > 0) {
+      rows.push({
+        kind: "start_requests",
+        label: `request${waitingStarts.length === 1 ? "" : "s"} from your assistants`,
+        count: waitingStarts.length,
+        sample: waitingStarts.slice(0, 3).map((r) => r.title),
+        route: "/approvals",
+        entries: waitingStarts.map((r) => ({
+          id: r.id,
+          title: r.title,
+          action: { [r.kind === "setting" ? "setting_request" : "start_request"]: r.id },
+          when: `asked by ${r.assistant}`,
+          ...(r.words || r.note ? { body: [r.words ? `The assistant says you said: “${r.words}”` : "", r.note ?? ""].filter(Boolean).join("\n") } : {}),
+        })),
+      });
+    }
 
     // Pending captures first — always actionable.
     const inbox = await sources.inbox;
@@ -621,7 +644,7 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
     // Severity order: overdue → low stock → a date nothing can read (a
     // reminder that will never fire) → someone waiting on your answer →
     // pending scans → upcoming.
-    const rank = { tidy: 5, members_borrow: 4, read_first: 3, overdue: 0, due_today: 1, low_stock: 2, unreadable_date: 3, suggested_edits: 4, photo_wanted: 5, pending_scans: 6, upcoming: 7 } as const;
+    const rank = { start_requests: -1, tidy: 5, members_borrow: 4, read_first: 3, overdue: 0, due_today: 1, low_stock: 2, unreadable_date: 3, suggested_edits: 4, photo_wanted: 5, pending_scans: 6, upcoming: 7 } as const;
     rows.sort((a, b) => rank[a.kind] - rank[b.kind] || b.count - a.count);
     res.json({ items: rows });
   } catch (err) {

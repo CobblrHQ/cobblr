@@ -39,7 +39,7 @@ class LoopbackSocket extends Duplex {
   /** The assistant the calling request came from (request-context.ts), so a
    *  call it makes through the api's own routes is still the assistant's,
    *  whatever headers it carries (#7157). */
-  assistant: "mcp" | "relay" | "assistant" | null = null;
+  assistant: "mcp" | "relay" | "code" | "assistant" | null = null;
   readonly remoteAddress = "127.0.0.1";
   readonly remotePort = 0;
   readonly remoteFamily = "IPv4";
@@ -76,7 +76,7 @@ export function isSelfCall(req: { socket?: unknown }): boolean {
 }
 
 /** The assistant behind the request that made this self-call, or null. */
-export function selfCallAssistant(req: { socket?: unknown }): "mcp" | "relay" | "assistant" | null {
+export function selfCallAssistant(req: { socket?: unknown }): "mcp" | "relay" | "code" | "assistant" | null {
   return req.socket instanceof LoopbackSocket ? req.socket.assistant : null;
 }
 

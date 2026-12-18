@@ -2,7 +2,11 @@ import { Router } from "express";
 import { requireAuth } from "../../auth/middleware.js";
 import { requireRole } from "../../auth/capability.js";
 import { withTenant } from "../../middleware/tenant.js";
+import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { declineStartRequest, startStartRequest, waitingStartRequests } from "../../platform/assistant-start-requests.js";
 import { answerSetStartSwitch, connectionsWithSwitch } from "../../platform/assistant-start.js";
+import { approveSettingRequest, declineSettingRequest } from "../../platform/assistant-setting-requests.js";
+import { answerApprovals, listApprovals } from "../../platform/assistant-approvals.js";
 
 export const assistantConnectionsRouter = Router({ mergeParams: true });
 
@@ -36,3 +40,71 @@ assistantConnectionsRouter.put(
     }
   },
 );
+
+// AI-REACH: exempt: what waits for the owner's own tap. An assistant is told its request's id when it is refused and by asking again; listing and answering are the person's (assistant-start-requests.ts).
+assistantConnectionsRouter.get("/:slug/assistant-start-requests", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    // ROLE: any member; each sees only the requests an assistant left for them
+    res.json({ items: await waitingStartRequests(req.tenant!.org.id, req.session!.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+for (const [verb, answer] of [["start", startStartRequest], ["decline", declineStartRequest]] as const) {
+  // AI-REACH: exempt: the owner's own answer to an assistant's request. An assistant that could tap Start would approve itself, so this answers only a person's own signed-in session (requireAPerson) and no tool reaches it (assistant-start-requests.ts).
+  assistantConnectionsRouter.post(`/:slug/assistant-start-requests/:id/${verb}`, requireAuth, withTenant, async (req, res, next) => {
+    try {
+      // ROLE: any member, for a request left for them, in their own session
+      if (!(await requireAPerson(req, res))) return;
+      const done = await answer(String(req.params.id), req.session!.id);
+      res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_started", message: done.message } });
+    } catch (err) {
+      next(err);
+    }
+  });
+}
+
+// AI-REACH: exempt: what waits for the owner's own tap, from every assistant. The assistant reads how its own requests went with platform:read-assistant-requests; listing and answering here are the person's (assistant-approvals.ts).
+assistantConnectionsRouter.get("/:slug/assistant-approvals", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    // ROLE: any member; each sees only what an assistant left for them
+    res.json({ items: await listApprovals(req.tenant!.org.id, req.session!.id) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// AI-REACH: exempt: the owner's own answer to what assistants asked, one or many at once. An assistant that could answer would approve itself, so this answers only a person's own signed-in session (requireAPerson) and each request re-checks its own gate (assistant-approvals.ts).
+assistantConnectionsRouter.post("/:slug/assistant-approvals/answer", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    // ROLE: any member, for what was left for them, in their own session
+    if (!(await requireAPerson(req, res))) return;
+    const body = (req.body ?? {}) as { decision?: unknown; all?: unknown; items?: unknown };
+    const decision = body.decision === "approve" || body.decision === "decline" ? body.decision : null;
+    const items = Array.isArray(body.items)
+      ? body.items.flatMap((i) => (i && typeof i === "object" && ((i as { kind?: unknown }).kind === "setting" || (i as { kind?: unknown }).kind === "start") && typeof (i as { id?: unknown }).id === "string" ? [{ kind: (i as { kind: "setting" | "start" }).kind, id: (i as { id: string }).id }] : []))
+      : [];
+    if (!decision || (body.all !== true && items.length === 0)) {
+      res.status(400).json({ error: { code: "invalid_body", message: "Say { decision: \"approve\" | \"decline\" } and either all: true or the items to answer." } });
+      return;
+    }
+    res.json({ results: await answerApprovals(req.tenant!.org.id, req.session!.id, decision, body.all === true ? null : items.slice(0, 50)) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+for (const [verb, answer] of [["approve", approveSettingRequest], ["decline", declineSettingRequest]] as const) {
+  // AI-REACH: exempt: the owner's own answer to a setting an assistant asked for. An assistant that could approve would unlock itself, so this answers only a person's own signed-in session (requireAPerson) and no tool reaches it (assistant-setting-requests.ts).
+  assistantConnectionsRouter.post(`/:slug/assistant-setting-requests/:id/${verb}`, requireAuth, withTenant, async (req, res, next) => {
+    try {
+      // ROLE: any member, for a request left for them, in their own session
+      if (!(await requireAPerson(req, res))) return;
+      const done = await answer(String(req.params.id), req.tenant!.org.id, req.session!.id);
+      res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_changed", message: done.message } });
+    } catch (err) {
+      next(err);
+    }
+  });
+}

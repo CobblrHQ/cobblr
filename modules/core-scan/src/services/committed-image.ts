@@ -59,7 +59,8 @@ export function uncutGroupShot(row: { image_file_id: string | null; suggested_me
  *  The rules, in order:
  *    1. a photo the user actually took OF THE ITEM wins over anything from a
  *       catalog — but a BARCODE FRAME is not such a photo (see itemPhotos) and
- *       never wins, not even when there is no catalog image to fall back to;
+ *       never wins over a catalog image; with no catalog image at all it is
+ *       the last resort, so a record is never left without a picture (#9925);
  *    2. a colour swatch identity (a yarn's colourway) suppresses a generic
  *       internet photo, which would otherwise hide the swatch they chose;
  *    3. otherwise the catalog image, stored file first, raw URL as the fallback
@@ -74,6 +75,10 @@ export function commitThumbPath(
     barcodeFrameFileIds?: readonly string[];
     catalogImageFileId: string | null;
     catalogImageUrl: string | null;
+    /** The person's own captures to use when nothing else exists: the frames
+     *  that read a barcode, never an uncut split piece's group shot (it shows
+     *  every piece). */
+    lastResortFileIds?: readonly string[];
     /** The committed colour, if the kind identifies by swatch. */
     colorHex?: string | null;
   },
@@ -82,5 +87,12 @@ export function commitThumbPath(
   if (userPhoto) return committedImagePath(orgSlug, userPhoto, null);
   const hasColorSwatch = /^#[0-9a-fA-F]{3,8}$/.test((scan.colorHex ?? "").trim());
   if (hasColorSwatch) return null;
-  return committedImagePath(orgSlug, scan.catalogImageFileId, scan.catalogImageUrl);
+  const catalog = committedImagePath(orgSlug, scan.catalogImageFileId, scan.catalogImageUrl);
+  if (catalog) return catalog;
+  // No catalog picture at all (the lookup's was set aside and nothing else
+  // arrived): the capture that read the barcode is the only picture of the
+  // thing the person held up, and the scan card showed it. A record with a
+  // barcode frame is better than a record with none (#9925).
+  const frame = (scan.lastResortFileIds ?? []).find(Boolean);
+  return frame ? committedImagePath(orgSlug, frame, null) : null;
 }

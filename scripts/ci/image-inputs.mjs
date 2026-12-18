@@ -42,7 +42,7 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // second with tsgo. Its package.json is still an input (a file the Dockerfile COPYs), and what only
 // the image would see is held at typecheck too: erasableSyntaxOnly in its tsconfig and
 // lint:contract-sibling-imports for Node's type stripping.
-export const CODE_DIRS = new Set(["api", "modules", "packages/platform-contract", "packages/platform-net", "packages/workspace-tools", "packages/thermal-print", "packages/platform-web", "web", "scripts", "sandboxed-modules", "changelog.d", "bundles", "docs/third-party", "deploy/seeds"]);
+export const CODE_DIRS = new Set(["api", "modules", "packages/platform-contract", "packages/platform-net", "packages/workspace-tools", "packages/code-mode", "packages/thermal-print", "packages/platform-web", "web", "scripts", "sandboxed-modules", "changelog.d", "bundles", "docs/third-party", "deploy/seeds"]);
 /** Directories a Dockerfile COPYs that are part of how the image is built: a change rebuilds. */
 export const BUILD_DIRS = new Set(["modules/digifab/nesting"]);
 /** Always inputs (prefixes), whatever the Dockerfiles say. */

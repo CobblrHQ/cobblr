@@ -420,6 +420,48 @@ export interface AssistantStartClaimsTable {
   settled_at: Date | null;
 }
 
+/** A start an assistant was refused, left for its owner to tap (#9928). */
+export interface AssistantStartRequestsTable {
+  id: Generated<string>;
+  org_id: string;
+  user_id: string;
+  connection_kind: "token" | "grant" | null;
+  connection_id: string | null;
+  connection_name: Generated<string>;
+  action_id: string;
+  args: Generated<unknown>;
+  printer: string;
+  file: string;
+  words: string | null;
+  status: Generated<"waiting" | "started" | "declined" | "expired" | "failed">;
+  outcome: string | null;
+  notification_id: string | null;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  decided_at: Date | null;
+  asker_request_id: string | null;
+}
+
+/** A setting an assistant asked its owner to change (assistant-setting-requests.ts). */
+export interface AssistantSettingRequestsTable {
+  id: Generated<string>;
+  group_id: string | null;
+  org_id: string;
+  user_id: string;
+  connection_kind: "token" | "grant";
+  connection_id: string;
+  connection_name: Generated<string>;
+  setting: string;
+  words: string;
+  asker_request_id: string | null;
+  status: Generated<"waiting" | "approved" | "declined" | "expired" | "failed">;
+  outcome: string | null;
+  notification_id: string | null;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  decided_at: Date | null;
+}
+
 export interface OauthClientsTable {
   id: Generated<string>;
   client_id: string;
@@ -2136,6 +2178,8 @@ export interface MetaDB {
   oauth_clients: OauthClientsTable;
   assistant_start_switches: AssistantStartSwitchesTable;
   assistant_start_claims: AssistantStartClaimsTable;
+  assistant_start_requests: AssistantStartRequestsTable;
+  assistant_setting_requests: AssistantSettingRequestsTable;
   oauth_grants: OauthGrantsTable;
   oauth_codes: OauthCodesTable;
   oauth_refresh_tokens: OauthRefreshTokensTable;

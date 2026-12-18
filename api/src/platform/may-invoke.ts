@@ -18,7 +18,8 @@ import { effectiveCapabilities } from "../auth/effective-capabilities.js";
 import { appTokenInvokeRefusal } from "../auth/middleware.js";
 import { accessMessage } from "../auth/token-access.js";
 import { actionRefusal, actionSafety } from "./ai-action-door.js";
-import { ownerHasOpenedIt } from "./assistant-start.js";
+import { START_SWITCH_WHERE } from "@cobblr/platform-contract/assistant-start";
+import { ownerHasOpenedIt, startSwitchHint } from "./assistant-start.js";
 import { actionChangesWorkspace, actionGateOf, kindActionsOfFace } from "./action-gates.js";
 import { isRequester } from "./actions.js";
 import { listEntries } from "../modules/registry.js";
@@ -112,7 +113,12 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
     // else that needs a person stays refused, with the switch on or off. The
     // call still has to carry the owner's words (platform.ts, the claim).
     const opened = !!refused && !!safety && !opts.ownUndo && (await ownerHasOpenedIt(asker, { effect: safety.effect, ownerMayAllow: safety.ownerMayAllow }));
-    if (refused && !opened) return refuse(403, { code: "needs_a_person", message: refused });
+    if (refused && !opened) {
+      // The refusal ends by sending the owner to the switch list; say so only
+      // when that list has a row for this credential.
+      const message = safety?.ownerMayAllow ? refused.replace(START_SWITCH_WHERE, await startSwitchHint(asker)) : refused;
+      return refuse(403, { code: "needs_a_person", message });
+    }
   }
   const undoOnly = undoOnlyRefusal(actionId, !!opts.ownUndo, asker);
   if (undoOnly) return undoOnly;

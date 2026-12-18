@@ -38,6 +38,7 @@ import { classifyBundleUpdate, tierAutoApplies, updateMayTeardownCatalogs } from
 import { useDetailRoute } from "../lib/useDetailRoute";
 import { TidySuggestionCard } from "../components/TidySuggestionCard";
 import { MembersBorrowCard } from "../components/MembersBorrowCard";
+import { StartRequestCard } from "../components/StartRequestCard";
 import { ReadFirstCard } from "../components/ReadFirstCard";
 import { composeAttention } from "../lib/attention-cards";
 import { DatedCard } from "../components/DatedCard";
@@ -523,7 +524,7 @@ function AttentionFeed({ slug }: { slug: string }) {
         {/* A collection's overdue, today and coming-up rows as ONE card
             (attention-cards.ts); every other row as it was. */}
         {cards.map((c, i) =>
-          c.type === "row" && c.item.suggestion ? (<TidySuggestionCard key={c.item.suggestion.id} slug={slug} suggestion={c.item.suggestion} />) : c.type === "row" && c.item.kind === "members_borrow" ? (<MembersBorrowCard key="members-borrow" slug={slug} label={c.item.label} />) : c.type === "row" && c.item.kind === "read_first" ? (<ReadFirstCard key="read-first" slug={slug} entries={c.item.entries ?? []} />) : c.type === "dated" ? (
+          c.type === "row" && c.item.suggestion ? (<TidySuggestionCard key={c.item.suggestion.id} slug={slug} suggestion={c.item.suggestion} />) : c.type === "row" && c.item.kind === "members_borrow" ? (<MembersBorrowCard key="members-borrow" slug={slug} label={c.item.label} />) : c.type === "row" && c.item.kind === "start_requests" ? (<StartRequestCard key="start-requests" slug={slug} entries={c.item.entries ?? []} />) : c.type === "row" && c.item.kind === "read_first" ? (<ReadFirstCard key="read-first" slug={slug} entries={c.item.entries ?? []} />) : c.type === "dated" ? (
             <DatedCard key={`dated-${c.collection.key}`} slug={slug} card={c} />
           ) : (
             <AttentionRow key={`${c.item.kind}-${c.item.route}-${i}`} slug={slug} item={c.item} tone={tone[c.item.kind] ?? tone.upcoming ?? ""} glyph={glyph[c.item.kind] ?? "•"} />

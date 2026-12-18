@@ -21,6 +21,7 @@
     "start:http": "node dist/http.js"
   },
   "dependencies": {
+    "@cobblr/code-mode": "workspace:*",
     "@cobblr/platform-contract": "workspace:*",
     "@cobblr/workspace-tools": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.0.0",

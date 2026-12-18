@@ -93,6 +93,33 @@ export interface ItemLooks {
    *  missed a dark-blue yarn whose name was "Charisma Yarn 3.5 oz" and whose
    *  colour lived in Color and Colorway (#3729). */
   stated?: readonly string[];
+  /** The name is the one the barcode lookup itself gave, and the picture being
+   *  judged came from that same listing: a listing never contradicts itself,
+   *  so the name's own colour words are not evidence against its picture. */
+  nameIsListings?: boolean;
+}
+
+/** What a lookup's hit leaves on the row so a later judge can tell the name
+ *  and the pictures came from one listing (the keys are identity-owned). */
+export interface NameFromListing {
+  name: string;
+  images: string[];
+}
+
+const listingOf = (meta: Record<string, unknown>): NameFromListing | null => {
+  const l = meta.name_from_listing as { name?: unknown; images?: unknown } | undefined;
+  return l && typeof l.name === "string" && Array.isArray(l.images) ? { name: l.name, images: l.images.filter((u): u is string => typeof u === "string") } : null;
+};
+
+/** The address of the picture a row holds, stored or not. */
+const pictureAddressOf = (row: { catalog_image_url?: string | null }, meta: Record<string, unknown>): string | null =>
+  typeof meta.catalog_image_from === "string" ? meta.catalog_image_from : (row.catalog_image_url ?? null);
+
+/** The pictures of the listing the row's current name came from, in the
+ *  listing's own order, or none once the name is anyone else's. */
+export function listingImagesOf(row: { suggested_name?: string | null; suggested_metadata?: unknown }): string[] {
+  const l = listingOf((row.suggested_metadata ?? {}) as Record<string, unknown>);
+  return l && l.name === row.suggested_name ? l.images : [];
 }
 
 const valuesOf = (bag: unknown): string[] =>
@@ -105,14 +132,20 @@ const valuesOf = (bag: unknown): string[] =>
  *  the lookup's decoded fields. The ONE way a chooser asks, so a new place a
  *  colour can live is read by all of them at once. */
 export function looksOfRow(
-  row: { suggested_name?: string | null; suggested_candidates?: unknown; suggested_metadata?: unknown },
+  row: { suggested_name?: string | null; suggested_candidates?: unknown; suggested_metadata?: unknown; catalog_image_url?: string | null },
   name?: string | null,
+  /** The picture being judged, when it is not the row's own. */
+  pictureUrl?: string | null,
 ): ItemLooks {
   const meta = (row.suggested_metadata ?? {}) as Record<string, unknown>;
   const cands = Array.isArray(row.suggested_candidates) ? (row.suggested_candidates as Array<{ fields?: unknown }>) : [];
   const personal = meta.user_fields && typeof meta.user_fields === "object" ? Object.values(meta.user_fields as Record<string, unknown>).flatMap(valuesOf) : [];
+  const listing = listingOf(meta);
+  const shown = pictureUrl ?? pictureAddressOf(row, meta);
+  const theName = name ?? row.suggested_name ?? null;
   return {
-    name: name ?? row.suggested_name ?? null,
+    name: theName,
+    nameIsListings: !!listing && listing.name === theName && !!shown && listing.images.includes(shown),
     observations: typeof meta.photo_observations === "string" ? meta.photo_observations : null,
     stated: [...valuesOf(cands[0]?.fields), ...personal, ...valuesOf(meta.fields), ...valuesOf(meta.decoded)],
   };
@@ -197,14 +230,14 @@ export function picturesThatAgree<T extends { title?: string | null; url?: strin
 
 /** Every colour the row states, from every place it states one. */
 export function statedColoursOf(looks: ItemLooks): Set<string> {
-  return statedLooks(`${looks.name ?? ""} ${withoutSetting(looks.observations)} ${(looks.stated ?? []).join(" ")}`).colours;
+  return statedLooks(`${looks.nameIsListings ? "" : (looks.name ?? "")} ${withoutSetting(looks.observations)} ${(looks.stated ?? []).join(" ")}`).colours;
 }
 
 /** Why this row's catalog picture must not be shown for it, or null: its
  *  measured colour (catalog_colour, read from the pixels when it was
  *  downloaded) against every colour the row states NOW, so a colour read
  *  from the label after the picture arrived still counts (#3729). */
-export function catalogPictureContradicts(row: { suggested_name?: string | null; suggested_candidates?: unknown; suggested_metadata?: unknown; catalog_image_file_id?: string | null }): string | null {
+export function catalogPictureContradicts(row: { suggested_name?: string | null; suggested_candidates?: unknown; suggested_metadata?: unknown; catalog_image_file_id?: string | null; catalog_image_url?: string | null }): string | null {
   const meta = (row.suggested_metadata ?? {}) as Record<string, unknown>;
   // A picture the person chose is theirs, whatever it shows.
   if (meta.catalog_image_user_set) return null;

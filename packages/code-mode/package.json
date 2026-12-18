@@ -1,0 +1,24 @@
+{
+  "name": "@cobblr/code-mode",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Code mode for the assistant doors: cobblr_run runs a short JavaScript program in a sandbox whose only reach is the read tools of the workspace-tools registry, and cobblr_types describes them. One implementation for the hosted MCP endpoint and the stdio server.",
+  "main": "dist/index.js",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@cobblr/platform-contract": "workspace:*",
+    "@cobblr/workspace-tools": "workspace:*",
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

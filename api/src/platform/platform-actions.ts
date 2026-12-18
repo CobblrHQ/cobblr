@@ -97,6 +97,11 @@ export interface PlatformActionDecl {
    *  Approve/Deny) and nothing else. A decision about a person is not the
    *  assistant's to make. */
   wire_only?: boolean;
+  /** What running it does outside the workspace's data, for the door an
+   *  assistant uses: "none" reads and writes nothing; "signal" only tells a
+   *  person something and changes nothing until they answer. Both run on every
+   *  assistant door with no confirm. Absent: the action's `undoable` decides. */
+  effect?: "none" | "signal";
   /** A wire runs it once per event on no record (target "none"): it acts
    *  on the workspace, not on a record. The wire composer offers these for
    *  "No record", and nothing else lists them. */
@@ -1955,6 +1960,115 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     user_invokable: false,
     undoable: false,
     args_schema: { change_id: { label: "The held change", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
+  // The two buttons on the card a refused assistant start leaves its owner
+  // (assistant-start-requests.ts). Only that person, in their own signed-in
+  // session, can press them: the handler asks again, so no assistant, token or
+  // app answers its own request.
+  {
+    // UI-SCREEN: /   the Needs you list, and the request's card in the bell
+    group: "more",
+    id: "platform:start-assistant-request", changes: "data", run_by: "requester",
+    min_role: "member",
+    label: "Start the print an assistant asked for",
+    description:
+      "Say yes to a print an assistant was refused starting. It runs once, as you, under your own permissions, and reads the printer again first: a busy printer or a bed that is not clear is refused. A request more than thirty minutes old starts nothing. Only you can press it, in the app.",
+    icon: "play",
+    scope: "workspace",
+    invoke_handler: "platform.start-assistant-request",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
+  {
+    // UI-SCREEN: /   the Needs you list, and the request's card in the bell
+    group: "more",
+    id: "platform:decline-assistant-request", changes: "data", run_by: "requester",
+    min_role: "member",
+    label: "Don't start the print an assistant asked for",
+    description: "Say no to a print an assistant was refused starting. Nothing starts and the request closes. Only you can press it, in the app.",
+    icon: "x",
+    scope: "workspace",
+    invoke_handler: "platform.decline-assistant-request",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
+  // An assistant asks its owner to change a setting (assistant-setting-requests.ts).
+  // It only leaves a request and tells the owner: nothing changes until the
+  // owner approves, in their own signed-in session.
+  {
+    // UI-SCREEN: /approvals   the requests an assistant raised, with Approve and Decline
+    group: "more",
+    id: "platform:request-setting-change", changes: "data", run_by: "member", effect: "signal",
+    min_role: "member",
+    label: "Ask the owner to change a setting",
+    description:
+      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words). Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
+    examples: ["ask the owner to let me start prints"],
+    icon: "bell",
+    scope: "workspace",
+    invoke_handler: "platform.request-setting-change",
+    user_invokable: true,
+    undoable: false,
+    args_schema: {
+      settings: { label: "Settings to ask for, separated by commas (may-start-prints)", type: "text", required: true },
+      words: { label: "The owner's words, quoted", type: "text", required: true },
+      request_id: { label: "Your own id for this ask, so a repeat is the same ask", type: "text" },
+    },
+    version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /approvals   what an assistant asked for and how it went
+    group: "more",
+    id: "platform:read-assistant-requests", changes: "data", run_by: "member", effect: "none",
+    min_role: "member",
+    label: "Read how your requests went",
+    description: "Reads only. The requests this assistant connection raised in this workspace (settings it asked for, prints it asked to start): each is waiting, approved, started, declined, expired or failed, with the outcome. Never another connection's or another workspace's.",
+    examples: ["did the owner approve my request"],
+    icon: "bell",
+    scope: "workspace",
+    invoke_handler: "platform.read-assistant-requests",
+    user_invokable: true,
+    undoable: false,
+    args_schema: { request_id: { label: "One request's id", type: "text" } },
+    version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /approvals   Approve and Decline on a setting an assistant asked for
+    group: "more",
+    id: "platform:approve-setting-request", changes: "data", run_by: "requester",
+    min_role: "member",
+    label: "Approve the setting an assistant asked for",
+    description: "Say yes to a setting an assistant asked to change, such as letting it start prints when you tell it to. It changes as you, once. Only you can press it, in the app.",
+    icon: "check",
+    scope: "workspace",
+    invoke_handler: "platform.approve-setting-request",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
+  {
+    // UI-SCREEN: /approvals   Approve and Decline on a setting an assistant asked for
+    group: "more",
+    id: "platform:decline-setting-request", changes: "data", run_by: "requester",
+    min_role: "member",
+    label: "Decline the setting an assistant asked for",
+    description: "Say no to a setting an assistant asked to change. Nothing changes and the request closes. Only you can press it, in the app.",
+    icon: "x",
+    scope: "workspace",
+    invoke_handler: "platform.decline-setting-request",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
     version: "0.1.0",
     wire_only: true,
   },

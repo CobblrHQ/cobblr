@@ -7,6 +7,7 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "added_from_scan": "scanned in",
   "ai_defaults_cleared": "cleared a personal AI for",
   "assistant_print_start": "had an assistant start a print on",
+  "assistant_setting_request": "answered an assistant's request to change a setting on",
   "assistant_start_switched_off": "stopped an assistant starting prints on",
   "assistant_start_switched_on": "let an assistant start prints on",
   "ai_defaults_set": "set a personal AI for",

@@ -10,7 +10,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.50.0",
+  version: "0.54.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -836,6 +836,117 @@ export default defineModule({
           device: { label: "The printer (its name or serial number)", type: "text", required: true },
           file: { label: "The file on the card (a .3mf name)", type: "text", required: true },
           bed_clear: { label: "The bed is clear (required when the printer has just finished or failed a print, unless a bed-clear verdict is recorded)", type: "boolean" },
+        },
+      },
+      { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:set-nozzle-temperature",
+        changes: "records",
+        // ADMIN-ONLY: sends a command to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        undoable: false,
+        examples: ["Heat the P1P nozzle to 220", "Set Bambi's nozzle to 200 degrees"],
+        label: "Set a Bambu printer's nozzle temperature",
+        description: "Sets the nozzle target temperature of a Bambu printer on the Bambu cloud, bounded by the printer's model (0 turns it off). This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        scope: "workspace",
+        invokeHandler: "digifab.set-nozzle-temperature",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          temperature: { label: "Target in degrees C (0 is off; the printer's model sets the limit)", type: "number", required: true },
+        },
+      },
+      { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:set-bed-temperature",
+        changes: "records",
+        // ADMIN-ONLY: sends a command to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        undoable: false,
+        examples: ["Heat the P1P bed to 60", "Set Bambi's bed to 55 degrees"],
+        label: "Set a Bambu printer's bed temperature",
+        description: "Sets the heated bed target temperature of a Bambu printer on the Bambu cloud, bounded by the printer's model (0 turns it off). This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        scope: "workspace",
+        invokeHandler: "digifab.set-bed-temperature",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          temperature: { label: "Target in degrees C (0 is off; the printer's model sets the limit)", type: "number", required: true },
+        },
+      },
+      { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:load-material",
+        changes: "records",
+        // ADMIN-ONLY: sends a command to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        undoable: false,
+        examples: ["Load filament on the P1P", "Load the AMS tray 2 on Bambi"],
+        label: "Load filament on a Bambu printer",
+        description: "Heats the printer and loads filament over the Bambu cloud: from the external spool unless an AMS tray is named. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        scope: "workspace",
+        invokeHandler: "digifab.load-material",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          tray: { label: "AMS tray 0 to 15; leave out for the external spool", type: "number" },
+          temperature: { label: "Load temperature in degrees C (150 up to the model's limit; 220 if left out)", type: "number" },
+        },
+      },
+      { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:unload-material",
+        changes: "records",
+        // ADMIN-ONLY: sends a command to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        undoable: false,
+        examples: ["Unload the filament on the P1P", "Pull the filament out of Bambi"],
+        label: "Unload filament from a Bambu printer",
+        description: "Heats the printer and retracts the loaded filament over the Bambu cloud. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        scope: "workspace",
+        invokeHandler: "digifab.unload-material",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          temperature: { label: "Unload temperature in degrees C (150 up to the model's limit; 220 if left out)", type: "number" },
+        },
+      },
+      { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
+        // UI-SCREEN: /station/machine/:connectionId/:deviceId
+        group: "more",
+        id: "digifab:material-change-answer",
+        changes: "records",
+        // ADMIN-ONLY: sends a command to a physical printer; the page's POST /fleet/:connectionId/:deviceId/control gates the same act on the operator capability
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        undoable: false,
+        examples: ["The filament is loaded, tell the P1P it is done", "Retry the filament change on Bambi"],
+        label: "Answer a Bambu printer's filament change (done or retry)",
+        description: "Tells a Bambu printer that a filament change is done, or to try it again, over the Bambu cloud. Sent only when the print is waiting on the AMS (paused) or no print runs. This physically moves a machine, so it asks a person first, from every door.",
+        scope: "workspace",
+        invokeHandler: "digifab.material-change-answer",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
+          device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          answer: { label: "done (the filament is in) or retry (try the change again)", type: "text", required: true },
         },
       },
     ],

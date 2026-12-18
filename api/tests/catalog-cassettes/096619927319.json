@@ -1,0 +1,25 @@
+{
+  "outcome": "hit",
+  "hit": {
+    "source": "upcitemdb",
+    "title": "Kirkland Signature Organic Extra Virgin Olive Oil 2 L",
+    "brand": "Kirkland Signature",
+    "model": null,
+    "description": "Organic extra virgin olive oil, 2 L bottle.",
+    "category": "Food, Beverages & Tobacco > Food Items > Cooking & Baking Ingredients > Cooking Oils > Olive Oil",
+    "image_url": "https://i5.walmartimages.com/asr/kirkland-signature-organic-extra-virgin-olive-oil-2-l.jpeg",
+    "raw": {
+      "ean": "0096619927319",
+      "title": "Kirkland Signature Organic Extra Virgin Olive Oil 2 L",
+      "upc": "096619927319",
+      "brand": "Kirkland Signature",
+      "color": "Black",
+      "size": "2 L",
+      "images": [
+        "https://i5.walmartimages.com/asr/kirkland-signature-organic-extra-virgin-olive-oil-2-l.jpeg",
+        "https://c1.neweggimages.com/ProductImageCompressAll1280/kirkland-organic-olive-oil-2l.jpg",
+        "https://ykso.co/images/kirkland-signature-organic-olive-oil.jpg"
+      ]
+    }
+  }
+}

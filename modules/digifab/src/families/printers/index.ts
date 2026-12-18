@@ -16,6 +16,13 @@ import { bambuLanCameras, readBambuLanAccess, removeBambuLanAccess, writeBambuLa
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { failureRouter } from "./api/failure.js";
 import { printRulesRouter } from "./api/print-rules.js";
+import { timelapseRouter, saveBedClearFor } from "./api/timelapse.js";
+import { timelapsesAmong } from "./timelapse/timelapse-service.js";
+import { onBedClear, decorateHistoryWith } from "../../print-seams.js";
+import { registerSetTimelapseAction } from "./api/set-timelapse-action.js";
+import { registerSetPrinterTimelapseAction } from "./api/set-printer-timelapse-action.js";
+import { registerListTimelapsesAction } from "./api/list-timelapses-action.js";
+import { registerPrintUpdateActions } from "./api/set-print-update-rule-action.js";
 import { BambuCloudDriver } from "./bambu/bambu-cloud-driver.js";
 import { startBambuPump } from "./bambu/bambu-pump.js";
 import { getBambuStatusMap } from "./bambu/bambu-status-store.js";
@@ -51,6 +58,8 @@ export const printersFamily: DigifabFamily = {
     { path: "/bambu", router: bambuRouter },
     // configurable print-update notifications (channels and rules)
     { path: "/print-rules", router: printRulesRouter },
+    // pictures kept while a printer with a camera prints, and the video at the end
+    { path: "/timelapse", router: timelapseRouter },
     // a machine's Printing profile (Services §14.3)
     { path: "/printing-profiles", router: printingProfilesRouter },
     // spools loaded on a printer, by slot
@@ -63,6 +72,12 @@ export const printersFamily: DigifabFamily = {
     registerTestDetectorAction();
     registerCheckForFailureAction();
     registerSetFailureDetectionAction();
+    registerSetTimelapseAction();
+    onBedClear((orgId, connectionId, deviceId, who) => saveBedClearFor(orgId, connectionId, deviceId, who));
+    decorateHistoryWith("timelapse", (db, items) => timelapsesAmong(db as never, items));
+    registerSetPrinterTimelapseAction();
+    registerListTimelapsesAction();
+    registerPrintUpdateActions();
     registerAnswerCameraWatchAction();
     registerSetCameraWatchAction();
     registerFindCameraAction();

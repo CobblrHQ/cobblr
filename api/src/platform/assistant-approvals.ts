@@ -1,0 +1,123 @@
+// Everything assistants are waiting on for one person, in one list, and the
+// batch answer to it (the approvals page).
+//
+// Two kinds wait here: a setting an assistant asked to change, and a print it
+// was refused starting. "Approve all" is the owner approving each one in turn:
+// every one re-checks its own gate (the person's own session, their role, its
+// own time limit and the printer as it is now), one failing never stops the
+// rest, and each result is reported. It only ever touches what is waiting,
+// unexpired and this person's in this workspace.
+
+import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
+import { ASSISTANT_SETTINGS, isAssistantSettingId } from "@cobblr/platform-contract/assistant-settings";
+import { meta } from "../db/meta.js";
+import { declineStartRequest, startStartRequest, type StartRequestDeps, realDeps } from "./assistant-start-requests.js";
+import { approveSettingRequest, declineSettingRequest, realSettingDeps, type SettingDeps } from "./assistant-setting-requests.js";
+import type { RequestKind } from "./assistant-request-notices.js";
+
+export interface ApprovalItem {
+  kind: RequestKind;
+  id: string;
+  /** Requests raised together share one. */
+  group_id: string | null;
+  assistant: string;
+  /** What is asked, in a sentence. */
+  title: string;
+  words: string | null;
+  asked_at: string;
+  expires_at: string;
+  note: string | null;
+}
+
+/** What waits for this person, oldest first. A request whose time is up is not listed. */
+export async function listApprovals(orgId: string, userId: string, now: Date = new Date()): Promise<ApprovalItem[]> {
+  const starts = await meta
+    .selectFrom("assistant_start_requests")
+    .selectAll()
+    .where("org_id", "=", orgId).where("user_id", "=", userId).where("status", "=", "waiting").where("expires_at", ">", now)
+    .orderBy("created_at", "asc").limit(50)
+    .execute();
+  const settings = await meta
+    .selectFrom("assistant_setting_requests")
+    .selectAll()
+    .where("org_id", "=", orgId).where("user_id", "=", userId).where("status", "=", "waiting").where("expires_at", ">", now)
+    .orderBy("created_at", "asc").limit(50)
+    .execute();
+  const iso = (d: Date) => new Date(d).toISOString();
+  const items: ApprovalItem[] = [
+    ...settings.map((r): ApprovalItem => ({
+      kind: "setting",
+      id: r.id,
+      group_id: r.group_id,
+      assistant: r.connection_name,
+      title: isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].asks(r.connection_name) : `${r.connection_name} asks to change ${r.setting}.`,
+      words: r.words,
+      asked_at: iso(r.created_at),
+      expires_at: iso(r.expires_at),
+      note: null,
+    })),
+    ...starts.map((r): ApprovalItem => ({
+      kind: "start",
+      id: r.id,
+      group_id: null,
+      assistant: r.connection_name,
+      title: `${r.connection_name} asked to start ${r.file} on ${r.printer}.`,
+      words: r.words,
+      asked_at: iso(r.created_at),
+      expires_at: iso(r.expires_at),
+      note: r.outcome && r.outcome.startsWith("not sent:") ? r.outcome : null,
+    })),
+  ];
+  return items.sort((a, b) => a.asked_at.localeCompare(b.asked_at));
+}
+
+export interface AnswerResult {
+  kind: RequestKind;
+  id: string;
+  ok: boolean;
+  message: string;
+}
+
+export interface ApprovalDeps {
+  start: StartRequestDeps;
+  setting: SettingDeps;
+  person: () => Promise<boolean>;
+}
+
+export const realApprovalDeps: ApprovalDeps = { start: realDeps, setting: realSettingDeps, person: () => isAPersonsOwnAnswer({}) };
+
+/** Answer several at once, one after another, as the person. `which` null means
+ *  everything now waiting; otherwise only those named, and only if they still
+ *  wait for THIS person in THIS workspace (an id from elsewhere is "not waiting"). */
+export async function answerApprovals(
+  orgId: string,
+  userId: string,
+  decision: "approve" | "decline",
+  which: Array<{ kind: RequestKind; id: string }> | null,
+  deps: ApprovalDeps = realApprovalDeps,
+): Promise<AnswerResult[]> {
+  const waiting = await listApprovals(orgId, userId, deps.setting.now());
+  const mayAnswer = new Set(waiting.map((w) => `${w.kind}:${w.id}`));
+  const targets = which === null ? waiting.map((w) => ({ kind: w.kind, id: w.id })) : which;
+  const results: AnswerResult[] = [];
+  const seen = new Set<string>();
+  for (const t of targets) {
+    const key = `${t.kind}:${t.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (!mayAnswer.has(key)) {
+      results.push({ kind: t.kind, id: t.id, ok: false, message: "That is not waiting for you any more." });
+      continue;
+    }
+    try {
+      const done =
+        t.kind === "setting"
+          ? decision === "approve" ? await approveSettingRequest(t.id, orgId, userId, deps.setting) : await declineSettingRequest(t.id, orgId, userId, deps.setting)
+          : decision === "approve" ? await startStartRequest(t.id, userId, deps.start) : await declineStartRequest(t.id, userId, deps.start);
+      results.push({ kind: t.kind, id: t.id, ok: done.ok, message: done.message });
+    } catch (err) {
+      results.push({ kind: t.kind, id: t.id, ok: false, message: (err as Error).message });
+    }
+  }
+  return results;
+}

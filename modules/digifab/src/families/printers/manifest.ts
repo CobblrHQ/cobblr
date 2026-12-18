@@ -10,7 +10,7 @@ export const printersManifest: FamilyManifest = {
     label: "Printers",
     description: "3D printers, FDM and resin: their own controls, finding them on the network, a resin print's washing and curing, watching a print for failure, a Bambu Lab account's live readings and print updates, the spools loaded on each printer, and Print this.",
     default: "on",
-    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles"],
+    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse"],
   },
   panels: [
     { part: "printers", id: "digifab:printing-profile", surface: "entity-detail-panel" as const, target: "machines:machine", title: "Printing profile", collections: ["3d-printers"], presence: true },
@@ -93,6 +93,119 @@ export const printersManifest: FamilyManifest = {
       argsSchema: {
         connection_id: { label: "Connection", type: "text", required: true },
         device_id: { label: "Device", type: "text", required: true },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-timelapse",
+      changes: "workspace",
+      // ADMIN-ONLY: the page's own route PUT /timelapse/settings is owner or admin (timelapse.ts); it decides what pictures of the workshop are kept and for how long
+      runBy: "admin",
+      examples: ["turn on timelapses for every printer with a camera", "keep timelapse videos for a year"],
+      undoable: true,
+      label: "Set print timelapses",
+      description:
+        "Turn timelapses on or off for the workspace's printers with a camera, and set how much space they may use and how many days pictures and videos are kept (pictures go first; a video outlives them).",
+      scope: "workspace",
+      invokeHandler: "digifab.set-timelapse",
+      userInvokable: true,
+      argsSchema: {
+        enabled: { label: "On (true) or off (false)", type: "boolean" },
+        max_mb: { label: "Most space to use, in megabytes", type: "number" },
+        picture_days: { label: "Days to keep single pictures", type: "number" },
+        video_days: { label: "Days to keep videos", type: "number" },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-printer-timelapse",
+      changes: "workspace",
+      // ADMIN-ONLY: the page's own route PUT /timelapse/printers/:connectionId/:deviceId is owner or admin (timelapse.ts)
+      runBy: "admin",
+      examples: ["stop making timelapses on the Mk4", "put the Bambu back on the workspace timelapse setting"],
+      undoable: true,
+      label: "Set a printer's timelapse",
+      description:
+        "Turn the timelapse on or off for one printer, or hand it back to the workspace setting. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-printer-timelapse",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+        mode: { label: "On, off, or follow the workspace", type: "text", required: true, choices: ["on", "off", "workspace"].map((value) => ({ value, label: value })) },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:list-timelapses",
+      changes: "records",
+      runBy: "member",
+      examples: ["show the timelapses from the Bambu", "do we have a timelapse of the last print"],
+      label: "List print timelapses",
+      description:
+        "List the timelapses kept for printers' prints, newest first: which print, which printer, how many pictures and whether its video is ready. Can be limited to one printer.",
+      scope: "workspace",
+      invokeHandler: "digifab.list-timelapses",
+      userInvokable: true,
+      effect: "none",
+      undoable: false,
+      argsSchema: {
+        connection_id: { label: "Connection (to limit to one printer)", type: "text" },
+        device_id: { label: "Device (to limit to one printer)", type: "text" },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:list-print-updates", // ACTION-TEMPLATE: its handler is registered with set-print-update-rule in families/printers/api/set-print-update-rule-action.ts, which shares how a channel is named
+      changes: "records",
+      runBy: "member",
+      examples: ["what print updates are set up", "which channel gets the Bambu's updates"],
+      label: "List print updates",
+      description:
+        "List the print-update rules and the channels they post to, with what each rule covers, how often it posts and whether it is on. Never shows a channel's address.",
+      scope: "workspace",
+      invokeHandler: "digifab.list-print-updates",
+      userInvokable: true,
+      effect: "none",
+      undoable: false,
+      argsSchema: {},
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-print-update-rule",
+      changes: "workspace",
+      // ADMIN-ONLY: the page's own routes POST and PATCH /print-rules/rules are owner or admin (print-rules.ts); a rule decides where pictures of the workshop are posted
+      runBy: "admin",
+      examples: ["post an update with a picture every 10 percent for every printer with a camera", "turn off the print updates for the Mk4"],
+      undoable: false,
+      label: "Set a print update rule",
+      description:
+        "Make or change a print-update rule: which printers it covers (all, one printer, a tag or a family), which existing channel it posts to, which events and how often, and whether it sends a picture. It never sets a channel's address and never runs a machine step.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-print-update-rule",
+      userInvokable: true,
+      argsSchema: {
+        rule_id: { label: "Rule to change (leave out to make a new one)", type: "text", oneOf: "target" },
+        label: { label: "Name of the rule", type: "text" },
+        scope_type: { label: "Which printers", type: "text", choices: ["all", "printer", "tag", "family"].map((value) => ({ value, label: value })) },
+        scope_value: { label: "The printer (connection:device), tag or family", type: "text" },
+        channel: { label: "Channel (its name, as list_print_updates shows it)", type: "text", oneOf: "target" },
+        every_percent: { label: "Post every this many percent", type: "number" },
+        every_layers: { label: "Post every this many layers", type: "number" },
+        every_minutes: { label: "Post every this many minutes", type: "number" },
+        photo: { label: "Send a picture", type: "boolean" },
+        enabled: { label: "On (true) or off (false)", type: "boolean" },
       },
     },
     {

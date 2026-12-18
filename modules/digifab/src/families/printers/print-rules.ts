@@ -15,6 +15,8 @@ import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
+import { printerTraits, scopeMatches, type PrinterTraits } from "./print-rule-scope.js";
+import { keepPost } from "./print-rule-posts.js";
 import { currentPicture, type CameraReader } from "./camera/camera-feed.js";
 import { takeCameraPicture } from "./camera/take-picture.js";
 
@@ -208,6 +210,7 @@ export async function fireRule(
   message: RuleMessage,
   facts: PrintFacts,
   hooks?: RuleHooks,
+  keep?: (post: { title: string; body: string; photo: Buffer | null }) => Promise<void>,
 ): Promise<void> {
   // PRE hook (e.g. chamber light on + settle) runs BEFORE the photo is grabbed.
   if (hooks?.pre?.length) await runSteps(orgId, connectionId, serial, hooks.pre);
@@ -246,6 +249,9 @@ export async function fireRule(
     const webhook = String(creds.webhook_url ?? "");
     if (webhook) await postDiscord(webhook, { title, body, event: facts.event, photo });
   }
+
+  // The post stays in Cobblr, words and picture (best-effort; never undoes the delivery).
+  if (keep) await keep({ title, body, photo }).catch(() => {});
 
   // POST hook (e.g. wait 1s, chamber light off) runs AFTER delivery.
   if (hooks?.post?.length) await runSteps(orgId, connectionId, serial, hooks.post);
@@ -311,7 +317,7 @@ export async function evaluatePrintRules(
     .innerJoin("digifab_channels as c", "c.id", "r.channel_id")
     .select([
       "r.id as rule_id", "r.scope_type", "r.scope_value", "r.events", "r.cadence",
-      "r.cap_minutes", "r.message", "r.pre_actions", "r.post_actions", "c.credentials_enc", "c.kind as channel_kind",
+      "r.cap_minutes", "r.message", "r.pre_actions", "r.post_actions", "c.credentials_enc", "c.kind as channel_kind", "c.label as channel_label",
     ])
     .where("r.enabled", "=", true)
     .where("c.enabled", "=", true)
@@ -339,11 +345,12 @@ export async function evaluatePrintRules(
     bed: t.bed,
   };
 
+  let traits: PrinterTraits | null = null;
   for (const r of rules) {
     try {
-      // Scope match: all printers, or this specific printer (tag/family later).
-      if (r.scope_type === "printer" && r.scope_value !== me) continue;
-      if (r.scope_type === "tag" || r.scope_type === "family") continue; // fast-follow
+      // Scope match: all printers, this printer, or a tag or family it belongs to.
+      if (r.scope_type === "tag" || r.scope_type === "family") traits ??= await printerTraits(db, connectionId, serial);
+      if (!scopeMatches(r.scope_type, r.scope_value, me, traits ?? { tags: [], family: [] })) continue;
       const events = (r.events ?? {}) as RuleEvents;
       if (!events[ev]) continue;
 
@@ -424,7 +431,8 @@ export async function evaluatePrintRules(
       // Fire DETACHED — the pre/post hook delays (light settle, etc.) must
       // never block the telemetry poll.
       const hooks: RuleHooks = { pre: (r.pre_actions ?? []) as RuleStep[], post: (r.post_actions ?? []) as RuleStep[] };
-      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, hooks).catch(() => {});
+      const keep = (post: { title: string; body: string; photo: Buffer | null }) => keepPost(db, orgId, { ruleId: r.rule_id, connectionId, serial, event: ev, channel: r.channel_label ?? null, ...post });
+      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, hooks, keep).catch(() => {});
     } catch {
       /* one rule/channel failing never breaks the poll */
     }

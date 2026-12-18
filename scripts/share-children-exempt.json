@@ -68,5 +68,6 @@
   "sales_payments": "What a customer paid the owner on a sale: the owner's own accounting, never carried when the order is shared.",
   "sales_returns": "What the owner took back and refunded on a sale: the owner's own accounting, never carried when the order is shared.",
   "sales_stock_draws": "Receipts for stock removed from this workspace: local recovery bookkeeping, never shared. Replaying them in another workspace would move its stock for the owner's sale.",
-  "tracking_measurements": "Measurements are records of their own kind (tracking:measurement), which a share cannot hold yet (#5911)."
+  "tracking_measurements": "Measurements are records of their own kind (tracking:measurement), which a share cannot hold yet (#5911).",
+  "digifab_timelapse_frames": "The pictures of a print are of the workshop's own floor and stay private to the workspace that took them; a shared record never carries them (#9911)."
 }

@@ -45,6 +45,7 @@ const isDir = (p) => {
 const pkgs = [
   "api",
   "packages/workspace-tools",
+  "packages/code-mode",
   ...readdirSync(join(root, "modules"))
     .map((m) => join("modules", m))
     .filter((p) => isDir(join(root, p, "src"))),

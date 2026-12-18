@@ -22,6 +22,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { CODE_MODE_TOOLS, codeDoorHeaders } from "@cobblr/code-mode";
 import { WORKSPACE_TOOLS, mcpParamsOf, mcpToolName } from "@cobblr/workspace-tools";
 import { CobblrApiError, type CobblrClient } from "./client.js";
 import { FULL_GRANT, offersOwnTool, offersWorkspaceTool, type TokenGrant } from "./offers.js";
@@ -458,6 +459,30 @@ export function registerTools(server: McpServer, client: CobblrClient, grant: To
   // invoke-action — direct here, permission-checked server-side; the in-app
   // chat routes the same writes through its user-confirm gate instead.)
   // ──────────────────────────────────────────────────────────────────────
+
+  // Code mode: cobblr_run and cobblr_types, from the one package the hosted
+  // endpoint registers them from. A script reads only, so a token that can
+  // only look is offered them too; each request a script makes carries the
+  // door mark that tells the api it is a script's.
+  for (const codeTool of CODE_MODE_TOOLS) {
+    server.registerTool(
+      codeTool.name,
+      { title: codeTool.title, description: codeTool.description, inputSchema: { ...workspaceArg, ...codeTool.params } },
+      async (args: Record<string, unknown>) => {
+        try {
+          const slug = client.resolveSlug(args.workspace as string | undefined);
+          const api = client.workspaceApi(slug, codeDoorHeaders());
+          const answer = await codeTool.run(
+            { api, slug, lookOnly: grant.access === "look", readerKey: api.readerScope ?? slug, offers: (t) => offersWorkspaceTool(t, grant) },
+            args,
+          );
+          return { content: [{ type: "text" as const, text: answer.text }], ...(answer.isError ? { isError: true } : {}) };
+        } catch (e) {
+          return fail(e);
+        }
+      },
+    );
+  }
 
   for (const tool of WORKSPACE_TOOLS) {
     if (!offersWorkspaceTool(tool, grant)) continue;

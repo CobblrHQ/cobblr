@@ -21,6 +21,7 @@ import { BambuCloud, BambuCloudError, type BambuRegion, BAMBU_REGIONS } from "./
 import { publishBambu, bambuLiveFacts } from "./bambu-pump.js";
 import { CONTROL_BLOCKED, cloudStartGate } from "./bambu-lock.js";
 import { startFromCard, type BambuTransport } from "./bambu-start-from-card.js";
+import { sendCloudCommand, type CloudCommand } from "./bambu-cloud-commands.js";
 
 /** Live controls a cloud Bambu exposes over MQTT. The printer's Authorization
  *  Control may still reject them (a printer-side decision); declaring them lets
@@ -193,6 +194,12 @@ export class BambuCloudDriver implements MachineDriver {
   async printFile(deviceId: string, file: string, opts: { bedClear?: boolean; plate?: number } = {}): Promise<CommandResult> {
     const name = this.storedFull.find((d) => d.serial === deviceId)?.name ?? this.stored.find((d) => d.serial === deviceId)?.name;
     return startFromCard(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), file, plate: opts.plate ?? 1, name, bedClear: opts.bedClear === true });
+  }
+  /** A heater, filament or AMS command over the cloud (bambu-cloud-commands.ts). Refuses, sending
+   *  nothing, for an out-of-range value, a printer with no live stream and one that is printing. */
+  async sendCloudCommand(deviceId: string, command: CloudCommand): Promise<CommandResult> {
+    const name = this.storedFull.find((d) => d.serial === deviceId)?.name ?? this.stored.find((d) => d.serial === deviceId)?.name;
+    return sendCloudCommand(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), name, command });
   }
   async resolvePlacement(): Promise<PlacementResolution> {
     return { kind: "none", matchedName: null, deviceIds: [] };

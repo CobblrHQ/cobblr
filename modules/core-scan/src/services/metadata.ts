@@ -45,6 +45,8 @@ export const IDENTIFY_OWNED_KEYS = [
   "serial_number",
   "barcode_source",
   "fields",
+  "name_from_listing",
+  "listing_images_tried",
   "model",
   "raw",
   "low_trust",

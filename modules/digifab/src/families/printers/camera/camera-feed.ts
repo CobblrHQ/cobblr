@@ -11,7 +11,7 @@
 //   WHEN IT STOPS  the printer stops printing (after one last look, so a finish is seen), or no reader wants
 //                  a picture. The sweep starts it again when one does.
 //   HOW READERS    registerCameraReader({ id, wantsEvery, accept, stateChanged? }); ./readers.ts has the first two
-//                  (the failure watch and the print-update rules); the timelapse (#9911) registers a third.
+//                  (the failure watch and the print-update rules); the timelapse (#9911) is the third, in ../timelapse/.
 import { randomUUID } from "node:crypto";
 import type { Kysely, Updateable } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -37,6 +37,8 @@ export interface FeedPrint {
   remainingMin: number | null;
   nozzle: number | null;
   bed: number | null;
+  /** The chamber light, when the source says (none does yet: the timelapse keeps it when one does). */
+  light?: boolean | null;
 }
 
 export interface Picture {
@@ -55,11 +57,11 @@ export interface Picture {
 export interface CameraReader {
   id: string;
   /** Seconds between pictures this reader wants for this printer, or null when it wants none now. */
-  wantsEvery(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<number | null>;
+  wantsEvery(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string, print?: FeedPrint): Promise<number | null>;
   /** One picture. Must not throw for the feed's sake: a reader failing never stops the others. */
   accept(db: Kysely<DigifabDB>, picture: Picture): Promise<void>;
   /** The printer's state changed (printing to completed, and so on), with or without a picture. */
-  stateChanged?(db: Kysely<DigifabDB>, change: { orgId: string; connId: string; deviceId: string; prev: string | null; print: FeedPrint; printKey: string | null }): Promise<void>;
+  stateChanged?(db: Kysely<DigifabDB>, change: { orgId: string; connId: string; deviceId: string; prev: string | null; print: FeedPrint; printKey: string | null; at?: Date }): Promise<void>;
 }
 
 const readers = new Map<string, CameraReader>();
@@ -126,7 +128,7 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
 
   if (prevState !== nextState) {
     for (const r of cameraReaders()) {
-      await r.stateChanged?.(db, { orgId, connId, deviceId, prev: prevState, print, printKey }).catch((e) => console.warn(`[digifab] camera reader ${r.id} state change failed:`, (e as Error).message));
+      await r.stateChanged?.(db, { orgId, connId, deviceId, prev: prevState, print, printKey, at: now }).catch((e) => console.warn(`[digifab] camera reader ${r.id} state change failed:`, (e as Error).message));
     }
   }
 
@@ -137,7 +139,7 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
 
   const wants = new Map<string, number>();
   for (const r of cameraReaders()) {
-    const every = await r.wantsEvery(db, orgId, connId, deviceId).catch(() => null);
+    const every = await r.wantsEvery(db, orgId, connId, deviceId, print).catch(() => null);
     if (every != null && every > 0) wants.set(r.id, Math.max(MIN_LOOK_SEC, every));
   }
   if (!wants.size) {

@@ -178,7 +178,7 @@ export async function syncManifestRegistries(): Promise<{
       editor: false,
       args_schema: a.args_schema,
       undoable: a.undoable ?? false,
-      effect: null,
+      effect: a.effect ?? null,
       owner_may_allow: null,
       examples: a.examples ?? [],
       version: a.version,

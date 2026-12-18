@@ -35,6 +35,7 @@ import { floorRouter } from "./floor.js";
 import { registerMakeActions } from "../make-actions.js";
 import { registerDeviceSeam } from "./device-provider.js";
 import { asyncHandler } from "./util.js";
+import { answerDriverSaid } from "./driver-said.js";
 import { tenantContext } from "../db.js";
 import { extractPlateMetadata } from "../library/extract-metadata.js";
 
@@ -92,8 +93,11 @@ import { registerUnlinkDeviceAction } from "./unlink-device-action.js";
 import { registerRefreshConnectionDevicesAction } from "./refresh-connection-devices-action.js";
 import { registerLinkDeviceAction } from "./link-device-action.js";
 import { registerPrintFromCardAction } from "./print-from-card-action.js";
+import { registerBambuCloudCommandActions } from "./bambu-cloud-command-actions.js";
 
 registerPrintFromCardAction();
+
+registerBambuCloudCommandActions();
 
 registerLinkDeviceAction();
 
@@ -176,5 +180,8 @@ router.get(
     });
   }),
 );
+
+// Last, so every route above that lets a driver's own sentence escape answers it, never a 500.
+router.use(answerDriverSaid);
 
 export default router;

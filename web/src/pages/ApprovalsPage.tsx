@@ -1,0 +1,114 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { errorSentence, useToast, usePageTitle } from "@cobblr/platform-web";
+import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { api, type AssistantApproval } from "../lib/api";
+
+type Result = { kind: "setting" | "start"; id: string; ok: boolean; message: string };
+const keyOf = (a: { kind: string; id: string }) => `${a.kind}:${a.id}`;
+
+/** Everything the owner's assistants are waiting on, in one place: settings they
+ *  asked to change and prints they were refused starting. Approve or decline one,
+ *  tick several, or take them all; each is answered as the owner, in turn, and
+ *  each result is shown. Only a signed-in person can answer (the route refuses
+ *  every assistant), so nothing here can be pressed for them. */
+export function ApprovalsPage() {
+  usePageTitle("Approvals");
+  const { activeSlug } = useActiveOrg();
+  const slug = activeSlug ?? "";
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [busy, setBusy] = useState(false);
+  const [results, setResults] = useState<Result[]>([]);
+  const list = useQuery({
+    queryKey: ["assistant-approvals", slug],
+    queryFn: () => api.listAssistantApprovals(slug),
+    enabled: !!slug,
+    refetchInterval: 30_000,
+  });
+  const items: AssistantApproval[] = list.data?.items ?? [];
+
+  const answer = async (decision: "approve" | "decline", which: AssistantApproval[] | "all") => {
+    setBusy(true);
+    try {
+      const r = await api.answerAssistantApprovals(slug, which === "all" ? { decision, all: true } : { decision, items: which.map((w) => ({ kind: w.kind, id: w.id })) });
+      setResults((prev) => [...r.results, ...prev]);
+      const failed = r.results.filter((x) => !x.ok).length;
+      if (failed) toast.error(`${failed} of ${r.results.length} could not be ${decision === "approve" ? "approved" : "declined"}. See the list below.`);
+      else toast.success(r.results.length === 1 ? r.results[0]!.message : `${r.results.length} ${decision === "approve" ? "approved" : "declined"}.`);
+      setPicked(new Set());
+    } catch (err) {
+      toast.error(errorSentence(err));
+    } finally {
+      setBusy(false);
+      void qc.invalidateQueries({ queryKey: ["assistant-approvals", slug] });
+      void qc.invalidateQueries({ queryKey: ["attention", slug] });
+    }
+  };
+  const chosen = items.filter((i) => picked.has(keyOf(i)));
+  const toggle = (i: AssistantApproval) =>
+    setPicked((p) => {
+      const n = new Set(p);
+      if (n.has(keyOf(i))) n.delete(keyOf(i));
+      else n.add(keyOf(i));
+      return n;
+    });
+
+  if (list.isLoading) return <p role="status">Loading what your assistants are waiting on…</p>;
+  if (list.isError) return <p role="alert">{errorSentence(list.error)}</p>;
+  return (
+    <div className="space-y-4" data-testid="approvals-page">
+      <p className="text-sm text-muted">
+        Things your AI assistants asked for. Nothing changes and nothing starts until you approve it here. The words quoted are the assistant's report of what you said; they cannot be checked as yours.
+      </p>
+      {items.length === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
+      {items.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          <button type="button" disabled={busy || chosen.length === 0} onClick={() => void answer("approve", chosen)} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
+            Approve selected{chosen.length ? ` (${chosen.length})` : ""}
+          </button>
+          <button type="button" disabled={busy} onClick={() => void answer("approve", "all")} className="min-h-11 rounded-lg border border-line px-4 text-sm font-medium disabled:opacity-50">
+            Approve all ({items.length})
+          </button>
+        </div>
+      )}
+      <ul className="space-y-3">
+        {items.map((i) => (
+          <li key={keyOf(i)} data-testid="approval-row" className="rounded-xl border border-line bg-surface p-3 space-y-2">
+            <label className="flex items-start gap-3">
+              <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />
+              <span className="min-w-0 space-y-1">
+                <span className="block text-sm font-medium break-words">{i.title}</span>
+                {i.words && <span className="block text-xs break-words">Your words, as the assistant quotes them: “{i.words}”</span>}
+                {i.note && <span className="block text-xs text-muted break-words">{i.note}</span>}
+                <span className="block text-xs text-muted">Asked {new Date(i.asked_at).toLocaleString()} · lapses {new Date(i.expires_at).toLocaleString()}</span>
+              </span>
+            </label>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" disabled={busy} onClick={() => void answer("approve", [i])} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
+                {i.kind === "start" ? "Start" : "Approve"}
+              </button>
+              <button type="button" disabled={busy} onClick={() => void answer("decline", [i])} className="min-h-11 rounded-lg border border-line px-4 text-sm disabled:opacity-50">
+                {i.kind === "start" ? "Don't start" : "Decline"}
+              </button>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {results.length > 0 && (
+        <section aria-label="Results" className="space-y-1">
+          <h2 className="text-sm font-semibold">Results</h2>
+          <ul className="space-y-1">
+            {results.map((r) => (
+              <li key={`${keyOf(r)}-${r.message}`} data-testid="approval-result" className={`text-sm break-words ${r.ok ? "" : "text-ember-700 dark:text-ember-300"}`}>
+                {r.ok ? "Done: " : "Not done: "}
+                {r.message}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -116,7 +116,7 @@ export class CobblrClient {
   /** A WorkspaceApi (the @cobblr/workspace-tools transport seam) bound to one
    *  workspace. Non-throwing on HTTP errors — registry tools turn a status
    *  into an honest { ok:false, error } result themselves. */
-  workspaceApi(slug: string): WorkspaceApi {
+  workspaceApi(slug: string, marks: Record<string, string> = {}): WorkspaceApi {
     const base = `${this.cfg.baseUrl}/orgs/${encodeURIComponent(slug)}`;
     const token = this.cfg.token;
     // The install this server talks to is the one the person uses, so its
@@ -135,6 +135,9 @@ export class CobblrClient {
             headers: {
               authorization: `Bearer ${token}`,
               "x-cobblr-client": "mcp",
+              // A script's door mark (cobblr_run), or nothing: it only ever
+              // makes the request less trusted at the api.
+              ...marks,
               ...(body !== undefined ? { "content-type": "application/json" } : {}),
               ...requestHeaders(opts),
             },

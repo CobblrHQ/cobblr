@@ -463,6 +463,22 @@ export const integrationsApi = {
   setAssistantMayStart: (slug: string, kind: "token" | "grant", id: string, enabled: boolean) =>
     request<{ ok: true; may_start_prints: boolean }>("PUT", `/orgs/${slug}/assistant-connections/${kind}/${id}/may-start-prints`, { enabled }), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
+  /** Tap Start or Don't start on a print an assistant was refused starting (assistant-start-requests.ts). */
+  answerAssistantStart: (slug: string, id: string, answer: "start" | "decline") =>
+    request<{ ok: true; message: string }>("POST", `/orgs/${slug}/assistant-start-requests/${id}/${answer}`, {}), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** Everything assistants are waiting on this person for, both kinds (assistant-approvals.ts). */
+  listAssistantApprovals: (slug: string) =>
+    request<{ items: AssistantApproval[] }>("GET", `/orgs/${slug}/assistant-approvals`), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** Approve or decline several at once (or all), each as the person, each result reported. */
+  answerAssistantApprovals: (slug: string, body: { decision: "approve" | "decline"; all?: boolean; items?: Array<{ kind: "setting" | "start"; id: string }> }) =>
+    request<{ results: Array<{ kind: "setting" | "start"; id: string; ok: boolean; message: string }> }>("POST", `/orgs/${slug}/assistant-approvals/answer`, body), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** Approve or decline one setting an assistant asked to change. */
+  answerAssistantSetting: (slug: string, id: string, answer: "approve" | "decline") =>
+    request<{ ok: true; message: string }>("POST", `/orgs/${slug}/assistant-setting-requests/${id}/${answer}`, {}), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
   // Personal (user-scoped) connections — BYO AI creds routed to your workspaces.
   listConnections: () =>
     request<{ items: UserConnection[] }>("GET", "/me/connections"),
@@ -802,3 +818,16 @@ export const integrationsApi = {
   cancelServiceJob: (slug: string, id: string) =>
     request<ServiceJob>("POST", `/orgs/${slug}/services/jobs/${encodeURIComponent(id)}/cancel`, {}),
 };
+
+/** One thing an assistant is waiting on the owner for (assistant-approvals.ts). */
+export interface AssistantApproval {
+  kind: "setting" | "start";
+  id: string;
+  group_id: string | null;
+  assistant: string;
+  title: string;
+  words: string | null;
+  asked_at: string;
+  expires_at: string;
+  note: string | null;
+}

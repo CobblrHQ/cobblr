@@ -71,7 +71,8 @@ export async function fetchAuthBlobUrl(path: string): Promise<string | null> {
   try {
     const token = getToken();
     const res = await fetch(`/api/v1${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
-    if (!res.ok) return null;
+    // A camera with no picture right now answers JSON ({ available: false, reason }): a handled 200, no frame.
+    if (!res.ok || (res.headers.get("content-type") ?? "").includes("application/json")) return null;
     return URL.createObjectURL(await res.blob());
   } catch {
     return null;

@@ -3,7 +3,8 @@ import { bedClearRecorded } from "./bed-clear.js";
 import { machineHoldRefusal } from "../core/holds.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
-import { plainDriverError } from "../job-truth.js";
+import { DriverSaid, plainDriverError } from "../job-truth.js";
+import { CAMERA_UNREACHABLE } from "./driver-said.js";
 import { runBench } from "../bench.js";
 // /api/v1/orgs/:slug/modules/digifab/fleet — the live floor view.
 //
@@ -43,6 +44,7 @@ import type { DigifabDB } from "../db.js";
 import { readCachedList, readCachedInfo, refreshList, ensureInfo, ensureWarming } from "../printer-file-cache.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { fetchDevicesCached, withTimeout } from "./fleet-device-cache.js";
+import { runBedClearHooks } from "../print-seams.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
 
 export const fleetRouter = Router({ mergeParams: true });
@@ -459,6 +461,8 @@ fleetRouter.post(
     }
     // DETACHED: a nudge to the assign worker; its own sweep assigns the same work
     void import("../assign-worker.js").then((m) => m.kickAssign(orgId)).catch(() => {});
+    // The tap is a person's word, not proof: keep a picture of the bed with who said it.
+    await runBedClearHooks(orgId, connectionId, deviceId, { name: "tapped Bed is clear", userId: sessionUser(req)?.id ?? null });
     res.json({ ok: true, outcome, resumed: held.length });
   }),
 );
@@ -842,23 +846,28 @@ fleetRouter.get(
     const lan = await familyPreferredDriver(orgId, req.params.connectionId!, req.params.deviceId!);
     const setting = await tenantDb(req).selectFrom("digifab_device_settings").select("camera_url")
       .where("connection_id", "=", req.params.connectionId!).where("remote_device_id", "=", req.params.deviceId!).executeTakeFirst();
-    const source = await cameraSourceFor(
-      lan,
-      setting?.camera_url,
-      () => buildDriverById(tenantDb(req), orgId, req.params.connectionId!),
-      async (driver) => (await fetchDevicesCached(tenantDb(req), driver, req.params.connectionId!)).devices.find((x) => x.id === req.params.deviceId)?.camera_url,
-    );
-    if (!source) return void res.status(501).json({ error: { code: "no_camera", message: "no camera address saved for this machine" } });
+    let source: Awaited<ReturnType<typeof cameraSourceFor>>;
+    try {
+      source = await cameraSourceFor(
+        lan,
+        setting?.camera_url,
+        () => buildDriverById(tenantDb(req), orgId, req.params.connectionId!),
+        async (driver) => (await fetchDevicesCached(tenantDb(req), driver, req.params.connectionId!)).devices.find((x) => x.id === req.params.deviceId)?.camera_url,
+      );
+    } catch (e) { if (!(e instanceof DriverSaid)) throw e; return void res.json({ available: false, code: "camera_unreachable", reason: CAMERA_UNREACHABLE }); }
+    if (!source) return void res.json({ available: false, code: "no_camera", reason: "No camera address is saved for this machine" });
     if ("address" in source) {
       const frame = await frameFromAddress(source.address);
-      if (!frame) return void res.status(502).json({ error: { code: "camera_failed", message: "the camera did not answer with a picture. Check its address is a snapshot or MJPEG stream URL." } });
+      if (!frame) return void res.json({ available: false, code: "camera_failed", reason: "The camera did not answer with a picture. Check its address is a snapshot or MJPEG stream URL." });
       // DETACHED: caching the frame for the next open; the frame is served without it
       if (frame.type === "image/jpeg") void putSnapshot(tenantDb(req), req.params.connectionId!, req.params.deviceId!, frame.bytes).catch(() => {});
       return void res.set("Content-Type", frame.type).set("Cache-Control", "no-store").send(frame.bytes);
     }
     const driver = source.driver;
-    const jpeg = await driver.getCameraFrame!();
-    if (!jpeg || jpeg.length === 0) return void res.status(502).json({ error: { code: "camera_failed", message: "couldn't grab a camera frame" } });
+    let jpeg: Buffer | null;
+    try { jpeg = await driver.getCameraFrame!(); }
+    catch (e) { if (!(e instanceof DriverSaid)) throw e; return void res.json({ available: false, code: "camera_unreachable", reason: CAMERA_UNREACHABLE }); }
+    if (!jpeg || jpeg.length === 0) return void res.json({ available: false, code: "camera_failed", reason: "Couldn't grab a camera frame" });
     // A manager's snapshot can be a PNG (PrusaLink's is).
     const png = jpeg[0] === 0x89 && jpeg[1] === 0x50;
     // Cache the frame so the next modal-open can show it INSTANTLY (via /snapshot)

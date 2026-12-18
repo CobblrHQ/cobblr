@@ -27,7 +27,7 @@ export interface RequestActor {
    *  client, the relay grant, Cobb's own calls) or, for the api calling
    *  itself, the door of the request that made the call. A person's own
    *  confirmation is only ever answered with this null (person-door.ts). */
-  assistant?: "mcp" | "relay" | "assistant" | null;
+  assistant?: "mcp" | "relay" | "code" | "assistant" | null;
 }
 
 const storage = new AsyncLocalStorage<RequestActor>();

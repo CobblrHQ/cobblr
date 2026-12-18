@@ -13,6 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cobblr/code-mode": "workspace:*",
     "@cobblr/core-authoring": "workspace:*",
     "@cobblr/core-scan": "workspace:*",
     "@cobblr/platform-contract": "workspace:*",

@@ -35,6 +35,7 @@ COPY packages/platform-contract/package.json ./packages/platform-contract/
 COPY packages/platform-net/package.json ./packages/platform-net/
 COPY packages/platform-web/package.json ./packages/platform-web/
 COPY packages/workspace-tools/package.json ./packages/workspace-tools/
+COPY packages/code-mode/package.json ./packages/code-mode/
 COPY packages/thermal-print/package.json ./packages/thermal-print/
 COPY modules/inventory/package.json ./modules/inventory/
 COPY modules/labels/package.json ./modules/labels/
@@ -99,6 +100,9 @@ COPY packages/platform-net ./packages/platform-net
 # ships dist (built by the fast-build pass below) — type-stripping cannot
 # follow its internal .js relative imports.
 COPY packages/workspace-tools ./packages/workspace-tools
+# code-mode: cobblr_run's sandbox. Ships dist like workspace-tools, plus src/child.mjs,
+# the plain-JavaScript child the sandbox forks (found beside dist, never built).
+COPY packages/code-mode ./packages/code-mode
 # The known-model table: labels reads it to size media to the printer.
 COPY packages/thermal-print ./packages/thermal-print
 
@@ -216,6 +220,7 @@ COPY --from=builder /app/api/package.json ./api/
 COPY --from=builder /app/packages/platform-contract ./packages/platform-contract
 COPY --from=builder /app/packages/platform-net ./packages/platform-net
 COPY --from=builder /app/packages/workspace-tools ./packages/workspace-tools
+COPY --from=builder /app/packages/code-mode ./packages/code-mode
 # Each module ships its compiled dist/ + migrations/ alongside its
 # package.json. The loader resolves package.json#main to dist/module.js.
 COPY --from=builder /app/modules ./modules

@@ -317,3 +317,11 @@ export interface ManagerConfig {
 }
 
 export type MachineDriverFactory = (cfg: ManagerConfig) => MachineDriver;
+
+/** A heater, filament or AMS command a cloud Bambu driver may be sent (families/printers/bambu/bambu-cloud-commands.ts decides whether it is). */
+export type CloudCommand =
+  | { kind: "nozzle_temp"; value: number }
+  | { kind: "bed_temp"; value: number }
+  | { kind: "load_filament"; tray?: number; temperature?: number }
+  | { kind: "unload_filament"; temperature?: number }
+  | { kind: "filament_answer"; answer: "done" | "retry" };

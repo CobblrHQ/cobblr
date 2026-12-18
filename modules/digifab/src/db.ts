@@ -223,6 +223,8 @@ export interface DigifabDeviceSettingsTable {
   /** What an hour of this printer costs, in hour_rate_currency (0078). */
   hour_rate: string | null;
   hour_rate_currency: string | null;
+  /** null = follow the workspace timelapse setting; false = this printer is off (0102). */
+  timelapse: boolean | null;
   /** This printer's own camera-watch switch (0101): null follows the workspace, false is its off switch. */
   camera_watch: boolean | null;
   created_at: Generated<Date>;

@@ -26,6 +26,7 @@ import { PrintUpdatesPanel } from "./PrintUpdatesPanel";
 import { Combobox } from "../components/Combobox";
 import { BambuSignInAgainButton, BambuSignInAgainModal } from "../components/BambuSignInAgain";
 import { bambuSignInExpired } from "../lib/bambu-sign-in";
+import { TimelapsePanel, TIMELAPSE_QUERY } from "../features/digifab/TimelapsePanel";
 import { CreateConnectionModal, FleetView, PrintDetailModal, LIBRARY_DRAG_MIME, fetchAllMachines } from "../features/digifab/fleet";
 import { useReprint } from "../features/digifab/useReprint";
 import { ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
@@ -925,12 +926,14 @@ function SetupPanels({ slug }: { slug: string }) {
     { queryKey: ["digifab-pools", slug], queryFn: () => api.listDigifabPools(slug) },
     { queryKey: ["digifab-channels", slug], queryFn: () => api.listDigifabChannels(slug) },
     { queryKey: ["digifab-rules", slug], queryFn: () => api.listDigifabRules(slug) },
+    TIMELAPSE_QUERY(slug),
   ] });
   if (reads.some((r) => r.isPending)) return <div className="text-sm text-muted">Loading pools and print updates…</div>;
   return <>
     <PoolsSection slug={slug} />
     <PrintUpdatesPanel slug={slug} />
     <FailureDetectionPanel slug={slug} />
+    <TimelapsePanel slug={slug} />
   </>;
 }
 

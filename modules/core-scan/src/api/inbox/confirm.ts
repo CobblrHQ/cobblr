@@ -1282,6 +1282,7 @@ confirmRouter.post(
         const thumbPath = commitThumbPath(ctx.org.slug, {
           userPhotoFileIds: userPhotos,
           barcodeFrameFileIds: barcodeFrames,
+          lastResortFileIds: barcodeFrames.filter((fid) => fid !== uncutGroupShot(row)),
           catalogImageFileId: row.catalog_image_file_id,
           catalogImageUrl: row.catalog_image_url,
           colorHex: committedColor,
@@ -1769,7 +1770,14 @@ confirmRouter.post(
       // line worst case, reported 2026-07-25). A raw catalog URL can be hotlink-blocked
       // and render broken, so we ALSO kick off a background download that repoints
       // the part at a stored same-origin file once it lands — commit stays fast.
-      const imagePath = committedImagePath(ctx.org.slug, row.catalog_image_file_id, row.catalog_image_url);
+      // The same choice every filing makes (commitThumbPath): a catalogue
+      // picture first, the scan's own photo only as the last resort (#9925).
+      const imagePath = commitThumbPath(ctx.org.slug, {
+        userPhotoFileIds: [],
+        catalogImageFileId: row.catalog_image_file_id,
+        catalogImageUrl: row.catalog_image_url,
+        lastResortFileIds: row.image_file_id && row.image_file_id !== uncutGroupShot(row) ? [row.image_file_id] : [],
+      });
       if (imagePath) fields.image_path = imagePath;
       if (!row.catalog_image_file_id && row.catalog_image_url) {
         const url = row.catalog_image_url;

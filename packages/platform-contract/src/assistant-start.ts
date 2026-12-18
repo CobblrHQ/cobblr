@@ -78,3 +78,30 @@ export function missingStartSentence(missing: readonly string[]): string {
 export function normaliseWords(words: string): string {
   return words.trim().toLowerCase().replace(/\s+/g, " ");
 }
+
+// ── a refused start leaves a confirm (#9928) ─────────────────────────────
+
+/** How long a start request an assistant left waits for its owner. */
+export const START_REQUEST_TTL_MS = 30 * 60_000;
+
+/** The platform actions behind the two buttons on the owner's card. Only the
+ *  person the request is for can press them (assistant-start-requests.ts). */
+/** The entity type a start request's notification names (its subject). */
+export const START_REQUEST_SUBJECT = "assistant_start_request";
+export const START_REQUEST_START_ACTION = "platform:start-assistant-request";
+export const START_REQUEST_DECLINE_ACTION = "platform:decline-assistant-request";
+
+/** What a refused assistant is told once a request is waiting for its owner. */
+export function startRequestWaitingSentence(requestId: string, stillWaiting: boolean): string {
+  return `${stillWaiting ? "That request is still waiting" : "A request is waiting"} for the owner in Cobblr (request ${requestId}). Nothing starts until they tap Start there; it lapses in 30 minutes. Do not call again to push it: tell the owner to look at their notifications.`;
+}
+
+/** The sentence a refused start gets when the call carried none of the owner's
+ *  words: no request is raised, so nothing is waiting for anyone. */
+export const START_REQUEST_NEEDS_WORDS =
+  "Nothing was asked of the owner, because the call quoted none of their words. If the owner asked you to start this print, call again with authorization { words: what the owner said, quoted } and Cobblr will ask them to approve it in their notifications. Do not ask for approval on your own initiative.";
+
+/** What a refused assistant is told once a request is waiting, with its time. */
+export function startRequestWaitingUntil(requestId: string, stillWaiting: boolean, expiresAtIso: string): string {
+  return `${startRequestWaitingSentence(requestId, stillWaiting)} It lapses at ${expiresAtIso}. Read how it went with platform:read-assistant-requests (request_id ${requestId}).`;
+}

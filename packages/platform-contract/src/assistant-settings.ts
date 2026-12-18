@@ -1,0 +1,46 @@
+// A setting an assistant may ask its owner to change (#9913 follow-up).
+//
+// The owner should never have to hunt through menus for a switch the
+// assistant needs. The assistant asks, quoting the owner's words; Cobblr
+// stores the request and asks the owner to approve it in a notification and on
+// the approvals page. Only the owner, in their own signed-in session, can
+// approve: no assistant, token or app approves anything.
+//
+// The list is closed on purpose. A setting an assistant may ask for is a
+// decision made here, one row, and the api's registry (assistant-setting-
+// requests.ts) must give it an `apply` or the types refuse to compile.
+
+export const ASSISTANT_SETTING_IDS = ["may-start-prints"] as const;
+export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
+
+export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
+  return typeof v === "string" && (ASSISTANT_SETTING_IDS as readonly string[]).includes(v);
+}
+
+/** What the owner reads about each setting an assistant may ask for. */
+export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; asks: (who: string) => string; alreadyOn: string }> = {
+  "may-start-prints": {
+    label: "May start prints when I tell it to",
+    asks: (who) => `${who} asks to be allowed to start prints when you tell it to.`,
+    alreadyOn: "This connection is already allowed to start prints when the owner tells it to.",
+  },
+};
+
+/** How long a setting request waits: long enough to be answered in a batch. */
+export const SETTING_REQUEST_TTL_MS = 24 * 60 * 60_000;
+
+export const SETTING_REQUEST_SUBJECT = "assistant_setting_request";
+export const SETTING_REQUEST_APPROVE_ACTION = "platform:approve-setting-request";
+export const SETTING_REQUEST_DECLINE_ACTION = "platform:decline-setting-request";
+export const REQUEST_SETTING_ACTION = "platform:request-setting-change";
+export const READ_REQUESTS_ACTION = "platform:read-assistant-requests";
+
+export const APPROVALS_PATH = "/approvals";
+
+export const SETTING_WORDS_NEEDED =
+  "Nothing was asked of the owner, because the call quoted none of their words. If the owner asked for this, call again with words: what the owner said, quoted. Do not ask for a setting on your own initiative.";
+
+export function waitingSettingSentence(ids: Array<{ id: string; setting: string; expires_at: string }>, group: string | null): string {
+  const list = ids.map((r) => `${r.setting} (request ${r.id}, lapses ${r.expires_at})`).join("; ");
+  return `Waiting for the owner to approve in Cobblr: ${list}${group ? ` [group ${group}]` : ""}. Nothing changes until they do. Do not ask again to push it; read the outcome with ${READ_REQUESTS_ACTION}.`;
+}

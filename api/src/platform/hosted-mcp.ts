@@ -22,6 +22,7 @@
 
 import { createHash } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
+import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool } from "@cobblr/code-mode";
 import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, WORKSPACE_TOOLS, jsonSchemaOf, mcpParamsOf, mcpToolName, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import { instanceOfGrants, signMcpWriteGrant, verifySession } from "../auth/jwt.js";
@@ -63,8 +64,17 @@ const LIST_WORKSPACES = {
   inputSchema: { type: "object", properties: {} },
 };
 
+/** cobblr_run and cobblr_types: code mode, from the one package the stdio
+ *  server also registers them from. Not registry tools (a script is not a
+ *  workspace read), so they are added here beside the registry's. */
+const CODE_MODE_SPECS = CODE_MODE_TOOLS.map((t) => {
+  const schema = jsonSchemaOf(t.params) as { type: string; properties?: Record<string, unknown>; required?: string[] };
+  return { name: t.name as string, description: t.description, inputSchema: { ...schema, properties: { ...WORKSPACE_PROP, ...(schema.properties ?? {}) } } };
+});
+
 export const HOSTED_MCP_TOOLS = [
   LIST_WORKSPACES,
+  ...CODE_MODE_SPECS,
   ...WORKSPACE_TOOLS.map((t) => {
     const schema = jsonSchemaOf(mcpParamsOf(t)) as {
       type: string;
@@ -127,7 +137,7 @@ function slugOf(args: Json, defaultSlug: string | null): string {
 /** The caller's Bearer, bound to one workspace — the seam every registry tool
  *  executes against. Auth and permissions stay entirely the api's: this proxies
  *  to its OWN REST surface with the user's token and adds nothing. */
-function workspaceApiFor(token: string, slug: string): WorkspaceApi {
+function workspaceApiFor(token: string, slug: string, marks: Record<string, string> = {}): WorkspaceApi {
   // The caller is outside this box, so only the public address is a link it
   // can open; with none configured, tools say "file ids only".
   const origin = publicBaseUrl();
@@ -146,6 +156,9 @@ function workspaceApiFor(token: string, slug: string): WorkspaceApi {
           // the stdio server already says it. A relay grant is the assistant
           // whatever this says.
           "x-cobblr-client": "mcp",
+          // A script's door mark (codeDoorHeaders), or nothing: it can only
+          // make the request less trusted, never more (ai-door.ts).
+          ...marks,
           ...(body !== undefined ? { "content-type": "application/json" } : {}),
           ...requestHeaders(opts),
         },
@@ -374,13 +387,38 @@ function withoutRetryId(args: Json): Json {
   return rest;
 }
 
+/** A tool answer that is already the text the model reads, never JSON-quoted
+ *  again: a script's output, or its refusal in a sentence. */
+class RawAnswer {
+  readonly text: string;
+  readonly isError: boolean;
+  constructor(a: { text: string; isError: boolean }) {
+    this.text = a.text;
+    this.isError = a.isError;
+  }
+}
+
 async function callTool(name: string, args: Json, token: string, defaultSlug: string | null): Promise<unknown> {
   // The one non-workspace tool.
   if (name === "cobblr_list_workspaces") return rest(token, "GET", "/orgs");
 
-  const tool = toolFromMcpName(name);
-  if (!tool) throw new Error(`Unknown tool: ${name}`);
+  const codeTool = codeModeTool(name);
+  const tool = codeTool ? undefined : toolFromMcpName(name);
+  if (!codeTool && !tool) throw new Error(`Unknown tool: ${name}`);
   const caller = await callerOf(token);
+  if (codeTool) {
+    // Reads only, so a token that can only look runs a script too. The
+    // script's own requests are this caller's, with its door marked "code".
+    const slug =
+      caller.kind === "grant"
+        ? caller.slug
+        : caller.kind === "held" && caller.slug
+          ? heldSlug(caller.slug, args)
+          : slugOf(args, defaultSlug);
+    const api = workspaceApiFor(token, slug, codeDoorHeaders());
+    return new RawAnswer(await codeTool.run({ api, slug, lookOnly: caller.kind === "grant" || (caller.kind === "held" && caller.lookOnly), readerKey: api.readerScope ?? slug }, args));
+  }
+  if (!tool) throw new Error(`Unknown tool: ${name}`);
   // A grant is pinned to ONE workspace server-side; honour that here too, so a
   // `workspace` argument can never aim the call — or the write grant minted for
   // it — at a different workspace than the one the user is chatting in.
@@ -485,6 +523,7 @@ export async function dispatch(msg: Json, token: string, defaultSlug: string | n
       const args = (params?.arguments as Json) ?? {};
       try {
         const data = await callTool(name, args, token, defaultSlug);
+        if (data instanceof RawAnswer) return rpcResult(id, { content: [{ type: "text", text: data.text }], ...(data.isError ? { isError: true } : {}) });
         return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
       } catch (e) {
         return rpcResult(id, { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true });

@@ -57,6 +57,20 @@ export interface DigifabFailureConfig {
   /** What a printer with no switch of its own gets; null until the workspace answers. */
   camera_watch_default?: boolean | null;
 }
+/** A timelapse: the pictures a printer with a camera made while it printed, and the video at the end. */
+export interface DigifabTimelapse {
+  id: string; connection_id: string; device_id: string; title: string | null; job_id: string | null;
+  started_at: string; ended_at: string | null; end_state: string | null; pictures: number; total_layers: number | null;
+  video: "ready" | "building" | "none" | "failed" | "expired"; video_bytes: number; has_thumb: boolean;
+}
+export interface DigifabTimelapseFrame {
+  id: string; kind: "layer" | "bed-clear"; taken_at: string; layer: number | null; total_layers: number | null; state: string | null;
+  bed_c: number | null; nozzle_c: number | null; light: boolean | null; confirmed_by: string | null; confirmed_by_user: string | null;
+}
+export interface DigifabTimelapseSettings {
+  enabled: boolean; chosen: boolean; max_mb: number; picture_days: number; video_days: number;
+  used?: { bytes: number; pictures: number; videos: number };
+}
 export interface DigifabFailureStatus {
   watching: boolean; score: number; samples: number;
   last_probability: number | null; last_source: "edge" | "llm" | "detector" | null;
@@ -106,7 +120,7 @@ export interface DigifabHistory {
   currency?: string;
   /** One row per printer: its connection and that manager's device id, since names repeat across connections. */
   by_device: { name: string; connection_id?: string | null; device_id?: string | null; connection?: string | null; total: number; completed: number; failed: number; good?: number; scrapped?: number; unjudged?: number; success?: number | null; filament_g: number; cost?: number | null; unpriced?: number }[];
-  recent: { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label?: string | null; cover?: string | null; device: string; connection_id?: string | null; device_id?: string | null; status: string; outcome?: "good" | "scrap" | null; good_qty?: number | null; scrap_qty?: number | null; filament_g: number | null; cost?: number | null; cost_currency?: string | null; at: string; duration_s?: number }[];
+  recent: { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label?: string | null; cover?: string | null; device: string; connection_id?: string | null; device_id?: string | null; status: string; outcome?: "good" | "scrap" | null; good_qty?: number | null; scrap_qty?: number | null; filament_g: number | null; cost?: number | null; cost_currency?: string | null; at: string; duration_s?: number; timelapse?: DigifabTimelapse | null }[];
 }
 
 export interface DigifabLibraryItem {
@@ -762,6 +776,20 @@ export const digifabApi = {
     ),
   digifabUnload: (slug: string, machineId: string, slot: string) =>
     request<DigifabLoaded & { to: { id: string; title?: string } | null }>("POST", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/unload`, { slot }),
+  // ── Timelapses ────────────────────────────────────────────────────────────
+  getDigifabTimelapseSettings: (slug: string) => request<DigifabTimelapseSettings>("GET", `/orgs/${slug}/modules/digifab/timelapse/settings`),
+  setDigifabTimelapseSettings: (slug: string, patch: Partial<Pick<DigifabTimelapseSettings, "enabled" | "max_mb" | "picture_days" | "video_days">>) =>
+    request<DigifabTimelapseSettings>("PUT", `/orgs/${slug}/modules/digifab/timelapse/settings`, patch),
+  declineDigifabTimelapsePrompt: (slug: string) => request<DigifabTimelapseSettings>("POST", `/orgs/${slug}/modules/digifab/timelapse/settings/decline`, {}),
+  getDigifabTimelapse: (slug: string, id: string) => request<DigifabTimelapse & { frames: DigifabTimelapseFrame[] }>("GET", `/orgs/${slug}/modules/digifab/timelapse/${id}`),
+  getDigifabPrinterTimelapse: (slug: string, connId: string, deviceId: string) =>
+    request<{ own: boolean | null; on: boolean }>("GET", `/orgs/${slug}/modules/digifab/timelapse/printers/${connId}/${encodeURIComponent(deviceId)}`),
+  setDigifabPrinterTimelapse: (slug: string, connId: string, deviceId: string, enabled: boolean | null) =>
+    request<{ own: boolean | null; on: boolean }>("PUT", `/orgs/${slug}/modules/digifab/timelapse/printers/${connId}/${encodeURIComponent(deviceId)}`, { enabled }),
+  deleteDigifabTimelapse: (slug: string, id: string) => request<void>("DELETE", `/orgs/${slug}/modules/digifab/timelapse/${id}`),
+  digifabTimelapseFramePath: (slug: string, id: string, frameId: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/frames/${frameId}/raw`,
+  digifabTimelapseThumbPath: (slug: string, id: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/thumb`,
+  digifabTimelapseVideoPath: (slug: string, id: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/video`,
   digifabSnapshotPath: (slug: string, connectionId: string, deviceId: string) =>
     `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/snapshot`,
   createDigifabConnection: (

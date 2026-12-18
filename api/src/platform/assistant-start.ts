@@ -31,6 +31,7 @@ import {
   normaliseWords,
   type OwnerMayAllow,
 } from "@cobblr/platform-contract/assistant-start";
+import { ownersSwitchMayOpenFor } from "@cobblr/platform-contract/ai-door";
 
 export type ConnectionKind = "token" | "grant";
 export interface Connection {
@@ -78,9 +79,41 @@ export async function ownerHasOpenedIt(
 ): Promise<boolean> {
   const declared: OwnerMayAllow = "start-a-print";
   if (action.ownerMayAllow !== declared || !isPhysicalEffect(action.effect)) return false;
-  if (asker.aiDoor !== "mcp" || asker.role !== "owner" || !asker.apiTokenId) return false;
+  if (!ownersSwitchMayOpenFor(asker.aiDoor) || asker.role !== "owner" || !asker.apiTokenId) return false;
   const conn = await connectionOfToken(asker.apiTokenId);
   return !!conn && (await startSwitchIsOn(asker.orgId, conn));
+}
+
+// ── where the owner can turn it on, said only if it is true ──────────────
+
+/** The sentence a refused start ends with: where the owner allows this
+ *  connection, but only if the switch list would show one for the credential
+ *  that asked. An assistant signed in with a login session rather than an API
+ *  token or a connector has no connection to switch on, and one whose token
+ *  is held to capability scopes, to looking only, to another workspace or to
+ *  another person is left out of the list on purpose; sending the owner to a
+ *  list with no row for it only sends them hunting. */
+export async function startSwitchHint(asker: { orgId: string; userId: string; apiTokenId?: string | null }): Promise<string> {
+  // Only wording: a read that fails must never turn a refusal into an error.
+  return startSwitchHintFor(asker).catch(() => START_SWITCH_WHERE);
+}
+
+async function startSwitchHintFor(asker: { orgId: string; userId: string; apiTokenId?: string | null }): Promise<string> {
+  const fix = "Connect the assistant with an API token made under Configuration, Connect an AI assistant (no capability scopes, and not look-only), or as a connector, then allow it there.";
+  if (!asker.apiTokenId) {
+    return `This assistant is signed in with a login session, not an API token or a connector, so it has no connection the owner can switch on. ${fix}`;
+  }
+  const conn = await connectionOfToken(asker.apiTokenId);
+  if (!conn) return `This token cannot be traced to a token or connector that still exists, so the owner has no switch for it. ${fix}`;
+  if (conn.kind === "grant") return START_SWITCH_WHERE;
+  const t = await meta.selectFrom("api_tokens").select(["user_id", "org_id", "scopes", "access", "expires_at", "revoked_at"]).where("id", "=", conn.id).executeTakeFirst();
+  if (!t || t.revoked_at) return `The token this assistant started from is revoked, so the owner has no switch for it. ${fix}`;
+  if (t.scopes && t.scopes.length > 0) return `This token is held to capability scopes (${t.scopes.slice(0, 3).join(", ")}${t.scopes.length > 3 ? ", ..." : ""}), so it is never listed and cannot be switched on. ${fix}`;
+  if (t.access === "look") return `This token is look-only, so it is never listed and cannot be switched on. ${fix}`;
+  if (t.expires_at && new Date(t.expires_at).getTime() <= Date.now()) return `The token this assistant started from has expired, so the owner has no switch for it. ${fix}`;
+  if (t.org_id && t.org_id !== asker.orgId) return `This token belongs to another workspace, so it has no switch here. ${fix}`;
+  if (t.user_id !== asker.userId) return `This token belongs to another person, so it is not on the owner's list. ${fix}`;
+  return START_SWITCH_WHERE;
 }
 
 // ── the switch's own routes ──────────────────────────────────────────────
@@ -423,7 +456,7 @@ export async function startContextOf(
 ): Promise<StartContext> {
   if (!asker.aiDoor || !safety?.ownerMayAllow) return { applies: false };
   if (!(await ownerHasOpenedIt(asker, safety))) {
-    return { applies: true, refusal: { status: 403, code: "needs_a_person", message: `This connection may not start a print. ${START_SWITCH_WHERE}` } };
+    return { applies: true, refusal: { status: 403, code: "needs_a_person", message: `This connection may not start a print. ${await startSwitchHint(asker)}` } };
   }
   const gaps = missingStartFields(body);
   if (gaps.length) return { applies: true, refusal: { status: 400, code: "start_needs_fields", message: missingStartSentence(gaps) } };

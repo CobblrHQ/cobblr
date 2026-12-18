@@ -11,7 +11,70 @@ declare module "../../db.js" {
     stock_error: string | null; wash_done: Generated<boolean>; cure_done: Generated<boolean>;
     created_at: Generated<Date>; updated_at: Generated<Date>;
   };
+  digifab_timelapse_settings: DigifabTimelapseSettingsTable;
+  digifab_timelapses: DigifabTimelapsesTable;
+  digifab_timelapse_frames: DigifabTimelapseFramesTable;
+  digifab_print_posts: DigifabPrintPostsTable;
   }
+}
+export interface DigifabTimelapseSettingsTable {
+  id: Generated<boolean>;
+  enabled: Generated<boolean>;
+  chosen_at: Date | null;
+  max_mb: Generated<number>;
+  picture_days: Generated<number>;
+  video_days: Generated<number>;
+  updated_at: Generated<Date>;
+}
+export interface DigifabTimelapsesTable {
+  id: Generated<string>;
+  connection_id: string;
+  serial: string;
+  print_key: string;
+  job_id: string | null;
+  title: string | null;
+  started_at: Date;
+  ended_at: Date | null;
+  end_state: string | null;
+  frame_count: Generated<number>;
+  total_layers: number | null;
+  thumb_frame_id: string | null;
+  video_file_id: string | null;
+  video_bytes: Generated<string | number>;
+  video_frames: number | null;
+  video_status: Generated<string>;
+  video_error: string | null;
+  created_at: Generated<Date>;
+}
+export interface DigifabTimelapseFramesTable {
+  id: Generated<string>;
+  timelapse_id: string;
+  file_id: string;
+  kind: Generated<string>;
+  taken_at: Date;
+  layer: number | null;
+  total_layers: number | null;
+  state: string | null;
+  bed_c: number | null;
+  nozzle_c: number | null;
+  light: boolean | null;
+  bytes: Generated<number>;
+  confirmed_by: string | null;
+  confirmed_by_user: string | null;
+  keep: Generated<boolean>;
+}
+export interface DigifabPrintPostsTable {
+  id: Generated<string>;
+  rule_id: string | null;
+  connection_id: string;
+  serial: string;
+  event: string;
+  title: string;
+  body: string;
+  channel_label: string | null;
+  photo_file_id: string | null;
+  photo_bytes: Generated<number>;
+  posted_at: Generated<Date>;
 }
 export interface DigifabBambuStatusTable {
   connection_id: string;

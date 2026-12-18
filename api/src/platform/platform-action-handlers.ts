@@ -96,6 +96,9 @@ import { countInstanceItems, getInstance, provisionInstance, setScanFallback, te
 import { setWireEnabled } from "./wires.js";
 import { decideApprovalRequest } from "./approvals.js";
 import { confirmHeldChange, heldChangeRequester, keepHeldChange } from "./ai-held-changes.js";
+import { declineStartRequest, startRequestRequester, startStartRequest } from "./assistant-start-requests.js";
+import { approveSettingRequest, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
+import { currentActor } from "../lib/request-context.js";
 import { confirmServiceJob, mayConfirm } from "./service-confirm.js";
 import { cancelRun } from "./service-supervisor.js";
 import { invokeAs, retryJob, skipJob, stableJson } from "./services.js";
@@ -3370,6 +3373,53 @@ export function registerPlatformActionHandlers(): void {
     return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
   });
 
+  // ── A refused assistant start: the two buttons on its owner's card ──
+  registerHandler("platform.start-assistant-request", async (ctx: ActionInvokeContext) => {
+    const id = str((ctx.args ?? {}).request_id);
+    if (!id) return { ok: false, error: "request_id is required" };
+    if (!ctx.userId) return { ok: false, error: "a person has to press this" };
+    const r = await startStartRequest(id, ctx.userId);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+  });
+  registerHandler("platform.decline-assistant-request", async (ctx: ActionInvokeContext) => {
+    const id = str((ctx.args ?? {}).request_id);
+    if (!id) return { ok: false, error: "request_id is required" };
+    if (!ctx.userId) return { ok: false, error: "a person has to press this" };
+    const r = await declineStartRequest(id, ctx.userId);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+  });
+
+  // ── An assistant asks its owner to change a setting (assistant-setting-requests.ts) ──
+  registerHandler("platform.request-setting-change", async (ctx: ActionInvokeContext) => {
+    const a = ctx.args ?? {};
+    if (!ctx.userId) return { ok: false, error: "an assistant has to ask this" };
+    const actor = currentActor();
+    const raised = await raiseSettingRequests(
+      { orgId: ctx.orgId, userId: ctx.userId, assistant: actor?.assistant ?? (ctx.byAssistant ? "assistant" : null), apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null },
+      { settings: a.settings, words: a.words, request_id: a.request_id },
+    );
+    return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items } } : { ok: false, error: raised.message };
+  });
+  registerHandler("platform.read-assistant-requests", async (ctx: ActionInvokeContext) => {
+    const actor = currentActor();
+    const items = await readRequestsOf({ orgId: ctx.orgId, apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null }, str((ctx.args ?? {}).request_id) || null);
+    return { ok: true, summary: items.length ? `${items.length} request${items.length === 1 ? "" : "s"} from this connection.` : "No requests from this connection.", data: { requests: items } };
+  });
+  registerHandler("platform.approve-setting-request", async (ctx: ActionInvokeContext) => {
+    const id = str((ctx.args ?? {}).request_id);
+    if (!id) return { ok: false, error: "request_id is required" };
+    if (!ctx.userId) return { ok: false, error: "a person has to press this" };
+    const r = await approveSettingRequest(id, ctx.orgId, ctx.userId);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+  });
+  registerHandler("platform.decline-setting-request", async (ctx: ActionInvokeContext) => {
+    const id = str((ctx.args ?? {}).request_id);
+    if (!id) return { ok: false, error: "request_id is required" };
+    if (!ctx.userId) return { ok: false, error: "a person has to press this" };
+    const r = await declineSettingRequest(id, ctx.orgId, ctx.userId);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+  });
+
   // ── Services: the yes on a waiting job's card (service-confirm.ts) ──
   // The same function the job card's route calls, so who may say yes and
   // what the yes is bound to cannot drift between the doors.
@@ -3445,6 +3495,8 @@ export function registerPlatformActionHandlers(): void {
     return /^[0-9a-f-]{36}$/i.test(jobId) ? (await platform().services.job(orgId, jobId))?.requested_by ?? null : null;
   };
   for (const key of ["platform.confirm-service-job", "platform.retry-service-job", "platform.skip-service-job", "platform.cancel-service-run"]) registerRequester(key, jobRequester);
+  for (const key of ["platform.start-assistant-request", "platform.decline-assistant-request"]) registerRequester(key, async ({ args }) => startRequestRequester(str(args.request_id)));
+  for (const key of ["platform.approve-setting-request", "platform.decline-setting-request"]) registerRequester(key, async ({ args }) => settingRequestRequester(str(args.request_id)));
   for (const key of ["platform.confirm-held-change", "platform.keep-held-change"]) registerRequester(key, async ({ args }) => heldChangeRequester(str(args.change_id)));
   registerHandler("platform.retry-service-job", async (ctx: ActionInvokeContext) => {
     const jobId = str((ctx.args ?? {}).job_id);

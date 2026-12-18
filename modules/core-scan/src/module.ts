@@ -111,6 +111,11 @@ export default defineModule({
       // WHEN in heal-picture-colour.ts for when this call goes.
       const { registerPictureColourHeal } = await import("./heal-picture-colour.js");
       registerPictureColourHeal();
+      // Boot-time heal: a lookup's picture set aside only for a colour its
+      // own name states goes back (DONE WHEN in
+      // heal-name-colour-withheld-pictures.ts).
+      const { registerNameColourWithheldPicturesHeal } = await import("./heal-name-colour-withheld-pictures.js");
+      registerNameColourWithheldPicturesHeal();
       // Boot-time heal: an emailed order's lines read with no store get the
       // store its body names, and their store pass (DONE WHEN in
       // heal-forwarded-store-host.ts).

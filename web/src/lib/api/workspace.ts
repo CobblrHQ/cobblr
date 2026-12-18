@@ -87,7 +87,7 @@ export interface QueueJob {
 /** One row of the dashboard's "needs you" feed (api/src/routes/attention.ts). */
 export interface AttentionFeedItem {
   suggestion?: { id: string; candidate: import("@cobblr/platform-contract").TidyCandidate };
-  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "suggested_edits" | "members_borrow" | "read_first";
+  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "suggested_edits" | "members_borrow" | "read_first" | "start_requests";
   label: string;
   count: number;
   sample: string[];

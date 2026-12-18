@@ -13,7 +13,7 @@ import { shownImage } from "./shown-images.js";
 import { noteSharedName, sharedTitleOf } from "./shared-title.js";
 import { pictureColour, pictureColours, colourContradiction, colourShows, looksDifferent } from "./picture-colour.js";
 import { ownPhotoColours } from "./withhold-picture.js";
-import { looksOfRow, pictureVerdict, statedColoursOf } from "./picture-agrees.js";
+import { listingImagesOf, looksOfRow, pictureVerdict, statedColoursOf } from "./picture-agrees.js";
 import net from "node:net";
 import { isBookSource, recordImage, replayImage } from "./catalog-replay.js";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -1201,6 +1201,14 @@ async function enrichCode(ctx: EnrichContext): Promise<void> {
         description: hit.description,
         raw: hit.raw,
         low_trust: lowTrust || undefined,
+        // The name and the pictures are one listing's: a colour only that name
+        // states never sets that listing's own picture aside (picture-agrees.ts).
+        ...(hit.title && listingImages(hit).length
+          ? {
+              name_from_listing: { name: withBrandPrefix(hit.title || null, hit.brand), images: listingImages(hit) },
+              listing_images_tried: [] as string[],
+            }
+          : {}),
         ...allergenMeta(hit.raw),
         // `decoded` is the role-fill's bag (title included, for a field that
         // declares decode:title); `fields` is the by-name bag the commit lands
@@ -1242,7 +1250,7 @@ async function enrichCode(ctx: EnrichContext): Promise<void> {
   // Skipped entirely under a user lock (the download would be un-pointed
   // immediately by the reassert below).
   const providerImg = catalogImageUrlOrNull(hit.image_url);
-  if (providerImg && !lockedImg) void downloadCatalogImage(ctx, providerImg).catch(() => {});
+  if (providerImg && !lockedImg) void downloadListingPicture(ctx).catch(() => {});
   // A user-locked catalog image wins over the provider's — restore it (the hit
   // write above clobbered the url + dropped the lock).
   await reassertLockedImage();
@@ -1759,6 +1767,37 @@ export function isUnusablePictureUrl(url: string | null | undefined): boolean {
   return isPlaceholderImageUrl(url) || isStockPreviewUrl(url);
 }
 
+/** Every picture one catalog answer carries, its headline image first. */
+export function listingImages(hit: { image_url?: string | null; raw?: Record<string, unknown> | null }): string[] {
+  const raw = hit.raw && Array.isArray(hit.raw.images) ? (hit.raw.images as unknown[]) : [];
+  const all = [hit.image_url, ...raw].filter((u): u is string => typeof u === "string" && u.length > 0);
+  return [...new Set(all)].filter((u) => catalogImageUrlOrNull(u) && !isUnusablePictureUrl(u));
+}
+
+/** Store the first of the row's listing pictures that downloads and is not
+ *  contradicted, trying the answer's own images in order, each once
+ *  (`listing_images_tried`), before anything is searched for on the web.
+ *  Returns whether one was stored. */
+export async function downloadListingPicture(ctx: Pick<EnrichContext, "db" | "orgId" | "itemId">): Promise<boolean> {
+  for (;;) {
+    const row = await ctx.db
+      .selectFrom("core_scan_inbox_items")
+      .select(["suggested_name", "suggested_metadata"])
+      .where("id", "=", ctx.itemId)
+      .executeTakeFirst();
+    if (!row) return false;
+    const tried = new Set(((row.suggested_metadata as { listing_images_tried?: unknown } | null)?.listing_images_tried as string[] | undefined) ?? []);
+    const next = listingImagesOf(row).find((u) => !tried.has(u));
+    if (!next) return false;
+    await ctx.db
+      .updateTable("core_scan_inbox_items")
+      .set({ suggested_metadata: sql`coalesce(suggested_metadata, '{}'::jsonb) || ${JSON.stringify({ listing_images_tried: [...tried, next] })}::jsonb` as never })
+      .where("id", "=", ctx.itemId)
+      .execute();
+    if (await downloadCatalogImage(ctx, next).catch(() => false)) return true;
+  }
+}
+
 /** The catalog picture address a writer may put on the row: never a stock
  *  placeholder, and never one whose own words (title, address) contradict
  *  what the row says it looks like (picture-agrees.ts). Every writer of a
@@ -1880,7 +1919,7 @@ export async function downloadCatalogImage(
         .select(["suggested_name", "suggested_candidates", "suggested_metadata"])
         .where("id", "=", ctx.itemId)
         .executeTakeFirst();
-      const stated = looksRow ? statedColoursOf(looksOfRow(looksRow)) : new Set<string>();
+      const stated = looksRow ? statedColoursOf(looksOfRow(looksRow, null, imageUrl)) : new Set<string>();
       if (opts.mustShow && !colourShows(stated, colour)) return false;
       // For a row identified from its own photo, the picture has to look like
       // that photo, not only share a colour word with it: a silver
