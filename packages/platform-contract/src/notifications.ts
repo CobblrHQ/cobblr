@@ -163,6 +163,17 @@ export interface PlatformNotifications {
      */
     card?: { heading?: string; body?: string; context?: string; rows?: NotificationCardRow[] };
     /**
+     * A picture of what the notification is about: the record's `image_path`,
+     * as the record stores it. A stored file is shown as a thumbnail in the
+     * bell and sent, resized, by the channels that can carry an image (email
+     * as an attachment, a Discord webhook as an upload); any other channel
+     * stays text. A path that is not a stored file (an external catalog link,
+     * nothing) is dropped, never sent as a link: the message still delivers.
+     * Never a push image, and never on a `private` notification's lock-screen
+     * channel.
+     */
+    picture?: { path: string; alt?: string };
+    /**
      * The message or card carries a person's private content: a personal
      * document, a secret field (#5243). A push to their phone or computer then
      * shows a generic line and the link, never the words, because a lock

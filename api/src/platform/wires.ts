@@ -25,7 +25,7 @@ import { actionLabelOf, invoke } from "./actions.js";
 import { baseKindOf, lookup, resolveKind, walkPairings } from "./entities.js";
 import { lifecycleOf } from "./wire-lifecycle.js";
 import { render } from "./templates.js";
-import { eventForAuthor } from "./wire-event-author.js";
+import { eventForAuthor, fieldsHiddenFromAuthor } from "./wire-event-author.js";
 import { templateDataOf } from "@cobblr/platform-contract/entity-metadata";
 import { namePeopleForTemplate } from "./member-fields.js";
 import { log as logActivity } from "./activity.js";
@@ -359,11 +359,12 @@ async function fireBindings(
         // a record it creates reads "via automation <label>" rather than as a
         // hand edit, or as "someone" when a background event fired it (#3833).
         const viaLabel = await actionLabelOf(b.action_id).catch(() => null);
+        const hiddenFields = await fieldsHiddenFromAuthor(orgId, t.kind, b.created_by ?? null).catch(() => ["image_path"]);
         const result = await runVia({ kind: "automation", label: viaLabel }, () => invoke(b.action_id, {
           orgId,
           userId: actor.user_id,
           entity: { kind: t.kind, id: t.id, fields: entityFields },
-          wire: { id: b.id },
+          wire: { id: b.id, ...(hiddenFields.length ? { hiddenFields } : {}) },
           event: {
             name: eventName,
             payload: eventData,

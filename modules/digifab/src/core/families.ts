@@ -411,6 +411,11 @@ export async function planJobMaterial(db: Kysely<DigifabDB>, orgId: string, job:
   return { draws: [], unfed: [] };
 }
 
+/** What a print that stopped used by the printer's own count, or null (nothing is drawn for it). */
+export async function planStoppedJobMaterial(db: Kysely<DigifabDB>, orgId: string, job: CompletedMaterialJob): Promise<MaterialPlan | null> {
+  return (await familyPrinting()?.planStopped(db, orgId, job)) ?? null;
+}
+
 export async function familiesHaveMachines(db: Kysely<DigifabDB>, orgId: string): Promise<boolean> {
   for (const family of families) {
     if (family.machineStates && (!family.hasMachines || await family.hasMachines(db, orgId))) return true;

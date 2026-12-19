@@ -95,6 +95,7 @@ import { registerLinkDeviceAction } from "./link-device-action.js";
 import { registerPrintFromCardAction } from "./print-from-card-action.js";
 import { registerBambuCloudCommandActions } from "./bambu-cloud-command-actions.js";
 
+
 registerPrintFromCardAction();
 
 registerBambuCloudCommandActions();

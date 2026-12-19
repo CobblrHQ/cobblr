@@ -12,7 +12,7 @@ import { ENERGIES, PRIORITIES, PROJECT_STATUSES, TASK_STATUSES } from "./vocab.j
 
 export default defineModule({
   name: "projects",
-  version: "0.4.4",
+  version: "0.5.0",
   displayName: "Projects",
   description:
     "Projects and their tasks, with what each task is waiting for.",
@@ -78,10 +78,21 @@ export default defineModule({
         fields: [
           { name: "title", type: "text", role: "title", required: true },
           { name: "description", type: "text", role: "summary" },
+          // The project it is in: a link, so a read names the project and the
+          // tasks can be grouped or narrowed by it.
+          { name: "project_id", type: "relation", refKind: "projects:project", orderedWithin: true, label: "Project" },
           { name: "status", type: "text", choices: [...TASK_STATUSES] },
           { name: "priority", type: "text", choices: [...PRIORITIES] },
           { name: "energy", type: "text", choices: [...ENERGIES] },
           { name: "due_date", type: "date" },
+          // Where it sits in its project's list (lowest first), as the page
+          // shows it; moved with projects:move-task, never written directly.
+          { name: "order_within", type: "number", readOnly: true, label: "Place in its project's list" },
+          // What it waits on, each by name with whether it still holds the
+          // task up, and whether nothing does. Derived on read from the same
+          // dependencies the app's "blocked" counts (api/deps.ts).
+          { name: "blocked_by", type: "object", readOnly: true, label: "Waiting on" },
+          { name: "ready", type: "boolean", readOnly: true, label: "Ready to start" },
           // A task's custom fields: without it a view grouped or laid out by
           // one reads every task as "No value".
           { name: "metadata", type: "object" },
@@ -91,10 +102,14 @@ export default defineModule({
         exposableFields: [
           "title",
           "description",
+          "project_id",
           "status",
           "priority",
           "energy",
           "due_date",
+          "order_within",
+          "blocked_by",
+          "ready",
           "metadata",
         ],
         detailRoute: "/projects/tasks/{id}",

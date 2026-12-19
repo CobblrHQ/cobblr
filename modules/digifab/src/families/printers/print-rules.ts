@@ -12,6 +12,7 @@
 
 // EGRESS-FILE: vendor-fixed - a Discord webhook, held to the https://discord.com/api/webhooks/ address before the send
 import { platform } from "@cobblr/platform-contract";
+import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
@@ -71,7 +72,7 @@ const EVENT_LABEL: Record<PrintEvent, string> = {
  *  DROPPED (so "Remaining · " never litters the message when a printer doesn't
  *  report that field); a static line, or one with at least one filled param, is
  *  kept. */
-export function renderTemplate(tpl: string, params: Record<string, string>): string {
+export function renderTemplate(tpl: string, params: Record<string, string>, say: (value: string) => string = (v) => v): string {
   return tpl
     .split("\n")
     .filter((line) => {
@@ -79,7 +80,7 @@ export function renderTemplate(tpl: string, params: Record<string, string>): str
       if (refs.length === 0) return true; // static line — keep
       return refs.some((k) => params[k] != null && params[k] !== ""); // keep if any ref has a value
     })
-    .map((line) => line.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => params[k] ?? ""))
+    .map((line) => line.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, k: string) => say(params[k] ?? "")))
     .join("\n")
     .trim();
 }
@@ -217,6 +218,11 @@ export async function fireRule(
   const params = buildParams(facts);
   const title = renderTemplate(message.title || DEFAULT_TITLE, params);
   const body = renderTemplate(message.body || DEFAULT_BODY, params);
+  // Discord reads the embed's description as markdown: what the printer or the
+  // file supplied (a model called P1P1_0.4n_0.10mm_PETG.3mf) is escaped there;
+  // the template's own **bold** is the person's and stays. The copy kept in
+  // Cobblr is the plain `body`.
+  const discordBody = renderTemplate(message.body || DEFAULT_BODY, params, escapeDiscord);
   const photo = message.photo !== false ? await grabPhoto(orgId, connectionId, serial) : null;
 
   if (channelKind === "discord_bot") {
@@ -237,7 +243,7 @@ export async function fireRule(
           brand_name: creds.brand_name ?? null,
           brand_avatar: creds.brand_avatar ?? null,
           title,
-          body,
+          body: discordBody,
           event: facts.event,
           photo_b64: photo ? photo.toString("base64") : null,
         },
@@ -247,7 +253,7 @@ export async function fireRule(
   } else {
     // FREE tier — post straight to the channel's incoming webhook.
     const webhook = String(creds.webhook_url ?? "");
-    if (webhook) await postDiscord(webhook, { title, body, event: facts.event, photo });
+    if (webhook) await postDiscord(webhook, { title, body: discordBody, event: facts.event, photo });
   }
 
   // The post stays in Cobblr, words and picture (best-effort; never undoes the delivery).

@@ -38,3 +38,30 @@ export async function readSavedView(orgId: string, viewId: string): Promise<Save
   const reader = (globalThis as Holder)[KEY];
   return reader ? reader(orgId, viewId) : null;
 }
+
+/** One saved view everyone in the workspace can read, as a thing that names
+ *  it: an app block binds to its id. */
+export interface SavedViewListing {
+  id: string;
+  name: string;
+  entityKind: string;
+  viewType: string;
+}
+
+/** Every view in the workspace: the shared ones, and whose private ones the
+ *  rest are. `shared: false` is a member's own, which only that member reads. */
+export type SavedViewCatalog = (orgId: string) => Promise<Array<SavedViewListing & { shared: boolean }>>;
+type CatalogHolder = { [CATALOG_KEY]?: SavedViewCatalog };
+const CATALOG_KEY = Symbol.for("cobblr.saved-view-catalog");
+
+/** Called once by core-views when it loads. */
+export function registerSavedViewCatalog(catalog: SavedViewCatalog): void {
+  (globalThis as CatalogHolder)[CATALOG_KEY] = catalog;
+}
+
+/** The workspace's views, or null when core-views is off (nothing can be
+ *  said to exist, so a caller that checks a reference skips the check). */
+export async function listSavedViews(orgId: string): Promise<Array<SavedViewListing & { shared: boolean }> | null> {
+  const catalog = (globalThis as CatalogHolder)[CATALOG_KEY];
+  return catalog ? catalog(orgId) : null;
+}

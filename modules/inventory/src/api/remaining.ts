@@ -43,6 +43,15 @@ async function lensFor(orgId: string, raws: Iterable<string | null>): Promise<Un
   };
 }
 
+const isOpened = (state: unknown) => typeof state === "string" && /^(open|opened|in use)$/i.test(state.trim());
+
+/** A record kept as a measure (a spool in kilograms) holds what is LEFT in its
+ *  quantity: once opened, that is an open amount, never an unopened one (#9944). */
+export function openedMeasureSplit<U extends string | null>(a: { qty: number; unit: U; isMeasure: boolean; state: unknown; open: Array<{ value: number; unit: U }> }) {
+  if (!(a.isMeasure && isOpened(a.state) && a.qty > 0)) return { qty: a.qty, open: a.open };
+  return { qty: 0, open: [{ value: a.qty, unit: a.unit }, ...a.open] };
+}
+
 /** Each row's remaining, keyed by id. Best-effort: a failure leaves the map
  *  empty and the record carries no `remaining`, never a guessed one. */
 export async function remainingFor(orgId: string, db: Kysely<InventoryDB>, rows: readonly Row[]): Promise<Map<string, Remaining>> {
@@ -65,7 +74,8 @@ export async function remainingFor(orgId: string, db: Kysely<InventoryDB>, rows:
         const meta = (r.metadata ?? {}) as Record<string, unknown>;
         const capacity = (source ? num(meta[source]) : null) ?? num(meta.capacity);
         const units = (open.get(r.id) ?? []).map((u) => ({ value: u.qty, unit: capUnit ?? u.unit }));
-        out.set(r.id, remainingOf({ qty: Number(r.qty), unit: r.unit, capacity, capacityUnit: capUnit, open: units }, lens));
+        const split = openedMeasureSplit({ qty: Number(r.qty), unit: r.unit, isMeasure: lens.isMeasure(r.unit), state: meta.state, open: units });
+        out.set(r.id, remainingOf({ qty: split.qty, unit: r.unit, capacity, capacityUnit: capUnit, open: split.open }, lens));
       }
     }
   } catch (err) {

@@ -19,6 +19,8 @@ import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { MACHINE_KIND, machineOfJob, type Draw, type MaterialPlan } from "../../core/printing.js";
+import { filamentValues } from "./slicer-filament.js";
+import { planByLength, storedExtrusion, sumMm, gramsOfLength, type SpoolPhysics } from "./firmware-extrusion.js";
 
 export type { Draw, MaterialPlan } from "../../core/printing.js";
 export { MACHINE_KIND, machineOfJob } from "../../core/printing.js";
@@ -78,9 +80,41 @@ type MaterialJob = {
   id: string; file_ref: string; material_part_id: string | null; material_grams: string | null;
   material_grams_by_tool: unknown; linked_machine_id: string | null;
   connection_id: string | null; target_device: string | null;
+  firmware_extruded_mm?: unknown;
 };
 
+/** A spool's density and diameter, from the spool and its filament type, as the print check reads them. */
+async function physicsOf(orgId: string, partId: string): Promise<SpoolPhysics> {
+  const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+  const spool = await platform().entities.lookup(orgId, THING_KIND, partId).catch(() => null);
+  if (!spool) return { density: null, diameter: null };
+  const types = await platform().pairings.findBySources({ orgId, sourceKind: THING_KIND, sourceIds: [partId], targetKind: THING_KIND, relationshipKind: "instance-of" }).catch(() => []);
+  const type = types[0]?.targetId ? (await platform().entities.lookup(orgId, THING_KIND, types[0].targetId).catch(() => null))?.fields : null;
+  const v = filamentValues({ ...type, ...rec(type?.metadata), ...spool.fields, ...rec(spool.fields.metadata) });
+  return { density: typeof v.density_g_cm3 === "number" ? v.density_g_cm3 : null, diameter: typeof v.diameter_mm === "number" ? v.diameter_mm : null };
+}
+
+/** What the printer's firmware counted for this job, as a plan; null when it counted nothing or cannot say whose it was. */
+export async function planFirmwareMaterial(db: Kysely<DigifabDB>, orgId: string, job: MaterialJob): Promise<MaterialPlan | null> {
+  const lengths = storedExtrusion(job.firmware_extruded_mm);
+  if (!lengths) return null;
+  const byTool = gramsByTool(job.material_grams_by_tool);
+  const physics = new Map<string, SpoolPhysics>();
+  const need = job.material_part_id ? [job.material_part_id] : (await (async () => { const m = await machineOfJob(db, job); return m ? (await loadedOn(orgId, m)).map((l) => l.partId) : []; })());
+  for (const id of need) physics.set(id, await physicsOf(orgId, id));
+  const of = (id: string) => physics.get(id) ?? { density: null, diameter: null };
+  if (job.material_part_id) {
+    const len = sumMm(lengths);
+    const grams = gramsOfLength(len, of(job.material_part_id).density, of(job.material_part_id).diameter);
+    return grams ? { draws: [{ part_id: job.material_part_id, grams, slot: null, used_mm: len }], unfed: [] } : null;
+  }
+  const machineId = await machineOfJob(db, job);
+  return machineId ? planByLength(await loadedOn(orgId, machineId), lengths, of, byTool) : null;
+}
+
 export async function planCompletedMaterial(db: Kysely<DigifabDB>, orgId: string, job: MaterialJob): Promise<MaterialPlan> {
+  const measured = await planFirmwareMaterial(db, orgId, job);
+  if (measured) return measured;
   const total = job.material_grams != null ? Number(job.material_grams) : null;
   if (job.material_part_id) return { draws: total && total > 0 ? [{ part_id: job.material_part_id, grams: total, slot: null }] : [], unfed: [] };
   const byTool = gramsByTool(job.material_grams_by_tool);
@@ -105,13 +139,23 @@ export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, 
         await trx.updateTable("digifab_jobs").set({ material_pending: false, updated_at: new Date() }).where("id", "=", job.id).execute();
         return false;
       }
-      const result = normaliseActionResult(await platform().actions.invoke("inventory:adjust-stock", {
+      const event = { name: "digifab.print.consumed", payload: { jobId: job.id, slot: next.slot }, actor: { user_id: null, display_name: null, auth_method: "system" as const }, timestamp: new Date().toISOString(), trigger_type: "event" as const };
+      const byGrams = async () => normaliseActionResult(await platform().actions.invoke("inventory:adjust-stock", {
         orgId, userId: null, entity: { kind: THING_KIND, id: next.part_id },
-        args: { partId: next.part_id, delta: -next.grams, unit: "g", once: true, reason: `Print: ${row.file_ref}`, sourceKind: "digifab:job", sourceId: job.id },
-        event: { name: "digifab.print.consumed", payload: { jobId: job.id, slot: next.slot }, actor: { user_id: null, display_name: null, auth_method: "system" }, timestamp: new Date().toISOString(), trigger_type: "event" },
+        args: { partId: next.part_id, delta: -next.grams, unit: "g", once: true, reason: `Print: ${row.file_ref}`, sourceKind: "digifab:job", sourceId: job.id }, event,
       }), "inventory:adjust-stock");
+      // The firmware's own extruded length goes through inventory's use-by-length; when that
+      // refuses (the spool's density or diameter is not set there), the grams worked out from
+      // the same length are drawn, so the print is never left uncounted.
+      let result = next.used_mm
+        ? normaliseActionResult(await platform().actions.invoke("inventory:measure-material", {
+          orgId, userId: null, entity: { kind: THING_KIND, id: next.part_id },
+          args: { partId: next.part_id, used_mm: next.used_mm, once: true, reason: `Print: ${row.file_ref}`, source_kind: "digifab:job", source_id: job.id }, event,
+        }).catch((e: unknown) => ({ ok: false, error: (e as Error).message })), "inventory:measure-material")
+        : await byGrams();
+      if (next.used_mm && !result.ok && !(result.skipped && result.error === "already applied for this source") && !/external tracker/i.test(result.error)) result = await byGrams();
       const alreadyApplied = !result.ok && result.skipped && result.error === "already applied for this source";
-      const externallyTracked = !result.ok && result.skipped && result.error.startsWith("externally tracked by ");
+      const externallyTracked = !result.ok && (/external tracker/i.test(result.error) || (result.skipped && result.error.startsWith("externally tracked by ")));
       if (!result.ok && !alreadyApplied && !externallyTracked) throw new Error(result.error);
       const applied = [...drawn, ...(!externallyTracked ? [next] : [])];
       const skipped = [...(plan.skipped ?? []), ...(externallyTracked ? [next] : [])];

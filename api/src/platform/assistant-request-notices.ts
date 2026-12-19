@@ -149,7 +149,7 @@ async function sendLone(orgId: string, userId: string, w: Waiting): Promise<void
   }
   const r = await meta.selectFrom("assistant_setting_requests").selectAll().where("id", "=", w.id).executeTakeFirst();
   if (!r || !isAssistantSettingId(r.setting)) return;
-  const message = `${ASSISTANT_SETTINGS[r.setting].asks(r.connection_name)} Your words: “${r.words}”`;
+  const message = `${ASSISTANT_SETTINGS[r.setting].asks(r.connection_name, r.args)} Your words: “${r.words}”`;
   const sent = await dispatch({
     orgId,
     userId,

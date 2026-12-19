@@ -2,31 +2,49 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-19
+
+### Features
+- An automation that messages someone can now include the record's picture, such as a new printer's photo.
+
+### Fixes
+- A field you cleared by mistake can be put back with Undo again after you close its record or leave the page, as it could before fields began showing their own Saved mark.
+
 ## 2026-12-18
 
 ### Security
 - An assistant can ask you to change a setting or start a print, but it can never answer its own request. Approve, Decline and Approve all take only your own signed-in answer: no assistant, API token or app can approve. An assistant raises a request only when it quotes your words, so it cannot flood you with requests. Each assistant reads back only the requests it raised itself, in its own workspace.
 
 ### Features
+- Past orders can be imported from a JSON or CSV file as one batch: already-kept orders are skipped, old ones add no stock, and a linked line names and prices the item it bought.
+- A printer now keeps its own Loaded filament and every print is counted against it: an empty tray takes its spool off, a new filament loads the matching spool or asks you to pick one, every print that ends on a Bambu printer draws from the spools loaded on it whoever started it, a Duet or Klipper job draws the length its firmware counted, and a load's purge and a print's prime line count as use.
+- You can choose, kind by kind, which channels a notification uses (for example assistant print starts to your phone and not Discord), your assistant can ask for it, and file names in Discord messages show as written.
 - An assistant can now ask you to change a setting, such as letting it start prints when you tell it to, and you approve or decline it from a notification or one Approvals page.
 - When an assistant is refused starting a print, you now get a Start / Don't start request to tap, and Bambu printers on the cloud take heater and filament commands.
+
+### Improvements
+- Filing a spool from the scan inbox no longer turns the count of one spool into one kilogram left: a sealed spool starts at its own weight, an open one nobody weighed says it is not weighed, and a barcode lookup's category for another kind of product is not kept on it.
 
 ## 2026-12-17
 
 ### Features
+- Your AI assistant can build, check, change and remove apps for you; custom code it writes waits for the owner to allow it, and a block whose view is gone says so.
 - A field now says Saved with an Undo as it saves, and a machine's serial number and address stay locked until you press Edit, then ask before changing.
+- Each printer's bed now reads Printing, Needs clearing or Clear, the next print starts only from Clear, and the card says what happened to each print's parts.
 - An assistant connected over MCP can now run a short read-only script that searches, joins and counts for it, so a question that took many tool calls takes one and only the answer comes back.
 - You can let one connected assistant start a print on a Bambu printer when you tell it to, with a switch per assistant that is off until you turn it on.
 - Printers with a camera can keep a timelapse of every print, whoever started it, with a video on the print's history entry. It is off until you turn it on, and print-update rules can now cover printers by tag or family and keep what they post.
 - Every printer that joins the farm has its camera found and watched for failures, and a printer's card says what was found and who is watching.
 
 ### Improvements
+- The assistant can now read a task's project and what it waits on, group tasks by project, and get a project's tasks in the order its list shows.
 - A money amount, its currency and a manufacturer picked on a record now say Saved with Undo, and an asset's or stock item's serial number stays locked until you press Edit.
 - The assistant's record search and list tools can return only the fields it asks for, so a question about two columns no longer reads thirty.
 
 ### Fixes
 - A Bambu print cancelled before it started no longer shows in print history as completed. Where the printer itself reports the same task stopped at layer 0 with no start time, it is cancelled with 0 g and 0 s; a Bambu status Cobblr does not know is shown as unknown rather than completed; and a failed or cancelled print no longer reports the slicer's estimated filament and time as used.
 - Bambu cloud prints in print history now name their printer: each recent print carries its connection and the printer serial, including prints stored before, and a printer record whose firmware says Klipper is offered as a Klipper connection even when its board is a Duet.
+- Tasks made together in one go now keep the order they were given instead of landing in reverse, and a new task can be put first, last or at a place in its project's list.
 
 ## 2026-12-16
 

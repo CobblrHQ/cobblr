@@ -230,6 +230,10 @@ export async function assignPoolJobs(db: Kysely<DigifabDB>, orgId: string): Prom
           await db.updateTable("digifab_jobs").set({ status: "queued", connection_id: null, target_device: null, error: r.message, updated_at: new Date() }).where("id", "=", job.id).where("status", "=", "assigning").execute();
           materialBlock = r.message;
           continue;
+        } else if (r.code === "bed_not_clear") {
+          // The start gate (bed-state.ts) found this bed occupied or waiting to be cleared: the job goes back to the queue for the next member.
+          await db.updateTable("digifab_jobs").set({ status: "queued", connection_id: null, target_device: null, updated_at: new Date() }).where("id", "=", job.id).where("status", "=", "assigning").execute();
+          continue;
         } else {
           await failJob(job.id, `pool assignment send failed: ${r.code}`);
         }

@@ -6,6 +6,14 @@ import { type AppRow, type BindingRow, type InstanceRow, type TemplateRow, type 
 export const SETUP_PARTS = ["all", "features", "instances", "views", "automations", "relationships", "apps", "templates", "units", "devices", "ai"] as const;
 const PARTS = SETUP_PARTS;
 
+/** A view's saved query, as it is read: its filter, where and sort. */
+function viewQueryOf(config: Record<string, unknown> | null | undefined): Record<string, unknown> {
+  const c = config ?? {};
+  const out: Record<string, unknown> = {};
+  for (const key of ["filter", "where", "sort", "group_by"] as const) if (c[key] !== undefined && c[key] !== null) out[key] = c[key];
+  return out;
+}
+
 type ModuleRow = AppModuleLike & { parts?: Array<{ id: string; label: string; on: boolean }> };
 type FieldSetRow = { key: string; label: string; hint?: string; status: "on" | "off" | "partial" };
 
@@ -98,11 +106,17 @@ const tool: WorkspaceTool = {
       const rows = await grab("/modules/core-views/views", (b) => (b.items as ViewRow[] | undefined) ?? []);
       if (rows) {
         out.views = rows.map((v) => ({
+          // The id an app's view or stat block names, and the saved query
+          // behind it, so one read gives everything needed to bind a block.
+          ...(v.id ? { id: v.id } : {}),
           name: v.name,
           of: v.entity_kind,
           shown_as: v.view_type,
           ...(v.is_default ? { is_default: true } : {}),
           ...(v.pinned ? { pinned_to_dashboard: true } : {}),
+          // Only a shared view works in an app: a private one shows nothing to anyone else.
+          shared_with_workspace: v.owner_user_id === null || v.owner_user_id === undefined,
+          ...viewQueryOf(v.config),
         }));
       }
     }
@@ -132,8 +146,19 @@ const tool: WorkspaceTool = {
       if (rows) out.relationships = rows.map((r) => ({ relationship: r.relationship, links: r.count }));
     }
     if (want("apps")) {
-      const rows = await grab("/modules/core-apps/apps", (b) => (b.items as AppRow[] | undefined) ?? []);
-      if (rows) out.apps = rows.map((a) => ({ name: a.name, slug: a.slug }));
+      // Whole, so an app is changed from what it is: pages, blocks, theme and who wrote it.
+      const rows = await grab("/modules/core-apps/apps?definitions=1", (b) => (b.items as AppRow[] | undefined) ?? []);
+      if (rows) {
+        out.apps = rows.map((a) => ({
+          name: a.name,
+          slug: a.slug,
+          ...(a.icon ? { icon: a.icon } : {}),
+          ...(a.pages !== undefined ? { pages: a.pages } : {}),
+          ...(a.theme ? { theme: a.theme } : {}),
+          ...(a.authored_by_words ? { written_by: a.authored_by_words } : {}),
+          ...(a.code?.held ? { custom_code: a.code.runs_for_you ? "held: runs only for you until you allow it for everyone" : "waiting for the owner to allow it" } : {}),
+        }));
+      }
     }
     if (want("templates")) {
       const rows = await grab(

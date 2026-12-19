@@ -36,6 +36,10 @@ export interface ChannelEvent {
    *  a notification is for. A channel that cannot render this MUST still
    *  deliver: `message` stands alone and `link_url` reaches the same place. */
   card?: NotificationCard | null;
+  /** The stored file the notification is about. A channel that can carry an
+   *  image reads it through notification-picture.ts; the rest ignore it and
+   *  deliver the text. Never a link to the file. */
+  picture?: { fileId: string; alt?: string } | null;
   /** The message and card carry a person's private content (a personal
    *  document, a secret field). A channel whose message leaves Cobblr and can
    *  be read off a lock screen (browser push) shows a generic line and the

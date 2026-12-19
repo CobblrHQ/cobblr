@@ -6,24 +6,36 @@ import { fetchKinds } from "../kinds.js";
 import { CURSOR_PARAM, decodeCursor, pageEnd } from "../paging.js";
 import { LIST_LIMIT_MAX, LIST_Q_MEANS, type WorkspaceTool, labelMatches, listRefusal, pageWithTruth, scanByText, severalMatch, splitContains } from "../tool-kit.js";
 
+/** The linked-record filters a call asks for, or why they cannot be run: a
+ *  filter on a field that is not a link is refused rather than quietly ignored
+ *  by a list that does not run it. */
+async function linkedFilters(api: Parameters<WorkspaceTool["execute"]>[0], kind: string, equals: unknown): Promise<Record<string, string> | string> {
+  const asked = Object.entries((equals ?? {}) as Record<string, string>).filter(([, v]) => typeof v === "string" && v);
+  if (asked.length === 0) return {};
+  const fields = (await fetchKinds(api).catch(() => [])).find((k) => k.id === kind)?.fields ?? [];
+  const notLinks = asked.map(([f]) => f).filter((f) => !fields.some((d) => d.name === f && d.type === "relation"));
+  return notLinks.length ? `equals takes a linked-record field (links_to in list_record_kinds); ${notLinks.join(", ")} is not one on ${kind}.` : Object.fromEntries(asked);
+}
+
 const tool: WorkspaceTool = {
   name: "list_records",
   description:
-    "List one kind before answering what the person has. Filter by text or secret presence.",
+    "List one kind's records. To count them, use count_records. Filter by text, presence or link.",
   mode: "read",
   paging: { by: "cursor" },
   params: {
-    kind: z.string().describe("Entity kind, e.g. inventory:part (list_record_kinds)"),
+    kind: z.string().describe("A kind, e.g. inventory:part"),
     q: z.string().optional().describe(LIST_Q_MEANS),
-    presence: z.record(z.enum(["empty", "has_value"])).optional().describe("Secret field keys: empty or has_value. Never values."),
-    contains: z.record(z.string()).optional().describe("Text field → words it contains; lead with - for does not."),
-    group_by: z.union([z.string(), z.array(z.object({ field: z.string(), bucket: z.enum(["month", "quarter", "year"]).optional() })).max(2)]).optional().describe("Up to two fields: full counts, currency totals, a page per group."),
+    presence: z.record(z.enum(["empty", "has_value"])).optional().describe("Secret field → empty or has_value."),
+    contains: z.record(z.string()).optional().describe("Text field → words; lead with - to exclude."),
+    equals: z.record(z.string()).optional().describe("Link field → record id."),
+    group_by: z.union([z.string(), z.array(z.object({ field: z.string(), bucket: z.enum(["month", "quarter", "year"]).optional() })).max(2)]).optional().describe("Up to two fields: counts, totals, a page per group."),
     group_offset: z.number().int().min(0).optional().describe("Groups to skip."),
-    group_keys: z.array(z.string().nullable()).optional().describe("A group's keys from grouping: reads its page."),
-    offset: z.number().int().min(0).optional().describe("With group_keys, skip this many in the group."),
+    group_keys: z.array(z.string().nullable()).optional().describe("A group's keys: reads its page."),
+    offset: z.number().int().min(0).optional().describe("Skip within the group."),
     limit: z.number().optional().describe(`Max results (default 20, max ${LIST_LIMIT_MAX})`),
-    include_retired: z.boolean().optional().describe("Include archived records, for old things."),
-    lent_out: z.boolean().optional().describe("Only things lent out now: who has each, when due back."),
+    include_retired: z.boolean().optional().describe("Include archived records."),
+    lent_out: z.boolean().optional().describe("Only things lent out now, with who and when due."),
     fields: FIELDS_PARAM,
     cursor: CURSOR_PARAM,
   },
@@ -39,10 +51,13 @@ const tool: WorkspaceTool = {
     // The cursor carries the query it was made for, so the next page is the
     // next page of THAT list even if a later call words its arguments
     // differently. `o` is the position; `s` marks the any-field scan.
+    const linked = await linkedFilters(api, String(args.kind ?? ""), args.equals);
+    if (typeof linked === "string") return toolFail(linked);
     if (args.group_by) {
       const qs = new URLSearchParams({ group_by: typeof args.group_by === "string" ? args.group_by : JSON.stringify(args.group_by), limit: String(Math.min(Number(args.limit) || 20, 50)), group_offset: String(args.group_offset ?? 0), offset: String(args.offset ?? 0) });
       if (args.q) qs.set("q", String(args.q));
       if (args.group_keys) qs.set("group_keys", JSON.stringify(args.group_keys));
+      for (const [field, id] of Object.entries(linked)) qs.set(`filter[${field}]`, id);
       if (args.include_retired) qs.set("include_retired", "1");
       for (const [field, value] of Object.entries((args.presence ?? {}) as Record<string, string>)) qs.set(`presence[${field}]`, value);
       const text = splitContains(args.contains);
@@ -53,7 +68,7 @@ const tool: WorkspaceTool = {
       const refusedGroup = listRefusal(grouped.body, String(args.kind));
       return refusedGroup ? toolFail(refusedGroup) : toolOk(grouped.body);
     }
-    const cur = decodeCursor<{ k: string; o: number; q?: string; r?: boolean; s?: boolean; f?: string[]; p?: Record<string, "empty" | "has_value">; c?: Record<string, string>; n?: Record<string, string> }>("list_records", args.cursor);
+    const cur = decodeCursor<{ k: string; o: number; q?: string; r?: boolean; s?: boolean; f?: string[]; p?: Record<string, "empty" | "has_value">; c?: Record<string, string>; n?: Record<string, string>; e?: Record<string, string> }>("list_records", args.cursor);
     if (!cur.ok) return toolFail(cur.error);
     const st = cur.state;
     const kind = st?.k ?? String(args.kind ?? "");
@@ -69,12 +84,14 @@ const tool: WorkspaceTool = {
     const asked = splitContains(args.contains);
     const contains = st ? st.c ?? {} : asked.contains;
     const notContains = st ? st.n ?? {} : asked.notContains;
+    const equal = st ? st.e ?? {} : linked;
     const presenceQuery = new URLSearchParams();
+    for (const [field, id] of Object.entries(equal)) presenceQuery.set(`filter[${field}]`, id);
     for (const [field, value] of Object.entries(presence)) presenceQuery.set(`presence[${field}]`, value);
     for (const [field, value] of Object.entries(contains)) presenceQuery.set(`contains[${field}]`, value);
     for (const [field, value] of Object.entries(notContains)) presenceQuery.set(`not_contains[${field}]`, value);
     const wanted = fieldsAsked(args) ?? st?.f ?? null;
-    const state = (o: number, s?: boolean) => ({ k: kind, o, ...(wanted ? { f: wanted } : {}), ...(Object.keys(presence).length ? { p: presence } : {}), ...(Object.keys(contains).length ? { c: contains } : {}), ...(Object.keys(notContains).length ? { n: notContains } : {}), ...(qText ? { q: qText } : {}), ...(includeRetired ? { r: true } : {}), ...(s ? { s: true } : {}) });
+    const state = (o: number, s?: boolean) => ({ k: kind, o, ...(wanted ? { f: wanted } : {}), ...(Object.keys(presence).length ? { p: presence } : {}), ...(Object.keys(contains).length ? { c: contains } : {}), ...(Object.keys(notContains).length ? { n: notContains } : {}), ...(Object.keys(equal).length ? { e: equal } : {}), ...(qText ? { q: qText } : {}), ...(includeRetired ? { r: true } : {}), ...(s ? { s: true } : {}) });
     const kinds = () => fetchKinds(api).catch(() => []);
     const shaped = async (body: unknown) => {
       const ks = await kinds();

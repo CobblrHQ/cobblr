@@ -13,7 +13,7 @@ import { columnSet, platform, type EntityListQuery, type ResolvedEntity, textSea
 import type { ProjectsDB } from "../db.js";
 import { resolveDetailPath } from "@cobblr/platform-contract/instance-detail";
 import { patternTextMatches, snippetsFor } from "./pattern-text.js";
-import { announceUnblocked, releaseDependentsOf } from "./deps.js";
+import { announceUnblocked, releaseDependentsOf, waitsOf, type TaskWait } from "./deps.js";
 import { registerPatternNeedsShare } from "./share-children.js";
 import { makeNextOccurrence, withdrawUntouchedOccurrence } from "./repeat.js";
 import { orderKey } from "@cobblr/platform-contract/name-order";
@@ -53,7 +53,7 @@ export function registerProjectsHandlers(): void {
         .where("id", "=", id)
         .executeTakeFirst();
       if (!row) return null;
-      return toResolvedTask(row);
+      return toResolvedTask(row, (await waitsOf(orgId, db, [row.id])).get(row.id));
     },
   );
 
@@ -186,7 +186,7 @@ export function registerProjectsHandlers(): void {
       }
     }
     const sortable = new Set(["title", "due_date", "created_at", "updated_at"]);
-    const specs = (query.sort ?? ["-updated_at"]).filter((s) =>
+    const specs = (query.sort ?? []).filter((s) =>
       sortable.has(s.replace(/^-/, "")),
     );
     for (const spec of specs) {
@@ -194,8 +194,13 @@ export function registerProjectsHandlers(): void {
       const col = spec.replace(/^-/, "");
       q = q.orderBy(orderKey(col) as never, desc ? "desc" : "asc");
     }
+    // Asked for no order, a project's tasks come back in the order its list
+    // shows them (order_within, the same order the page and move-task use),
+    // each project's together, so "the first one" means the same everywhere.
+    if (specs.length === 0) q = q.orderBy(sql`project_id asc nulls last`).orderBy("order_within", "asc").orderBy("created_at", "desc");
     const rows = (await groupListRows(db, q, query)) ?? await q.limit(limit).offset(offset).execute();
-    return { items: rows.map((r) => toResolvedTask(r)) };
+    const waits = await waitsOf(orgId, db, rows.map((r) => r.id));
+    return { items: rows.map((r) => toResolvedTask(r, waits.get(r.id))) };
   }, { tags: true });
 
   // Action handler ─────────────────────────────────────────────────
@@ -324,6 +329,8 @@ function toResolvedProject(row: {
 
 function toResolvedTask(row: {
   id: string;
+  project_id: string | null;
+  order_within: number;
   title: string;
   description: string | null;
   status: string;
@@ -331,7 +338,7 @@ function toResolvedTask(row: {
   energy: string | null;
   due_date: Date | null;
   metadata: unknown;
-}): ResolvedEntity {
+}, waits?: { blocked_by: TaskWait[]; ready: boolean }): ResolvedEntity {
   return {
     kind: "projects:task",
     id: row.id,
@@ -339,6 +346,11 @@ function toResolvedTask(row: {
     subtitle: row.status,
     fields: {
       title: row.title,
+      project_id: row.project_id,
+      order_within: row.order_within,
+      // What it waits on and whether it can start, from deps.ts: the same
+      // answer the task page's "blocked" gives.
+      ...(waits ? { blocked_by: waits.blocked_by, ready: waits.ready } : {}),
       description: row.description,
       status: row.status,
       priority: row.priority,

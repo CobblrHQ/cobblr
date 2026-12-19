@@ -319,6 +319,15 @@ export interface PlatformEntities {
    * rather than on a name.
    */
   roledFieldsFor(orgId: string, kind: string): Promise<RoledField[]>;
+  /**
+   * Make sure `kind` has a field for each of these roles, switching on the
+   * workspace's field preset that declares them when it has none. For a caller
+   * whose job is to fill those fields (an order line stamping what a thing
+   * cost): without the field the fact has nowhere to land, and the write used
+   * to vanish without a word. Returns the roles the kind has a field for
+   * afterwards, so a caller can say which it could not fill.
+   */
+  ensureRoledFields(orgId: string, kind: string, roles: readonly string[]): Promise<string[]>;
   /** Every field the workspace defines on `kind`, roled or not, in display
    *  order, trait-scoped ones included - the columns a table of this kind
    *  shows beyond the module's own. For the surfaces that must carry the WHOLE

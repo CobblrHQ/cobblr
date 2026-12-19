@@ -115,6 +115,8 @@ interface AppRow {
   name: string;
   pages: unknown;
   theme: unknown;
+  /** An assistant wrote the app's custom code and the owner has not allowed it yet. */
+  code_held: boolean;
 }
 
 // Minimal block shape — we only read the fields the public render needs.
@@ -625,7 +627,8 @@ async function surfacePayload(token: string | undefined): Promise<
     }
 
     // Strip the page tree to only the public-safe blocks.
-    const PUBLIC_BLOCKS = new Set(["markdown", "stat", "view", "custom"]);
+    // Custom code an assistant wrote runs for nobody here until the owner allows it.
+    const PUBLIC_BLOCKS = new Set(appRow.code_held ? ["markdown", "stat", "view"] : ["markdown", "stat", "view", "custom"]);
     const publicPages = pages.map((p) => ({
       slug: p.slug,
       title: p.title,

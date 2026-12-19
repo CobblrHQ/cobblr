@@ -191,6 +191,8 @@ import { registerServiceConnections, serviceConnectionPort } from "./platform/se
 import { registerMailSourceSweep } from "./platform/mail-source/sync.js";
 import { completeApp, createApp } from "./server.js";
 import { splitEntityKind } from "@cobblr/platform-contract/entity-kind";
+import { FIELD_PRESETS } from "./platform/field-presets.js";
+import { turnPresetOn } from "./platform/field-preset-switch.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -568,6 +570,20 @@ async function boot() {
           .filter((f) => f.fieldRole)
           .map((f) => ({ name: f.name, field_role: f.fieldRole!, type: f.type, choices: null, native: true, money: f.money ?? null }));
         return [...native, ...custom];
+      },
+      ensureRoledFields: async (orgId, kind, roles) => {
+        const have = async () => new Set((await platformSeams().entities.roledFieldsFor(orgId, kind)).map((f) => f.field_role));
+        let present = await have();
+        const missing = roles.filter((r) => !present.has(r));
+        if (missing.length > 0) {
+          // The set of fields that declares what is missing, if the workspace has one to switch on.
+          const preset = FIELD_PRESETS.find((p) => p.fields.some((f) => missing.includes(f.field_role)));
+          if (preset) {
+            await turnPresetOn(orgId, preset.key);
+            present = await have();
+          }
+        }
+        return roles.filter((r) => present.has(r));
       },
       sealSecretFields: async (orgId, kind, fields, id, current) => (await import("./platform/secret-fields.js")).sealSecretFields(orgId, kind, fields, id, current),
       fieldsFor: async (orgId, kind) => {
@@ -974,7 +990,7 @@ async function boot() {
       send: (orgId, message) => sendFromWorkspace(orgId, message),
       automatedRefusal: (orgId, via) => externalMessagingRefusal(orgId, via ?? "email"),
       sendAutomated: (orgId, m) =>
-        sendExternalMessage({ orgId, bindingId: m.wireId, personId: m.personId, text: m.text, record: m.record ?? null, replyLink: m.replyLink === true, via: m.via === "text" ? "text" : "email" }),
+        sendExternalMessage({ orgId, bindingId: m.wireId, personId: m.personId, text: m.text, record: m.record ?? null, replyLink: m.replyLink === true, via: m.via === "text" ? "text" : "email", ...(m.picture ? { picture: m.picture } : {}) }),
       log: async (orgId, source) =>
         (await outboundEmailLog(orgId, source)).map((r) => ({
           id: r.id,

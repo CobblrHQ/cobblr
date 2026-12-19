@@ -14,7 +14,7 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.23.6",
+  version: "0.23.8",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
@@ -779,6 +779,10 @@ export default defineModule({
           partId: { label: "Item id", type: "text" },
           gross_g: { label: "Scale reading (g)", type: "number" },
           used_mm: { label: "Used length (mm)", type: "number" },
+          reason: { label: "Why (a print's name, for the history)", type: "text" },
+          source_kind: { label: "What used it (a print's kind)", type: "text" },
+          source_id: { label: "Which one (a print's id)", type: "text" },
+          once: { label: "Take it once however often it is reported", type: "boolean" },
         },
       },
       {
@@ -1202,7 +1206,7 @@ export default defineModule({
         examples: ["turn these items into types", "dedupe these into product types"],
         label: "Lift items into types",
         description:
-          "Bundle-migration engine: lift each item in a SOURCE instance into a TYPE in another instance (deduped by key fields, copying the type-defining fields up, linked via a pairing, optionally converting the qty unit. How a flat single-instance bundle upgrades into a type→instances model on a version bump. Idempotent (skips already-linked items). Generic) the bundle's migration declares the params. Args: { source_instance, type_instance, key_fields[], copy_fields?[], relationship_kind?, convert_qty?: { from_unit, to_unit, factor } }.",
+          "Bundle-migration engine: lift each item in a SOURCE instance into a TYPE in another instance (deduped by key fields, copying the type-defining fields up, linked via a pairing, optionally converting the qty unit. How a flat single-instance bundle upgrades into a type→instances model on a version bump. Idempotent (skips already-linked items). Generic) the bundle's migration declares the params. Args: { source_instance, type_instance, key_fields[], copy_fields?[], line_key_fields?[] (the looser key of a whole line of product: an item with no type of its exact key goes under the line's own colourless type, found or made, named for brand and material), relationship_kind?, convert_qty?: { from_unit, to_unit, factor } }.",
         // Operates on a SET of parts chosen by its args, never on the one
         // record it stands on (#3378).
         scope: "workspace",

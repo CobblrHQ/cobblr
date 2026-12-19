@@ -24,8 +24,9 @@ import { MarkdownText, sendUpload } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
 import { useRunAction, undoStepsOf, AskBeforeRun, type Asking, EntityActionsBar, EntityThumb, usePageTitle, useToast, OverlayLayer, BackdropLayer } from "@cobblr/platform-web";
 import { NewPartDialog, InventoryProvider } from "@cobblr/inventory/ui";
-import { api, getToken, type AppBlock, type AppTheme } from "../lib/api";
+import { api, getToken, type AppBlock, type AppTheme, type WorkspaceApp } from "../lib/api";
 import { frameDocUrl } from "../lib/frame-doc";
+import { CODE_WAITING_SENTENCE, VIEW_GONE_HELP, VIEW_GONE_SENTENCE, viewIsGone } from "../lib/view-gone";
 import { createCapabilityForKind } from "@cobblr/platform-contract/create-capability";
 import { askBeforePress, pressAnswersToArgs } from "@cobblr/platform-contract/action-args";
 import { statValue } from "@cobblr/platform-contract/stat-value";
@@ -132,6 +133,7 @@ export function AppPlayerPage() {
       ))}
     </div>
   );
+  const noticeEl = <AppCodeNotice slug={slug} appSlug={appSlug} app={app.data} theme={theme} />;
   const blocksEl =
     !page || page.blocks.length === 0 ? (
       <div className="text-xs text-faint italic py-8 text-center" style={mutedStyle(theme)}>
@@ -140,7 +142,7 @@ export function AppPlayerPage() {
     ) : (
       <div className="space-y-5">
         {page.blocks.map((block, i) => (
-          <BlockRenderer key={i} slug={slug} appSlug={appSlug} block={block} caps={caps ?? undefined} theme={theme} />
+          <BlockRenderer key={i} slug={slug} appSlug={appSlug} block={block} caps={caps ?? undefined} theme={theme} codeRuns={app.data.code?.runs_for_you !== false} />
         ))}
       </div>
     );
@@ -190,6 +192,7 @@ export function AppPlayerPage() {
               </button>
             </div>
           </div>
+          {noticeEl}
           {blocksEl}
         </div>
       </OverlayLayer>,
@@ -220,7 +223,62 @@ export function AppPlayerPage() {
         </div>
       </div>
 
+      {noticeEl}
       {blocksEl}
+    </div>
+  );
+}
+
+/** Who wrote this version of the app, and, when an assistant wrote custom code
+ *  the owner has not allowed yet, the owner's one tap (#9920). Everyone else
+ *  sees the app's custom blocks say they are waiting; this is the owner's side
+ *  of it. Nothing here when a person wrote the app and nothing waits. */
+export function AppCodeNotice({ slug, appSlug, app, theme, onChanged }: { slug: string; appSlug: string; app: WorkspaceApp; theme?: AppTheme | null; onChanged?: () => void }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const wrote = app.authored_by && app.authored_by.kind !== "person" ? app.authored_by_words : null;
+  const held = app.code?.held === true;
+  if (!wrote && !held) return null;
+  async function allow() {
+    setBusy(true);
+    try {
+      await api.allowAppCode(slug, appSlug);
+      await qc.invalidateQueries({ queryKey: ["app", slug, appSlug] });
+      onChanged?.();
+      toast.success("This app's custom code now runs for everyone.");
+    } catch (e) {
+      toast.error(errorSentence(e, "Couldn't allow it."));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="text-xs space-y-2" style={mutedStyle(theme)} data-testid="app-authorship">
+      {wrote && <p>Written by {wrote}{app.authored_at ? ` on ${new Date(app.authored_at).toLocaleDateString()}` : ""}.</p>}
+      {held && !app.code?.runs_for_you && <p data-testid="app-code-waiting">{CODE_WAITING_SENTENCE}.</p>}
+      {held && app.code?.runs_for_you && (
+        <div className="rounded-lg border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-3 space-y-2" style={cardStyle(theme)} data-testid="app-code-held">
+          <p>
+            {app.code.can_allow
+              ? "This app's custom code was written by an assistant. It runs only for you until you allow it for everyone else."
+              : "This app's custom code was written by an assistant. It runs only for you, and nobody else is in this workspace yet."}
+          </p>
+          {/* GATED-BY: the server's own answer (app.code.can_allow: the owner, with others waiting); the route asks for the owner and a person */}
+          {app.code.can_allow && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void allow()}
+              className="min-h-11 inline-flex items-center gap-1 px-3 rounded-md text-sm bg-cobble-600 text-white disabled:opacity-60"
+              style={btnStyle(theme)}
+              data-testid="app-allow-code"
+            >
+              <Check size={14} aria-hidden /> Allow for everyone
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -288,12 +346,15 @@ function BlockRenderer({
   block,
   caps,
   theme,
+  codeRuns,
 }: {
   slug: string;
   appSlug: string;
   block: AppBlock;
   caps?: Caps;
   theme?: AppTheme | null;
+  /** The app's custom code may run for this viewer (it is not held for the owner). */
+  codeRuns: boolean;
 }) {
   switch (block.type) {
     case "view":
@@ -350,10 +411,32 @@ function BlockRenderer({
     case "scan":
       return <ScanBlock slug={slug} theme={theme} />;
     case "custom":
-      return <CustomBlock slug={slug} appSlug={appSlug} html={block.html} height={block.height} theme={theme} />;
+      // Held code is never started for anyone but the owner: no token is minted for it.
+      return codeRuns ? <CustomBlock slug={slug} appSlug={appSlug} html={block.html} height={block.height} theme={theme} /> : <CodeWaiting theme={theme} />;
+    case "custom_waiting":
+      return <CodeWaiting theme={theme} />;
     default:
       return null;
   }
+}
+
+/** A block whose view is no longer there, said instead of drawn empty (#9923). */
+function ViewGone({ theme }: { theme?: AppTheme | null }) {
+  return (
+    <div className="rounded-lg border border-dashed border-line dark:border-slate-700 p-4 text-sm" style={cardStyle(theme)} role="status" data-testid="block-view-gone">
+      <p className="font-medium" style={textStyle(theme)}>{VIEW_GONE_SENTENCE}</p>
+      <p className="text-xs mt-1" style={mutedStyle(theme)}>{VIEW_GONE_HELP}</p>
+    </div>
+  );
+}
+
+/** Custom code that is held for the owner: nothing runs, and the block says why. */
+function CodeWaiting({ theme }: { theme?: AppTheme | null }) {
+  return (
+    <div className="rounded-lg border border-dashed border-line dark:border-slate-700 p-4 text-sm" style={cardStyle(theme)} role="status" data-testid="block-code-waiting">
+      <p style={mutedStyle(theme)}>{CODE_WAITING_SENTENCE}</p>
+    </div>
+  );
 }
 
 function ViewBlock({
@@ -373,6 +456,7 @@ function ViewBlock({
   // it. Every record, and the rest offered when the view is huge: a hard 100
   // cut the list off with nothing to say so.
   const view = useViewData(slug, viewId, null, { enabled: !!viewId });
+  if (viewIsGone(view.error)) return <ViewGone theme={theme} />;
   return (
     <div className="space-y-2">
       {title && (
@@ -431,6 +515,7 @@ function StatBlock({
   // Every record: a count is the view's total, never the length of a page
   // (a 500-row page made a count stop at 500), and a sum adds every one.
   const data = useViewData(slug, viewId, null, { enabled: !!viewId });
+  if (viewIsGone(data.error)) return <ViewGone theme={theme} />;
   const items = data.items;
   let value: number | null = null;
   // Past the server's walk a count may not be known and a sum covers only

@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-17
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-19
 ---
 
 Every printer that joins the farm has its camera found and watched for failures, and a printer's card says what was found and who is watching.

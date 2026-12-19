@@ -29,6 +29,7 @@ import { SidePanel } from "./SidePanel";
 import { notificationKeys } from "../lib/notification-keys";
 import { repeatsMessage } from "../lib/notification-lines";
 import { useNotificationStream } from "../hooks/useNotificationStream";
+import { NotificationPicture } from "./NotificationPicture";
 import { MutationError } from "@cobblr/platform-web";
 import { errorSentence } from "@cobblr/platform-web";
 
@@ -334,6 +335,7 @@ export function NotificationsBell({ panelOnly = false, asRow = false }: { panelO
                   <div className={"prose prose-sm dark:prose-invert max-w-none text-sm text-content dark:text-mortar-100 prose-p:my-1 prose-blockquote:my-1 break-words " + (isUnread ? "font-semibold" : "font-normal")}>
                     <MarkdownText>{n.message}</MarkdownText>
                   </div>
+                  <NotificationPicture slug={n.org_slug} picture={n.picture} />
                   {/* The substance, when the notification carries any: the
                       comment you were mentioned in, not just the fact of it.
                       The DM got this first, and the bell saying less than a

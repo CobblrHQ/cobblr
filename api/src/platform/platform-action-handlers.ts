@@ -3396,7 +3396,7 @@ export function registerPlatformActionHandlers(): void {
     const actor = currentActor();
     const raised = await raiseSettingRequests(
       { orgId: ctx.orgId, userId: ctx.userId, assistant: actor?.assistant ?? (ctx.byAssistant ? "assistant" : null), apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null },
-      { settings: a.settings, words: a.words, request_id: a.request_id },
+      { settings: a.settings, words: a.words, request_id: a.request_id, args: { kind: a.kind, channels: a.channels } },
     );
     return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items } } : { ok: false, error: raised.message };
   });

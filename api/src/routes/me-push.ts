@@ -5,6 +5,8 @@
 // may be interrupted; the assistant reads them (GET /me/push) to answer "why
 // didn't I get a notification?" and leaves the choices to the person.
 import { productName } from "../platform/product-name.js";
+import { KIND_CHANNELS, isKindChannel, isKnownKindPattern, kindChannelsView, setKindChoice, choiceSentence } from "../platform/notification-kind-channels.js";
+import { requireAPerson } from "@cobblr/platform-contract/person-door";
 import { Router } from "express";
 import { z } from "zod";
 import { decodeBase64urlExact } from "@cobblr/platform-contract/base64url-exact";
@@ -66,6 +68,14 @@ const HandoffBody = z
   })
   .strict();
 
+const KindChannelsBody = z
+  .object({
+    event_type: z.string().trim().min(1).max(200),
+    /** The optional channels besides the bell; omitted or null clears the choice back to the defaults. */
+    channels: z.array(z.enum(KIND_CHANNELS)).max(KIND_CHANNELS.length).nullable().optional(),
+  })
+  .strict();
+
 const Forget = z.object({ endpoint: webLink().max(2048) });
 
 const Settings = z
@@ -123,7 +133,39 @@ mePushRouter.get("/me/push", requireAuth, async (req, res, next) => {
       handoff,
       channels_off: [...off].filter(isHandoffChannel).map((channel) => ({ channel, label: CHANNEL_LABEL[channel] })),
       by_priority: routesByPriority(settings, channels, devices.length > 0, new Date()),
+      kind_channels: await kindChannelsView(userId),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// AI-REACH: exempt — a person's own choice of channels for one kind of
+// notification. The assistant reads it (GET /me/push and the workspace's
+// /my-push carry kind_channels) and can ASK for a change with
+// platform:request-setting-change (notification-channels); only the person,
+// in their own session, makes it, here or by approving that request.
+mePushRouter.get("/me/notification-kind-channels", requireAuth, async (req, res, next) => {
+  try {
+    res.json(await kindChannelsView(req.session!.id));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// AI-REACH: exempt — see the read above: the assistant asks, the person sets.
+// REPLAY: sets the choice for one kind; a repeat sets the same
+mePushRouter.put("/me/notification-kind-channels", requireAuth, async (req, res, next) => {
+  try {
+    if (!(await requireAPerson(req, res))) return;
+    const parsed = KindChannelsBody.safeParse(req.body);
+    if (!parsed.success) return bad(res, 400, "invalid_body", parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; "));
+    const { event_type, channels } = parsed.data;
+    if (!isKnownKindPattern(event_type)) return bad(res, 404, "unknown_kind", `${event_type} is not a kind of notification here.`);
+    const picked = channels ?? null;
+    if (picked && !picked.every(isKindChannel)) return bad(res, 400, "bad_channel", "Unknown channel.");
+    const before = await setKindChoice(req.session!.id, event_type, picked);
+    res.json({ event_type, channels: picked, before, summary: picked ? choiceSentence(event_type, picked) : "Back to the defaults for that kind." });
   } catch (err) {
     next(err);
   }
@@ -367,6 +409,8 @@ mePushOrgRouter.get("/:slug/my-push", requireAuth, withTenant, async (req, res, 
       settings,
       quiet_now: inQuietHours(settings, new Date()),
       held: Number(held?.n ?? 0),
+      // What this person chose for single kinds of notification, over the priority defaults.
+      kind_channels: await kindChannelsView(userId),
       // A binding here decides for this workspace instead of the account's threshold.
       workspace_bindings: binding,
       recent: recent.map((n) => ({

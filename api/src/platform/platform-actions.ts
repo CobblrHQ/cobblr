@@ -2010,7 +2010,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     min_role: "member",
     label: "Ask the owner to change a setting",
     description:
-      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words). Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
+      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). You never change anyone's channels yourself. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
     examples: ["ask the owner to let me start prints"],
     icon: "bell",
     scope: "workspace",
@@ -2018,7 +2018,9 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     user_invokable: true,
     undoable: false,
     args_schema: {
-      settings: { label: "Settings to ask for, separated by commas (may-start-prints)", type: "text", required: true },
+      settings: { label: "Settings to ask for, separated by commas (may-start-prints, notification-channels)", type: "text", required: true },
+      kind: { label: "notification-channels only: the kind, an event type like platform.assistant.print_started or a family like platform.assistant.*", type: "text" },
+      channels: { label: "notification-channels only: the channels besides the bell, from browser_push and discord_dm, separated by commas; none for the bell alone", type: "text" },
       words: { label: "The owner's words, quoted", type: "text", required: true },
       request_id: { label: "Your own id for this ask, so a repeat is the same ask", type: "text" },
     },

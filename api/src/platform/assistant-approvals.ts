@@ -50,7 +50,7 @@ export async function listApprovals(orgId: string, userId: string, now: Date = n
       id: r.id,
       group_id: r.group_id,
       assistant: r.connection_name,
-      title: isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].asks(r.connection_name) : `${r.connection_name} asks to change ${r.setting}.`,
+      title: isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].asks(r.connection_name, r.args) : `${r.connection_name} asks to change ${r.setting}.`,
       words: r.words,
       asked_at: iso(r.created_at),
       expires_at: iso(r.expires_at),

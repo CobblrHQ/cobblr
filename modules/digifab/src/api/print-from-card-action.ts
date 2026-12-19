@@ -10,7 +10,8 @@ import type { DigifabDB } from "../db.js";
 import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
 import { buildDriver } from "./connections.js";
 import { machineHoldRefusal } from "../core/holds.js";
-import { bedClearRecorded } from "./bed-clear.js";
+import { readBed, startCardPrintThroughGate } from "../bed-state.js";
+import { personMarksBedClear } from "../bed-person.js";
 import { devicesOf } from "./link-device-action.js";
 
 type Dev = Pick<RemoteDevice, "id" | "name">;
@@ -49,9 +50,15 @@ export function registerPrintFromCardAction(): void {
     const driver: MachineDriver = await buildDriver(db, ctx.orgId, row);
     const held = await machineHoldRefusal(db, connection.id, picked.device.id);
     if (held) return { ok: false, error: held };
-    const bedClear = ctx.args?.bed_clear === true || (await bedClearRecorded(db, connection.id, picked.device.id).catch(() => false));
-    const sent = await driver.printFile!(picked.device.id, file, { bedClear });
-    if (!sent.ok) return { ok: false, error: sent.detail ?? "The start was not sent." };
-    return { ok: true, summary: `${sent.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
+    const key = { connectionId: connection.id, deviceId: picked.device.id };
+    // bed_clear is a person saying the bed is clear: it moves the bed to Clear (a person, via the assistant), then the start gate decides.
+    if (ctx.args?.bed_clear === true) {
+      const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant });
+      if (!said.ok) return { ok: false, error: said.message };
+    }
+    const bedClear = ctx.args?.bed_clear === true || (await readBed(db, key)).last_clear_at !== null;
+    const sent = await startCardPrintThroughGate(db, key, file, () => driver.printFile!(picked.device.id, file, { bedClear }), ctx.userId);
+    if (!sent.ok) return { ok: false, error: sent.code === "bed_not_clear" ? sent.message : sent.result.detail ?? "The start was not sent." };
+    return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
   });
 }

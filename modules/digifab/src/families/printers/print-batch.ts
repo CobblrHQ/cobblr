@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { personMarksBedClear } from "../../bed-person.js";
 import type { Kysely, Selectable } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { canonicalJson } from "@cobblr/platform-contract/service-consent";
@@ -170,7 +171,8 @@ async function startLocked(db: Kysely<DigifabDB>, orgId: string, userId: string,
       await recordJobOutcome(db, orgId, priorJob.id, "good", "bed-clear");
       await platform().events.emit("digifab.print.confirmed", { orgId, jobId: priorJob.id, linkedTaskId: priorJob.linked_task_id, linkedMachineId: priorJob.linked_machine_id });
     }
-    await db.deleteFrom("digifab_device_attention").where("connection_id", "=", job.connection_id).where("remote_device_id", "=", job.target_device).where("job_id", "=", previous.job_id).execute();
+    // The person pressing "start next" is the person saying the bed is clear (bed-person.ts); the start gate then decides inside the send.
+    await personMarksBedClear(db, { connectionId: job.connection_id!, deviceId: job.target_device! }, { userId });
   }
   result = await sendAndWatch(db, orgId, job.id, undefined, permitBatchStart(job.id));
   } catch (error) {

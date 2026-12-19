@@ -130,9 +130,12 @@ function registerUndos(): void {
     if (d?.ok !== true || d.skipped || !d.data?.view?.id) return null;
     return { action_id: "core-views:restore-view", args: { view: d.data.view } };
   });
+  // The new view's id is in `data`, where the handler above puts it. This read
+  // `result.id`, `result.result.id` and `result.view.id`, none of which the
+  // handler returns, so the action said "undoable" and handed back no undo (#9924).
   platform().actions.registerUndo("core-views.save-view", (result) => {
-    const r = result as { ok?: unknown; result?: { id?: unknown }; view?: { id?: unknown }; id?: unknown } | null;
-    const id = typeof r?.result?.id === "string" ? r.result.id : typeof r?.view?.id === "string" ? r.view.id : typeof r?.id === "string" ? r.id : null;
+    const r = result as { ok?: unknown; data?: { id?: unknown } } | null;
+    const id = typeof r?.data?.id === "string" ? r.data.id : null;
     if (r?.ok !== true || !id) return null;
     return { action_id: "core-views:delete-view", args: { view_id: id } };
   });

@@ -66,6 +66,8 @@ export interface DigifabJobsTable {
   cost_detail: unknown | null;
   material_plan: ColumnType<import("./core/printing.js").MaterialPlan | null, string | null, string | null>;
   material_pending: Generated<boolean>;
+  /** The filament length the printer's firmware counted, mm per extruder (0109). */
+  firmware_extruded_mm: ColumnType<number[] | null, string | null, string | null>;
   /** A build (bill-of-materials) this job produces. On send, a seeded wire fires
    *  builds:build-one to consume the build's components from inventory; the
    *  output part is credited only when the plate is judged good (#4050).
@@ -207,6 +209,56 @@ export interface DigifabDeviceAttentionTable {
   created_at: Generated<Date>;
 }
 
+/** The shared record of whether a printer's bed can take the next print (0103). */
+export interface DigifabBedStateTable {
+  connection_id: string;
+  remote_device_id: string;
+  state: Generated<"printing" | "needs_clearing" | "clear">;
+  print_ref: string | null;
+  print_kind: "job" | "observed" | null;
+  ended_how: "finished" | "failed" | "cancelled" | null;
+  sub_status: string | null;
+  confirmed_by: "person" | "camera" | "person_via_assistant" | null;
+  confirmed_by_user: string | null;
+  confirmed_via: string | null;
+  picture_urls: Generated<string[]>;
+  last_clear_at: Date | null;
+  state_since: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface DigifabBedHistoryTable {
+  id: Generated<string>;
+  connection_id: string;
+  remote_device_id: string;
+  at: Generated<Date>;
+  event: string;
+  applied: boolean;
+  from_state: string | null;
+  to_state: string | null;
+  print_ref: string | null;
+  actor: string | null;
+  detail: Generated<Record<string, unknown>>;
+}
+
+export interface DigifabPartOutcomesTable {
+  id: Generated<string>;
+  job_id: string | null;
+  observed_print_id: string | null;
+  make_id: string | null;
+  connection_id: string | null;
+  remote_device_id: string | null;
+  /** Null for a whole-plate entry. */
+  part_name: string | null;
+  whole_plate: Generated<boolean>;
+  outcome: "removed" | "still_there" | "unknown";
+  by_kind: "person" | "camera" | "sweep" | "assistant";
+  by_user: string | null;
+  via: string | null;
+  picture_urls: Generated<string[]>;
+  recorded_at: Generated<Date>;
+}
+
 export interface DigifabDeviceSettingsTable {
   connection_id: string;
   remote_device_id: string;
@@ -223,6 +275,10 @@ export interface DigifabDeviceSettingsTable {
   /** What an hour of this printer costs, in hour_rate_currency (0078). */
   hour_rate: string | null;
   hour_rate_currency: string | null;
+  /** The per-printer removal switch (0103): off until a person in the app turns it on. */
+  bed_removal_enabled: Generated<boolean>;
+  bed_removal_enabled_by: string | null;
+  bed_removal_enabled_at: Date | null;
   /** null = follow the workspace timelapse setting; false = this printer is off (0102). */
   timelapse: boolean | null;
   /** This printer's own camera-watch switch (0101): null follows the workspace, false is its off switch. */
@@ -382,16 +438,21 @@ export interface DigifabDB {
   digifab_alarm_escalation: { id: Generated<number>; operators: ColumnType<string[], string | undefined, string>; supervisors: ColumnType<string[], string | undefined, string>; integrators: ColumnType<string[], string | undefined, string>; supervisor_after_minutes: Generated<number>; integrator_after_minutes: Generated<number>; updated_at: Generated<Date> };
   digifab_utilisation: { machine_id: string; hour: Date; run_s: Generated<number>; idle_s: Generated<number>; fault_s: Generated<number>; unknown_s: Generated<number> };
   digifab_utilisation_last: { machine_id: string; state: "run" | "idle" | "fault" | "unknown"; detail: Generated<string>; seen_at: Date };
-  digifab_machine_slots: { machine_id: string; slots: Generated<number>; updated_at: Generated<Date> };
+  digifab_machine_slots: { machine_id: string; slots: Generated<number>; load_purge_g: ColumnType<string | null, string | null, string | null>; prime_line_g: ColumnType<string | null, string | null, string | null>; updated_at: Generated<Date> };
   digifab_drivers: DigifabDriversTable;
   digifab_pools: DigifabPoolsTable;
   digifab_production_runs: DigifabProductionRunsTable;
   digifab_pool_members: DigifabPoolMembersTable;
   digifab_device_attention: DigifabDeviceAttentionTable;
+  digifab_bed_state: DigifabBedStateTable;
+  digifab_bed_history: DigifabBedHistoryTable;
+  digifab_part_outcomes: DigifabPartOutcomesTable;
   digifab_device_settings: DigifabDeviceSettingsTable;
   digifab_device_snapshots: DigifabDeviceSnapshotsTable;
   digifab_edge_shares: DigifabEdgeSharesTable;
   digifab_observed_prints: DigifabObservedPrintsTable;
+  digifab_tray_readings: DigifabTrayReadingsTable;
+  digifab_print_draws: DigifabPrintDrawsTable;
   digifab_bambu_tasks: DigifabBambuTasksTable;
   digifab_library: DigifabLibraryTable;
   digifab_printer_files: DigifabPrinterFilesTable;
@@ -567,6 +628,33 @@ export interface DigifabObservedPrintsTable {
   /** Null while still printing; set when the print finishes. */
   ended_at: Date | null;
   created_at: Generated<Date>;
+}
+
+/** A print that ended on a linked printer and what it took off the spools loaded on it (0108). */
+export interface DigifabPrintDrawsTable {
+  connection_id: string;
+  serial: string;
+  print_key: string;
+  outcome: string;
+  share: Generated<string>;
+  file_ref: string | null;
+  started_at: Date | null;
+  ended_at: Generated<Date>;
+  status: Generated<string>;
+  note: string | null;
+  drawn: Generated<unknown>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** What a printer's tray last reported, per slot (0107): the change is what moves a spool on or off it. */
+export interface DigifabTrayReadingsTable {
+  connection_id: string;
+  serial: string;
+  slot: string;
+  tray_type: string | null;
+  tray_color: string | null;
+  changed_at: Generated<Date>;
 }
 
 /** A scoped grant of edge-bridge machines, redeemable into the recipient's

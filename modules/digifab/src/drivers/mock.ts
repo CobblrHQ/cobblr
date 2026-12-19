@@ -42,6 +42,8 @@ interface MockJob {
   failAfter?: number;
   cancelled?: boolean;
   paused?: boolean;
+  /** The "[extruded 3000mm]" filename marker: what a Duet or Klipper counts as the job's extrusion. */
+  extrudedMm?: number;
 }
 
 export interface MockOptions {
@@ -154,8 +156,10 @@ export class MockDriver implements MachineDriver {
     // Exactly one printer → queue it; otherwise await a manual pick.
     if (deviceIds.length === 1) {
       const jobId = `j${++this.seq}`;
-      const fails = (this.files.get(args.fileId)?.filename ?? "").includes("[fails]");
-      this.jobs.set(jobId, { jobId, deviceId: deviceIds[0]!, polls: 0, completeAfter: this.completeAfter, ...(fails ? { failAfter: 1 } : {}) });
+      const filename = this.files.get(args.fileId)?.filename ?? "";
+      const fails = filename.includes("[fails]");
+      const extruded = /\[extruded (\d+)mm\]/.exec(filename)?.[1];
+      this.jobs.set(jobId, { jobId, deviceId: deviceIds[0]!, polls: 0, completeAfter: this.completeAfter, ...(fails ? { failAfter: 1 } : {}), ...(extruded ? { extrudedMm: Number(extruded) } : {}) });
       return { jobId, deviceId: deviceIds[0]!, queued: true, status: "queued" };
     }
     return { jobId: null, deviceId: null, queued: false, status: "awaiting-assignment" };
@@ -186,6 +190,7 @@ export class MockDriver implements MachineDriver {
       deviceId: job.deviceId,
       elapsedSec: Math.round(progress * TOTAL),
       timeRemainingSec: Math.round((1 - progress) * TOTAL),
+      ...(job.extrudedMm ? { raw: { extrRaw: [Math.round(job.extrudedMm * progress)] } } : {}),
     };
   }
 

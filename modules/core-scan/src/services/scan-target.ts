@@ -19,6 +19,7 @@
 import { isActionRefusal, platform, type ActionUndoStep, type ScannableInfo, type ScannableKind } from "@cobblr/platform-contract";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { refusalOf } from "@cobblr/platform-contract/self-call-refusal";
+import { startingGrams, type IntakeFacts } from "./measure-intake.js";
 
 export interface ScanTarget {
   scannable: ScannableInfo;
@@ -206,4 +207,23 @@ export function startingCount(scannable: ScannableInfo, qty: number | null | und
   // rest, which may be none.
   if (setAside > 0 && scannable.qtyField && typeof qty === "number" && qty >= setAside) return { [scannable.qtyField]: qty - setAside };
   return scannable.qtyField && typeof qty === "number" && qty > 0 ? { [scannable.qtyField]: qty } : {};
+}
+
+/** The count a NEW record starts with when the kind keeps its quantity as a
+ *  MEASURE (a spool in kilograms): the item's own weight, never the intake
+ *  count (services/measure-intake.ts). Null: no weight is known, so the
+ *  quantity is not written and the record starts unweighed. */
+export async function startingMeasure(
+  orgId: string,
+  scannable: ScannableInfo,
+  unit: string | null,
+  facts: IntakeFacts,
+): Promise<{ isMeasure: boolean; qty: number | null }> {
+  if (!scannable.qtyField || !unit) return { isMeasure: false, qty: null };
+  const info = await platform().units.resolve(orgId, unit).catch(() => null);
+  if (!info || info.category === "count" || info.factor == null) return { isMeasure: false, qty: null };
+  const grams = startingGrams(facts);
+  if (grams == null) return { isMeasure: true, qty: null };
+  const qty = await platform().units.convert(orgId, grams, "g", unit).catch(() => null);
+  return { isMeasure: true, qty: qty != null && qty > 0 ? Math.round(qty * 1000) / 1000 : null };
 }

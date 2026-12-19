@@ -10,9 +10,10 @@
 
 import { receiveIfArrived } from "../receive.js";
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
-import { sql, type Kysely } from "kysely";
+import type { Kysely } from "kysely";
 import type { PurchasesDB } from "../db.js";
 import { claimLine } from "./line-subject.js";
+import { vendorFound } from "../vendor-name.js";
 import { editOrderLine, type LineEdit } from "../line-edit.js";
 import { isLineQty, LINE_QTY_MAX } from "../line-qty.js";
 
@@ -66,11 +67,11 @@ export function registerLineHandlers(): void {
       });
       return row;
     });
-    if (subject) await claimLine({ db, orgId: ctx.orgId, userId: ctx.userId ?? null, orderId: order.id, itemId: row.id, subject });
+    const claimed = subject ? await claimLine({ db, orgId: ctx.orgId, userId: ctx.userId ?? null, orderId: order.id, itemId: row.id, subject }) : null;
     // Added to an order that already arrived: it arrived with it.
     await receiveIfArrived(db, ctx.orgId, order.id, typeof args.add_to_stock === "boolean" ? args.add_to_stock : undefined);
 
-    return { ok: true, result: { line_id: row.id, qty: row.qty, description: row.description } };
+    return { ok: true, result: { line_id: row.id, qty: row.qty, description: (claimed?.description as string | null | undefined) ?? row.description } };
   });
 }
 
@@ -156,15 +157,7 @@ function registerRecordPaperwork(): void {
     const vendor = typeof args.vendor === "string" && args.vendor.trim() ? args.vendor.trim() : null;
     // The vendor as a managed record, found or made, the way an order typed
     // in the app links it.
-    let vendorId: string | null = null;
-    if (vendor) {
-      const found = await db
-        .selectFrom("purchases_vendors")
-        .select("id")
-        .where(sql<boolean>`lower(trim(name)) = ${vendor.toLowerCase()}`)
-        .executeTakeFirst();
-      vendorId = found?.id ?? (await db.insertInto("purchases_vendors").values({ name: vendor } as never).returning("id").executeTakeFirst())?.id ?? null;
-    }
+    const vendorId = vendor ? ((await vendorFound(db, "purchases", vendor))?.id ?? null) : null;
     const day = typeof args.ordered_at === "string" && /^\d{4}-\d{2}-\d{2}/.test(args.ordered_at) ? args.ordered_at.slice(0, 10) : null;
     const order = await db
       .insertInto("purchases_orders")

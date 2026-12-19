@@ -10,7 +10,7 @@
 // decision made here, one row, and the api's registry (assistant-setting-
 // requests.ts) must give it an `apply` or the types refuse to compile.
 
-export const ASSISTANT_SETTING_IDS = ["may-start-prints"] as const;
+export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels"] as const;
 export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
 
 export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
@@ -18,13 +18,28 @@ export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
 }
 
 /** What the owner reads about each setting an assistant may ask for. */
-export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; asks: (who: string) => string; alreadyOn: string }> = {
+export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; asks: (who: string, args: unknown) => string; alreadyOn: string }> = {
   "may-start-prints": {
     label: "May start prints when I tell it to",
     asks: (who) => `${who} asks to be allowed to start prints when you tell it to.`,
     alreadyOn: "This connection is already allowed to start prints when the owner tells it to.",
   },
+  "notification-channels": {
+    label: "Which channels a kind of notification uses",
+    asks: (who, args) => {
+      const a = (args ?? {}) as { kind_label?: unknown; how?: unknown };
+      const kind = typeof a.kind_label === "string" && a.kind_label ? `“${a.kind_label}”` : "a kind of notification";
+      const how = typeof a.how === "string" && a.how ? a.how : "the channels it names";
+      return `${who} asks to send ${kind} notifications only by ${how}.`;
+    },
+    alreadyOn: "Those notifications already go only that way.",
+  },
 };
+
+/** What a setting that takes arguments reads from the call (kind, channels). */
+export interface SettingArgs {
+  [key: string]: unknown;
+}
 
 /** How long a setting request waits: long enough to be answered in a batch. */
 export const SETTING_REQUEST_TTL_MS = 24 * 60 * 60_000;

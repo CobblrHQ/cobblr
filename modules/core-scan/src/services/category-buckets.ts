@@ -93,3 +93,16 @@ export function bucketForCategory(raw: string | null | undefined): CategoryBucke
   }
   return { key: `cat:${norm}`, name: titleCase(norm) };
 }
+
+/** Does a lookup's category belong with where the item is filed? A UPC lookup
+ *  put "Electronics > Video > ... Blu-ray Players" on a filament spool (#9944).
+ *  False only when BOTH name a known shelf and they are different shelves; a
+ *  destination that names none (a general inventory) or a category no shelf
+ *  knows is kept, since nothing contradicts it. */
+export function categoryFitsDestination(category: string | null | undefined, destinationWords: readonly string[]): boolean {
+  const shelf = bucketForCategory(category);
+  if (!shelf || shelf.key.startsWith("cat:")) return true;
+  const home = bucketForCategory(destinationWords.filter(Boolean).join(" "));
+  if (!home || home.key.startsWith("cat:")) return true;
+  return home.key === shelf.key;
+}

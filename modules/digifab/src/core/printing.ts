@@ -62,6 +62,8 @@ export interface Draw {
   part_id: string;
   grams: number;
   slot: string | null;
+  /** The firmware's own extruded length for this spool, mm. When set the draw is by length (inventory's use-by-length), and `grams` is the slicer's figure it falls back to when the spool's density or diameter is not known. */
+  used_mm?: number;
 }
 
 export type MaterialPlan = { draws: Draw[]; unfed: Array<{ slot: string; grams: number }>; skipped?: Draw[] };
@@ -112,6 +114,8 @@ export type CompletedMaterialJob = {
   id: string; file_ref: string; material_part_id: string | null; material_grams: string | null;
   material_grams_by_tool: unknown; linked_machine_id: string | null;
   connection_id: string | null; target_device: string | null;
+  /** The firmware's own extruded length per extruder, mm, when the printer counts it (0109). */
+  firmware_extruded_mm?: unknown;
 };
 
 export interface FamilyPrinting {
@@ -123,6 +127,8 @@ export interface FamilyPrinting {
   materialRefusal(job: PrinterMaterial, loaded: LoadedSpool[]): string | null;
   /** What a finished print takes from which spool. */
   planCompleted(db: Kysely<DigifabDB>, orgId: string, job: CompletedMaterialJob): Promise<MaterialPlan>;
+  /** What a print that stopped (failed or cancelled) used, when the printer's own firmware counted it; null when it did not, and then nothing is drawn. */
+  planStopped(db: Kysely<DigifabDB>, orgId: string, job: CompletedMaterialJob): Promise<MaterialPlan | null>;
   /** Take a finished print's planned material from stock. */
   drawCompleted(db: Kysely<DigifabDB>, orgId: string, job: { id: string }): Promise<void>;
   /** Make's print steps: Print this, start the reviewed print, and a batch's next print, review and cancel. */

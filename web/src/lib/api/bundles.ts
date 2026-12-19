@@ -103,7 +103,10 @@ export type AppBlock =
   | { type: "stat"; view_id: string; agg: "count" | "sum"; field?: string; times?: string; label?: string }
   | { type: "markdown"; body: string }
   | { type: "scan" }
-  | { type: "custom"; html: string; height?: number };
+  | { type: "custom"; html: string; height?: number }
+  /** What the server sends in place of custom code the owner has not allowed
+   *  yet, to anyone it may not run for. Never written back. */
+  | { type: "custom_waiting"; height?: number };
 export interface AppPage {
   slug: string;
   title: string;
@@ -146,6 +149,21 @@ export interface WorkspaceApp extends WorkspaceAppMeta {
   theme?: AppTheme | null;
   created_at?: string;
   updated_at?: string;
+  /** Who wrote the current version: a person, or the assistant connection. */
+  authored_by?: { kind: "person" | "assistant" | "mcp" | "token"; name: string | null; user_name: string | null } | null;
+  authored_by_words?: string;
+  authored_at?: string | null;
+  /** Where the app's custom code stands for this viewer (#9920). */
+  code?: {
+    /** An assistant wrote it and the owner has not allowed it for everyone. */
+    held: boolean;
+    /** It runs for this viewer. */
+    runs_for_you: boolean;
+    /** This viewer is the owner and others are waiting: offer the one tap. */
+    can_allow: boolean;
+    allowed_at?: string | null;
+  };
+  versions?: Array<{ version: number; change: string; code_changed: boolean; authored_at: string; authored_by: { kind: string; name: string | null; user_name: string | null } }>;
 }
 
 /** What an uninstall put back and what it kept (#3918). `kept_words` is the
@@ -413,6 +431,8 @@ export interface PlatformBundleInstance {
     // Auto-lift keys: a created item carrying these find-or-creates its parent
     // type (scan path); copy_fields carry the type-defining attrs up.
     key_fields?: string[];
+    /** The looser key of a whole line of product, for an item with no type of its exact key. */
+    line_key_fields?: string[];
     copy_fields?: string[];
   };
   /** Visually group this instance with siblings sharing the same `key` into
@@ -730,6 +750,9 @@ export const bundlesApi = {
     ),
   deleteApp: (slug: string, appSlug: string) =>
     request<void>("DELETE", `/orgs/${slug}/modules/core-apps/apps/${appSlug}`),
+  /** The owner lets an assistant-written app's custom code run for everyone. */
+  allowAppCode: (slug: string, appSlug: string) =>
+    request<WorkspaceApp>("POST", `/orgs/${slug}/modules/core-apps/apps/${appSlug}/allow-code`),
   /** Mint a short-lived capability-scoped token (Tier B) for the App
    *  Player to mediate a sandboxed custom frontend's reads. */
   mintAppToken: (slug: string, appSlug: string) =>

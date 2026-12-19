@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-17
 docs_target: SELF_HOSTING.md#Where your users go with a question
+docs_published: 2026-12-19
 ---
 
 An assistant connected over MCP can now run a short read-only script that searches, joins and counts for it, so a question that took many tool calls takes one and only the answer comes back.

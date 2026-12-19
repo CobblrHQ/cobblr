@@ -18,7 +18,8 @@ import { buildCadenceEvents } from "../../cadence-events.js";
 import { resolveRequirement, storageRequirementFor } from "../../services/storage-requirement.js";
 import { FILING_OWED_KEY, filingOwedOf, owedAfterRefusal, resumesOn } from "../../services/filing-owed.js";
 import { FILED_SEEN_KEY } from "../../services/who-did-it.js";
-import { moveQuantity, scanTargetOf, scanTargetsRegistered, startingCount } from "../../services/scan-target.js";
+import { categoryFitsDestination } from "../../services/category-buckets.js";
+import { moveQuantity, scanTargetOf, scanTargetsRegistered, startingCount, startingMeasure } from "../../services/scan-target.js";
 import { RAN_OUT_KEY, ranOut, type RanOutOutcome } from "../../services/ran-out.js";
 import { applyAxisValue, clearAxisValue, readAxisValue, type AxisTarget } from "@cobblr/platform-contract/category-axis";
 import { FiledQuantity, copiedCountOf, filedQuantityOf, isOwnCopy } from "../../services/filed-quantity.js";
@@ -713,6 +714,25 @@ confirmRouter.post(
       res.status(422).json({ error: { code: "needs_name", message: "Give it a name first: a barcode number is not a name." } });
       return;
     }
+    // A kind that keeps its quantity as a MEASURE (a spool in kilograms) is
+    // never filed the intake count: its quantity is the item's own weight, or
+    // nothing, and the record says it was never weighed (#9944).
+    const instanceCfg = instance ? await platform().instances.configOf(ctx.org.id, instance).catch(() => null) : null;
+    const targetUnit = (instanceCfg?.qty_unit as string | undefined) ?? null;
+    // A category a lookup gave that names another shelf than the destination's
+    // (Blu-ray players on a spool) is not the record's category.
+    const lookupCategory = (meta as { category?: string }).category;
+    const keepsLookupCategory = categoryFitsDestination(lookupCategory, [
+      String(instanceCfg?.display_name ?? ""),
+      String(instanceCfg?.item_noun ?? ""),
+      ...(Array.isArray(instanceCfg?.scan_keywords) ? (instanceCfg!.scan_keywords as unknown[]).map(String) : []),
+    ]);
+    const measure = await startingMeasure(ctx.org.id, scanTarget, targetUnit, {
+      ...(meta as { fields?: Record<string, unknown> }).fields,
+      ...candidateFields,
+      ...personValues,
+      ...typedMetadata,
+    });
     const body: Record<string, unknown> = {
       // Entity names cap at 160 (the modules' own create schemas); a catalog
       // title just gets cut there - a long name must never fail the commit.
@@ -732,7 +752,7 @@ confirmRouter.post(
       metadata: {
         barcode: row.barcode_text ?? undefined,
         sku: row.suggested_sku ?? undefined,
-        category: (meta as { category?: string }).category ?? undefined,
+        category: keepsLookupCategory ? lookupCategory ?? undefined : undefined,
         scan_source: (meta as { source?: string }).source ?? undefined,
         // Physical annotations the triage captured (scan-parity Epic D).
         pack_size: (meta as { pack_size?: number }).pack_size ?? undefined,
@@ -767,6 +787,7 @@ confirmRouter.post(
         // Ahead of candidateFields and typedMetadata so both still win.
         ...(derivedStorage ? { storage_requirement: derivedStorage } : {}),
         ...expiryPatch,
+        ...(measure.isMeasure && !ranOutAsked && measure.qty == null ? { not_weighed: true } : {}),
         ...candidateFields,
         // The receipt's facts over the route's guesses: evidence over an
         // inference. It sat below the candidate once, on the theory that a
@@ -782,7 +803,7 @@ confirmRouter.post(
       // Units whose boxes printed a lot arrive through the record's own
       // action after the create, as those lots (row-lots.ts); the create
       // carries the rest.
-      ...startingCount(scanTarget, qty, lotted),
+      ...(measure.isMeasure && !ranOutAsked ? startingCount(scanTarget, measure.qty) : startingCount(scanTarget, qty, lotted)),
       // Empty box → do NOT file the entity at the scan location: that's where
       // the BOX lives; the item itself is deployed elsewhere.
       // Container beats location: scanning INTO a bin/server is the more
@@ -1607,7 +1628,7 @@ confirmRouter.post(
     // Cadence has nobody listening and is unaffected.
     // A thing you ran out of was not bought today: the ledger hears the use
     // (the take above), never a purchase.
-    if (created?.id && !ranOutAsked) {
+    if (created?.id && !ranOutAsked && !(measure.isMeasure && measure.qty == null)) {
       const firstBuy = buildCadenceEvents({
         mode: "add-qty",
         kind: effectiveKindId,
@@ -1620,7 +1641,7 @@ confirmRouter.post(
         // for a unique target, which is one thing). Deriving it a second time
         // let the ledger and the record disagree, which is how the fall-back
         // path filed 1 for a scan of 5.
-        added: Math.max(1, Number(qty ?? 1)),
+        added: measure.isMeasure ? (measure.qty as number) : Math.max(1, Number(qty ?? 1)),
         priorQty: 0,
       });
       // Announced, not called. Whoever keeps a consumption ledger listens;

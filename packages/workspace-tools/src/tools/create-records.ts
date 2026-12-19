@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { apiErrorMessage, toolFail, toolOk } from "../api.js";
-import { fetchKinds, resolveCreatePath, recordCreateRefusal, withKindsTitleField } from "../kinds.js";
+import { fetchKinds, resolveCreatePath, recordCreateRefusal, withBatchPositions, withKindsTitleField } from "../kinds.js";
 import { type WorkspaceTool } from "../tool-kit.js";
 
 const tool: WorkspaceTool = {
@@ -27,7 +27,7 @@ const tool: WorkspaceTool = {
     if (!path) return toolFail(`records of "${kind}" can't be created this way (no create route declared)`);
     const created: unknown[] = [];
     const failed: Array<{ index: number; error: string }> = [];
-    for (const [i, row] of rows.entries()) {
+    for (const [i, row] of withBatchPositions(kind, kinds, rows).entries()) {
       const { fields } = withKindsTitleField(kind, kinds, row);
       const res = await api.request("POST", `/${path}`, fields);
       if (res.status >= 400) failed.push({ index: i, error: apiErrorMessage(res, "create failed") });

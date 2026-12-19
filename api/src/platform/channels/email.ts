@@ -12,6 +12,7 @@
 import { productName } from "../product-name.js";
 import { checkEmailConfig, sendEmailVia, type EmailConfig, type ValidConfig } from "../email-send.js";
 import { emailableUrl, NO_ADDRESS_NOTE, pointTo } from "../link-origin.js";
+import { readPictureForSend } from "../notification-picture.js";
 import type { Channel, ChannelEvent } from "./types.js";
 
 /** Validate config for the chosen provider; null (+ a warn) if incomplete. */
@@ -71,8 +72,11 @@ export const emailChannel: Channel = {
     const cfg = readConfig(event.subscriptionConfig);
     if (!cfg) return false;
     const { subject, text } = subjectAndText(event);
+    // The picture rides as an attachment, never a link: nothing in the mail
+    // lets anyone fetch the file after it was sent. No picture still sends.
+    const picture = event.picture ? await readPictureForSend(event.orgId, event.picture.fileId, event.picture.alt).catch(() => null) : null;
     try {
-      await sendEmailVia(cfg, subject, text);
+      await sendEmailVia(cfg, subject, text, undefined, picture ? { attachments: [{ filename: picture.filename, contentType: picture.mimeType, content: picture.bytes }] } : undefined);
       return true;
     } catch (err) {
       console.warn(`[notify:email] ${cfg.provider} send failed: ${(err as Error).message}`);

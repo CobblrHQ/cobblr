@@ -1,4 +1,5 @@
 import { poolGroupCondition } from "./pool-groups.js";
+import { openObservedPrints, printName } from "./outside-print.js";
 import { z } from "zod";
 import type { Kysely } from "kysely";
 import { platform, SYSTEM_VIEWER, type EntityViewer } from "@cobblr/platform-contract";
@@ -56,7 +57,7 @@ export async function floorStock(orgId: string, viewer: EntityViewer = SYSTEM_VI
  return { sheets, spools, materials: [...materials.values()], complete };
 }
 export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer: EntityViewer) {
- const [stock, candidates, jobs, batches, profiles, drawings, pools, members, notOnFloor] = await Promise.all([
+ const [stock, candidates, jobs, batches, profiles, drawings, pools, members, notOnFloor, outside] = await Promise.all([
   floorStock(orgId, viewer), familyPrinting()?.candidates(orgId, db) ?? Promise.resolve([]),
   db.selectFrom("digifab_jobs").select(["id", "connection_id", "target_device", "target_pool", "file_ref", "metadata", "status", "progress", "eta_sec", "material_type", "material_part_id", "material_grams", "material_grams_by_tool", "priority", "error", "run_id", "created_at"]).where("status", "not in", ["completed", "cancelled", "failed"]).orderBy("priority", "desc").orderBy("created_at", "asc").execute(),
   db.selectFrom("digifab_material_dispatches").selectAll().where("status", "not in", ["dispatched", "cancelled"]).orderBy("created_at", "asc").execute(),
@@ -64,6 +65,7 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
   db.selectFrom("digifab_library").select(["id", "name", "kind"]).where("kind", "in", ["svg", "dxf"]).orderBy(byName("name"), "asc").execute(),
   db.selectFrom("digifab_pools").where(poolGroupCondition()).select(["id", "name"]).execute(), db.selectFrom("digifab_pool_members").select(["pool_id", "connection_id", "remote_device_id"]).execute(),
   printersNotOnTheFloor(db, orgId, viewer),
+  openObservedPrints(db),
  ]);
  const family = await familyFloorFields(db);
  const planIds = batches.flatMap(b => b.plan_ids);
@@ -74,6 +76,8 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
    return { ...job, blocked: needsMaterial ? eligible.some(c => !familyMaterialRefusal(job, c.loaded)) ? null : familyMaterialRefusal(job, []) : null };
   }), batches, layouts: planIds.length ? await db.selectFrom("digifab_laser_plans").selectAll().where("id", "in", planIds).execute() : [], reorders: materialShortages(jobs, batches, stock), laser_devices: profiles.map(p => ({ connection_id: p.connection_id, device_id: p.remote_device_id })), stock: stock.materials, stock_complete: stock.complete, drawings, pools, members,
   not_on_floor: notOnFloor,
+  // Prints started outside Cobblr (the Bambu app, a printer's screen) that are printing now; each printer's progress, layer and time left are on its /fleet card.
+  outside_prints: [...outside.values()].map(o => ({ id: o.id, connection_id: o.connection_id, device_id: o.serial, file: printName(o.file_ref), started_at: o.started_at ? o.started_at.toISOString() : null, started_outside_cobblr: true as const })),
   ...family,
   laser_materials: [...new Map(profiles.map(p => [`${p.profile.material.toLowerCase()}:${p.profile.thickness_mm}`, { material: p.profile.material, thickness_mm: p.profile.thickness_mm }])).values()],
  };

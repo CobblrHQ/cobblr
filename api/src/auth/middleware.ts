@@ -153,6 +153,10 @@ export function appTokenInvokeRefusal(
   args: Record<string, unknown> | null,
   editKinds: readonly string[],
 ): string | null {
+  // An app's own page code never builds, changes or removes an app: a held
+  // app's code would otherwise run as the owner and write itself an allowance
+  // (#9920). core-apps' actions are the assistant's and the editor's.
+  if (actionId.startsWith("core-apps:")) return "An app's own code may not build, change or remove apps.";
   if (!actionId.startsWith("platform:")) return null;
   const kindOf = APP_KERNEL_ACTION_KIND[actionId];
   if (!kindOf) return "An app token may not invoke workspace-configuration (platform:*) actions.";

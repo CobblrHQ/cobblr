@@ -54,6 +54,7 @@ import { stillGoodPatch } from "../still-good.js";
 import { stateWrite, type StateFieldDef } from "../state-write.js";
 import { EDITED_FROM_ARG, staleRefusalCode } from "@cobblr/platform-contract/edited-from";
 import { STOCK_MOVES } from "../stock-moves.js";
+import { isLineType, lineTypeName } from "../lift-line.js";
 
 /** The day it is for the person doing this: the zone their client sent, else
  *  what the platform knows of them (accounts.dayFor: the zone they told us,
@@ -356,7 +357,7 @@ export async function stockDeltaIn(
   }
   const updated = await trx
     .updateTable("inventory_parts")
-    .set({ qty: sql<string>`greatest(0, qty + ${applied}::numeric)`, updated_at: new Date() })
+    .set({ qty: sql<string>`greatest(0, qty + ${applied}::numeric)`, metadata: sql<never>`metadata - 'not_weighed'`, updated_at: new Date() })
     .where("id", "=", partId)
     .where(sql<boolean>`coalesce(metadata->>'tracked_by', '') = ${p.reporter === "firmware" ? "firmware" : ""}`)
     .returning(["id", "name", "qty", "min_qty"])
@@ -611,8 +612,9 @@ async function restorePart(ctx: ActionInvokeContext): Promise<Record<string, unk
  *  a restock, or anything landing on an empty shelf, is a fresh lot dated
  *  today, good until today plus the item's shelf life (fresh-lot.ts). A
  *  correction on a stocked record stays a bare count; reconcile files it as
- *  an undated lot. */
-export function arrivingLots(delta: number, restock: boolean, lots: readonly ArrivingLot[] = []) {
+ *  an undated lot, and so does a recount (`correction`) from an emptied
+ *  record: counting what was already there is not buying it today. */
+export function arrivingLots(delta: number, restock: boolean, lots: readonly ArrivingLot[] = [], correction = false) {
   return (batches: Batch[], { today, shelfLifeDays, qtyBefore }: { today: string; shelfLifeDays: number | null; qtyBefore: number }): Batch[] => {
     if (delta <= 0) return batches;
     // The units whose boxes printed a lot number arrive as those lots, dated
@@ -623,7 +625,7 @@ export function arrivingLots(delta: number, restock: boolean, lots: readonly Arr
       out = addBatch(out, { received_on: today, expires_on: expiryFor(today, shelfLifeDays) ?? "", qty: l.qty, lot: l.lot });
       rest -= l.qty;
     }
-    if (rest <= 0 || !startsFreshLot({ delta: rest, qtyBefore: qtyBefore + (delta - rest), restock })) return out;
+    if (rest <= 0 || correction || !startsFreshLot({ delta: rest, qtyBefore: qtyBefore + (delta - rest), restock })) return out;
     return addBatch(out, { received_on: today, expires_on: expiryFor(today, shelfLifeDays) ?? "", qty: rest });
   };
 }
@@ -983,7 +985,7 @@ export function registerInventoryActionHandlers(): void {
             partId,
             reason,
             delta,
-            takeBack ? (batches) => consumeNewest(batches, -delta) : arrivingLots(delta, restock, arrivingLotsOf(args.lots, delta)),
+            takeBack ? (batches) => consumeNewest(batches, -delta) : arrivingLots(delta, restock, arrivingLotsOf(args.lots, delta), args.correction === true),
             {
               ...(typeof args.timezone === "string" ? { timezone: args.timezone } : {}),
               userId: ctx.userId,
@@ -1774,6 +1776,9 @@ export function registerInventoryActionHandlers(): void {
     // dedup key) — the defining attributes that belong on the type, not the unit
     // (e.g. nozzle/bed temp, needs-drying). Taken from the first item of each type.
     const copyFields = Array.isArray(a.copy_fields) ? (a.copy_fields as string[]) : [];
+    // The looser key of a whole line of product (brand, material, diameter): a spool
+    // with no type of its exact colour goes under the line's own type (lift-line.ts).
+    const lineKeyFields = Array.isArray(a.line_key_fields) ? (a.line_key_fields as string[]).filter((f) => typeof f === "string") : [];
     const rel = typeof a.relationship_kind === "string" && a.relationship_kind ? a.relationship_kind : "instance-of";
     const conv = (a.convert_qty && typeof a.convert_qty === "object" ? a.convert_qty : null) as
       | { from_unit?: string; to_unit?: string; factor?: number }
@@ -1796,6 +1801,7 @@ export function registerInventoryActionHandlers(): void {
       return v == null ? "" : String(v).trim().toLowerCase();
     };
     const keyOf = (row: Record<string, unknown>) => keyFields.map((f) => fieldVal(row, f)).join("|");
+    const lineKeyOf = (row: Record<string, unknown>) => lineKeyFields.map((f) => fieldVal(row, f)).join("|");
 
     let sourcesQ = db
       .selectFrom("inventory_parts").selectAll()
@@ -1811,9 +1817,11 @@ export function registerInventoryActionHandlers(): void {
       .where("instance", "=", typeInstance as never)
       .execute();
     const typeByKey = new Map<string, string>();
+    const lineTypeByKey = new Map<string, string>();
     const typeName = new Map<string, string>();
     for (const t of existingTypes) {
       typeByKey.set(keyOf(t as Record<string, unknown>), t.id);
+      if (isLineType(fieldVal, t as Record<string, unknown>, keyFields, lineKeyFields)) lineTypeByKey.set(lineKeyOf(t as Record<string, unknown>), t.id);
       typeName.set(t.id, t.name);
     }
     // Per source item, the type it sits under now and whether this run made
@@ -1839,14 +1847,18 @@ export function registerInventoryActionHandlers(): void {
         // Unlinked — find or create the type, link it, convert the unit.
         const k = keyOf(s as Record<string, unknown>);
         typeId = typeByKey.get(k);
+        // The line has all it needs to be one type however many colours it comes in.
+        const asLine = lineKeyFields.length > 0 && lineKeyFields.every((f) => fieldVal(s as Record<string, unknown>, f) !== "");
+        const lk = asLine ? lineKeyOf(s as Record<string, unknown>) : "";
+        if (!typeId && asLine) typeId = lineTypeByKey.get(lk);
         if (!typeId) {
           const typeMeta: Record<string, unknown> = {};
-          for (const f of [...keyFields, ...copyFields]) if (!NATIVE.has(f) && meta[f] != null) typeMeta[f] = meta[f];
+          for (const f of [...(asLine ? lineKeyFields : keyFields), ...copyFields]) if (!NATIVE.has(f) && meta[f] != null) typeMeta[f] = meta[f];
           // Prefer the item's own (user-given) name — it's the meaningful label
           // ("Royal Blue PLA"); a brand+colour+material composite is the fallback
           // (and would be ugly for filament, whose colour is a hex).
           const nameParts = [s.manufacturer, meta.color, meta.material].filter((x) => x && String(x).trim());
-          const name = ((s.name && s.name.trim()) || nameParts.join(" ") || "Untitled type").slice(0, 200);
+          const name = ((asLine && lineTypeName(s.manufacturer, meta)) || (s.name && s.name.trim()) || nameParts.join(" ") || "Untitled type").slice(0, 200);
           // check-then-insert: the only key is the spoolman link, which this insert never sets
           const created = await db
             .insertInto("inventory_parts")
@@ -1860,7 +1872,8 @@ export function registerInventoryActionHandlers(): void {
             .executeTakeFirst();
           if (!created) continue;
           typeId = created.id;
-          typeByKey.set(k, typeId);
+          if (asLine) lineTypeByKey.set(lk, typeId);
+          else typeByKey.set(k, typeId);
           typeName.set(typeId, name);
           madeNow.add(typeId);
           typesCreated++;

@@ -27,7 +27,7 @@ export interface KindRec {
    *  (`<instance>:item`): endpoints are then relative to
    *  /instances/<instance_name>, not /modules/<module_name>. */
   instance_name?: string;
-  fields?: Array<{ name: string; type?: string; role?: string; /** What the value means (a role from FIELD_ROLE_VALUES). */ fieldRole?: string; required?: boolean; readOnly?: boolean; choices?: string[]; /** This workspace's word for it, when it relabels the field ("cost" shows as "Paid"). */ label?: string; /** Money, and how the column holds it. */ money?: "cents" | "amount" }>;
+  fields?: Array<{ name: string; type?: string; /** A link to another record: the kind it points to. */ refKind?: string; /** The records sharing this column's value are one ordered list: create takes position. */ orderedWithin?: boolean; role?: string; /** What the value means (a role from FIELD_ROLE_VALUES). */ fieldRole?: string; required?: boolean; readOnly?: boolean; choices?: string[]; /** This workspace's word for it, when it relabels the field ("cost" shows as "Paid"). */ label?: string; /** Money, and how the column holds it. */ money?: "cents" | "amount" }>;
   /** What "the same place" means for this kind when looking for duplicates:
    *  a field name, or "workspace". Absent = this kind is never deduplicated. */
   duplicate_scope?: string | null;
@@ -135,6 +135,30 @@ function hiddenFieldsOf(k: KindRec): { hidden_fields?: string[]; hidden_fields_n
     : {};
 }
 
+/** The ordered lists a kind keeps (its tasks, per project): what to send on create to place a record in one. */
+function orderedListsOf(k: KindRec): { ordered_lists?: Array<{ within: string; create_position: string }> } {
+  const within = (k.fields ?? []).filter((f) => f.orderedWithin).map((f) => f.name);
+  return within.length
+    ? { ordered_lists: within.map((name) => ({ within: name, create_position: `optional position when creating: first (the default), last, or a place counting from 1, in the list of records sharing the same ${name}; create_records keeps the order the records are given in` })) }
+    : {};
+}
+
+/** The record's list position for each row of a batch, so the first record of a
+ *  batch ends up highest of it and a single create is untouched. A row that
+ *  already says where it goes, or names no list, is left as it is. */
+export function withBatchPositions(kind: string, kinds: KindRec[], rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  const within = (kinds.find((k) => k.id === kind)?.fields ?? []).find((f) => f.orderedWithin)?.name;
+  if (!within) return rows;
+  const placed = new Map<string, number>();
+  return rows.map((row) => {
+    const list = row[within];
+    if (typeof list !== "string" || !list || row.position !== undefined) return row;
+    const place = (placed.get(list) ?? 0) + 1;
+    placed.set(list, place);
+    return { ...row, position: place };
+  });
+}
+
 /** A compact, model-facing summary of one kind. */
 export function summarizeKind(k: KindRec): Record<string, unknown> {
   return {
@@ -151,9 +175,12 @@ export function summarizeKind(k: KindRec): Record<string, unknown> {
       ...(f.readOnly ? { read_only: true } : {}),
       ...(f.required || f.role === "title" ? { required: true } : {}),
       ...(f.role ? { role: f.role } : {}),
+      // A link: the value is that record's id, and a read names it beside the id.
+      ...(f.type === "relation" && f.refKind ? { links_to: f.refKind } : {}),
       // A native field's fixed values, the way a custom dropdown's show.
       ...(f.choices?.length ? { choices: f.choices } : {}),
     })),
+    ...orderedListsOf(k),
     // User-defined fields — settable like native ones (values land in the
     // record's metadata; a name the kind does not have is refused on write).
     ...(k.custom_fields?.length

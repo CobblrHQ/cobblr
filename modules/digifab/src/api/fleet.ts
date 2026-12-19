@@ -1,5 +1,9 @@
 import { poolGroupCondition } from "../pool-groups.js";
-import { bedClearRecorded } from "./bed-clear.js";
+import { personMarksBedClear } from "../bed-person.js";
+import { readBed, startCardPrintThroughGate } from "../bed-state.js";
+import { floorBeds } from "../bed-read.js";
+import { bedHistory } from "../bed-state.js";
+import { markBedClear, readBedFor, recordPartsFor, runClearThisBed, setBedRemoval } from "./bed-actions.js";
 import { machineHoldRefusal } from "../core/holds.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
@@ -31,7 +35,8 @@ import { putSnapshot, getSnapshot, freshSnapshotKeys } from "../snapshot-store.j
 import { managerName, buildDriverById, runControlWithCloudFallback, recordJobOutcome } from "../jobs-core.js";
 import { familyOutcome } from "../core/families.js";
 import { ReviewRequired } from "../drivers/job-review.js";
-import { familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetCameras, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess } from "../core/families.js";
+import { openObservedPrints, outsidePrintOf, isPrintingNow } from "../outside-print.js";
+import { familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess, familyFleetCameras } from "../core/families.js";
 import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
@@ -173,6 +178,8 @@ fleetRouter.get(
       .select(["connection_id", "remote_device_id", "camera_url", "snapshot_relay", "grid_x", "grid_y", "sort_order", "row_break", "hour_rate", "hour_rate_currency"])
       .execute();
     const freshSnaps = await freshSnapshotKeys(db); // which devices have a recent relayed frame
+    const beds = await floorBeds(db); // the bed state of every printer: one record, read once
+    const outside = await openObservedPrints(db); // prints Cobblr did not start, still printing
     // AI failure-watch state per device (one query for the whole floor).
     const failureRows = await db
       .selectFrom("digifab_failure_watch")
@@ -294,6 +301,12 @@ fleetRouter.get(
               row_break: setting?.row_break ?? false,
               // Lent out: "Lent to Sam Lee." The farm sends it nothing.
               lent: lent.get(`${c.id}:${d.id}`) ?? null,
+              // The bed: Printing, Needs clearing (how the print ended, a sub-status) or Clear (who confirmed it), the removal switch, and the newest print's parts.
+              bed: beds.of(c.id, d.id),
+              // A print started outside Cobblr (the Bambu app, the printer's screen): its file, progress, layer and time left, marked as such.
+              outside_print: !job && outside.has(`${c.id}:${d.id}`) && isPrintingNow(state)
+                ? outsidePrintOf(outside.get(`${c.id}:${d.id}`)!, live ?? (d.job ? { progress: d.job.fractionPrinted != null ? d.job.fractionPrinted * 100 : null, remaining_min: d.job.timeLeftSec != null ? Math.ceil(d.job.timeLeftSec / 60) : null, layer_num: d.job.currentLayer ?? null, total_layers: null } : null))
+                : null,
               // F-1: needs a bed-clear ack before it's assignable again.
               needs_attention: att
                 ? { reason: att.reason, since: att.created_at, plate_qty: att.job_id ? (plateQty.get(att.job_id) ?? null) : null }
@@ -432,6 +445,8 @@ fleetRouter.post(
       }
     }
 
+    // The person's verdict is the bed being Clear, and their word that the newest print's parts came off (bed-person.ts).
+    await personMarksBedClear(db, { connectionId, deviceId }, { userId: sessionUser(req)?.id ?? null });
     await db
       .deleteFrom("digifab_device_attention")
       .where("connection_id", "=", connectionId)
@@ -464,6 +479,67 @@ fleetRouter.post(
     // The tap is a person's word, not proof: keep a picture of the bed with who said it.
     await runBedClearHooks(orgId, connectionId, deviceId, { name: "tapped Bed is clear", userId: sessionUser(req)?.id ?? null });
     res.json({ ok: true, outcome, resumed: held.length });
+  }),
+);
+
+// ── The bed (bed-state.ts): read it, mark it clear, run "clear this bed", turn the removal switch, record the parts.
+// AI-REACH: read_fabrication_floor carries every printer's `bed`; this is the same read for one printer, with its history
+fleetRouter.get(
+  "/:connectionId/:deviceId/bed",
+  asyncHandler(async (req, res) => {
+    const db = tenantDb(req);
+    const key = { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! };
+    res.json({ bed: await readBedFor(db, key), history: await bedHistory(db, key, 50) });
+  }),
+);
+
+// AI-REACH: action digifab:mark-bed-clear
+fleetRouter.post(
+  "/:connectionId/:deviceId/bed/clear",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:mark-bed-clear"))) return;
+    const pictures = Array.isArray(req.body?.pictures) ? (req.body.pictures as unknown[]).filter((p): p is string => typeof p === "string").slice(0, 10) : undefined;
+    const r = await markBedClear(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }, { userId: sessionUser(req)?.id ?? null }, pictures);
+    if (!r.ok) return void res.status(409).json({ error: { code: r.code ?? "bed_clear_refused", message: r.error } });
+    res.json({ ok: true, summary: r.summary, bed: await readBedFor(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }) });
+  }),
+);
+
+// AI-REACH: action digifab:clear-this-bed
+fleetRouter.post(
+  "/:connectionId/:deviceId/bed/clear-this-bed",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:clear-this-bed"))) return;
+    const r = await runClearThisBed(tenantDb(req), tenantContext(req).org.id, { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! });
+    if (!r.ok) return void res.status(409).json({ error: { code: r.code ?? "clear_refused", message: r.error } });
+    res.json({ ok: true, summary: r.summary });
+  }),
+);
+
+const RemovalBody = z.object({ enabled: z.boolean() });
+// AI-REACH: action digifab:set-bed-removal
+fleetRouter.put(
+  "/:connectionId/:deviceId/bed/removal-switch",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:set-bed-removal"))) return;
+    const parsed = RemovalBody.safeParse(req.body);
+    if (!parsed.success) return void res.status(400).json({ error: { code: "bad_body", message: "enabled must be true or false" } });
+    const r = await setBedRemoval(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }, parsed.data.enabled, { userId: sessionUser(req)?.id ?? null });
+    if (!r.ok) return void res.status(409).json({ error: { code: r.code ?? "refused", message: r.error } });
+    res.json({ ok: true, removal_enabled: parsed.data.enabled });
+  }),
+);
+
+// AI-REACH: action digifab:record-part-outcomes
+fleetRouter.post(
+  "/:connectionId/:deviceId/bed/parts",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:record-part-outcomes"))) return;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const pictures = Array.isArray(body.pictures) ? (body.pictures as unknown[]).filter((p): p is string => typeof p === "string").slice(0, 10) : undefined;
+    const r = await recordPartsFor(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }, { jobId: typeof body.job_id === "string" ? body.job_id : null, parts: body.parts, outcome: body.outcome, pictures }, { userId: sessionUser(req)?.id ?? null });
+    if (!r.ok) return void res.status(400).json({ error: { code: "bad_body", message: r.error } });
+    res.json({ ok: true, summary: r.summary, parts: (r.data as { parts: unknown }).parts });
   }),
 );
 
@@ -796,10 +872,18 @@ fleetRouter.post(
     if (held) return void res.status(409).json({ error: { code: "machine_held", message: held } });
     const driver = await fileDriverFor(tenantDb(req), tenantContext(req).org.id, req.params.connectionId!, req.params.deviceId!);
     if (!driver?.printFile) return void res.status(501).json({ error: { code: "unsupported", message: "this printer can't start an on-disk file here" } });
-    const bedClear = parsed.data.bed_clear === true || (await bedClearRecorded(tenantDb(req), req.params.connectionId!, req.params.deviceId!).catch(() => false));
-    const r = await driver.printFile(req.params.deviceId!, parsed.data.name, { bedClear });
-    if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.detail ?? "the printer didn't accept the print" } });
-    res.json({ ok: true, ref: r.ref });
+    const key = { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! };
+    const db = tenantDb(req);
+    // bed_clear is a person saying the bed is clear. It moves the bed to Clear; the start gate then decides.
+    if (parsed.data.bed_clear === true) {
+      const said = await personMarksBedClear(db, key, { userId: sessionUser(req)?.id ?? null });
+      if (!said.ok) return void res.status(409).json({ error: { code: said.code, message: said.message } });
+    }
+    const bedClear = parsed.data.bed_clear === true || (await readBed(db, key)).last_clear_at !== null;
+    const r = await startCardPrintThroughGate(db, key, parsed.data.name, () => driver.printFile!(req.params.deviceId!, parsed.data.name, { bedClear }), sessionUser(req)?.id ?? null);
+    if (!r.ok && r.code === "bed_not_clear") return void res.status(409).json({ error: { code: "bed_not_clear", message: r.message } });
+    if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.result.detail ?? "the printer didn't accept the print" } });
+    res.json({ ok: true, ref: r.result.ref });
   }),
 );
 

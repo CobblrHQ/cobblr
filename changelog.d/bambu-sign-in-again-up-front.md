@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-16
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-19
 ---
 
 Bambu's Sign in again is up front: the floor says when a sign-in has expired with a button, the account email is filled in, and printers an account lists that have no record show in an Unlinked printers row to link or add.

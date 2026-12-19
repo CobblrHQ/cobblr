@@ -332,6 +332,9 @@ export interface EntityListResult extends Partial<GroupedResult> {
    *  returned no orders and no projects on every surface for weeks, and only a
    *  server log said so. Set by the platform's list(), never by a resolver. */
   failed?: true;
+  /** A grouped read of a linked record's column: for each grouped field, what
+   *  each key (the linked record's id) is called. Set by the platform's list(). */
+  key_labels?: Record<string, Record<string, string>>;
   /** Why the list has nothing to say: the kind has no list here, or the
    *  module that keeps it is off. Both used to answer `{ items: [] }`, which a
    *  person's own picker reads well and an assistant read as "you have none"

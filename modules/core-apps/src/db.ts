@@ -24,6 +24,26 @@ export interface AppsTable {
   created_by: string | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+  /** Who wrote the current version (a person, or which assistant connection).
+   *  Null on an app that predates the record: a person's, in the editor. */
+  authored_by: Generated<unknown | null>;
+  authored_at: Generated<Date | null>;
+  /** The app's custom code was written or changed by an assistant and runs only
+   *  for the workspace owner until they allow it for everyone (#9920). */
+  code_held: Generated<boolean>;
+  code_allowed_by: Generated<string | null>;
+  code_allowed_at: Generated<Date | null>;
+}
+
+/** One row per saved version of an app: who wrote it, and whether it changed the code. */
+export interface AppVersionsTable {
+  id: Generated<string>;
+  app_slug: string;
+  version: number;
+  authored_by: unknown;
+  change: Generated<string>;
+  code_changed: Generated<boolean>;
+  authored_at: Generated<Date>;
 }
 
 /** Per-app key/value scratchpad for Tier-B custom apps (e.g. the Outfit
@@ -41,6 +61,7 @@ export interface AppDataTable {
 export interface CoreAppsDB {
   core_apps_apps: AppsTable;
   core_apps_app_data: AppDataTable;
+  core_apps_app_versions: AppVersionsTable;
 }
 
 /** Re-exported from the contract so this module cannot fall behind the

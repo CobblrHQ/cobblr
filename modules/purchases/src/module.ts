@@ -9,7 +9,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "purchases",
-  version: "0.18.10",
+  version: "0.19.0",
   displayName: "Purchases",
   description:
     "Orders you placed and what they cost, with each line tied to the parts it bought and what they went into.",
@@ -79,6 +79,8 @@ export default defineModule({
           { name: "tracking_number", type: "text" },
           { name: "url", type: "url" },
           { name: "notes", type: "text" },
+          // Whether its lines add their stock when it arrives: off files a past purchase as a record only.
+          { name: "add_to_stock", type: "boolean" },
         ],
         // Cross-module readable: vendor / number / status + dates so a
         // task can show "blocked on Order #1234 from McMaster (arrived 2026-05-20)".
@@ -389,6 +391,25 @@ export default defineModule({
           add_to_stock: { label: "Add its lines to stock (default yes; no for a past purchase whose stock is already counted)", type: "boolean" },
         },
         userInvokable: true,
+      },
+      {
+        group: "buy",
+        id: "purchases:import-orders",
+        changes: "records",
+        runBy: "member",
+        examples: ["import these old invoices", "file my past supplier orders from this spreadsheet"],
+        label: "Import orders",
+        description: "File a batch of past orders (JSON in the sample shape, or a CSV with one row per line) as one confirmed batch. Each order is keyed by vendor and order number, so an order already kept is skipped and importing again changes nothing. A vendor named is linked to the vendor kept under that name, made if none. An order that arrived before the cut-off (default 90 days ago) is a record only and adds no stock. Pass dry_run to see what would happen.",
+        scope: "workspace",
+        invokeHandler: "purchases.import-orders",
+        userInvokable: true,
+        argsSchema: {
+          orders: { label: "The orders: a list of { vendor, order_number, ordered_at, arrived_at, status, shipping_cost, total_cost, notes, url, items: [{ qty, unit_cost, description or part: { name } }] }", type: "json", oneOf: "source" },
+          csv: { label: "Or a CSV, one row per line: vendor, order_number, ordered_at, arrived_at, status, shipping_cost, total_cost, notes, url, description, qty, unit_cost", type: "text", oneOf: "source" },
+          dry_run: { label: "Only say what would be imported; change nothing", type: "boolean" },
+          stock_since: { label: "An order that arrived before this day (YYYY-MM-DD) is a record only and adds no stock; default 90 days ago", type: "text" },
+          add_to_stock: { label: "Force every order to add its stock (true) or none to (false), over the cut-off", type: "boolean" },
+        },
       },
     ],
   },

@@ -33,12 +33,13 @@ import "./ai-held-change-subject.js";
 import "./assistant-start-request-subject.js";
 import { hasAuthEmailSender, sendAuthEmail } from "./hosted-seams.js";
 import { sendDiscordDm, dmOutcome, dmResultUnverifies } from "./discord-bot-trigger.js";
-import { discordConnectionState } from "./discord-connection.js";
+import { canDeliverDiscordDm, discordConnectionState } from "./discord-connection.js";
 import type { DeliveryOutcomes } from "@cobblr/platform-contract/delivery-outcome";
 import { arrivedEverywhere, type AttentionDeclaration, type AttentionSubject, type NotificationDestination } from "@cobblr/platform-contract";
 import { groupByClaimKey, narrowToWhatIsNew, subjectsUnder } from "./attention-subject.js";
 import { randomUUID } from "node:crypto";
 import { defaultEnabled, tierOf, type PrefChannel } from "./notification-catalog.js";
+import { storedPictureId } from "./notification-picture.js";
 import { fallbackChannels } from "./dispatch-fallback.js";
 import {
   shouldDefer,
@@ -51,6 +52,7 @@ import {
 import { decodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
 import { pushDevicesFor, pushSettingsFor } from "./push-delivery.js";
 import { channelsOffFor } from "./push-handoff.js";
+import { applyKindChoice, kindChoiceFor } from "./notification-kind-choice.js";
 import { heldForQuietHours, privatePushLine, worthAPush, type PushSettings } from "./push-policy.js";
 
 // Exported so the delivery sweeper flushes through the SAME adapters a live
@@ -103,6 +105,9 @@ export type DispatchParams = NotificationDestination & AttentionDeclaration & {
   actions?: NotificationAction[];
   /** Substance behind the one-liner, for channels that can render a card. */
   card?: NotificationCard;
+  /** A picture of what it is about (the record's `image_path`); kept only when
+   *  it is a stored file. See notification-picture.ts. */
+  picture?: { path: string; alt?: string };
   /** The message or card carries a person's private content (a personal
    *  document, a secret field): a push shows a generic line and the link. */
   private?: boolean;
@@ -270,10 +275,25 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     }
   }
 
+  // 2a'. The person's own choice for this KIND (#9949) is the last word on
+  //     their own optional channels (phone push, Discord messages): one they
+  //     did not list is dropped, one they listed is added when they can
+  //     receive on it, whatever the priority defaults above decided.
+  const kindChoice = await kindChoiceFor(p.userId, p.eventType);
+  if (kindChoice) {
+    const can = {
+      browser_push: kindChoice.includes("browser_push") && !off.has("browser_push") && (await pushDevicesFor(p.userId, p.orgId)).length > 0,
+      discord_dm: kindChoice.includes("discord_dm") && !off.has("discord_dm") && canDeliverDiscordDm(await meta.selectFrom("discord_connections").select(["discord_user_id", "verified", "verified_app_id"]).where("user_id", "=", p.userId).executeTakeFirst()),
+    };
+    effective.splice(0, effective.length, ...applyKindChoice(effective, kindChoice, can));
+  }
+
   // A row is inbox delivery, so a binding rejected by enablement or priority
   // must also suppress storage when no other channel needs the row.
   const inAppMuted = winningByChannel.has("in_app") && !effective.some((e) => e.channel === "in_app");
   if (inAppMuted && effective.length === 0) return { notificationId: "", deliveredVia: [] };
+  const pictureId = p.picture ? storedPictureId(p.picture.path) : null;
+  const picture = pictureId ? { file_id: pictureId, ...(p.picture?.alt ? { alt: p.picture.alt.slice(0, 200) } : {}) } : null;
   // 1. Insert the notification row before any channel runs, so it exists in the
   //    DB even if every channel fails. delivered_via starts empty. It is written
   //    once the subscriptions are known (below), because a kind the person
@@ -297,6 +317,8 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
       // saying "something happened" while the Discord DM showed what.
       // jsonb-object-ok: one small document, written once at dispatch.
       card: p.card ? (JSON.stringify(p.card) as never) : null,
+      // jsonb-object-ok: the stored file's id and its description, written once at dispatch.
+      picture: picture ? (JSON.stringify(picture) as never) : null,
       // Stored, not merely rendered: a press comes back carrying an ID, and
       // the action it maps to is read from HERE.
       //
@@ -418,6 +440,7 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
           payload: p.payload,
           actions: p.actions ?? null,
           card: p.card ?? null,
+          picture: picture ? { fileId: picture.file_id, alt: picture.alt } : null,
           private: p.private === true,
         });
         return { name, ok };
@@ -787,6 +810,8 @@ export interface NotificationListItem {
    *  Discord DM renders as an embed, so the bell is not the one surface left
    *  saying "something happened" without saying what. */
   card: NotificationCard | null;
+  /** The stored file this is about; the app builds its thumbnail address. */
+  picture: { file_id: string; alt?: string } | null;
   read_at: Date | null;
   created_at: Date;
   /** When the thing the buttons decide has been decided: how, and when. Its
@@ -809,6 +834,7 @@ export async function listForUser(
       "message",
       "link_url",
       "card",
+      "picture",
       // The pressable things. Not selected here for a long time, which is why
       // the app could not render a button Discord already showed.
       "actions",
@@ -900,6 +926,7 @@ export async function listForUserAcrossOrgs(
       "n.message as message",
       "n.link_url as link_url",
       "n.card as card",
+      "n.picture as picture",
       "n.actions as actions",
       "n.read_at as read_at",
       "n.created_at as created_at",

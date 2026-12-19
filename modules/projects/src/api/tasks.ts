@@ -15,7 +15,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { addTaskDependency, dependenciesOf, openBlockerCount, releaseDependentsOf } from "./deps.js";
 import { assigneeOf, tellAssignee } from "./assignee.js";
 import { makeNextOccurrence } from "./repeat.js";
-import { writeTaskOrder } from "./order.js";
+import { placeNewTask, TaskPosition, writeTaskOrder } from "./order.js";
 import { routeUnknownToMetadata, refuseUnknownFields, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
 
@@ -32,6 +32,9 @@ tasksRouter.use((req, res, next) => {
 
 const TaskCreate = z.object({
   project_id: z.string().uuid().nullable().optional(),
+  /** Where in the project's list a new task goes: first (the default), last,
+   *  or its place counting from 1. Only on create: moving one is projects:move-task. */
+  position: TaskPosition.optional(),
   title: z.string().trim().min(1).max(320).refine(hasSomethingToRead, "A task's title needs something to read."),
   description: z.string().max(8_000).nullable().optional(),
   status: z.enum(TASK_STATUSES).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
@@ -54,7 +57,10 @@ const TaskCreate = z.object({
 });
 
 const TASK_NATIVE_KEYS = new Set(Object.keys(TaskCreate.shape));
-const TaskUpdate = TaskCreate.partial();
+// An edit never takes a position: it would be accepted and dropped, so it is
+// refused as the unknown field it is here.
+const TASK_EDIT_KEYS = new Set([...TASK_NATIVE_KEYS].filter((k) => k !== "position"));
+const TaskUpdate = TaskCreate.omit({ position: true }).partial();
 
 const ListQuery = z.object({
   project_id: z.string().uuid().optional(),
@@ -183,11 +189,16 @@ tasksRouter.post(
     const routed = routeUnknownToMetadata(req.body, TASK_NATIVE_KEYS);
     const parsed = TaskCreate.safeParse(routed);
     if (!parsed.success) return badBody(res, parsed.error);
+    if (parsed.data.position !== undefined && !parsed.data.project_id) {
+      res.status(400).json({ error: { code: "no_list", message: "A task with no project has no list to place it in, so it takes no position." } });
+      return;
+    }
     const db = tenantDb(req);
     const ctx = tenantContext(req);
     const session = sessionUser(req);
 
-    // A new task goes on top of its project's list, where it always appeared.
+    // A new task goes on top of its project's list, where it always appeared;
+    // a position names another place (placed below, once it exists).
     const top = parsed.data.project_id
       ? await db
           .selectFrom("projects_tasks")
@@ -195,9 +206,9 @@ tasksRouter.post(
           .where("project_id", "=", parsed.data.project_id)
           .executeTakeFirst()
       : undefined;
-    // check-then-insert: the read only picks the list position or the source tasks; the insert leaves occurrence_of null, the only unique key.
     const inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
-      const inserted = await trx
+      // check-then-insert: the read only picks the list position or the source tasks; the insert leaves occurrence_of null, the only unique key.
+      let inserted = await trx
         .insertInto("projects_tasks")
         .values({
           ...(top ? { order_within: Number(top.m) - 1 } : {}),
@@ -217,6 +228,10 @@ tasksRouter.post(
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      if (parsed.data.position !== undefined && parsed.data.project_id) {
+        await placeNewTask(trx, parsed.data.project_id, inserted.id, parsed.data.position);
+        inserted = await trx.selectFrom("projects_tasks").selectAll().where("id", "=", inserted.id).executeTakeFirstOrThrow();
+      }
 
       await log({
         orgId: ctx.org.id,
@@ -243,8 +258,8 @@ tasksRouter.post(
 tasksRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
-    await refuseUnknownFields(req, req.body, TASK_NATIVE_KEYS, "projects:task");
-    const routed = routeUnknownToMetadata(req.body, TASK_NATIVE_KEYS);
+    await refuseUnknownFields(req, req.body, TASK_EDIT_KEYS, "projects:task");
+    const routed = routeUnknownToMetadata(req.body, TASK_EDIT_KEYS);
     const parsed = TaskUpdate.safeParse(routed);
     if (!parsed.success) return badBody(res, parsed.error);
     const id = req.params.id;

@@ -35,11 +35,28 @@ export interface SavedEdit {
 }
 
 // A field that draws its own mark (saved-mark.tsx) claims the save it just
-// made, so the corner toast does not say the same thing a second time. A save
-// from a surface with no mark (no claim) still gets the toast.
-const claims = new Set<object>();
-export const claimSavedEdit = (who: object): void => void claims.add(who);
+// made, so the corner toast does not say the same thing a second time, and
+// holds the save its claim withheld. The mark lives only as long as the field:
+// a field that goes away with its save unanswered (the dialog closed, the
+// person gone Home) hands the save to the toast, so the way back outlives the
+// page, as it did before the mark. A save from a surface with no mark (no
+// claim) still gets the toast.
+const claims = new Map<object, SavedEdit | null>();
+export const claimSavedEdit = (who: object): void => {
+  claims.delete(who);
+  claims.set(who, null);
+};
 export const releaseSavedEdit = (who: object): void => void claims.delete(who);
+/** Ends a claim and returns the save it withheld, for the field to keep while its mark shows. */
+export function takeSavedEdit(who: object): SavedEdit | null {
+  const edit = claims.get(who) ?? null;
+  claims.delete(who);
+  return edit;
+}
+/** Offer a save through the toast: a field that is gone hands over the way back it held. */
+export function offerSavedEdit(edit: SavedEdit): void {
+  listeners.forEach((l) => l(edit));
+}
 
 const listeners = new Set<(edit: SavedEdit) => void>();
 
@@ -90,5 +107,8 @@ export function savedEditOf(method: string, url: string, headers: HeadersInit | 
  *  is offered back. */
 export function noteSavedEdit(method: string, url: string, headers: HeadersInit | Record<string, string> | undefined, body: unknown, status: number): void {
   const edit = savedEditOf(method, url, headers, body, status);
-  if (edit && !claims.size) listeners.forEach((l) => l(edit));
+  if (!edit) return;
+  const last = [...claims.keys()].pop();
+  if (last) claims.set(last, edit);
+  else listeners.forEach((l) => l(edit));
 }

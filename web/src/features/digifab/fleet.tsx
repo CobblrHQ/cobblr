@@ -2,6 +2,7 @@ import { productName } from "@cobblr/platform-web";
 import { cncBridgeConfig, cncEnvelopeFields } from "./cncBridgeConfig";
 import { jobDisplayName } from "./jobDisplayName";
 import { MachinePrintBatches } from "./PrintBatchCard";
+import { BedStrip } from "./BedStrip";
 import { LASER_FIRMWARES } from "@cobblr/platform-contract/laser-setup";
 import { laserState } from "../../lib/fabrication-display";
 import { DirectLaserControls } from "./DirectLaserControls";
@@ -1675,6 +1676,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
         </label>
       )}
       {camOpen && !laser && <HourRateEditor slug={slug} target={{ printer: `${connId}/${d.id}` }} current={d.hour_rate ?? null} />}
+      {!laser && d.bed && <BedStrip slug={slug} connId={connId} d={d} canSwitch={recordsOutcomes} />}
       {att && (
         // F-1: bed-clear gate. The printer finished/failed a print and won't take
         // new work until a human confirms the bed is clear.

@@ -27,14 +27,17 @@ export function openBlockerCount(taskIdRef: string): RawBuilder<string> {
   )`;
 }
 
-/** Each dependency of one task, with whether it still holds the task up. */
-export async function dependenciesOf(db: Kysely<ProjectsDB>, taskId: string) {
+/** Each dependency of the tasks named, with whether it still holds its task up.
+ *  The one place that says a dependency is open: the task page, the list and
+ *  the assistant's reads all take it from here. */
+async function dependencyRows(db: Kysely<ProjectsDB>, taskIds: readonly string[]) {
+  if (taskIds.length === 0) return [];
   const rows = await db
     .selectFrom("projects_task_dependencies as d")
     .leftJoin("projects_tasks as b", "b.id", "d.depends_on_task_id")
     .selectAll("d")
     .select(["b.title as blocker_title", "b.status as blocker_status"])
-    .where("d.task_id", "=", taskId)
+    .where("d.task_id", "in", [...taskIds])
     .orderBy("d.created_at")
     .execute();
   return rows.map((r) => ({
@@ -43,6 +46,41 @@ export async function dependenciesOf(db: Kysely<ProjectsDB>, taskId: string) {
       ? r.blocker_status !== null && !(CLOSED as readonly string[]).includes(r.blocker_status)
       : !r.satisfied,
   }));
+}
+
+/** Each dependency of one task, with whether it still holds the task up. */
+export function dependenciesOf(db: Kysely<ProjectsDB>, taskId: string) {
+  return dependencyRows(db, [taskId]);
+}
+
+export interface TaskWait {
+  /** The title of the task it waits on, or the name of the record. */
+  name: string;
+  /** What it waits on: another task, or the kind of record. */
+  kind: string;
+  open: boolean;
+}
+
+/** What each task waits on, by name, open or done, and whether it is ready: no
+ *  dependency still open. For a read that names tasks (the assistant's list and
+ *  get); a task with no dependencies is ready and waits on nothing. */
+export async function waitsOf(orgId: string, db: Kysely<ProjectsDB>, taskIds: readonly string[]): Promise<Map<string, { blocked_by: TaskWait[]; ready: boolean }>> {
+  const rows = await dependencyRows(db, taskIds);
+  const records = rows.filter((r) => !r.depends_on_task_id && r.target_module && r.target_entity_type && r.target_entity_id);
+  const named = records.length
+    ? await platform().entities.lookupMany(orgId, records.map((r) => ({ kind: `${r.target_module}:${r.target_entity_type}`, id: r.target_entity_id! })))
+    : [];
+  const nameOf = new Map(named.map((e) => [`${e.kind}:${e.id}`, e.title]));
+  const out = new Map<string, { blocked_by: TaskWait[]; ready: boolean }>(taskIds.map((id) => [id, { blocked_by: [], ready: true }]));
+  for (const r of rows) {
+    const entry = out.get(r.task_id);
+    if (!entry) continue;
+    const kind = r.depends_on_task_id ? "projects:task" : `${r.target_module}:${r.target_entity_type}`;
+    const name = r.depends_on_task_id ? r.blocker_title ?? "a task that no longer exists" : nameOf.get(`${kind}:${r.target_entity_id}`) ?? `${kind} record`;
+    entry.blocked_by.push({ name, kind, open: r.open });
+    if (r.open) entry.ready = false;
+  }
+  return out;
 }
 
 /** After blockers changed, announce every task among `taskIds` that no longer

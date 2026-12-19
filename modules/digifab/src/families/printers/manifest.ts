@@ -382,5 +382,95 @@ export const printersManifest: FamilyManifest = {
         bbox_mm: { label: "Part size x, y, z (mm)", type: "list" },
       },
     },
+    {
+      part: "printers",
+      // UI-SCREEN: /digifab
+      id: "digifab:mark-bed-clear",
+      group: "make",
+      changes: "records",
+      // ADMIN-ONLY: the person's word that a bed is clear lets the next print start; it is granted as operating a printer is (digifab:operate), as the page's POST /fleet/:connectionId/:deviceId/bed/clear is
+      runBy: "admin",
+      grantedAs: "digifab:operate",
+      examples: ["the bed on the P1P is clear", "I cleared the Mk4's bed", "mark Bambi's bed clear"],
+      label: "Mark a printer's bed clear",
+      description:
+        "A person says a printer's bed is empty, so its next print may start. Moves the bed from Needs clearing to Clear, recorded as a person (or a person through this assistant), and records the newest print's parts as removed by that person unless they are already recorded. Only a person's word or a camera after a removal it watched makes a bed clear; recorded parts never do. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.mark-bed-clear",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+      },
+    },
+    {
+      part: "printers",
+      // UI-SCREEN: /digifab
+      id: "digifab:clear-this-bed",
+      group: "make",
+      changes: "records",
+      // ADMIN-ONLY: moves the printer's own removal hardware; granted as operating a printer is, and it runs only where a person has turned the removal switch on
+      runBy: "admin",
+      grantedAs: "digifab:operate",
+      effect: "physical",
+      undoable: false,
+      examples: ["clear the bed on the P1P", "take the finished part off the Mk4"],
+      label: "Clear this printer's bed",
+      description:
+        "Runs the printer's own removal procedure (cooling, the removal moves and the camera check). This moves the machine, so it always asks a person first, and it refuses where the printer's removal switch is off: that bed waits for a person. The camera marks the bed clear only after a removal it watched; an unsure camera leaves it needing a person. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.clear-this-bed",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+      },
+    },
+    {
+      part: "printers",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-bed-removal",
+      group: "make",
+      changes: "records",
+      // ADMIN-ONLY: the switch lets a printer move its own parts off the bed unattended; only an owner or admin sets it, and only a person in the app turns it on (the assistant may turn it off)
+      runBy: "admin",
+      examples: ["turn off automatic bed clearing on the P1P", "is bed removal on for the Mk4"],
+      label: "Set a printer's bed-removal switch",
+      description:
+        "The per-printer switch that lets a printer clear its own bed after a print. Off by default. Only a person in the app turns it on: an assistant call to turn it on is refused. Turning it off is allowed. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-bed-removal",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+        enabled: { label: "Removal on", type: "boolean", required: true },
+      },
+    },
+    {
+      part: "printers",
+      // UI-SCREEN: /digifab
+      id: "digifab:record-part-outcomes",
+      group: "make",
+      changes: "records",
+      // ADMIN-ONLY: granted as operating a printer is (digifab:operate); it records what happened to a print's parts and moves no bed
+      runBy: "admin",
+      grantedAs: "digifab:operate",
+      examples: ["the small part is still on the plate", "both parts came off the P1P"],
+      label: "Record what happened to a print's parts",
+      description:
+        "Says whether a print's parts were removed, are still there, or are unknown, kept with the job and its Make. With no named parts it covers the whole plate; with parts, each one. A part recorded as removed does not make the bed clear: mark the bed clear for that. Takes the printer's connection and device as read_fabrication_floor lists them, and a job_id to say which print (the newest on that printer when empty).",
+      scope: "workspace",
+      invokeHandler: "digifab.record-part-outcomes",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+        job_id: { label: "Print (job id)", type: "text" },
+        outcome: { label: "Whole plate", type: "text", choices: [{ value: "removed", label: "Removed" }, { value: "still_there", label: "Still there" }, { value: "unknown", label: "Unknown" }] },
+        parts: { label: "Parts, each { name, outcome }", type: "json" },
+        pictures: { label: "Links to pictures", type: "json" },
+      },
+    },
   ],
 };

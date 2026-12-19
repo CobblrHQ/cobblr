@@ -17,12 +17,13 @@
 //
 // See docs/design-decisions/discord-workspace-app.md.
 
+import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { productName } from "../product-name.js";
 import { meta } from "../../db/meta.js";
 import { sendDiscordDm, dmResultUnverifies } from "../discord-bot-trigger.js";
 import { canDeliverDiscordDm } from "../discord-connection.js";
 import { emailableUrl } from "../link-origin.js";
-import { componentsForRows, dmSummary } from "./discord-card.js";
+import { componentsForRows, dmSummaryPlain } from "./discord-card.js";
 import type { Channel, ChannelEvent } from "./types.js";
 
 export const discordDmChannel: Channel = {
@@ -78,7 +79,10 @@ export function discordDmPayload(
   // (malformed embed, component limit change), the bot retries with this, so
   // a render failure costs the decoration and never the notification.
   const link = event.link_url ? emailableUrl(event.link_url) : null;
-  const plainForm = link ? `${event.message}\n${link}` : event.message;
+  // The message is a plain sentence with names in it: Discord reads content as
+  // markdown, so it is escaped. The link after it is a URL and is not.
+  const said = escapeDiscord(event.message);
+  const plainForm = link ? `${said}\n${link}` : said;
   // With a card there is NO text line: the embed's title already says who and
   // where ("Alex in the Workshop"), so a sentence above it saying "Alex said
   // something in the Workshop" was the same fact twice. The interactions
@@ -94,7 +98,7 @@ export function discordDmPayload(
     ? [
         {
           ...(event.card.heading ? { title: event.card.heading.slice(0, 250) } : {}),
-          ...(event.card.body ? { description: event.card.body.slice(0, 4000) } : {}),
+          ...(event.card.body ? { description: escapeDiscord(event.card.body).slice(0, 4000) } : {}),
           ...(event.card.context ? { footer: { text: event.card.context.slice(0, 2000) } } : {}),
           ...(link ? { url: link } : {}),
           color: 0xc98a3f,
@@ -106,7 +110,7 @@ export function discordDmPayload(
     text,
     // The push line: the notification's own sentence, which a card otherwise
     // leaves out of the message entirely.
-    summary: dmSummary(event.message, event.card?.heading),
+    summary: escapeDiscord(dmSummaryPlain(event.message, event.card?.heading)),
     ...(embeds ? { embeds } : {}),
     // Undefined when the notification offers nothing to do, which is most of
     // them — the bot then sends exactly what it sent before.

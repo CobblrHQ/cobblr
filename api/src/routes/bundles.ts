@@ -354,6 +354,9 @@ const InstanceEntry = z.object({
       label: z.string().optional(),
       relationship_kind: z.string().optional(),
       key_fields: z.array(z.string()).optional(),
+      /** The looser key of a whole line of product (brand, material, diameter): with
+       *  no type of an item's exact `key_fields`, it goes under the line's own type. */
+      line_key_fields: z.array(z.string()).optional(),
       copy_fields: z.array(z.string()).optional(),
     })
     .optional(),

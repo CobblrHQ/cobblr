@@ -9,6 +9,7 @@
 
 import { productName } from "@cobblr/platform-web";
 import { PushNotificationsCard } from "../components/PushNotificationsCard";
+import { KIND_CHANNELS_KEY, KindChannelsCard } from "../components/KindChannelsCard";
 import { useEffect, useState } from "react";
 import { AreaTabs, NOTIFICATION_TABS } from "../components/AreaTabs";
 import { DeliveryWindows, useDeliveryWindowsQuery } from "../components/DeliveryWindows";
@@ -42,7 +43,9 @@ export function CommunicationPreferencesPage() {
   const discordQ = useDiscordStatus();
   const pushQ = useQuery({ queryKey: PUSH_QUERY_KEY, queryFn: () => api.mePush(), staleTime: 60_000 });
   const windowsQ = useDeliveryWindowsQuery();
-  const asking = useStillAsking(prefsQ, discordQ, pushQ, windowsQ);
+  // Asked here too so the card under the page draws whole, not a moment late.
+  const kindsQ = useQuery({ queryKey: KIND_CHANNELS_KEY, queryFn: () => api.meKindChannels(), staleTime: 60_000 });
+  const asking = useStillAsking(prefsQ, discordQ, pushQ, windowsQ, kindsQ);
 
   const setPref = useMutation({
     mutationFn: (b: { notification_type: string; channel: string; enabled: boolean }) =>
@@ -238,6 +241,9 @@ export function CommunicationPreferencesPage() {
           hear about it at all", and the first thing people ask after wiring a
           channel up is "how often". */}
       <DeliveryWindows />
+
+      {/* ── One kind at a time (#9949) ──────────────────────────────────── */}
+      <KindChannelsCard />
 
       {/* ── Matrix ──────────────────────────────────────────────────────── */}
       {prefsQ.isLoading || !data ? (

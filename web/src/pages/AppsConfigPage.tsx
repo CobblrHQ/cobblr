@@ -13,7 +13,7 @@ import { Plus, Trash2, ArrowUp, ArrowDown, ExternalLink } from "lucide-react";
 import { Modal, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ThemeEditor } from "../components/ThemeEditor";
-import { CustomBlock } from "./AppPlayerPage";
+import { AppCodeNotice, CustomBlock } from "./AppPlayerPage";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import {
   api,
@@ -24,7 +24,9 @@ import {
   type WorkspaceAppMeta,
 } from "../lib/api";
 
-const BLOCK_TYPES: AppBlock["type"][] = [
+/** The blocks a person adds: custom_waiting is only what the server sends for held code. */
+type AuthorableType = Exclude<AppBlock["type"], "custom_waiting">;
+const BLOCK_TYPES: AuthorableType[] = [
   "markdown",
   "view",
   "stat",
@@ -121,7 +123,7 @@ export function AppsConfigPage() {
   const updatePage = (pi: number, patch: Partial<AppPage>) =>
     editing && setPages(editing.pages.map((p, i) => (i === pi ? { ...p, ...patch } : p)));
   const removePage = (pi: number) => editing && setPages(editing.pages.filter((_, i) => i !== pi));
-  const addBlock = (pi: number, type: AppBlock["type"]) => {
+  const addBlock = (pi: number, type: AuthorableType) => {
     if (!editing) return;
     const fresh = defaultBlock(type);
     updatePage(pi, { blocks: [...editing.pages[pi]!.blocks, fresh] });
@@ -281,6 +283,9 @@ export function AppsConfigPage() {
                 </select>
               </label>
 
+              {/* Who wrote this version, and the owner's tap for an assistant's custom code. */}
+              <AppCodeNotice slug={slug} appSlug={editing.slug} app={editing} onChanged={() => void openApp(editing)} />
+
               {/* Look & feel — per-app theme so the members' app can look
                   like the builder's thing, not Cobblr. Shared with the
                   portal launcher's theme editor (components/ThemeEditor). */}
@@ -362,7 +367,7 @@ export function AppsConfigPage() {
   );
 }
 
-function defaultBlock(type: AppBlock["type"]): AppBlock {
+function defaultBlock(type: AuthorableType): AppBlock {
   switch (type) {
     case "markdown": return { type, body: "Text…" };
     case "view": return { type, view_id: "" };

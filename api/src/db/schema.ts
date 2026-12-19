@@ -454,12 +454,25 @@ export interface AssistantSettingRequestsTable {
   setting: string;
   words: string;
   asker_request_id: string | null;
+  /** What the setting is being set to, for a setting that takes arguments. */
+  args: ColumnType<Record<string, unknown> | null, string | null | undefined, string | null>;
+  /** What the arguments are about; one waiting request per setting and subject. */
+  subject: Generated<string>;
   status: Generated<"waiting" | "approved" | "declined" | "expired" | "failed">;
   outcome: string | null;
   notification_id: string | null;
   created_at: Generated<Date>;
   expires_at: Date;
   decided_at: Date | null;
+}
+
+/** Which of a person's own channels one kind of notification (or a family,
+ *  "platform.assistant.*") uses besides the bell. No row: the defaults. */
+export interface NotificationKindChannelsTable {
+  user_id: string;
+  event_type: string;
+  channels: string[];
+  updated_at: Generated<Date>;
 }
 
 export interface OauthClientsTable {
@@ -981,6 +994,9 @@ export interface NotificationsTable {
   /** Optional NotificationCard {heading, body, context} — the substance behind
    *  `message`, for surfaces that can show more than one line. */
   card: Generated<NotificationCard | null>;
+  /** The stored file this notification is about, `{ file_id, alt }`: shown as a
+   *  thumbnail in the bell and carried by the channels that can show an image. */
+  picture: Generated<{ file_id: string; alt?: string } | null>;
   delivered_via: Generated<NotificationChannel[]>;
   read_at: Date | null;
   created_at: Generated<Date>;
@@ -2242,6 +2258,7 @@ export interface MetaDB {
   push_subscriptions: PushSubscriptionsTable;
   push_settings: PushSettingsTable;
   notification_channels_off: NotificationChannelsOffTable;
+  notification_kind_channels: NotificationKindChannelsTable;
   discord_connections: DiscordConnectionsTable;
   browser_drive_grants: BrowserDriveGrantsTable;
   entity_kinds: EntityKindsTable;

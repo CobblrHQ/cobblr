@@ -55,6 +55,13 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
     why: "the assistant does not configure its own keys",
   },
   {
+    id: "my-channels",
+    path: "/me/communication",
+    label: "Notification settings",
+    prefill: {},
+    why: "your own channels, per kind of notification",
+  },
+  {
     id: "wires",
     path: "/wires",
     label: "Automations (wires)",

@@ -17,6 +17,7 @@ import { QueryError } from "../components/QueryError";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api, type CrossOrgNotificationEntry } from "../lib/api";
 import { NotificationActionButtons } from "../components/NotificationActionButtons";
+import { NotificationPicture } from "../components/NotificationPicture";
 import { Code, useStillAsking, useConfirm, useToast, usePageTitle } from "@cobblr/platform-web";
 import { notificationKeys } from "../lib/notification-keys";
 import { PUSH_QUERY_KEY } from "../lib/usePushHere";
@@ -251,6 +252,7 @@ export function MeNotificationsPage() {
                     <div className={"text-sm text-content dark:text-mortar-100 line-clamp-2 " + (n.read_at ? "font-normal" : "font-semibold")}>
                       {n.message}
                     </div>
+                    <NotificationPicture slug={n.org_slug} picture={n.picture} />
                     {n.card?.body && !(n.card.rows?.length && n.actions?.length) && !repeatsMessage(n.card.body, n.message) && (
                       <div className="mt-0.5 border-l-2 border-line dark:border-slate-700 pl-2 text-xs text-muted dark:text-slate-400 line-clamp-2 break-words">
                         {n.card.body}

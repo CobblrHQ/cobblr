@@ -3,7 +3,7 @@
 // print steps.
 import type { FamilyPrinting } from "../../core/printing.js";
 import { gatherCandidates, loadedSpoolsForMachine } from "./api/printing-profiles.js";
-import { drawForCompletedJob, planCompletedMaterial } from "./loaded-spools.js";
+import { drawForCompletedJob, planCompletedMaterial, planFirmwareMaterial } from "./loaded-spools.js";
 import { cancelBatch, reviewBatch, settleBatchForJob, startBatchPrint } from "./print-batch.js";
 import { recoverPrintThis, startPrint, startPrintThis } from "./print-this.js";
 import { printerMaterialRefusal } from "./printer-material.js";
@@ -13,6 +13,7 @@ export const printing: FamilyPrinting = {
   loadedFor: loadedSpoolsForMachine,
   materialRefusal: printerMaterialRefusal,
   planCompleted: planCompletedMaterial,
+  planStopped: planFirmwareMaterial,
   drawCompleted: drawForCompletedJob,
   startPrintThis,
   startPrint,

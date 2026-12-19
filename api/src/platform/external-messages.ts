@@ -29,6 +29,7 @@ import { env } from "../env.js";
 import { emailableUrl } from "./link-origin.js";
 import { readReplyToken, replyToken, type ReplyClaim } from "./external-message-tokens.js";
 import { outboundEmailStatus, sendFromWorkspace } from "./outbound-email.js";
+import { readPictureForSend, storedPictureId } from "./notification-picture.js";
 import { outboundSmsStatus, sendTextFromWorkspace } from "./outbound-sms.js";
 
 export const HELD_EVENT = "platform.external_messages.held";
@@ -136,6 +137,8 @@ export interface ExternalMessage {
   replyLink?: boolean;
   /** Email (the default) or a text to their phone (slice 3c). */
   via?: ExternalVia;
+  /** The record's picture, attached to an email when it is a stored file small enough. */
+  picture?: { path: string; alt?: string };
 }
 
 export type ExternalResult =
@@ -270,11 +273,14 @@ export async function sendExternalMessage(m: ExternalMessage): Promise<ExternalR
   }
   const text = `${m.text}${reply}\n\n--\nSent by an automation ${setter} set up in ${org?.name ?? "their workspace"}. ${stop ? `To stop these messages: ${stop}` : `To stop these messages, ask ${setter}.`}`;
   const subject = m.record?.title ? `${m.record.title}: a message from ${org?.name ?? "a workspace"}` : `A message from ${org?.name ?? "a workspace"}`;
+  const fileId = m.picture ? storedPictureId(m.picture.path) : null;
+  const picture = fileId ? await readPictureForSend(m.orgId, fileId, m.picture?.alt).catch(() => null) : null;
   const out = await sendFromWorkspace(m.orgId, {
     to,
     subject: subject.slice(0, 200),
     text,
     sentBy,
+    ...(picture ? { attachments: [{ filename: picture.filename, contentType: picture.mimeType, content: picture.bytes }] } : {}),
     ...(m.record ? { source: { kind: m.record.kind, id: m.record.id } } : {}),
   });
   if (!out.ok) {

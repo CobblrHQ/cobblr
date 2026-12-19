@@ -10,7 +10,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.54.0",
+  version: "0.55.1",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -56,6 +56,9 @@ export default defineModule({
     (await import("./large-format/supplies.js")).registerSupplyPolling();
       const { registerLaserRunPoolsHeal } = await import("./heal-laser-run-pools.js");
       registerLaserRunPoolsHeal();
+      // Every printer starts with a bed state its history says: Needs clearing, Printing or Clear (heal-bed-states.ts).
+      const { registerBedStatesHeal } = await import("./heal-bed-states.js");
+      registerBedStatesHeal();
       const { registerAssignWorker } = await import("./assign-worker.js");
       registerAssignWorker();
       // Keeps jobs moving across a restart: revives dead poll/assign chains and
@@ -266,6 +269,7 @@ export default defineModule({
     // Who hears that a print is waiting for its one yes (Configuration > Who gets told).
     notifications: [
       {eventType:"digifab.ink.low",label:"Printer ink is running low",description:"An IPP printer reports an ink or toner supply at 10 percent or less. One alert until a known refill."},
+      { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament more than one spool of yours could be (or none is): pick the spool with one tap, so prints draw from the right one." },
       { eventType: "digifab.make.ready", label: "A print is ready to start", description: "Print this has sliced a model for a printer; the print waits on its Make for someone to start it." },
       { eventType: "digifab.alarm", label: "A machine raised an alarm", description: "A machine or robot arm raised an alarm: its operators are told at once, its supervisors and then its integrators if no one acknowledges it." },
       ...FAMILY_NOTIFICATIONS,
@@ -947,6 +951,24 @@ export default defineModule({
           connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
           device: { label: "The printer (its name or serial number)", type: "text", required: true },
           answer: { label: "done (the filament is in) or retry (try the change again)", type: "text", required: true },
+        },
+      },
+      // ACTION-TEMPLATE: its handler lives in the printers family (families/printers/load-on-printer-action.ts); the core may not import a family.
+      {
+        group: "more",
+        id: "digifab:load-on-printer",
+        changes: "records",
+        runBy: "member",
+        examples: ["Put the green PETG spool on P1P 2", "Load spool 12 into slot 2 of Bambi"],
+        label: "Load a spool on a printer",
+        description: "Puts a spool in a slot of a printer's Loaded filament (the one in that slot goes back to its shelf), so the next prints draw from it. Nothing is sent to the printer.",
+        appliesTo: { kinds: ["machines:machine"] },
+        invokeHandler: "digifab.load-on-printer",
+        // UI-SCREEN: /machines/:id (the Loaded filament panel, and the buttons on "which spool is it?")
+        argsSchema: {
+          machine_id: { label: "The printer (its record id); left out when run from the printer's own page", type: "text" },
+          part_id: { label: "The spool", type: "text", required: true },
+          slot: { label: "The slot (1 on a plain printer; an AMS has four)", type: "text" },
         },
       },
     ],

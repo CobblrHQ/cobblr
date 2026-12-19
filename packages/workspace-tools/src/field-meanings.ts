@@ -41,7 +41,7 @@ function moneyInWords(fields: Record<string, unknown>, kind: KindRec | undefined
 }
 
 export const UNRECORDED_NOTE =
-  "Each record lists only the fields that hold a value. A field that is not listed has nothing recorded: say it is not recorded, and never state it from another field (a replacement value is not a price paid).";
+  "Each record lists only the fields that hold a value. A field that is not listed has nothing recorded: say it is not recorded, and never state it from another field (a replacement value is not a price paid). Links between records (prints-on, part-of) are not fields: list_related reads them.";
 
 const empty = (v: unknown): boolean =>
   v === null || v === undefined || (typeof v === "string" && v.trim() === "") || (Array.isArray(v) && v.length === 0);

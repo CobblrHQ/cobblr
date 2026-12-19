@@ -76,6 +76,9 @@ export interface PlatformOutboundEmail {
       /** Email (the default) or a text to the person's phone, through the
        *  workspace's own Twilio account. */
       via?: "email" | "text";
+      /** The record's picture (its `image_path`), attached to an email when it
+       *  is a stored file and small enough. A text carries none. */
+      picture?: { path: string; alt?: string };
     },
   ): Promise<{ ok: true; status: "sent"; to: string; name: string } | { ok: false; status: "refused" | "held" | "stopped" | "failed"; reason: string }>;
   /** Why an automation cannot message someone outside this workspace (the

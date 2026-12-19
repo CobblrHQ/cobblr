@@ -45,6 +45,10 @@ export interface DirectEdgeBridge {
 export interface DigifabLoaded {
   slots: number;
   loaded: Array<{ slot: string; thing: PlatformResolvedEntity }>;
+  /** What the printer itself says each tray holds (a Bambu's report), by slot; empty for a printer that does not say. */
+  /** Grams a load purges and a print primes, for this printer. */
+  purge?: { purge_g: number; prime_g: number };
+  printer_says?: Array<{ slot: string; type: string | null; color: string | null }>;
 }
 
 export interface DigifabFailureConfig {
@@ -297,6 +301,10 @@ export interface DigifabFleetDevice {
   /** F-1: finished/failed a print — needs a human bed-clear before it's assignable. */
   /** plate_qty: how many the plate's job makes, when it produces a build. */
   needs_attention: { reason: string; since: string; plate_qty?: number | null } | null;
+  /** The bed: Printing, Needs clearing (how the print ended, a sub-status) or Clear (who confirmed it), the removal switch, and the newest print's parts. */
+  bed?: DigifabBed;
+  /** A print started outside Cobblr (the Bambu app, the printer's screen), while it prints. */
+  outside_print?: DigifabOutsidePrint | null;
   active_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; priority: number; attempts: number; max_attempts: number; eta_sec: number | null } | null;
   /** What this machine will do next — the top queued job aimed at it (or its pool). */
   next_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; pooled: boolean } | null;
@@ -309,6 +317,30 @@ export interface DigifabFleetDevice {
   /** Real-time print telemetry from the printer itself (e.g. Bambu cloud MQTT) —
    *  for a print Cobblr didn't start, so there's no active_job to carry it. */
   live: { progress: number | null; remaining_min: number | null; layer_num: number | null; total_layers: number | null } | null;
+}
+
+export interface DigifabOutsidePrint {
+  id: string;
+  file: string | null;
+  started_at: string | null;
+  progress: number | null;
+  remaining_min: number | null;
+  layer_num: number | null;
+  total_layers: number | null;
+  started_outside_cobblr: true;
+}
+
+export interface DigifabBed {
+  state: "printing" | "needs_clearing" | "clear";
+  ended_how: "finished" | "failed" | "cancelled" | null;
+  sub_status: string | null;
+  confirmed_by: "person" | "camera" | "person_via_assistant" | null;
+  confirmed_via: string | null;
+  pictures: string[];
+  since: string | null;
+  removal_enabled: boolean;
+  print: { id: string; kind: "job" | "observed" } | null;
+  parts: { name: string | null; whole_plate: boolean; outcome: "removed" | "still_there" | "unknown"; by: string; at: string; pictures: string[] }[];
 }
 
 export interface DigifabFleetConnection {
@@ -750,6 +782,15 @@ export const digifabApi = {
       `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/ready`,
       { outcome, ...(counts ? { good: counts.good, scrap: counts.scrap } : {}), ...(machine ? { job_id: machine.jobId, tool_seconds: machine.toolSeconds } : {}) },
     ),
+  // The bed: the per-printer removal switch (off by default; a person in the app turns it on) and "clear this bed".
+  setDigifabBedRemoval: (slug: string, connectionId: string, deviceId: string, enabled: boolean) =>
+    request<{ ok: boolean; removal_enabled: boolean }>("PUT", `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/bed/removal-switch`, { enabled }),
+  markDigifabBedClear: (slug: string, connectionId: string, deviceId: string) =>
+    request<{ ok: boolean; summary: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/bed/clear`, {}),
+  recordDigifabPartOutcome: (slug: string, connectionId: string, deviceId: string, outcome: "removed" | "still_there" | "unknown") =>
+    request<{ ok: boolean; summary: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/bed/parts`, { outcome }),
+  clearDigifabBed: (slug: string, connectionId: string, deviceId: string) =>
+    request<{ ok: boolean; summary: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/bed/clear-this-bed`, {}),
   // Cockpit: set/clear a device's camera stream URL (manual override).
   setDigifabDevicePosition: (slug: string, connId: string, deviceId: string, pos: { x: number; y: number } | null) =>
     request<{ ok: boolean }>("PUT", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/position`, pos ?? { x: null, y: null }),
@@ -764,8 +805,8 @@ export const digifabApi = {
   /** The spools loaded on a printer, by slot (digifab loaded.ts). */
   digifabLoaded: (slug: string, machineId: string) =>
     request<DigifabLoaded>("GET", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}`),
-  digifabSetSlots: (slug: string, machineId: string, slots: number) =>
-    request<DigifabLoaded>("PUT", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slots`, { slots }),
+  digifabSetSlots: (slug: string, machineId: string, patch: number | { slots?: number; load_purge_g?: number; prime_line_g?: number }) =>
+    request<DigifabLoaded>("PUT", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slots`, typeof patch === "number" ? { slots: patch } : patch),
   /** Load a spool (into `slot`, else the first empty one). The one it
    *  replaces goes back to its shelf and comes back in `returned`. */
   digifabLoad: (slug: string, machineId: string, partId: string, slot?: string) =>

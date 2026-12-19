@@ -1300,11 +1300,16 @@ partsRouter.post(
     // Best-effort; a failure never blocks the create.
     const parentCfg = (req as unknown as { instanceConfig?: Record<string, unknown> }).instanceConfig
       ?.parent as
-      | { instance?: string; relationship_kind?: string; key_fields?: string[]; copy_fields?: string[] }
+      | { instance?: string; relationship_kind?: string; key_fields?: string[]; line_key_fields?: string[]; copy_fields?: string[] }
       | undefined;
-    const liftKeys = Array.isArray(parentCfg?.key_fields)
-      ? parentCfg!.key_fields.filter((f) => !["name", "manufacturer", "qty", "unit"].includes(f))
-      : [];
+    // A bundle that names a looser line key files a spool under its line's type
+    // when its brand, material and diameter are known, whatever its colour.
+    const lineKeys = Array.isArray(parentCfg?.line_key_fields) ? parentCfg!.line_key_fields.filter((f) => !["name", "manufacturer", "qty", "unit"].includes(f)) : [];
+    const liftKeys = lineKeys.length > 0
+      ? lineKeys
+      : Array.isArray(parentCfg?.key_fields)
+        ? parentCfg!.key_fields.filter((f) => !["name", "manufacturer", "qty", "unit"].includes(f))
+        : [];
     let underType: { id: string; name: string; created: boolean; instance: string; noun?: string } | null = null;
     if (parentCfg?.instance && liftKeys.length > 0) {
       const md = (parsed.data.metadata ?? {}) as Record<string, unknown>;
@@ -1328,6 +1333,7 @@ partsRouter.post(
               source_instance: instanceOf(req),
               type_instance: parentCfg.instance,
               key_fields: parentCfg.key_fields,
+              line_key_fields: parentCfg.line_key_fields ?? [],
               copy_fields: parentCfg.copy_fields ?? [],
               relationship_kind: parentCfg.relationship_kind ?? "instance-of",
               source_ids: [inserted.id],

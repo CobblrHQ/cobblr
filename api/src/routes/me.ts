@@ -57,6 +57,7 @@ import {
   exchangeCodeForIdentity, discordAppId } from "../platform/discord-oauth.js";
 import { communityLinks, discordInviteUrl } from "../platform/community.js";
 import { sendDiscordDm } from "../platform/discord-bot-trigger.js";
+import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { canDeliverDiscordDm, discordConnectionState, needsAppStamp } from "../platform/discord-connection.js";
 import { publicBaseUrl } from "../platform/public-url.js";
 import { PERSONAL_EXPORT_DAYS, personalExportFile, personalExportsOf, requestPersonalExport } from "../platform/personal-export.js";
@@ -2514,7 +2515,7 @@ async function fireDiscordTestDm(discordUserId: string, displayName: string | nu
     .set({ verify_token: token, verify_expires_at: new Date(Date.now() + DISCORD_VERIFY_TTL_MS), updated_at: new Date() })
     .where("discord_user_id", "=", discordUserId)
     .execute();
-  const hi = displayName ? `Hi ${displayName}! ` : "Hi! ";
+  const hi = displayName ? `Hi ${escapeDiscord(displayName)}! ` : "Hi! ";
   const res = await sendDiscordDm({
     discord_user_id: discordUserId,
     text: `${hi}This is ${productName()} confirming we can reach you here. Tap the button below to turn on Discord notifications.`,

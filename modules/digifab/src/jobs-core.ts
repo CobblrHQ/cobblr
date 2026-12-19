@@ -1,4 +1,6 @@
 import { lentPrinterRefusal } from "./lent-machines.js";
+import { bedReports, claimBedForStart, recordPrintEnded, withdrawStart } from "./bed-state.js";
+import { autoClearWhereEnabled } from "./bed-clear-procedure.js";
 import {verifyLargePrint} from "./large-format/service.js";
 import { authorizeCutterStart, requireCutterStation } from "./cutter-station.js";
 import { verifyCutterPlan } from "./cutter-plans.js";
@@ -34,7 +36,7 @@ import { notifyPrint, progressBucket } from "./notify.js";
 // resolves it when the retry fires.
 import { kickAssign } from "./assign-worker.js";
 import { edgeChannelKey } from "@cobblr/platform-contract/edge-channel";
-import { checkFamilyJobOutcome, familyMaterialRefusal, familyPreferredDriver, familyPrinting, planJobMaterial, requireFamilyPrinting, familyRecordPoll, requireFamilyProcess, requireFamilyStart, type FamilyProcess, type FamilyStart } from "./core/families.js";
+import { checkFamilyJobOutcome, familyMaterialRefusal, familyPreferredDriver, familyPrinting, planJobMaterial, planStoppedJobMaterial, requireFamilyPrinting, familyRecordPoll, requireFamilyProcess, requireFamilyStart, type FamilyProcess, type FamilyStart } from "./core/families.js";
 
 /** The manual camera URL set for a device (for the "Live view" link in print
  *  notifications). Null when none or no device. */
@@ -173,22 +175,13 @@ export async function markJobTerminal(
       .where("step", "=", "print")
       .execute();
     if (!bedClear) return;
-    await trx
-      .insertInto("digifab_device_attention")
-      .values({
-        connection_id: prev.connection_id!,
-        remote_device_id: prev.target_device!,
-        job_id: prev.id,
-        reason: bedClearReason(status),
-      })
-      .onConflict((oc) =>
-        oc.columns(["connection_id", "remote_device_id"]).doUpdateSet({
-          job_id: prev.id,
-          reason: bedClearReason(status),
-          created_at: new Date(),
-        }),
-      )
-      .execute();
+    // The bed moves to Needs clearing in this same commit (bed-state.ts); an ended-print report about a bed that
+    // has already moved past it is kept as history and moves nothing.
+    const row = await trx.selectFrom("digifab_jobs").select(["sent_at", "created_at"]).where("id", "=", prev.id).executeTakeFirst();
+    await recordPrintEnded(trx, { connectionId: prev.connection_id!, deviceId: prev.target_device! }, {
+      printRef: prev.id, printKind: "job", startedAt: row?.sent_at ?? row?.created_at ?? null,
+      how: status === "completed" ? "finished" : status === "cancelled" ? "cancelled" : "failed",
+    });
   };
   // Callers inside an existing transaction pass it straight in — opening a
   // nested one on a second connection would sit behind the outer transaction's
@@ -478,13 +471,7 @@ export async function pollJob(
       const note = `auto-retry ${att}/${max} waiting for bed clear: ${error ?? "failed"}`.slice(0, 300);
       const base = { status: "queued", attempts: att, remote_job_id: null, remote_file_id: null, progress: 0, error: note, poll_errors: 0, unreachable_since: null, last_polled_at: new Date(), updated_at: new Date() };
       if (job.connection_id && job.target_device) {
-        await db
-          .insertInto("digifab_device_attention")
-          .values({ connection_id: job.connection_id, remote_device_id: job.target_device, job_id: jobId, reason: "print-failed" })
-          .onConflict((oc) =>
-            oc.columns(["connection_id", "remote_device_id"]).doUpdateSet({ job_id: jobId, reason: "print-failed", created_at: new Date() }),
-          )
-          .execute();
+        await recordPrintEnded(db, { connectionId: job.connection_id, deviceId: job.target_device }, { printRef: jobId, printKind: "job", startedAt: job.sent_at ?? job.created_at ?? null, how: "failed" });
       }
       if (job.target_pool) {
         await db.updateTable("digifab_jobs").set({ ...base, connection_id: null, target_device: null }).where("id", "=", jobId).execute();
@@ -506,8 +493,11 @@ export async function pollJob(
   // got, which is the share of a recipe it used up (#8758).
   const fields = { ...(status === "completed" ? { linked_machine_id: linkedMachineId } : {}), progress: progress ?? (terminal && status !== "completed" ? (job.progress ?? null) : null), error, eta_sec: etaSec != null ? Math.round(etaSec) : null, poll_errors: 0, unreachable_since: null, last_polled_at: new Date() };
   const cutterJob = terminal && (!!await db.selectFrom("digifab_large_prints").select("job_id").where("job_id", "=", jobId).executeTakeFirst() || !!await db.selectFrom("digifab_cutter_plans").select("id").where("job_id", "=", jobId).executeTakeFirst());
-  const materialPlan = status === "completed" && !cutterJob && driver.printProcess !== "resin"
-    ? await planJobMaterial(db, orgId, job) : null;
+  // A print that stopped draws only what its printer's firmware counted it used (no slicer
+  // grams for a print that did not finish): a plan only when the printer counted.
+  const materialPlan = !cutterJob && driver.printProcess !== "resin"
+    ? (status === "completed" ? await planJobMaterial(db, orgId, job) : terminal ? await planStoppedJobMaterial(db, orgId, job).catch(() => null) : null)
+    : null;
   if (terminal) {
     // Status flip + bed-clear row, one transaction — see markJobTerminal. A
     // concurrent poll that already ended the job wins; this one emits nothing,
@@ -517,6 +507,8 @@ export async function pollJob(
       const now = await db.selectFrom("digifab_jobs").select("status").where("id", "=", jobId).executeTakeFirst();
       return { status: now?.status ?? status, terminal: true, intervalMs };
     }
+    // Where the printer's removal switch is on, "clear this bed" runs on its own; where it is off this reads one row and stops.
+    if (job.connection_id && job.target_device) void autoClearWhereEnabled(db, { connectionId: job.connection_id, deviceId: job.target_device }, () => buildDriverById(db, orgId, job.connection_id!));
   } else {
     const updated=await db
       .updateTable("digifab_jobs")
@@ -825,7 +817,15 @@ export type SendJobResult =
   | { ok: false; code: "send_failed" | "material_not_ready"; message: string; shouldPoll?: boolean }
   /** The printer is lent out (record-loans.md): nothing was sent, the job is
    *  untouched, and the sentence says to whom. */
-  | { ok: false; code: "printer_lent" | "machine_held"; message: string };
+  | { ok: false; code: "printer_lent" | "machine_held"; message: string }
+  /** The printer's bed is not Clear (bed-state.ts): nothing was sent and the job is untouched. */
+  | { ok: false; code: "bed_not_clear"; message: string };
+
+/** Does a print on this driver go on a printer's bed, so the bed's start gate (bed-state.ts) governs it? Lasers, cutters,
+ *  CNC, resin and large-format machines keep their own station review and verdict. */
+export function usesBedGate(driver: MachineDriver, extra: { reviewRequired?: boolean; cnc?: boolean; cutter?: boolean } = {}): boolean {
+  return !extra.reviewRequired && !extra.cnc && !extra.cutter && !driver.laserBackend && !["resin", "large-format"].includes(driver.printProcess ?? "");
+}
 
 /** Claim a job for ONE send, in a single conditional UPDATE: the job still
  *  unsent, in one of `statuses`, and not already claimed. Two sends of one job
@@ -955,7 +955,10 @@ async function sendClaimed(
         // visibly instead of dropping the tag on the floor.
         const tag = job.target_tag;
         const tagged = devices.filter((d) => (d.tags ?? []).includes(tag));
-        const pick = tagged.find((d) => d.enabled && isAssignable(d.state ?? "")) ?? tagged[0];
+        // A printer whose bed has a print on it, or one waiting to be cleared, is not the one to pick while another can take it.
+        const beds = await bedReports(db).catch(() => new Map<string, { state: string }>());
+        const bedFree = (d: RemoteDevice) => (beds.get(`${connectionId}:${d.id}`)?.state ?? "clear") === "clear";
+        const pick = tagged.find((d) => d.enabled && isAssignable(d.state ?? "") && bedFree(d)) ?? tagged.find((d) => bedFree(d)) ?? tagged.find((d) => d.enabled && isAssignable(d.state ?? "")) ?? tagged[0];
         if (pick) deviceId = pick.id;
       }
     }
@@ -1011,6 +1014,7 @@ async function sendClaimed(
   let resinAccepted = false;
   let largeMayHaveStarted = false;
   let resinChecks = 0;
+  let gatedDevice: string | null = null;
   try {
     doing = "preparing and starting the job";
     const reviewRequired = await sendDriver.jobReviewRequired?.();
@@ -1074,6 +1078,13 @@ async function sendClaimed(
         await authorizeLaserStart(db, orgId, { ...job, target_device: deviceId }, approval, printReview);
       }
     } : undefined;
+    // THE START GATE (bed-state.ts): Clear goes to Printing in the same transaction that claims this start, so two
+    // starts racing for one bed cannot both pass. Every door that starts a print lands here, or in assignJob.
+    if (deviceId && usesBedGate(sendDriver, { reviewRequired: !!reviewRequired, cnc, cutter })) {
+      const gate = await claimBedForStart(db, { connectionId, deviceId }, { printRef: jobId, printKind: "job" });
+      if (!gate.ok) return { ok: false, code: "bed_not_clear", message: gate.message };
+      gatedDevice = deviceId;
+    }
     ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed }, stationPermit));
   } catch (e) {
     if(e instanceof InterruptedStart){
@@ -1088,9 +1099,14 @@ async function sendClaimed(
         await enqueuePoll(orgId, jobId);
       } else await familyProcess?.release(db, jobId);
     }
-    if (e instanceof ReviewRequired && !largeMayHaveStarted) return { ok: false, code: "send_failed", message: e.message };
+    if (e instanceof ReviewRequired && !largeMayHaveStarted) {
+      if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId);
+      return { ok: false, code: "send_failed", message: e.message };
+    }
     const message = plainDriverError(e, await managerName(orgId, connectionId), doing).slice(0, 300);
     await markJobTerminal(db, job, "failed", { error: message });
+    // A send that never became a print leaves the bed as it was (a half-landed upload already moved it to Needs clearing).
+    if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId);
     return { ok: false, code: "send_failed", message };
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";
@@ -1178,7 +1194,7 @@ async function checkJobMaterial(
 export type AssignJobResult =
   | { ok: true; status: string; remoteJobId: string | null; placement: SubmitResult; shouldPoll: boolean }
   | { ok: false; code: "not_found" | "batch_approval_required" | "not_awaiting" | "no_connection" | "no_file" | "unknown_device" | "already_sending" }
-  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held"; message: string };
+  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held" | "bed_not_clear"; message: string };
 
 /** F-14 — re-pick a printer for a job stuck in `awaiting-assignment` (its target
  *  matched 0 or many printers). The file is ALREADY on the farm (remote_file_id),
@@ -1220,6 +1236,7 @@ export async function assignJob(
   // otherwise both submit it.
   const token = await claimSend(db, jobId, ["awaiting-assignment"]);
   if (!token) return { ok: false, code: "already_sending" };
+  let gated = false;
   let sub: SubmitResult;
   try {
     if (driver.printProcess !== "resin" && !driver.laserBackend && !job.resin_print && !job.laser_layout) {
@@ -1230,9 +1247,19 @@ export async function assignJob(
         return { ok: false, code: "material_not_ready", message: refusal };
       }
     }
+    // The same start gate as sendJob: a print placed on a printer needs its bed Clear.
+    if (usesBedGate(driver)) {
+      const gate = await claimBedForStart(db, { connectionId: job.connection_id, deviceId }, { printRef: jobId, printKind: "job" });
+      if (!gate.ok) {
+        await releaseSend(db, jobId, token);
+        return { ok: false, code: "bed_not_clear", message: gate.message };
+      }
+      gated = true;
+    }
     sub = await driver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token });
   } catch (e) {
     await releaseSend(db, jobId, token);
+    if (gated) await withdrawStart(db, { connectionId: job.connection_id, deviceId }, jobId);
     throw e;
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";

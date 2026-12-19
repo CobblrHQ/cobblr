@@ -147,6 +147,8 @@ export function resolveFaces(
   return { traits, faces };
 }
 
+export const EntityKindIdRegex = /^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/;
+
 export const EntityField = z.object({
   name: z.string().min(1).max(80),
   // `object` is for free-form JSON attribute blobs (e.g.
@@ -154,7 +156,15 @@ export const EntityField = z.object({
   // type-checking that it's an object. Renderers treat it as
   // "json blob, show keys"; consumer modules read specific keys
   // via platform.entities.lookupMany.
-  type: z.enum(["text", "number", "boolean", "date", "image-path", "url", "object"]),
+  type: z.enum(["text", "number", "boolean", "date", "image-path", "url", "object", "relation"]),
+  /** For type "relation": the kind this column links to. The column holds that
+   *  record's id; a read adds `<name>_label` with its title, and the field can
+   *  be grouped by, as a custom link field can (relation-fields.ts). */
+  refKind: z.string().regex(EntityKindIdRegex, "refKind must be <module>:<name>").optional(),
+  /** On a linking column: the records sharing its value (a project's tasks) sit
+   *  in one ordered list. Create then takes `position` (first, last or a place
+   *  counting from 1), and a batch of creates keeps the order it was given. */
+  orderedWithin: z.boolean().optional(),
   /** The words a person reads for this field, where its name would not do
    *  ("purchase_price_cents" is "Paid"). A record's history, and anything
    *  else that names the field without its own form, reads it; a workspace's
@@ -327,8 +337,6 @@ export function packFieldIssues(f: {
   }
   return issues;
 }
-
-export const EntityKindIdRegex = /^[a-z][a-z0-9_-]*:[a-z][a-z0-9_-]*$/;
 
 /** A workspace collection's name ("3d-printers", "pantry"): what the
  *  instance and bundle routes accept, and so the first half of the kind its

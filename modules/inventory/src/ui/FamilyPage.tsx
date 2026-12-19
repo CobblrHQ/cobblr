@@ -46,7 +46,7 @@ function TypeSwatch({ value }: { value: unknown }) {
  *  (never the "sealed" it was bought as), its state otherwise, and its size. */
 export function thingSubline(t: Pick<FamilyThing, "qty" | "metadata">, place: string | null, named: boolean | undefined, noun: string): string {
   const stated = typeof t.metadata.state === "string" ? t.metadata.state : null;
-  const state = t.qty <= 0 ? "empty" : stated;
+  const state = t.qty <= 0 ? (t.metadata.not_weighed === true && stated !== "empty" ? "not weighed" : "empty") : stated;
   // The size is what it held when full ("1 kg spool"), never what is left.
   const size = typeof t.metadata.size === "string" ? `${t.metadata.size} ${noun}` : null;
   return [named ? place : null, state, size].filter(Boolean).join(" · ");

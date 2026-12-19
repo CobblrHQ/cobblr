@@ -36,11 +36,21 @@ export function registerMessageSomeone(): void {
   });
 }
 
+/** The record's picture, only when the wire asks for it, the record has one and
+ *  the wire's author may read it. The platform decides what a channel does
+ *  with it (platform().notifications.dispatch, sendAutomated). */
+function pictureFor(ctx: ActionInvokeContext, record: { image_path?: string; title: string } | null): { path: string; alt: string } | undefined {
+  const on = ctx.args?.with_picture === true || ctx.args?.with_picture === "true";
+  if (!on || !record?.image_path || ctx.wire?.hiddenFields?.includes("image_path")) return undefined;
+  return { path: record.image_path, alt: record.title };
+}
+
 async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeContext["entity"] | null): Promise<unknown> {
   const args = ctx.args ?? {};
   const to = typeof args.to === "string" ? args.to.trim() : "";
   if (!to) return { ok: false, error: "who should get the message? pick a person" };
   const record = entity ? await platform().entities.lookup(ctx.orgId, entity.kind, entity.id).catch(() => null) : null;
+  const picture = pictureFor(ctx, record);
   const said = typeof args.message === "string" && args.message.trim() ? args.message.trim() : defaultMessage(record?.title);
   // A role, not a person: whoever the event says has the record (the whole
   // household when nobody does, or they have no account to tell), or everyone.
@@ -55,6 +65,7 @@ async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeCont
         eventType: MESSAGE_EVENT,
         message: said.slice(0, 500),
         module: "core-notifications",
+        ...(picture ? { picture } : {}),
         ...(entity ? { entityType: entity.kind, entityId: entity.id } : {}),
         ...(record?.detailUrl ? { link_url: record.detailUrl } : { no_link_reason: "a message about no record, or one that is gone" }),
       });
@@ -73,6 +84,7 @@ async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeCont
       record: entity ? { kind: entity.kind, id: entity.id, title: record?.title ?? null } : null,
       replyLink: args.reply_link === true || args.reply_link === "true",
       via: args.via === "text" ? "text" : "email",
+      ...(picture && args.via !== "text" ? { picture } : {}),
     });
     if (!sent.ok) return sent.status === "stopped" || sent.status === "held" ? { ok: true, skipped: sent.reason } : { ok: false, error: sent.reason };
     return { ok: true, summary: `${args.via === "text" ? "Texted" : "Emailed"} ${sent.name}: ${said.slice(0, 120)}`, activity_label: "Messaged someone" };
@@ -84,6 +96,7 @@ async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeCont
     eventType: MESSAGE_EVENT,
     message: said.slice(0, 500),
     module: "core-notifications",
+    ...(picture ? { picture } : {}),
     ...(entity ? { entityType: entity.kind, entityId: entity.id } : {}),
     ...(record?.detailUrl ? { link_url: record.detailUrl } : { no_link_reason: "a message about no record, or one that is gone" }),
   });

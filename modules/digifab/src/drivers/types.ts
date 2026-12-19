@@ -237,9 +237,32 @@ export interface MachineDriver {
   /** OPTIONAL — start a file ALREADY on the machine's storage (no re-upload),
    *  e.g. one returned by listFiles. Undefined → not supported. */
   printFile?(deviceId: string, name: string, opts?: { bedClear?: boolean }): Promise<CommandResult>;
+  /** OPTIONAL — "clear this bed": the printer's own procedure (cooling, the removal moves and
+   *  the camera check sit behind it). It MOVES the machine, so Cobblr calls it only where the
+   *  printer's removal switch is on. It answers `clear` (with `removalWatched` true only when the
+   *  camera watched the parts come off), `unsure` (a person must look) or `failed`. Undefined → this
+   *  printer has no removal procedure and the bed waits for a person. */
+  clearBed?(deviceId: string, opts: ClearBedRequest): Promise<ClearBedResult>;
   /** OPTIONAL — slicer metadata for one on-disk file (print-time/filament/layers),
    *  for the file list. Undefined → not supported. */
   fileInfo?(deviceId: string, name: string): Promise<RemoteFileInfo | null>;
+}
+
+export interface ClearBedRequest {
+  /** The print that left the bed occupied, when known. */
+  printRef: string | null;
+}
+
+export interface ClearBedResult {
+  result: "clear" | "unsure" | "failed";
+  /** True only when the camera watched the removal itself. A picture of an empty plate alone is not a watched removal. */
+  removalWatched: boolean;
+  /** Free text for the bed's sub-status ("cooling", "removing", "camera unsure"). */
+  subStatus?: string;
+  /** Links to the pictures (before and after). */
+  pictures?: string[];
+  /** Per part, when the procedure knows them. A plate with no part list reports none. */
+  parts?: { name: string; outcome: "removed" | "still_there" | "unknown" }[];
 }
 
 /** A file already on a machine's own storage (display-only). */

@@ -17,6 +17,7 @@
 
 // sweep-pools: deferred-release ok — polls only orgs with live Bambu
 // connections (a handful); the 15s deferred pool close in tenant.ts covers it.
+import { recordObservedTransition } from "./observed-prints.js";
 import mqtt, { type MqttClient } from "mqtt";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -27,6 +28,28 @@ import { putBambuStatus, type BambuLiveStatus } from "./bambu-status-store.js";
 import { evaluatePrintRules } from "../print-rules.js";
 import { ensureCameraFeed } from "../camera/camera-feed.js";
 import { firmwareFromVersionReport } from "./bambu-lock.js";
+import { followPrinterFilament } from "../filament-follow.js";
+import { readTrays } from "./tray-reading.js";
+import { noteBambuPrintEnded } from "../print-draw.js";
+
+// What each printer's trays read the last time this process looked, so the
+// follow (a read of the link, the readings and the loaded spools) runs when a
+// tray changed, not on every report.
+const traySeen = new Map<string, string>();
+
+/** The printer keeps its own Loaded filament (#9953): when its trays read differently
+ *  from the last report, the spools on it follow. Best effort, never breaks telemetry. */
+export async function followTraysIfChanged(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, report: Record<string, unknown>): Promise<void> {
+  const signature = JSON.stringify(readTrays(report));
+  const key = `${connId}:${serial}`;
+  if (signature === "[]" || traySeen.get(key) === signature) return;
+  try {
+    await followPrinterFilament(db, orgId, connId, serial, report);
+    traySeen.set(key, signature);
+  } catch (e) {
+    console.warn(`[digifab] following ${serial}'s trays failed:`, (e as Error).message);
+  }
+}
 
 /** The print name from a Bambu report — the friendly subtask name, else the
  *  gcode filename (path + extension stripped). Used as both {{model}} and the
@@ -323,6 +346,11 @@ async function pollLanTelemetry(): Promise<void> {
               await putBambuStatus(db, c.id, serial, status);
               await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(raw) as unknown as Record<string, unknown> }).where("connection_id", "=", c.id).where("serial", "=", serial).execute().catch(() => {});
               await fireRulesFor(db, org.id, c.id, serial, status, prevRow?.state ?? null, modelOf(raw as Record<string, unknown>));
+              await followTraysIfChanged(db, org.id, c.id, serial, raw as Record<string, unknown>);
+              if ((status.state === "completed" || status.state === "failed") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
+                await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state, report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
+                  .catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
+              }
             }
           } catch {
             /* LAN unreachable (bridge offline / printer off) — keep the existing status */
@@ -458,71 +486,23 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
   const newState = status.state ?? "";
   const prev = prevState;
   const file = (typeof merged.subtask_name === "string" && merged.subtask_name) || (typeof merged.gcode_file === "string" ? (merged.gcode_file as string) : null);
-  if (newState === "printing" && prev !== "printing") {
-    pc.printStart.set(serial, { file, at: new Date() });
-    // Record the print IN PROGRESS now (ended_at null) so an externally-started
-    // job shows in the list while it runs — deduped against an already-open row.
-    const open = await db
-      .selectFrom("digifab_observed_prints")
-      .select("id")
-      .where("connection_id", "=", connId)
-      .where("serial", "=", serial)
-      .where("status", "=", "printing")
-      .where("ended_at", "is", null)
-      .executeTakeFirst();
-    if (!open) {
-      await db
-        .insertInto("digifab_observed_prints")
-        .values({ connection_id: connId, serial, file_ref: file, status: "printing", started_at: new Date(), ended_at: null })
-        .execute()
-        .catch((e) => console.warn(`[digifab] observed-print start insert failed (${serial}):`, (e as Error).message));
-    }
-  } else if ((newState === "completed" || newState === "failed") && (prev === "printing" || prev === "paused")) {
+  const startEpoch = Number(merged.gcode_start_time);
+  const seen = await recordObservedTransition(db, orgId, connId, serial, {
+    prev, newState, file, start: pc.printStart.get(serial),
+    gcodeStartedAt: Number.isFinite(startEpoch) && startEpoch > 0 ? new Date(startEpoch * 1000) : null,
+  });
+  if (seen === "started") pc.printStart.set(serial, { file, at: new Date() });
+  else if (seen === "ended") {
     const start = pc.printStart.get(serial);
     pc.printStart.delete(serial);
-    // Close the open in-progress row if one exists; else insert a terminal row.
-    const open = await db
-      .selectFrom("digifab_observed_prints")
-      .select("id")
-      .where("connection_id", "=", connId)
-      .where("serial", "=", serial)
-      .where("status", "=", "printing")
-      .where("ended_at", "is", null)
-      .orderBy("created_at", "desc")
-      .executeTakeFirst();
-    if (open) {
-      await db
-        .updateTable("digifab_observed_prints")
-        .set({ status: newState, ended_at: new Date(), ...((start?.file ?? file) ? { file_ref: start?.file ?? file } : {}) })
-        .where("id", "=", open.id)
-        .execute()
-        .catch((e) => console.warn(`[digifab] observed-print close failed (${serial}):`, (e as Error).message));
-    } else {
-      await db
-        .insertInto("digifab_observed_prints")
-        .values({ connection_id: connId, serial, file_ref: start?.file ?? file, status: newState, started_at: start?.at ?? null, ended_at: new Date() })
-        .execute()
-        .catch((e) => console.warn(`[digifab] observed-print insert failed (${serial}):`, (e as Error).message));
-    }
-  } else if (prev === undefined && (newState === "completed" || newState === "failed") && file) {
-    // BACKFILL: we connected to a printer ALREADY sitting on a finished print —
-    // it completed while the pump was down, or before observed-capture shipped.
-    // Record it once, deduped by Bambu's print start time (or a 12h window when
-    // it's absent) so a pump restart doesn't re-log the same print.
-    const startEpoch = Number(merged.gcode_start_time);
-    const startedAt = Number.isFinite(startEpoch) && startEpoch > 0 ? new Date(startEpoch * 1000) : null;
-    let q = db.selectFrom("digifab_observed_prints").select("id").where("connection_id", "=", connId).where("serial", "=", serial);
-    q = startedAt ? q.where("started_at", "=", startedAt) : q.where("ended_at", ">", new Date(Date.now() - 12 * 3_600_000));
-    const dup = await q.executeTakeFirst();
-    if (!dup) {
-      await db
-        .insertInto("digifab_observed_prints")
-        .values({ connection_id: connId, serial, file_ref: file, status: newState, started_at: startedAt, ended_at: new Date() })
-        .execute()
-        .catch((e) => console.warn(`[digifab] backfill insert failed (${serial}):`, (e as Error).message));
-    }
+    // Whoever started it, the spools loaded on this printer pay for it, once (#9953).
+    await noteBambuPrintEnded(db, orgId, connId, serial, {
+      outcome: newState as "completed" | "failed", report: merged, file: start?.file ?? file, startedAt: start?.at ?? null,
+      refreshTasks: () => dumpAndStoreCloudTasks(connId, orgId, pc.region, pc.token),
+    }).catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
   }
   await fireRulesFor(db, orgId, connId, serial, status, prev ?? null, file);
+  await followTraysIfChanged(db, orgId, connId, serial, merged);
   if (newState) pc.lastState.set(serial, newState);
 }
 

@@ -36,6 +36,9 @@ export interface NotificationEntry {
   /** The substance behind the one-liner, when there is any — the same card a
    *  Discord DM renders as an embed. Absent for most notifications. */
   card?: { heading?: string; body?: string; context?: string; rows?: Array<{ text: string; actions?: string[]; settled?: { label: string; at: string | null } }> } | null;
+  /** The stored file this is about (a record's photo): shown as a thumbnail,
+   *  fetched through the workspace's authenticated file route. */
+  picture?: { file_id: string; alt?: string } | null;
   /** Pressable things this notification offers — "Mark done", "Accept", "Move
    *  it". Declared at dispatch; what a press DOES is a platform action, so the
    *  bell needs no per-notification code to render one. */
@@ -174,9 +177,23 @@ export interface MePush {
   channels_off?: Array<{ channel: string; label: string }>;
   /** Per priority, where a workspace update goes now. */
   by_priority?: Array<{ priority: NotificationPriority; push: "pushed" | "held" | "bell only"; also: string[] }>;
+  /** What the person chose for single kinds, over the priority defaults. */
+  kind_channels?: KindChannelsView;
+}
+
+/** Which of a person's own channels single kinds of notification use, over the priority defaults. */
+export type KindChannelId = "browser_push" | "discord_dm";
+export interface KindChannelsView {
+  channels: Array<{ id: KindChannelId; label: string }>;
+  kinds: Array<{ event_type: string; label: string; description: string | null; group: string; channels: KindChannelId[] | null }>;
+  families: Array<{ event_type: string; label: string; channels: KindChannelId[] }>;
 }
 
 export const notificationsApi = {
+  meKindChannels: () => request<KindChannelsView>("GET", "/me/notification-kind-channels"),
+  /** `channels: null` puts the kind back to the priority defaults; `[]` is the bell alone. */
+  setKindChannels: (event_type: string, channels: KindChannelId[] | null) =>
+    request<{ event_type: string; channels: KindChannelId[] | null; summary: string }>("PUT", "/me/notification-kind-channels", { event_type, channels }),
   /** How members who have not chosen hear the workspace's urgent and high events (#6909). */
   notificationDefaults: (slug: string) => request<NotificationDefaults>("GET", `/orgs/${slug}/notification-defaults`),
   setNotificationDefault: (slug: string, priority: "urgent" | "high", channel: NotificationDefaultChannel | null) =>

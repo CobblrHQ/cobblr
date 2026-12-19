@@ -34,7 +34,7 @@
   "modules/projects/src/api/dep-handlers.ts": 1,
   "modules/projects/src/api/pattern-needs.ts": 1,
   "modules/projects/src/api/projects.ts": 2,
-  "modules/purchases/src/api/line-handlers.ts": 3,
+  "modules/purchases/src/api/line-handlers.ts": 2,
   "modules/purchases/src/api/orders.ts": 2,
   "modules/purchases/src/api/planned-order.ts": 2,
   "modules/purchases/src/api/vendors.ts": 1,

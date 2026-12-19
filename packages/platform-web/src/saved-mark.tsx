@@ -8,7 +8,7 @@
 // see it: the value is the record's, so the mark appears when the record
 // answers with the value just written, never before and never on a refusal.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { claimSavedEdit, releaseSavedEdit } from "./saved-edit-undo";
+import { claimSavedEdit, offerSavedEdit, releaseSavedEdit, takeSavedEdit, type SavedEdit } from "./saved-edit-undo";
 import { useLater } from "./use-later";
 
 /** How long a write may take to come back as the record's value before it is not this field's. */
@@ -39,9 +39,18 @@ export function useSavedMark<V>(value: V): SavedMarkState<V> {
   const pending = useRef<{ was: V; at: number; quiet?: boolean } | null>(null);
   const later = useLater();
   const claim = useRef({});
+  // The save this field's mark speaks for, while the mark shows or the record has yet to answer.
+  const held = useRef<SavedEdit | null>(null);
+  const quiet = useRef(false);
   // One signal per save: while this field waits to show its mark, the corner
-  // toast (SavedEditUndo) stays quiet (saved-edit-undo.ts).
-  useEffect(() => () => releaseSavedEdit(claim.current), []);
+  // toast (SavedEditUndo) stays quiet (saved-edit-undo.ts). A field that goes
+  // away before its mark has had its time hands the save to the toast: the
+  // dialog closed, the person gone Home, and the way back must still be there.
+  useEffect(() => () => {
+    const edit = held.current ?? takeSavedEdit(claim.current);
+    releaseSavedEdit(claim.current);
+    if (edit && !quiet.current) offerSavedEdit(edit);
+  }, []);
   const last = useRef({ key: keyOf(value), value });
   useEffect(() => {
     const key = keyOf(value);
@@ -50,22 +59,29 @@ export function useSavedMark<V>(value: V): SavedMarkState<V> {
     const p = pending.current;
     if (p && Date.now() - p.at < WAIT_MS) {
       pending.current = null;
-      releaseSavedEdit(claim.current);
+      const edit = takeSavedEdit(claim.current);
+      held.current = p.quiet ? null : edit;
       setBefore(p.quiet ? null : { value: p.was });
     } else {
       setBefore(null);
     }
   }, [value]);
   useEffect(() => {
+    if (!before) held.current = null;
     if (!before) return;
     const t = setTimeout(() => setBefore(null), SHOWN_MS);
     return () => clearTimeout(t);
   }, [before]);
-  const willSave = useCallback((quiet?: boolean) => {
-    pending.current = { was: last.current.value, at: Date.now(), quiet };
+  const willSave = useCallback((quiet_?: boolean) => {
+    pending.current = { was: last.current.value, at: Date.now(), quiet: quiet_ };
+    quiet.current = !!quiet_;
+    held.current = null;
     claimSavedEdit(claim.current);
-    // A save the record never answers with the value is not this field's: the toast speaks for it again.
-    later.after("claim", WAIT_MS, () => releaseSavedEdit(claim.current));
+    // A save the record never answers with the value is not this field's: the toast speaks for it.
+    later.after("claim", WAIT_MS, () => {
+      const edit = takeSavedEdit(claim.current);
+      if (edit && !quiet.current) offerSavedEdit(edit);
+    });
   }, [later]);
   const clear = useCallback(() => setBefore(null), []);
   return { before, willSave, clear };

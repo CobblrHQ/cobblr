@@ -18,7 +18,8 @@ import { orderSearchWhere } from "../order-search.js";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { routeUnknownToMetadata, refuseUnknownFields, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
-import { claimLine, stampLine } from "./line-subject.js";
+import { claimLine, stampLine, withSubjectNames } from "./line-subject.js";
+import { vendorFound } from "../vendor-name.js";
 import { orderTotal } from "../order-total.js";
 import { editOrderLine } from "../line-edit.js";
 import { listShipments } from "../shipments.js";
@@ -128,6 +129,19 @@ async function vendorTextFor(
   }
   if (vendorId === null) return vendorText ?? null; // unlinked → keep/clear text
   return vendorText;
+}
+
+
+/** An order that names a shop by its words and no vendor is linked to the vendor
+ *  of that name (exact, then ignoring case), made when none is kept. An order
+ *  that says which vendor (`vendor_id`, even null) is left as it says. */
+async function linkedVendor(
+  req: import("express").Request,
+  data: { vendor_id?: string | null; vendor?: string | null },
+): Promise<{ vendor_id?: string | null; vendor?: string | null }> {
+  if (data.vendor_id !== undefined || typeof data.vendor !== "string" || !data.vendor.trim()) return {};
+  const v = await vendorFound(tenantDb(req), instanceOf(req), data.vendor);
+  return v ? { vendor_id: v.id, vendor: v.name } : {};
 }
 
 // ── orders ───────────────────────────────────────────────────────
@@ -301,7 +315,7 @@ ordersRouter.get(
     // The store's own order page, when an order email carried it (#5461):
     // which store and how following it is going. Never the link.
     const order_page = await orderPageSummary(db, id);
-    res.json({ ...priced, shipments, order_page, items: items.map((i) => ({ ...i, currency: fieldCurrency(i.metadata, "unit_cost", priced!.currency) })) });
+    res.json({ ...priced, shipments, order_page, items: (await withSubjectNames(tenantContext(req).org.id, items)).map((i) => ({ ...i, currency: fieldCurrency(i.metadata, "unit_cost", priced!.currency) })) });
   }),
 );
 
@@ -318,7 +332,8 @@ ordersRouter.post(
     const session = sessionUser(req);
     // Dual-write the legacy `vendor` text from the linked vendor's name so
     // cross-module readers + the orders list stay correct without a join.
-    const vendorText = await vendorTextFor(req, parsed.data.vendor_id, parsed.data.vendor);
+    const linked = await linkedVendor(req, parsed.data);
+    const vendorText = await vendorTextFor(req, linked.vendor_id ?? parsed.data.vendor_id, linked.vendor ?? parsed.data.vendor);
     const main = await platform().money.currency(ctx.org.id);
     const orderMetadata = Object.assign({}, parsed.data.metadata, { currency: fieldCurrency(parsed.data.metadata, "total_cost", main) });
     const inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
@@ -326,6 +341,7 @@ ordersRouter.post(
         .insertInto("purchases_orders")
         .values({
           ...parsed.data,
+          ...(linked.vendor_id ? { vendor_id: linked.vendor_id } : {}),
           vendor: vendorText,
           instance: instanceOf(req),
           status: parsed.data.status ?? "ordered",
@@ -391,7 +407,8 @@ ordersRouter.post(
     const ctx = tenantContext(req);
     const session = sessionUser(req);
     const key = body.data.import_key ?? importKeyOf(body.data.order, body.data.items);
-    const vendorText = await vendorTextFor(req, order.data.vendor_id, order.data.vendor);
+    const linked = await linkedVendor(req, order.data);
+    const vendorText = await vendorTextFor(req, linked.vendor_id ?? order.data.vendor_id, linked.vendor ?? order.data.vendor);
     const main = await platform().money.currency(ctx.org.id);
     const orderCurrency = fieldCurrency(order.data.metadata, "total_cost", main);
     const orderMetadata = Object.assign({}, order.data.metadata, { currency: orderCurrency, import_key: key });
@@ -403,6 +420,7 @@ ordersRouter.post(
         .insertInto("purchases_orders")
         .values({
           ...order.data,
+          ...(linked.vendor_id ? { vendor_id: linked.vendor_id } : {}),
           vendor: vendorText,
           instance: instanceOf(req),
           status: order.data.status ?? "ordered",
@@ -483,6 +501,12 @@ ordersRouter.patch(
     if ("vendor_id" in parsed.data) {
       const vt = await vendorTextFor(req, parsed.data.vendor_id, parsed.data.vendor);
       if (vt !== undefined) patch.vendor = vt;
+    } else if (typeof parsed.data.vendor === "string") {
+      const linked = await linkedVendor(req, parsed.data);
+      if (linked.vendor_id) {
+        patch.vendor_id = linked.vendor_id;
+        patch.vendor = linked.vendor;
+      }
     }
     const updated = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       const updated = await trx
@@ -644,7 +668,7 @@ ordersRouter.get(
       .where("order_id", "=", orderId)
       .orderBy("created_at")
       .execute();
-    res.json({ items });
+    res.json({ items: await withSubjectNames(tenantContext(req).org.id, items) });
   }),
 );
 

@@ -18,6 +18,7 @@ import { perReadRequest } from "../lib/request-context.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { meta } from "../db/meta.js";
 import { lookupMany } from "./entities.js";
+import { list as listManifests } from "../modules/registry.js";
 import type { ResolvedEntity } from "@cobblr/platform-contract";
 import { coerceMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { ttlCache } from "../lib/ttl-cache.js";
@@ -25,18 +26,46 @@ import { ttlCache } from "../lib/ttl-cache.js";
 interface RelDef {
   name: string;
   ref_kind: string;
+  /** A column the module's own table holds (the kind declares it, type
+   *  "relation"), not a field the workspace added: its value is on the record
+   *  itself and its label stays out of metadata. */
+  native?: boolean;
 }
 
 const TTL_MS = 5_000;
 const cache = ttlCache<RelDef[]>(TTL_MS);
 const relDepth = new AsyncLocalStorage<number>();
 
+const nativeByKind = new Map<string, RelDef[]>();
+
 export function clearRelationDefsCache(): void {
   cache.clear();
+  nativeByKind.clear();
 }
 
 async function relationDefsFor(orgId: string, kind: string): Promise<RelDef[]> {
-  return perReadRequest(`relation-defs:${orgId}:${kind}`, () => loadRelationDefsFor(orgId, kind));
+  const custom = await perReadRequest(`relation-defs:${orgId}:${kind}`, () => loadRelationDefsFor(orgId, kind));
+  const native = nativeRelationDefsFor(kind);
+  return native.length ? [...native, ...custom.filter((c) => !native.some((n) => n.name === c.name))] : custom;
+}
+
+/** The links a kind's own columns declare (`type: "relation"` with a
+ *  `refKind`), so a column such as a task's project_id reads and groups as a
+ *  link whichever module owns it. Read from the loaded manifests: no query. */
+function nativeRelationDefsFor(kind: string): RelDef[] {
+  const known = nativeByKind.get(kind);
+  if (known) return known;
+  const found = scanNativeRelationDefs(kind);
+  nativeByKind.set(kind, found);
+  return found;
+}
+
+function scanNativeRelationDefs(kind: string): RelDef[] {
+  for (const m of listManifests()) {
+    const k = (m.provides?.entityKinds ?? []).find((x) => x.id === kind);
+    if (k) return k.fields.flatMap((f) => (f.type === "relation" && f.refKind ? [{ name: f.name, ref_kind: f.refKind, native: true }] : []));
+  }
+  return [];
 }
 
 async function loadRelationDefsFor(orgId: string, kind: string): Promise<RelDef[]> {
@@ -92,8 +121,11 @@ export async function applyRelationFields(
   const titleById = new Map(targets.map((t) => [`${t.kind}:${t.id}`, t.title]));
 
   const labels: Record<string, unknown> = {};
+  const metaLabels: Record<string, unknown> = {};
   for (const r of refs) {
-    labels[`${r.name}_label`] = titleById.get(`${r.kind}:${r.id}`) ?? null;
+    const label = titleById.get(`${r.kind}:${r.id}`) ?? null;
+    labels[`${r.name}_label`] = label;
+    if (!defs.find((d) => d.name === r.name)?.native) metaLabels[`${r.name}_label`] = label;
   }
 
   return {
@@ -101,7 +133,7 @@ export async function applyRelationFields(
     fields: {
       ...fields,
       ...labels,
-      metadata: { ...metadata, ...labels },
+      metadata: { ...metadata, ...metaLabels },
     },
   };
 }

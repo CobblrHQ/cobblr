@@ -26,11 +26,14 @@ import {
   isAssistantSettingId,
   waitingSettingSentence,
   type AssistantSettingId,
+  type SettingArgs,
 } from "@cobblr/platform-contract/assistant-settings";
+import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
 import { meta } from "../db/meta.js";
 import * as activity from "./activity.js";
 import { settleCard, tellTheOwner } from "./assistant-request-notices.js";
 import { connectionName, connectionOfToken, setStartSwitch, startSwitchHint, startSwitchIsOn, type Connection } from "./assistant-start.js";
+import { KIND_CHANNEL_WORDS, choiceSentence, isKindChannel, isKnownKindPattern, kindPatternLabel, listKindChoices, setKindChoice, KIND_CHANNELS, type KindChannel } from "./notification-kind-channels.js";
 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
@@ -45,6 +48,8 @@ export interface SettingRequestRow {
   setting: string;
   words: string;
   asker_request_id: string | null;
+  args: SettingArgs | null;
+  subject: string;
   status: "waiting" | "approved" | "declined" | "expired" | "failed";
   outcome: string | null;
   notification_id: string | null;
@@ -73,12 +78,36 @@ export const realSettingDeps: SettingDeps = {
 
 // ── the closed list: one row per setting an assistant may ask for ────────
 
+export type Prepared = { ok: true; args: SettingArgs; subject: string } | { ok: false; code: string; message: string };
+
 export interface SettingDef {
-  /** The workspace role that may approve it (the role the setting's own route asks of a person). */
-  approver: "owner";
-  isOn(orgId: string, conn: Connection): Promise<boolean>;
-  apply(orgId: string, userId: string, conn: Connection): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
+  /** `owner` when only the workspace owner may ask for and approve it (a switch
+   *  on the workspace's own say-so); any other role means any member, for a choice that is only
+   *  theirs (their own notifications). Either way it is the person's own
+   *  signed-in session that approves, never the assistant. */
+  approver: OrgRoleName;
+  /** A setting that takes arguments reads them here, from what the assistant
+   *  sent: it returns what to keep (shown to the owner and handed back to
+   *  `apply`) and what they are about, so two asks about different things wait
+   *  side by side while a repeat of one is the same ask. Absent: the setting
+   *  takes none. */
+  prepare?(args: SettingArgs): Promise<Prepared>;
+  isOn(orgId: string, conn: Connection, ctx: { userId: string; args: SettingArgs | null }): Promise<boolean>;
+  apply(orgId: string, userId: string, conn: Connection, args: SettingArgs | null): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
 }
+
+/** The channels an assistant named, or why they cannot be read. "none" and
+ *  "bell" both mean the bell alone. */
+function channelsFrom(v: unknown): { ok: true; channels: KindChannel[] } | { ok: false; message: string } {
+  const said = Array.isArray(v) ? v : typeof v === "string" ? v.split(/[,\s]+/) : null;
+  if (said === null) return { ok: false, message: `Say channels: ${KIND_CHANNELS.join(", ")}, or none for the bell alone.` };
+  const names = [...new Set(said.map((c) => text(c).toLowerCase()).filter((c) => c && c !== "none" && c !== "bell" && c !== "in_app"))];
+  const bad = names.filter((c) => !isKindChannel(c));
+  if (bad.length) return { ok: false, message: `${bad.join(", ")} is not a channel a kind can be limited to. Use ${KIND_CHANNELS.join(", ")}, or none for the bell alone.` };
+  return { ok: true, channels: names as KindChannel[] };
+}
+
+const sameChannels = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c) => b.includes(c));
 
 const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingDef> = {
   "may-start-prints": {
@@ -89,7 +118,34 @@ const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingD
       return done.ok ? { ok: true, summary: `${done.name} may now start prints when you tell it to.` } : { ok: false, message: done.message };
     },
   },
+  "notification-channels": {
+    approver: "member",
+    prepare: async (args) => {
+      const kind = text(args.kind);
+      if (!kind) return { ok: false, code: "kind_needed", message: "Say which kind of notification: kind, an event type such as platform.assistant.print_started, or a family ending in .* such as platform.assistant.*." };
+      if (!isKnownKindPattern(kind)) return { ok: false, code: "unknown_kind", message: `${kind} is not a kind of notification here. Read the kinds with get_my_notification_delivery.` };
+      const channels = channelsFrom(args.channels);
+      if (!channels.ok) return { ok: false, code: "channels_needed", message: channels.message };
+      const how = channels.channels.length ? `the bell and ${channels.channels.map((c) => KIND_CHANNEL_WORDS[c].toLowerCase()).join(" and ")}` : "the bell alone";
+      return { ok: true, subject: kind, args: { event_type: kind, channels: channels.channels, kind_label: kindPatternLabel(kind), how } };
+    },
+    isOn: async (_orgId, _conn, ctx) => {
+      const want = (ctx.args ?? {}) as { event_type?: string; channels?: string[] };
+      const now = (await listKindChoices(ctx.userId)).find((r) => r.event_type === want.event_type);
+      return !!now && sameChannels(now.channels, want.channels ?? []);
+    },
+    apply: async (_orgId, userId, _conn, args) => {
+      const a = (args ?? {}) as { event_type?: unknown; channels?: unknown };
+      const eventType = text(a.event_type);
+      const channels = Array.isArray(a.channels) ? a.channels.filter(isKindChannel) : [];
+      if (!eventType || !isKnownKindPattern(eventType)) return { ok: false, message: "That kind of notification is not here any more." };
+      await setKindChoice(userId, eventType, channels);
+      return { ok: true, summary: `Saved: ${choiceSentence(eventType, channels)}.` };
+    },
+  },
 };
+
+const roleMeets = (role: string | null, approver: SettingDef["approver"]) => (approver === "owner" ? role === "owner" : role !== null);
 
 // ── raising it ───────────────────────────────────────────────────────────
 
@@ -116,7 +172,7 @@ export interface SettingAsker {
  *  item is its own row; the owner is told once, after all of them are in. */
 export async function raiseSettingRequests(
   asker: SettingAsker,
-  input: { settings: unknown; words: unknown; request_id?: unknown },
+  input: { settings: unknown; words: unknown; request_id?: unknown; args?: unknown },
   deps: SettingDeps = realSettingDeps,
 ): Promise<Raised> {
   const refuse = (code: string, message: string): Raised => ({ ok: false, code, message });
@@ -134,7 +190,16 @@ export async function raiseSettingRequests(
   const conn = await connectionOfToken(asker.apiTokenId);
   if (!conn) return refuse("no_connection", `There is no connection to change for this assistant. ${await startSwitchHint({ orgId: asker.orgId, userId: asker.userId, apiTokenId: asker.apiTokenId })}`);
   const role = await deps.roleOf(asker.orgId, asker.userId);
-  if (role !== "owner") return refuse("owner_only", "Only the workspace owner can allow this, and the person this assistant works for is not the owner.");
+  if (wanted.some((w) => !roleMeets(role, defs[w]!.approver))) return refuse("owner_only", "Only the workspace owner can allow this, and the person this assistant works for is not the owner.");
+  const given = (input.args && typeof input.args === "object" && !Array.isArray(input.args) ? input.args : {}) as SettingArgs;
+  const prepared = new Map<string, { args: SettingArgs | null; subject: string }>();
+  for (const setting of wanted) {
+    const def = defs[setting]!;
+    if (!def.prepare) { prepared.set(setting, { args: null, subject: "" }); continue; }
+    const got = await def.prepare(given);
+    if (!got.ok) return refuse(got.code, got.message);
+    prepared.set(setting, { args: got.args, subject: got.subject });
+  }
 
   const now = deps.now();
   const name = await connectionName(conn).catch(() => "An AI assistant");
@@ -142,7 +207,8 @@ export async function raiseSettingRequests(
   const items: RaisedItem[] = [];
   let made = 0;
   for (const setting of wanted as AssistantSettingId[]) {
-    if (await defs[setting]!.isOn(asker.orgId, conn)) {
+    const { args: settingArgs, subject } = prepared.get(setting)!;
+    if (await defs[setting]!.isOn(asker.orgId, conn, { userId: asker.userId, args: settingArgs })) {
       items.push({ setting, state: "already_on", id: null, expires_at: null });
       continue;
     }
@@ -151,14 +217,14 @@ export async function raiseSettingRequests(
       .updateTable("assistant_setting_requests")
       .set({ status: "expired", decided_at: now })
       .where("org_id", "=", asker.orgId).where("connection_kind", "=", conn.kind).where("connection_id", "=", conn.id)
-      .where("setting", "=", setting).where("status", "=", "waiting").where("expires_at", "<=", now)
+      .where("setting", "=", setting).where("subject", "=", subject).where("status", "=", "waiting").where("expires_at", "<=", now)
       .execute();
     const waitingRow = () =>
       meta
         .selectFrom("assistant_setting_requests")
         .select(["id", "expires_at"])
         .where("org_id", "=", asker.orgId).where("connection_kind", "=", conn.kind).where("connection_id", "=", conn.id)
-        .where("setting", "=", setting).where("status", "=", "waiting")
+        .where("setting", "=", setting).where("subject", "=", subject).where("status", "=", "waiting")
         .executeTakeFirst();
     const open = await waitingRow();
     if (open) {
@@ -176,6 +242,9 @@ export async function raiseSettingRequests(
         connection_id: conn.id,
         connection_name: name,
         setting,
+        subject,
+        // jsonb-object-ok: one small document, written once per ask.
+        args: settingArgs === null ? null : JSON.stringify(settingArgs),
         words,
         asker_request_id: askerRequestId,
         outcome: null,
@@ -264,7 +333,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
   if (got.row.status !== "waiting") return { ok: false, message: alreadyAnswered(got.row) };
   const def = (deps.defs ?? SETTINGS)[got.row.setting];
   if (!def) return { ok: false, message: "That setting is not one an assistant may ask for any more." };
-  if ((await deps.roleOf(orgId, userId)) !== def.approver) return { ok: false, message: "Only the workspace owner can allow this." };
+  if (!roleMeets(await deps.roleOf(orgId, userId), def.approver)) return { ok: false, message: def.approver === "owner" ? "Only the workspace owner can allow this." : "Only a member of this workspace can allow this." };
 
   const claimed = await meta
     .updateTable("assistant_setting_requests")
@@ -274,7 +343,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
     .executeTakeFirst();
   if (!claimed) return { ok: false, message: "That was already answered, or ran out of time." };
   const row = claimed as unknown as SettingRequestRow;
-  const done = await def.apply(orgId, userId, { kind: row.connection_kind, id: row.connection_id }).catch((err: Error) => ({ ok: false as const, message: err.message }));
+  const done = await def.apply(orgId, userId, { kind: row.connection_kind, id: row.connection_id }, row.args).catch((err: Error) => ({ ok: false as const, message: err.message }));
   if (!done.ok) {
     await meta.updateTable("assistant_setting_requests").set({ status: "failed", outcome: done.message.slice(0, 500) }).where("id", "=", id).execute();
     await settleCard(row.notification_id, orgId, userId, now);
@@ -349,7 +418,7 @@ export async function readRequestsOf(
     ...settings.map((r): RequestStatus => ({
       id: r.id,
       kind: "setting",
-      what: isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].label : r.setting,
+      what: isAssistantSettingId(r.setting) ? `${ASSISTANT_SETTINGS[r.setting].label}${r.subject ? `: ${r.subject}` : ""}` : r.setting,
       status: lapsed(r.status, r.expires_at) as RequestStatus["status"],
       outcome: r.status === "waiting" ? null : r.outcome,
       asked_at: new Date(r.created_at).toISOString(),

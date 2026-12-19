@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-18
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-19
 ---
 
 When an assistant is refused starting a print, you now get a Start / Don't start request to tap, and Bambu printers on the cloud take heater and filament commands.

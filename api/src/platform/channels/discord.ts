@@ -11,9 +11,11 @@
 // No auth keys — the webhook URL itself is the secret. Per-user config lives in
 // notification_subscriptions.config: { webhook_url: "https://discord.com/api/webhooks/<id>/<token>" }.
 
+import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { productName } from "../product-name.js";
 import { notifyFetch, postJson } from "./http-helpers.js";
 import { grabJpegFrame } from "./image-grab.js";
+import { readPictureForSend } from "../notification-picture.js";
 import type { Channel, ChannelEvent } from "./types.js";
 
 interface DiscordConfig {
@@ -44,7 +46,7 @@ function linkLine(event: ChannelEvent, extra?: DiscordPayload["links"]): string 
   if (event.link_url) links.push(`[Open in ${productName()}](${event.link_url})`);
   if (Array.isArray(extra)) {
     for (const l of extra) {
-      if (l && typeof l.url === "string" && /^https?:\/\//.test(l.url)) links.push(`[${(l.label ?? "Link").slice(0, 40)}](${l.url})`);
+      if (l && typeof l.url === "string" && /^https?:\/\//.test(l.url)) links.push(`[${escapeDiscord((l.label ?? "Link").slice(0, 40))}](${l.url})`);
     }
   }
   return links.length ? links.join(" · ") : null;
@@ -59,7 +61,8 @@ export const discordChannel: Channel = {
       return false;
     }
     const p = (event.payload ?? {}) as DiscordPayload;
-    const content = event.message.slice(0, 2000);
+    // Read as markdown by Discord: escaped, so a file name shows as written.
+    const content = escapeDiscord(event.message).slice(0, 2000);
     const desc = linkLine(event, p.links);
 
     // Rich embed (digifab print updates) — title, color, fields, + a snapshot.
@@ -72,16 +75,22 @@ export const discordChannel: Channel = {
         embed.fields = p.embed.fields
           .filter((f) => f?.name && f?.value)
           .slice(0, 10)
-          .map((f) => ({ name: String(f.name).slice(0, 256), value: String(f.value).slice(0, 1024), inline: f.inline ?? true }));
+          .map((f) => ({ name: String(f.name).slice(0, 256), value: escapeDiscord(String(f.value)).slice(0, 1024), inline: f.inline ?? true }));
       }
       // Try to attach a live snapshot grabbed from the camera URL.
       const frame = p.embed.image_url ? await grabJpegFrame(event.orgId, p.embed.image_url) : null;
       if (frame) {
         embed.image = { url: "attachment://snapshot.jpg" };
-        return postMultipart(event.orgId, cfg.webhook_url, { content, embeds: [embed] }, frame);
+        return postMultipart(event.orgId, cfg.webhook_url, { content, embeds: [embed] }, { name: "snapshot.jpg", type: "image/jpeg", bytes: frame });
       }
       return postJson({ orgId: event.orgId, url: cfg.webhook_url, body: { content, embeds: [embed] }, channelName: "discord" });
     }
+
+    // The record's picture goes up as the post's own file, never as a link to
+    // our copy; without one (or if it cannot be read) the post is as before.
+    const picture = event.picture ? await readPictureForSend(event.orgId, event.picture.fileId, event.picture.alt).catch(() => null) : null;
+    const upload = picture ? { name: picture.filename, type: picture.mimeType, bytes: picture.bytes } : null;
+    const withImage = (embed: Record<string, unknown>): Record<string, unknown> => (upload ? { ...embed, image: { url: `attachment://${upload.name}` } } : embed);
 
     // A notification with a CARD: the same embed the DM channel draws
     // (heading, body, footer, the link behind the title). Buttons are not
@@ -91,27 +100,29 @@ export const discordChannel: Channel = {
     if (event.card) {
       const embed: Record<string, unknown> = { color: 0xc98a3f };
       if (event.card.heading) embed.title = event.card.heading.slice(0, 250);
-      if (event.card.body) embed.description = event.card.body.slice(0, 4000);
+      if (event.card.body) embed.description = escapeDiscord(event.card.body).slice(0, 4000);
       if (event.card.context) embed.footer = { text: event.card.context.slice(0, 2000) };
       if (event.link_url) embed.url = event.link_url;
-      return postJson({ orgId: event.orgId, url: cfg.webhook_url, body: { content: desc ?? "", embeds: [embed] }, channelName: "discord" });
+      const body = { content: desc ?? "", embeds: [withImage(embed)] };
+      return upload ? postMultipart(event.orgId, cfg.webhook_url, body, upload) : postJson({ orgId: event.orgId, url: cfg.webhook_url, body, channelName: "discord" });
     }
 
     // Plain notification — content + a link embed (the original behaviour).
     const body: Record<string, unknown> = { content };
-    if (desc) body.embeds = [{ description: desc }];
+    if (desc || upload) body.embeds = [withImage(desc ? { description: desc } : {})];
+    if (upload) return postMultipart(event.orgId, cfg.webhook_url, body, upload);
     return postJson({ orgId: event.orgId, url: cfg.webhook_url, body, channelName: "discord" });
   },
 };
 
-/** POST a Discord webhook as multipart so we can attach the snapshot image. */
-async function postMultipart(orgId: string, url: string, payloadJson: unknown, jpeg: Buffer): Promise<boolean> {
+/** POST a Discord webhook as multipart so we can attach the image (a camera snapshot, a record's picture). */
+async function postMultipart(orgId: string, url: string, payloadJson: unknown, file: { name: string; type: string; bytes: Uint8Array }): Promise<boolean> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 6000);
   try {
     const form = new FormData();
     form.append("payload_json", JSON.stringify(payloadJson));
-    form.append("files[0]", new Blob([jpeg], { type: "image/jpeg" }), "snapshot.jpg");
+    form.append("files[0]", new Blob([new Uint8Array(file.bytes)], { type: file.type }), file.name);
     const res = await notifyFetch(orgId, url, { method: "POST", body: form, signal: controller.signal });
     if (!res.ok) {
       console.warn(`[notify:discord] ${url} → ${res.status} (multipart)`);

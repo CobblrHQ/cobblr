@@ -101,7 +101,7 @@ export const LARGE_BODIES: readonly LargeBody[] = [
     path: /\/modules\/core-apps\/apps(\/[^/]+)?\/?$/,
     limit: "4mb",
     example: "PATCH /api/v1/orgs/:slug/modules/core-apps/apps/:slug",
-    promisedIn: ["modules/core-apps/src/api/apps.ts"],
+    promisedIn: ["modules/core-apps/src/api/definition.ts"],
   },
   {
     name: "a portal's theme with its logo and font",

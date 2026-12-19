@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-17
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-19
 ---
 
 A field now says Saved with an Undo as it saves, and a machine's serial number and address stay locked until you press Edit, then ask before changing.

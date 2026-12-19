@@ -1383,7 +1383,28 @@ async function listUnscoped(
     total = (query.offset ?? 0) + items.length;
   }
   if (by.length && !query.group_plan?.result) throw new GroupingError("This collection does not support database grouping.");
-  return { items, total, ...query.group_plan?.result, ...(unapplied ? { unapplied } : {}), ...(failed ? { failed: true as const } : {}) };
+  const keyLabels = by.length ? groupKeyLabels(by.map((g) => g.field), query.group_plan?.result?.groups ?? [], items) : undefined;
+  return { items, total, ...query.group_plan?.result, ...(keyLabels ? { key_labels: keyLabels } : {}), ...(unapplied ? { unapplied } : {}), ...(failed ? { failed: true as const } : {}) };
+}
+
+/** What a group of a linked record's id is called: the id is the key a page of
+ *  the group is asked for by, so it stays the key, and the name of what it
+ *  points to rides beside it, from the label each row of that group carries. */
+function groupKeyLabels(fields: string[], groups: Array<{ keys: Array<string | null>; item_ids: string[] }>, items: ResolvedEntity[]): Record<string, Record<string, string>> | undefined {
+  const byId = new Map(items.map((i) => [i.id, i]));
+  const out: Record<string, Record<string, string>> = {};
+  for (const g of groups) {
+    for (const id of g.item_ids) {
+      const row = byId.get(id);
+      if (!row) continue;
+      g.keys.forEach((key, depth) => {
+        const field = fields[depth];
+        const label = field ? row.fields[`${field}_label`] : undefined;
+        if (key !== null && typeof label === "string" && label) (out[field!] ??= {})[key] = label;
+      });
+    }
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 /** Every record a list query answers, walked a page at a time.

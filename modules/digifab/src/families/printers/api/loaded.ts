@@ -14,6 +14,7 @@ import { platform } from "@cobblr/platform-contract";
 import { asyncHandler, badBody, requireRole } from "../../../api/util.js";
 import { sessionUser, tenantContext, tenantDb } from "../../../db.js";
 import { loadedOn, MACHINE_KIND } from "../loaded-spools.js";
+import { purgeSettings } from "../purge-prime.js";
 
 export const loadedRouter = Router({ mergeParams: true });
 
@@ -25,12 +26,24 @@ async function slotsOf(db: ReturnType<typeof tenantDb>, machineId: string): Prom
   return row?.slots ?? 1;
 }
 
+/** What the printer's own trays last said, by slot (families/printers/filament-follow.ts keeps it). */
+async function printerSays(db: ReturnType<typeof tenantDb>, machineId: string): Promise<Array<{ slot: string; type: string | null; color: string | null }>> {
+  const links = await db.selectFrom("digifab_device_links").select(["connection_id", "remote_device_id"]).where("machine_id", "=", machineId).execute();
+  if (!links.length) return [];
+  const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color"])
+    .where((eb) => eb.or(links.map((l) => eb.and([eb("connection_id", "=", l.connection_id), eb("serial", "=", l.remote_device_id)])))).execute();
+  return rows.map((r) => ({ slot: r.slot, type: r.tray_type, color: r.tray_color })).sort((a, b) => Number(a.slot) - Number(b.slot));
+}
+
 async function view(orgId: string, db: ReturnType<typeof tenantDb>, machineId: string) {
   const [slots, loaded] = await Promise.all([slotsOf(db, machineId), loadedOn(orgId, machineId)]);
+  const says = await printerSays(db, machineId);
   const things = loaded.length ? await platform().entities.lookupMany(orgId, loaded.map((l) => ({ kind: THING_KIND, id: l.partId }))) : [];
   const byId = new Map(things.map((t) => [t.id, t]));
   return {
     slots: Math.max(slots, ...loaded.map((l) => Number(l.slot) || 0)),
+    printer_says: says,
+    purge: await purgeSettings(db, machineId),
     loaded: loaded.map((l) => ({ slot: l.slot, thing: byId.get(l.partId) ?? { id: l.partId, kind: THING_KIND, title: "(removed)" } })),
   };
 }
@@ -42,7 +55,11 @@ loadedRouter.get(
   }),
 );
 
-const Slots = z.object({ slots: z.number().int().min(1).max(64) });
+const Slots = z.object({
+  slots: z.number().int().min(1).max(64).optional(),
+  load_purge_g: z.number().min(0).max(50).optional(),
+  prime_line_g: z.number().min(0).max(50).optional(),
+}).refine((v) => v.slots !== undefined || v.load_purge_g !== undefined || v.prime_line_g !== undefined, { message: "Say slots, load_purge_g or prime_line_g." });
 
 // AI-REACH: exempt (a printer's physical slot count, set once on the printer's page)
 loadedRouter.put(
@@ -53,10 +70,16 @@ loadedRouter.put(
     if (!parsed.success) return badBody(res, parsed.error);
     const machineId = String(req.params.machineId);
     const db = tenantDb(req);
+    const { slots, load_purge_g, prime_line_g } = parsed.data;
+    const set = {
+      ...(slots !== undefined ? { slots } : {}),
+      ...(load_purge_g !== undefined ? { load_purge_g: String(load_purge_g) } : {}),
+      ...(prime_line_g !== undefined ? { prime_line_g: String(prime_line_g) } : {}),
+    };
     await db
       .insertInto("digifab_machine_slots")
-      .values({ machine_id: machineId, slots: parsed.data.slots })
-      .onConflict((oc) => oc.column("machine_id").doUpdateSet({ slots: parsed.data.slots, updated_at: new Date() }))
+      .values({ machine_id: machineId, ...set })
+      .onConflict((oc) => oc.column("machine_id").doUpdateSet({ ...set, updated_at: new Date() }))
       .execute();
     res.json(await view(tenantContext(req).org.id, db, machineId));
   }),

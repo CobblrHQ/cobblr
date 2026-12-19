@@ -5,7 +5,7 @@
 // Discord directly. `||` not `??` for the env default (core docs/architecture/platform-spec.md §14.6).
 
 // EGRESS-FILE: operator-configured - the support bot's address is set in the environment
-import { dmSummary } from "./channels/discord-card.js";
+import { dmSummaryPlain } from "./channels/discord-card.js";
 const BOT_URL = process.env.COBBLR_DISCORD_BOT_URL || "";
 
 /** Whether a DM can be sent at all: the bot is the only thing that holds a
@@ -92,7 +92,7 @@ export async function sendDiscordDm(args: {
     const r = await fetch(`${BOT_URL.replace(/\/+$/, "")}/dm`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ...args, summary: dmSummary(args.summary, args.text, args.fallback_text) }),
+      body: JSON.stringify({ ...args, summary: dmSummaryPlain(args.summary, args.text, args.fallback_text) }),
       signal: AbortSignal.timeout(8000),
     });
     // A non-2xx is the bot being up-but-unhappy (5xx, a rolling restart, a 429):

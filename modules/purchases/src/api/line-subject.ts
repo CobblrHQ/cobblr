@@ -13,6 +13,7 @@ import { fieldCurrency } from "@cobblr/platform-contract/money";
 // A field edit never reaches back into the order. The link runs both ways:
 // the thing is `bought-in` the order, so the printer opens its order and the
 // order opens the printer.
+import { sql } from "kysely";
 import {
   mapRoledFacts,
   platform,
@@ -69,9 +70,15 @@ export function orderFacts(e: OrderEvidence): RoledFacts {
 /** Fill the thing's acquisition fields from the order, as evidence that
  *  opens the order. Returns the field names written. A field a person set is
  *  left alone; a field this workspace does not have is simply not there. */
-export async function stampFromOrder(orgId: string, subject: LineSubject, e: OrderEvidence): Promise<string[]> {
+export async function stampFromOrder(orgId: string, subject: LineSubject, e: OrderEvidence, opts: { ensureFields?: boolean } = {}): Promise<string[]> {
+  const facts = orderFacts(e);
+  // A claim is a person asking for the thing's page to say where it came from, so
+  // it must have somewhere to put that: a workspace that never switched the
+  // Provenance fields on used to take the claim and fill nothing. A later
+  // re-stamp (a changed vendor) never switches back on what someone turned off.
+  if (opts.ensureFields && Object.keys(facts).length > 0) await platform().entities.ensureRoledFields(orgId, subject.kind, Object.keys(facts));
   const roled = await platform().entities.roledFieldsFor(orgId, subject.kind);
-  const mapped = mapRoledFacts(orderFacts(e), roled);
+  const mapped = mapRoledFacts(facts, roled);
   // The record's own columns (a vehicle's Paid, Purchased at, Bought from)
   // and its metadata fields, judged by the same rules and written each
   // through its own door.
@@ -122,6 +129,26 @@ export async function stampFromOrder(orgId: string, subject: LineSubject, e: Ord
   }
   const ok = await platform().entities.mergeMetadata(orgId, subject.kind, subject.id, { ...metaWrites, [FIELD_PROVENANCE_KEY]: prov });
   return [...(ok ? Object.keys(metaWrites).filter((field) => !field.startsWith("money_currency_")) : []), ...nativeWritten];
+}
+
+/** What a line bought, as the thing's own name: a line that says nothing of
+ *  its own reads as the part or record it bought. null when it cannot be
+ *  named (gone, or not this person's to read). */
+export async function subjectTitle(orgId: string, subject: LineSubject): Promise<string | null> {
+  const found = await platform().entities.lookup(orgId, subject.kind, subject.id).catch(() => null);
+  const title = found?.title?.trim();
+  return title ? title.slice(0, 300) : null;
+}
+
+/** The lines of an order with no words of their own, named for what they
+ *  bought, for a read. Lines kept before a claim wrote the name carry
+ *  `description: null` and read correctly all the same. */
+export async function withSubjectNames<T extends { description?: string | null; subject_kind?: string | null; subject_id?: string | null }>(orgId: string, lines: T[]): Promise<T[]> {
+  const bare = lines.filter((l) => !l.description?.trim() && l.subject_kind && l.subject_id);
+  if (bare.length === 0) return lines;
+  const found = await platform().entities.lookupMany(orgId, bare.map((l) => ({ kind: l.subject_kind!, id: l.subject_id! }))).catch(() => []);
+  const names = new Map(found.map((r) => [r.id, r.title?.trim()]));
+  return lines.map((l) => (!l.description?.trim() && l.subject_id && names.get(l.subject_id) ? { ...l, description: names.get(l.subject_id)! } : l));
 }
 
 /** The thing is bought in the order: once, whichever door claims it. */
@@ -178,6 +205,7 @@ export async function claimLine(args: {
     .executeTakeFirst();
   if (!before) return null;
   const isPart = subject ? (await platform().entities.baseKindOf(orgId, subject.kind)) === "inventory:part" : false;
+  const title = subject ? await subjectTitle(orgId, subject) : null;
   const write = async (trx: typeof db, log?: (p: import("@cobblr/platform-contract").ActivityLogParams) => Promise<void>) => {
     const updated = await trx
       .updateTable("purchases_order_items")
@@ -185,6 +213,8 @@ export async function claimLine(args: {
         subject_kind: subject?.kind ?? null,
         subject_id: subject?.id ?? null,
         part_id: subject && isPart ? subject.id : null,
+        // A line with no words of its own says what it bought; one with words keeps them.
+        ...(title ? { description: sql`case when btrim(coalesce(description, '')) = '' then ${title} else description end` } : {}),
         updated_at: new Date(),
       } as never)
       .where("id", "=", itemId)
@@ -209,7 +239,7 @@ export async function claimLine(args: {
   }
   if (subject) {
     await linkBoughtIn(orgId, subject, orderId, args.userId);
-    await stampLine(db, orgId, orderId, itemId);
+    await stampLine(db, orgId, orderId, itemId, { ensureFields: true });
   }
   return updated as Record<string, unknown>;
 }
@@ -220,6 +250,7 @@ export async function stampLine(
   orgId: string,
   orderId: string,
   itemId?: string,
+  opts: { ensureFields?: boolean } = {},
 ): Promise<number> {
   const order = await db.selectFrom("purchases_orders").select(["id", "vendor", "ordered_at", "metadata"]).where("id", "=", orderId).executeTakeFirst();
   if (!order) return 0;
@@ -240,7 +271,10 @@ export async function stampLine(
       qty: line.qty,
       unitCost: line.unit_cost,
       lineAmount: line.line_amount,
-    }).catch(() => []);
+    }, opts).catch((err: unknown) => {
+      console.error("[purchases] filling what a line bought failed:", (err as Error).message);
+      return [] as string[];
+    });
     if (written.length) n++;
   }
   return n;

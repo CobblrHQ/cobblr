@@ -247,6 +247,20 @@ export function componentsV2For(
 const SUMMARY_MAX = 150;
 const SUMMARY_FLOOR = `You have a new notification in ${productName()}`;
 
+/** The first non-empty candidate's first line, collapsed and capped, with
+ *  nothing stripped: for text that is a plain sentence (a notification's own
+ *  message), where an underscore is part of a file name. The caller escapes it
+ *  for Discord. */
+export function dmSummaryPlain(...candidates: Array<string | null | undefined>): string {
+  for (const c of candidates) {
+    const line = (c ?? "").split("\n").map((l) => l.trim()).find((l) => l.length > 0);
+    const plain = line?.replace(/\s+/g, " ").trim();
+    if (!plain) continue;
+    return plain.length > SUMMARY_MAX ? `${plain.slice(0, SUMMARY_MAX - 1).trimEnd()}…` : plain;
+  }
+  return SUMMARY_FLOOR;
+}
+
 /** The first non-empty candidate as ONE plain line: markdown headings, link
  *  syntax and bold marks stripped, whitespace collapsed, capped with an
  *  ellipsis. Never empty. */

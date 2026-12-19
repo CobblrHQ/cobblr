@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-18
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-19
 ---
 
 An assistant can now ask you to change a setting, such as letting it start prints when you tell it to, and you approve or decline it from a notification or one Approvals page.

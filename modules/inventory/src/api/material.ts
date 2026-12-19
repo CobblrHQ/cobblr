@@ -55,7 +55,12 @@ materialRouter.get("/:id/material", asyncHandler(async (req, res) => {
   res.json(await materialView(db, tenantContext(req).org.id, row.id, await maySeeMaterialCosts(req)));
 }));
 
-const Measure = z.object({ gross_g: z.number().finite().nonnegative().optional(), used_mm: z.number().finite().positive().optional() }).refine((v) => (v.gross_g != null) !== (v.used_mm != null), "Give a scale reading or a used length.");
+// reason, source_kind, source_id and once are for a caller that reports use by length for a record
+// (a print: digifab's firmware extrusion); a person's measurement leaves them out.
+const Measure = z.object({
+  gross_g: z.number().finite().nonnegative().optional(), used_mm: z.number().finite().positive().optional(),
+  reason: z.string().trim().max(200).optional(), source_kind: z.string().trim().max(80).optional(), source_id: z.string().trim().max(200).optional(), once: z.boolean().optional(),
+}).refine((v) => (v.gross_g != null) !== (v.used_mm != null), "Give a scale reading or a used length.");
 // AI-REACH: action inventory:measure-material
 materialRouter.post("/:id/material", asyncHandler(async (req, res) => {
   if (!(await requireCapability(req, res, "inventory:measure-material"))) return;
@@ -71,7 +76,7 @@ materialRouter.post("/:id/material", asyncHandler(async (req, res) => {
 
 export function registerMaterialActions() {
   platform().actions.registerHandler("inventory.measure-material", async (ctx) => {
-    const args = (ctx.args ?? {}) as { partId?: string; gross_g?: number; used_mm?: number };
+    const args = (ctx.args ?? {}) as { partId?: string; gross_g?: number; used_mm?: number; reason?: string; source_kind?: string; source_id?: string; once?: boolean };
     const id = ctx.entity?.id ?? args.partId;
     if (!id) throw new ActionRefusal("Choose an item.");
     const p = Measure.safeParse(args);
@@ -86,7 +91,9 @@ export function registerMaterialActions() {
     if (qty == null) throw new ActionRefusal("The weight cannot be converted to this item's unit.");
     return platform().actions.invoke(p.data.gross_g != null ? "inventory:set-stock" : "inventory:adjust-stock", {
       orgId: ctx.orgId, userId: ctx.userId, event: ctx.event, entity: { kind: "inventory:part", id },
-      args: p.data.gross_g != null ? { partId: id, qty, reason: "Weighed on a scale" } : { partId: id, delta: -qty, reason: "Filament used by length" },
+      args: p.data.gross_g != null
+        ? { partId: id, qty, reason: "Weighed on a scale" }
+        : { partId: id, delta: -qty, reason: p.data.reason ?? "Filament used by length", ...(p.data.source_kind && p.data.source_id ? { sourceKind: p.data.source_kind, sourceId: p.data.source_id } : {}), ...(p.data.once ? { once: true } : {}) },
     });
   });
 }

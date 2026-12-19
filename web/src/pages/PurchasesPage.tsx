@@ -12,7 +12,7 @@ import { usePurchaseLineActions } from "./purchaseLineActions";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight, Plus, Receipt, Store, Trash2 } from "lucide-react";
+import { ChevronRight, Plus, Receipt, Store, Trash2, Upload } from "lucide-react";
 import { api, type Order, type OrderItem, type OrderSummary, type VendorSummary, getToken } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
@@ -29,6 +29,7 @@ import { receiptGroupSummary } from "./receiptLabel";
 import { ReceiptAddressChip } from "../components/ReceiptAddressChip";
 import { UnconfirmedReceiptsBanner } from "./UnconfirmedReceipts";
 import { OrderReturns } from "./OrderReturns";
+import { ImportOrdersModal } from "./ImportOrdersModal";
 import { AddOrderLine, AddToStockChoice, AddTrackingSheet, OrderLineControls } from "./OrderLines";
 import { OrderPageStatus } from "../features/purchases/orderPageStatus";
 import { dayLabel } from "@cobblr/platform-contract/day";
@@ -317,6 +318,7 @@ export function PurchasesPage() {
 
   const [newOpen, setNewOpen] = useState(false);
   const [vendorsOpen, setVendorsOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [selected, setSelected] = useTickedRows(orders.data ? filtered.map((o) => o.id) : null);
 
   // What is ticked IS context: with the panel open, "delete these" means the
@@ -384,6 +386,9 @@ export function PurchasesPage() {
             {receiptAddress && <ReceiptAddressChip address={receiptAddress} name={receiptAddrQ.data?.receipt_name ?? undefined} />}
             <button onClick={() => setVendorsOpen(true)} aria-label="Vendors" title="Vendors" className={headerButton()}>
               <Store size={14} /> <span className="hidden lg:inline">Vendors</span>
+            </button>
+            <button onClick={() => setImportOpen(true)} aria-label="Import orders" title="Import orders" className={headerButton()}>
+              <Upload size={14} /> <span className="hidden lg:inline">Import</span>
             </button>
             <NewItemMenu kind="purchases:order">
               <button onClick={() => setNewOpen(true)} aria-label="New order" title="New order" className={headerButton("primary")}>
@@ -550,6 +555,7 @@ export function PurchasesPage() {
 
       <OrderDetailModal orderId={id ?? null} onClose={closeOrder} />
       <NewOrderModal open={newOpen} onClose={() => setNewOpen(false)} />
+      <ImportOrdersModal open={importOpen} onClose={() => setImportOpen(false)} />
       {/* A vendor's own address (/purchases/vendors/<id>, what search and a
           link hand out) opens the vendors panel on that vendor. */}
       {(vendorsOpen || vendorId) && (

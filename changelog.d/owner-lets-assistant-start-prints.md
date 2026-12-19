@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-17
 docs_target: docs/user-guide/ai.md#3.22 AI providers & the AI kill-switch (operator)
+docs_published: 2026-12-19
 ---
 
 You can let one connected assistant start a print on a Bambu printer when you tell it to, with a switch per assistant that is off until you turn it on.

@@ -60,4 +60,7 @@ export { ordersRouter as primaryRouter };
 
 // Side-effect: the assistant's door to adding a line to an existing order.
 import { registerLineHandlers } from "./line-handlers.js";
+import { registerImportOrdersAction } from "./import-orders-action.js";
+
+registerImportOrdersAction();
 registerLineHandlers();

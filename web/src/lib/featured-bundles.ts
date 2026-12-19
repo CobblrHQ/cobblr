@@ -3472,7 +3472,7 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
     ],
     manifest: {
       id: "cobblr.flagship.filament",
-      version: "0.8.7",
+      version: "0.8.8",
       name: "Filament",
       description: "A filament type (Royal Blue PLA) says the filament once: material, colour, diameter, temperatures, whether it needs drying. Each spool picks its type and adds its own size, batch code, how much is left and its state. Each type adds up its spools and kilograms.",
       author: "Cobblr",
@@ -3480,6 +3480,7 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
       changelog:
         "Filament's description in the bundle list reads plainly, without capitals shouting TYPE and SPOOLS. Earlier: A filament type's fields sit under three headings, Identity, Printing and Spool, and each folds away, so a type's page reads in parts instead of one long list. A field you moved to another section stays where you put it when Filament updates. Earlier: A filament type has ONE colour field. It holds one colour, a blend or several, so a rainbow reads as a rainbow, and the separate colour swatch field is folded into it. Earlier: A scanned spool files as a spool: its type is found or made under it, and a scan never offers the table of types. The spools also know what filament is called (PLA, PETG, 1.75 mm), so a spool is not filed as generic inventory. Earlier: Scanning a spool's QR fills in everything its maker publishes: the exact colour swatch, the UPC, the nozzle and bed temperature ranges, the drying temperature, density, the empty spool weight, and the date the spool was made and its measured length. The UPC is the type's identifier, so scanning the box barcode finds the same type. Earlier: Opens as a catalog of things you own, and stays one: a number typed into one item no longer turns the whole collection into stock tracking with Use one, Used up and a reorder point. Earlier: Types and Spools now sit together in the navbar as one element, a quiet \"Filament\" stem with \"Types │ Spools\" links, so the two related tables read as one thing. (0.5.1: scanning a spool's QR find-or-creates its filament TYPE and links the spool automatically, a scan lands in the type→spool model instead of a flat row. 0.5.0: the TYPE defines the whole filament: colour, diameter, nozzle/bed temps and needs-drying live on the type, not re-entered per spool; a SPOOL just picks its type and carries the per-spool facts: size, batch code, remaining, state. Upgrading carries your existing temps + colour up onto the type automatically.)",
       releases: [
+        { version: "0.8.8", released_at: "2026-12-18", notes: "A spool added with a brand, material and diameter goes under that line's one type (\"Jessie PLA\") however many colours it comes in, instead of making a type of its own named like the spool. A spool of a colour you already keep a type for still goes under that type." },
         { version: "0.8.7", released_at: "2026-10-07", notes: "A group's summary adds up only what adds up: a length or a weight per item is totalled as length or weight times how many you have, and a year, a size or a temperature is no longer summed." },
         { version: "0.8.6", released_at: "2026-10-04", notes: "Spools show use and length, accept scale and firmware reports, and can send Cobblr counts back to Spoolman. Import filament types and vendors from the public catalog."  },
         { version: "0.8.2", released_at: "2026-10-02", notes: "A dropdown says whether a value you type is remembered as a choice for next time; the open ones (a brand, a vendor, a material) offer what you typed before." },
@@ -3585,6 +3586,7 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
             instance: "filament-types",
             label: "Type",
             key_fields: ["manufacturer", "material", "color", "diameter"],
+            line_key_fields: ["manufacturer", "material", "diameter"],
             copy_fields: ["nozzle_temp", "bed_temp", "needs_drying", "upc", "nozzle_temp_min", "nozzle_temp_max", "bed_temp_min", "bed_temp_max", "dry_temp", "density", "empty_spool_g"],
           },
           field_defs: [

@@ -456,11 +456,17 @@ export interface InstanceRow {
 }
 
 export interface ViewRow {
+  /** What an app's view or stat block binds to. */
+  id?: string;
   name: string;
   entity_kind: string;
   view_type: string;
   is_default?: boolean;
   pinned?: boolean;
+  /** Null when the view is shared with the workspace; a person's own otherwise. */
+  owner_user_id?: string | null;
+  /** The view's saved query: its filter, where, sort and layout. */
+  config?: Record<string, unknown> | null;
 }
 
 export interface BindingRow {
@@ -476,6 +482,13 @@ export interface BindingRow {
 export interface AppRow {
   name: string;
   slug: string;
+  icon?: string | null;
+  /** Present on the whole-definition read (?definitions=1). */
+  pages?: unknown;
+  theme?: unknown;
+  authored_by_words?: string;
+  authored_at?: string | null;
+  code?: { held: boolean; runs_for_you: boolean; can_allow: boolean };
 }
 
 export interface TemplateRow {

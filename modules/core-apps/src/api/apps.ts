@@ -6,139 +6,31 @@
 // field-read-scope. So this module never needs a privileged data path
 // — it stores definitions and decides who may open which app.
 
-import { Router } from "express";
+import { Router, type Request } from "express";
+import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
-import { isSafeFontUrl } from "@cobblr/platform-contract/safe-font-url";
+import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { roleHoldsEveryCapability, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
-import { optionalText } from "@cobblr/platform-contract/optional-fields";
 import { byName } from "@cobblr/platform-contract/name-order";
+import { AppCreate, appReferentialErrors, type AppValidationError } from "./definition.js";
+import {
+  allowCode,
+  authorWords,
+  createApp,
+  currentAuthor,
+  deleteApp,
+  hasCustomCode,
+  otherMembers,
+  updateApp,
+  type AppRow,
+  type Refusal,
+} from "./app-store.js";
 
 export const appsRouter = Router({ mergeParams: true });
-
-// ── The structured app definition ────────────────────────────────
-// Pages → blocks. Each block binds to an existing primitive (a saved
-// view, an entity kind, an action). "Stay structured": blocks stack in
-// a page; there is no freeform canvas. Validated on write so a
-// hand- or AI-authored definition can't store garbage.
-const Block = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("view"), view_id: z.string().min(1), title: z.string().max(160).optional() }),
-  z.object({ type: z.literal("record"), kind: z.string().min(1), id_from: z.string().min(1) }),
-  z.object({
-    type: z.literal("action"),
-    action_id: z.string().min(1),
-    label: z.string().max(160).optional(),
-    kind: z.string().min(1).optional(),
-  }),
-  z.object({
-    type: z.literal("form"),
-    kind: z.string().min(1),
-    mode: z.enum(["create", "edit"]),
-    fields: z.array(z.string()).optional(),
-  }),
-  z.object({
-    type: z.literal("stat"),
-    view_id: z.string().min(1),
-    agg: z.enum(["count", "sum"]),
-    field: z.string().optional(),
-    /** Multiply each row's `field` by this field before summing (price x
-     *  count), so a total counts units, not records. */
-    times: z.string().optional(),
-    label: z.string().max(160).optional(),
-  }),
-  z.object({ type: z.literal("markdown"), body: z.string().max(20_000) }),
-  z.object({ type: z.literal("scan") }),
-  // Tier B — a custom, author/AI-written frontend bundle (HTML+JS) the
-  // App Player renders in a SANDBOXED iframe. The bundle never holds a
-  // token nor calls the API directly: it requests reads via postMessage
-  // and the Player mediates them with a short-lived capability-scoped
-  // token, so the untrusted code can never exceed the member.
-  z.object({
-    type: z.literal("custom"),
-    html: z.string().max(200_000),
-    height: z.number().int().min(80).max(2000).optional(),
-  }),
-]);
-const Page = z.object({
-  slug: z.string().regex(/^[a-z0-9-]+$/, "page slug must be kebab-case"),
-  title: z.string().min(1).max(160),
-  blocks: z.array(Block).max(50),
-});
-const Pages = z.array(Page).max(30);
-
-// ── Per-app theme tokens ─────────────────────────────────────────
-// The point of an App is that it can look like the BUILDER'S thing, not
-// like Cobblr. The structured blocks render through CSS variables; this
-// is the palette that drives them. We store TOKENS, never raw CSS:
-// colors are validated hex, `font` is a vetted keyword the Player maps
-// to a real family, `radius` is a number — so a hand-/AI-authored theme
-// can restyle the app without being able to inject a stylesheet. Every
-// field is optional; anything unset falls back to Cobblr's defaults, so
-// existing (theme-less) apps are unchanged.
-const hex = z.string().regex(/^#[0-9a-fA-F]{3,8}$/, "must be a hex color");
-// A logo / font reference: either an http(s) URL or an inline `data:` URL
-// (image/font/app). `data:` is how an in-app *upload* is stored — no
-// auth-gated file fetch, no external CDN, fully self-hosted. Inert in
-// <img src> / CSS url() (no script execution), and length-capped so the
-// theme JSON stays bounded.
-const assetRef = z
-  .string()
-  .regex(/^(https?:\/\/|data:(image|font|application)\/)/, "must be an http(s) or data: URL");
-const Theme = z
-  .object({
-    bg: hex.optional(),          // page background
-    surface: hex.optional(),     // card / block background
-    text: hex.optional(),        // primary text
-    muted: hex.optional(),       // labels / secondary text
-    accent: hex.optional(),      // buttons, active, big numbers
-    accent_text: hex.optional(), // text ON the accent
-    border: hex.optional(),      // card borders
-    font: z.enum(["sans", "serif", "mono", "rounded", "slab"]).optional(),
-    radius: z.number().int().min(0).max(36).optional(), // card corner px
-    logo: assetRef.max(500_000).optional(),       // wordmark image in the app's top bar
-    // A custom font (uploaded → data: URL, or a hosted URL). Fetched by every
-    // visitor's browser via @font-face, so it must be same-origin / data: / an
-    // allowlisted font host — never an arbitrary beacon origin. Same predicate
-    // the render site (web appTheme) enforces.
-    font_url: assetRef
-      .max(1_200_000)
-      .refine(isSafeFontUrl, "font_url must be a data: URL, a same-origin path, or an allowlisted font host")
-      .optional(),
-    font_name: z.string().max(60).optional(),     // family name for the custom font
-  })
-  .strict();
-
-const AppCreate = z.object({
-  slug: z.string().regex(/^[a-z0-9-]+$/, "app slug must be kebab-case").max(80),
-  name: z.string().min(1).max(160),
-  icon: optionalText(80),
-  visible_capability: z.string().min(1).max(120).nullable().optional(),
-  pages: Pages.default([]),
-  theme: Theme.nullable().optional(),
-});
-const AppUpdate = z.object({
-  name: z.string().min(1).max(160).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
-  icon: z.string().max(80).nullable().optional(),
-  visible_capability: z.string().min(1).max(120).nullable().optional(),
-  pages: Pages.optional(),
-  theme: Theme.nullable().optional(),
-});
-
-interface AppRow {
-  id: string;
-  slug: string;
-  name: string;
-  icon: string | null;
-  visible_capability: string | null;
-  pages: unknown;
-  theme: unknown;
-  created_by: string | null;
-  created_at: Date;
-  updated_at: Date;
-}
 
 /** May the caller open this app? owner/admin always; otherwise the
  *  app's visible_capability must be null (open to all members) or one
@@ -164,13 +56,50 @@ function toMeta(r: AppRow) {
   // round-trip per app. See web PortalLayout. Page bodies stay omitted.
   return { id: r.id, slug: r.slug, name: r.name, icon: r.icon, visible_capability: r.visible_capability, theme: r.theme ?? null };
 }
-function toFull(r: AppRow) {
-  return { ...toMeta(r), pages: r.pages ?? [], theme: r.theme ?? null, created_at: r.created_at, updated_at: r.updated_at };
+
+/** Where an app's custom code stands for THIS viewer, and the app as that
+ *  viewer may receive it. Held code runs for the owner alone: everyone else is
+ *  sent no code at all (so there is nothing to run), and the block says it is
+ *  waiting. A person who can author apps still reads the code, so editing an
+ *  app never writes the stand-in back over it. */
+async function shapeForViewer(req: Request, r: AppRow) {
+  const ctx = tenantContext(req);
+  const isOwner = ctx.role === "owner";
+  const held = r.code_held && hasCustomCode(r.pages);
+  const author = r.authored_by as { kind?: string } | null;
+  const canRead = roleSatisfies(ctx.role, ["owner", "admin"]);
+  const others = held && isOwner ? await otherMembers(ctx.org.id) : 0;
+  const pages = (Array.isArray(r.pages) ? r.pages : []).map((page) => ({
+    ...(page as object),
+    blocks: ((page as { blocks?: unknown[] }).blocks ?? []).map((b) => {
+      const block = b as { type?: string; height?: number };
+      return held && !canRead && block.type === "custom" ? { type: "custom_waiting", ...(block.height ? { height: block.height } : {}) } : b;
+    }),
+  }));
+  return {
+    ...toMeta(r),
+    pages,
+    created_at: r.created_at,
+    updated_at: r.updated_at,
+    authored_by: author ?? null,
+    authored_at: r.authored_at,
+    authored_by_words: authorWords(author as never),
+    code: {
+      held,
+      /** The custom code runs for this viewer. */
+      runs_for_you: !held || isOwner,
+      /** This viewer is the owner and others are waiting on them: show the one tap. */
+      can_allow: held && isOwner && others > 0,
+      allowed_at: r.code_allowed_at,
+    },
+  };
 }
 
 // GET /apps — apps the caller can open. Members see only the ones
 // their capabilities grant; owner/admin see all. Metadata only (the
-// nav doesn't need page bodies).
+// nav doesn't need page bodies), or with ?definitions=1 each app whole, which is
+// how the assistant reads the workspace's setup (pages, blocks, theme, who
+// wrote it) in one request.
 appsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
@@ -180,9 +109,10 @@ appsRouter.get(
       .selectAll()
       .orderBy(byName("name"))
       .execute()) as unknown as AppRow[];
-    const visible: ReturnType<typeof toMeta>[] = [];
+    const whole = req.query.definitions === "1";
+    const visible: Array<ReturnType<typeof toMeta> | Awaited<ReturnType<typeof shapeForViewer>>> = [];
     for (const r of rows) {
-      if (await canOpen(req, r)) visible.push(toMeta(r));
+      if (await canOpen(req, r)) visible.push(whole ? await shapeForViewer(req, r) : toMeta(r));
     }
     res.json({ items: visible });
   }),
@@ -203,7 +133,30 @@ appsRouter.get(
       res.status(404).json({ error: { code: "not_found", message: "App not found" } });
       return;
     }
-    res.json(toFull(row));
+    const shaped = await shapeForViewer(req, row);
+    const versions = roleSatisfies(tenantContext(req).role, ["owner", "admin"])
+      ? await db.selectFrom("core_apps_app_versions").selectAll().where("app_slug", "=", row.slug).orderBy("version", "desc").limit(20).execute()
+      : [];
+    res.json({ ...shaped, versions: versions.map((v) => ({ version: v.version, change: v.change, code_changed: v.code_changed, authored_at: v.authored_at, authored_by: v.authored_by })) });
+  }),
+);
+
+// POST /apps/:slug/allow-code — the owner lets an assistant-written app's
+// custom code run for everyone. One tap on the app; only the owner, and only
+// a person: an assistant that could answer this would allow its own code.
+// AI-REACH: exempt — the owner's own answer to "may this code run for everyone"; an assistant that could give it would allow what it wrote itself
+appsRouter.post(
+  "/:slug/allow-code",
+  asyncHandler(async (req, res) => {
+    if (!requireRole(req, res, "owner")) return;
+    if (!(await requireAPerson(req, res))) return;
+    const row = await allowCode(tenantDb(req), req.params.slug!, sessionUser(req)!.id);
+    if (!row) {
+      res.status(404).json({ error: { code: "not_found", message: "App not found" } });
+      return;
+    }
+    void platform().events.emit("core-apps.app.updated", { orgId: tenantContext(req).org.id, appSlug: row.slug, name: row.name, userId: sessionUser(req)?.id ?? null });
+    res.json(await shapeForViewer(req, row));
   }),
 );
 
@@ -246,6 +199,12 @@ appsRouter.post(
     const user = sessionUser(req);
     if (!user) {
       res.status(401).json({ error: { code: "unauthenticated", message: "Auth required" } });
+      return;
+    }
+    // Held code runs for the owner alone: nobody else is handed a token to run
+    // it with, whatever page they opened it from.
+    if (row.code_held && hasCustomCode(row.pages) && tenantContext(req).role !== "owner") {
+      res.status(403).json({ error: { code: "code_held", message: "Waiting for the owner to allow this app's custom code." } });
       return;
     }
     const minted = await platform().auth.mintAppToken({ userId: user.id, appSlug: row.slug, editKinds: appEditKinds(row.pages) });
@@ -351,64 +310,16 @@ appsRouter.put(
 // can be validated → repaired → applied exactly like a bundle. On top of the
 // structural Zod, a referential pass catches the author-time mistakes the App
 // Player can't (a record/form bound to a non-existent kind, an action block
-// naming an action that doesn't apply to its kind). view_id isn't checked —
-// saved views live in core-views and a stale id just renders an empty block.
-interface AppValidationError {
-  path: string;
-  code: string;
-  message: string;
-}
-
-async function appReferentialErrors(orgId: string, pages: z.infer<typeof Pages>): Promise<AppValidationError[]> {
-  const errors: AppValidationError[] = [];
-  // Per-ORG, so synthesized `<instance>:item` kinds count as known. "Generate
-  // your app" builds its pages on exactly those, and validating against the
-  // bare module registry rejected the platform's own output as unknown_kind.
-  const kindIds = new Set((await platform().entities.listKindsForOrg(orgId)).map((k) => k.id));
-  // Cache applicable-action ids per kind so we don't re-resolve per block.
-  const actionsByKind = new Map<string, Set<string>>();
-  const actionsFor = async (kind: string): Promise<Set<string>> => {
-    let s = actionsByKind.get(kind);
-    if (!s) {
-      s = new Set((await platform().actions.listApplicable(kind, orgId)).map((a) => a.id));
-      actionsByKind.set(kind, s);
-    }
-    return s;
-  };
-  for (let p = 0; p < pages.length; p++) {
-    const blocks = pages[p]!.blocks;
-    for (let b = 0; b < blocks.length; b++) {
-      const block = blocks[b]!;
-      const at = `pages[${p}].blocks[${b}]`;
-      if ((block.type === "record" || block.type === "form") && !kindIds.has(block.kind)) {
-        errors.push({ path: `${at}.kind`, code: "unknown_kind", message: `Entity kind "${block.kind}" doesn't exist. Use one of the kinds listed in the context.` });
-      }
-      if (block.type === "form" && block.mode === "edit" && kindIds.has(block.kind) && !(await platform().entities.isUpdatable(orgId, block.kind))) {
-        errors.push({
-          path: `${at}.mode`,
-          code: "kind_not_updatable",
-          message: `${block.kind} cannot be edited from an app. Edit mode works for ${platform().entities.updatableKinds().join(", ")}; use mode "create" or another kind.`,
-        });
-      }
-      if (block.type === "action" && block.kind) {
-        if (!kindIds.has(block.kind)) {
-          errors.push({ path: `${at}.kind`, code: "unknown_kind", message: `Entity kind "${block.kind}" doesn't exist.` });
-        } else if (!(await actionsFor(block.kind)).has(block.action_id)) {
-          errors.push({ path: `${at}.action_id`, code: "unknown_action", message: `Action "${block.action_id}" doesn't apply to ${block.kind}. Use an action listed for that kind.` });
-        }
-      }
-    }
-  }
-  return errors;
-}
-
-// AI-REACH: exempt — writes nothing; the editor's check before it saves an
-// app, and authoring an app is kept from the assistant (see POST below)
-// UI-REACH: dry-run schema and reference validation for authoring clients; the app editor validates through create and update before saving.
+// naming an action that doesn't apply to its kind, and a view or stat block
+// whose view the workspace cannot read or whose summed field its kind lacks:
+// unknown_view, unknown_field). Create and update refuse the last two.
+// AI-ACTION: core-apps:validate-app
+// UI-REACH: a dry run for the assistant; the editor checks a definition as it saves it
 appsRouter.post(
   "/validate",
   asyncHandler(async (req, res) => {
-    if (!requireRole(req, res, "owner", "admin")) return;
+    // ADMIN-ONLY: a dry run for the assistant that writes nothing; no page offers it, so no grant is owed and the admin tier holds it
+    if (!(await requireCapability(req, res, "core-apps:validate-app"))) return;
     const parsed = AppCreate.safeParse(req.body);
     if (!parsed.success) {
       const errors: AppValidationError[] = parsed.error.issues.map((i) => ({
@@ -424,95 +335,53 @@ appsRouter.post(
   }),
 );
 
-// POST /apps — author a new app (admin/owner only).
-// AI-REACH: exempt — an app can run its own page code with each viewer's
-// rights (the App Player mints it a token as them); one written from a chat
-// could read whatever its viewers can, so authoring is an admin's in the editor
+// POST /apps — author a new app (admin/owner only). An assistant reaches the
+// same save through core-apps:create-app; the app's custom code, if an
+// assistant wrote it, is held for the owner (app-store.ts).
+// AI-ACTION: core-apps:create-app
 appsRouter.post(
   "/",
   asyncHandler(async (req, res) => {
-    if (!requireRole(req, res, "owner", "admin")) return;
-    const parsed = AppCreate.safeParse(req.body);
-    if (!parsed.success) return badBody(res, parsed.error);
-    const db = tenantDb(req);
+    if (!(await requireCapability(req, res, "core-apps:create-app"))) return;
     const user = sessionUser(req);
-    const dupe = await db
-      .selectFrom("core_apps_apps")
-      .select("id")
-      .where("slug", "=", parsed.data.slug)
-      .executeTakeFirst();
-    if (dupe) {
-      res.status(409).json({ error: { code: "slug_taken", message: `An app with slug "${parsed.data.slug}" already exists.` } });
-      return;
-    }
-    const created = (await db
-      .insertInto("core_apps_apps")
-      .values({
-        slug: parsed.data.slug,
-        name: parsed.data.name,
-        icon: parsed.data.icon ?? null,
-        visible_capability: parsed.data.visible_capability ?? null,
-        pages: JSON.stringify(parsed.data.pages) as unknown as object,
-        theme: parsed.data.theme ? (JSON.stringify(parsed.data.theme) as unknown as object) : null,
-        created_by: user?.id ?? null,
-      })
-      // Two creates of one slug at once: the second is refused like the check above.
-      .onConflict((oc) => oc.column("slug").doNothing())
-      .returningAll()
-      .executeTakeFirst()) as unknown as AppRow | undefined;
-    if (!created) {
-      res.status(409).json({ error: { code: "slug_taken", message: `An app with slug "${parsed.data.slug}" already exists.` } });
-      return;
-    }
-    void platform().events.emit("core-apps.app.created", { orgId: tenantContext(req).org.id, appSlug: created.slug, name: created.name, userId: user?.id ?? null });
-    res.status(201).json(toFull(created));
+    const ctx = tenantContext(req);
+    const saved = await createApp(tenantDb(req), ctx.org.id, req.body, await currentAuthor(user?.id ?? null, user?.display_name ?? null), user?.id ?? null);
+    if (!saved.ok) return refuse(res, saved);
+    void platform().events.emit("core-apps.app.created", { orgId: ctx.org.id, appSlug: saved.row.slug, name: saved.row.name, userId: user?.id ?? null });
+    res.status(201).json(await shapeForViewer(req, saved.row));
   }),
 );
 
-// PATCH /apps/:slug — edit (admin/owner only).
-// AI-REACH: exempt — changes the code an app runs with each viewer's rights;
-// see POST above
+function refuse(res: import("express").Response, r: Refusal): void {
+  if (r.zod) return badBody(res, r.zod);
+  res.status(r.status).json({ error: { code: r.code, message: r.message, ...(r.errors ? { details: r.errors } : {}) } });
+}
+
+// PATCH /apps/:slug — edit (admin/owner only). Same save as core-apps:update-app.
+// AI-ACTION: core-apps:update-app
 appsRouter.patch(
   "/:slug",
   asyncHandler(async (req, res) => {
-    if (!requireRole(req, res, "owner", "admin")) return;
-    const parsed = AppUpdate.safeParse(req.body);
-    if (!parsed.success) return badBody(res, parsed.error);
-    const db = tenantDb(req);
-    const patch: Record<string, unknown> = { updated_at: new Date() };
-    if (parsed.data.name !== undefined) patch.name = parsed.data.name;
-    if (parsed.data.icon !== undefined) patch.icon = parsed.data.icon;
-    if (parsed.data.visible_capability !== undefined) patch.visible_capability = parsed.data.visible_capability;
-    if (parsed.data.pages !== undefined) patch.pages = JSON.stringify(parsed.data.pages);
-    if (parsed.data.theme !== undefined) patch.theme = parsed.data.theme ? JSON.stringify(parsed.data.theme) : null;
-    const updated = (await db
-      .updateTable("core_apps_apps")
-      .set(patch)
-      .where("slug", "=", req.params.slug!)
-      .returningAll()
-      .executeTakeFirst()) as unknown as AppRow | undefined;
-    if (!updated) {
-      res.status(404).json({ error: { code: "not_found", message: "App not found" } });
-      return;
-    }
-    void platform().events.emit("core-apps.app.updated", { orgId: tenantContext(req).org.id, appSlug: updated.slug, name: updated.name, userId: sessionUser(req)?.id ?? null });
-    res.json(toFull(updated));
+    if (!(await requireCapability(req, res, "core-apps:update-app"))) return;
+    const user = sessionUser(req);
+    const ctx = tenantContext(req);
+    const saved = await updateApp(tenantDb(req), ctx.org.id, req.params.slug!, req.body, await currentAuthor(user?.id ?? null, user?.display_name ?? null));
+    if (!saved.ok) return refuse(res, saved);
+    void platform().events.emit("core-apps.app.updated", { orgId: ctx.org.id, appSlug: saved.row.slug, name: saved.row.name, userId: user?.id ?? null });
+    res.json(await shapeForViewer(req, saved.row));
   }),
 );
 
-// DELETE /apps/:slug — remove (admin/owner only).
-// AI-REACH: exempt — removes a screen people use, pages and saved state with
-// it, and there is no undo that could rebuild them; an admin's call
+// DELETE /apps/:slug — remove (admin/owner only). An assistant reaches the
+// same removal through core-apps:delete-app, which is not undoable, so it waits
+// for a person's confirm like every other assistant delete.
+// AI-ACTION: core-apps:delete-app
 appsRouter.delete(
   "/:slug",
   asyncHandler(async (req, res) => {
-    if (!requireRole(req, res, "owner", "admin")) return;
-    const db = tenantDb(req);
-    const r = await db
-      .deleteFrom("core_apps_apps")
-      .where("slug", "=", req.params.slug!)
-      .executeTakeFirst();
-    if (Number(r.numDeletedRows ?? 0) === 0) {
+    if (!(await requireCapability(req, res, "core-apps:delete-app"))) return;
+    const removed = await deleteApp(tenantDb(req), req.params.slug!);
+    if (!removed) {
       res.status(404).json({ error: { code: "not_found", message: "App not found" } });
       return;
     }

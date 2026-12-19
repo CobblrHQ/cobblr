@@ -9,6 +9,9 @@ import { bambuRouter } from "./api/bambu.js";
 import { loadedRouter } from "./api/loaded.js";
 import { printingProfilesRouter, registerPickPrinter } from "./api/printing-profiles.js";
 import { registerMaterialRecovery } from "./loaded-spools.js";
+import { registerPrintDrawRecovery } from "./print-draw.js";
+import { registerLoadOnPrinterAction } from "./load-on-printer-action.js";
+import { noteFirmwareExtrusion } from "./firmware-extrusion.js";
 import { registerMakeRecovery } from "./make-recovery.js";
 import { registerPrintThis } from "./print-this.js";
 import { printing } from "./printing.js";
@@ -31,6 +34,10 @@ import { registerAnswerCameraWatchAction } from "./api/answer-camera-watch-actio
 import { registerFindCameraAction } from "./api/find-camera-action.js";
 import { registerSetCameraWatchAction } from "./api/set-camera-watch-action.js";
 import { registerCheckForFailureAction } from "./api/check-for-failure-action.js";
+import { registerMarkBedClearAction } from "../../api/mark-bed-clear-action.js";
+import { registerClearThisBedAction } from "../../api/clear-this-bed-action.js";
+import { registerSetBedRemovalAction } from "../../api/set-bed-removal-action.js";
+import { registerRecordPartOutcomesAction } from "../../api/record-part-outcomes-action.js";
 import { resinRouter } from "./api/resin.js";
 import { registerSetFailureDetectionAction } from "./api/set-failure-detection-action.js";
 import { registerTestDetectorAction } from "./api/test-detector-action.js";
@@ -71,6 +78,10 @@ export const printersFamily: DigifabFamily = {
     registerResinPostprocessAction();
     registerTestDetectorAction();
     registerCheckForFailureAction();
+    registerMarkBedClearAction();
+  registerClearThisBedAction();
+  registerSetBedRemovalAction();
+  registerRecordPartOutcomesAction();
     registerSetFailureDetectionAction();
     registerSetTimelapseAction();
     onBedClear((orgId, connectionId, deviceId, who) => saveBedClearFor(orgId, connectionId, deviceId, who));
@@ -99,11 +110,15 @@ export const printersFamily: DigifabFamily = {
     startBambuPump();
     // A completed print whose spools could not be drawn is drawn again.
     registerMaterialRecovery();
+    registerPrintDrawRecovery();
+    registerLoadOnPrinterAction();
     // Print this and batches pick up where a restart left them.
     registerMakeRecovery();
   },
   // The farm's printers and their material, and a Make's prints (core/printing.ts).
   printing,
+  // What a Duet or Klipper counted through its extruders, kept on the job every poll (firmware-extrusion.ts).
+  recordPoll: (db, job, raw) => noteFirmwareExtrusion(db, job, raw).catch(() => {}),
   // A Bambu Lab account: telemetry and light, pause and stop over Bambu's cloud.
   connectionDriver: { type: "bambu", build: (cfg, connectionId) => new BambuCloudDriver(cfg, connectionId) },
   // The cloud stream's reading wins on the fleet card while it is fresh.

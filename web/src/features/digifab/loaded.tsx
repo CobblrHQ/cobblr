@@ -15,7 +15,7 @@ import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Modal, SearchInput, useToast, useRunAction, WorkspaceLink } from "@cobblr/platform-web";
+import { Modal, NumberInput, readNumber, SearchInput, useFieldDraft, useToast, useRunAction, WorkspaceLink } from "@cobblr/platform-web";
 import { api, type DigifabLoaded, type PlatformEntityKind, type PlatformResolvedEntity } from "../../lib/api";
 import { resolveScannedThing, useScanTarget, type ScannedThing } from "../../lib/scanTarget";
 import { ScanOneSheet } from "../../components/ScanOneSheet";
@@ -53,6 +53,13 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
   const [scanning, setScanning] = useState<string | null>(null);
 
   const set = (next: DigifabLoaded) => qc.setQueryData(key, next);
+  const save = async (patch: { load_purge_g?: number; prime_line_g?: number }) => {
+    try {
+      set(await api.digifabSetSlots(slug, machineId, patch));
+    } catch (err) {
+      toast.error(errorSentence(err));
+    }
+  };
   const stock = spoolKinds(kinds.data?.items);
   const isThing = (kind: string) => stock.some((k) => k.id === kind);
 
@@ -94,7 +101,8 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
   };
 
   if (!q.data) return null;
-  const { slots, loaded } = q.data;
+  const { slots, loaded, purge } = q.data;
+  const says = new Map((q.data.printer_says ?? []).map((r) => [r.slot, r]));
   const bySlot = new Map(loaded.map((l) => [l.slot, l.thing]));
   const firstEmpty = Array.from({ length: slots }, (_, i) => String(i + 1)).find((s) => !bySlot.has(s)) ?? "1";
 
@@ -168,6 +176,12 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
             ))}
           </select>
         </label>
+        {purge && (
+          <>
+            <GramsField label="Purge on load (g)" testId="loaded-load_purge_g" value={purge.purge_g} onSave={(n) => save({ load_purge_g: n })} />
+            <GramsField label="Prime line (g)" testId="loaded-prime_line_g" value={purge.prime_g} onSave={(n) => save({ prime_line_g: n })} />
+          </>
+        )}
       </header>
       <ul className="divide-y divide-line dark:divide-slate-700">
         {Array.from({ length: slots }, (_, i) => String(i + 1)).map((slot) => {
@@ -201,12 +215,17 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
                   </button>
                 </>
               )}
+              {says.get(slot) && (
+                <span className="basis-full pl-[4.25rem] text-[11px] text-muted dark:text-slate-400" data-testid="loaded-printer-says">
+                  {says.get(slot)!.type ? `The printer says: ${says.get(slot)!.type}${says.get(slot)!.color ? ` ${says.get(slot)!.color}` : ""}` : "The printer says: empty"}
+                </span>
+              )}
             </li>
           );
         })}
       </ul>
       <p className="px-3 py-2 text-[11px] text-muted dark:text-slate-400 border-t border-line dark:border-slate-700">
-        A finished print takes each filament's grams off the spool in its slot. With a scanner, scan a spool's label while this page is open to load it.
+        A finished print, started anywhere, takes each filament's grams off the spool in its slot; a printer that reports its trays keeps this list to match. With a scanner, scan a spool's label while this page is open to load it.
         {ctx.hints?.station !== "printer" && (
           <>
             {" "}
@@ -216,6 +235,33 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
       </p>
       {sheets}
     </section>
+  );
+}
+
+/** A printer's grams of purge or prime line: written when the box is left, never as 0 for an emptied box. */
+function GramsField({ label, testId, value, onSave }: { label: string; testId: string; value: number; onSave: (n: number) => void }) {
+  const field = useFieldDraft(String(value));
+  return (
+    <label className="text-xs text-muted dark:text-slate-400">
+      {label}{" "}
+      <NumberInput
+        className="input min-h-11 py-0 w-16"
+        inputMode="decimal"
+        min={0}
+        max={50}
+        step={0.1}
+        aria-label={label}
+        data-testid={testId}
+        value={field.draft}
+        onChange={(e) => field.setDraft(e.target.value)}
+        onBlur={() => {
+          const n = readNumber(field.draft);
+          if (n === null || n < 0 || n === value || !field.mayWrite()) return field.reset();
+          field.committed(String(n));
+          onSave(n);
+        }}
+      />
+    </label>
   );
 }
 

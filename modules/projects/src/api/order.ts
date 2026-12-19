@@ -3,6 +3,7 @@
 
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
+import { z } from "zod";
 import type { ProjectsDB } from "../db.js";
 
 /** A project's task ids in the order the list shows them. */
@@ -17,6 +18,13 @@ export async function taskOrder(db: Kysely<ProjectsDB>, projectId: string): Prom
   return rows.map((r) => r.id);
 }
 
+/** Number the tasks 0, 1, 2 … in the order given, inside whatever transaction the caller holds. */
+export async function numberTasks(db: Kysely<ProjectsDB>, ids: readonly string[]): Promise<void> {
+  for (const [i, id] of ids.entries()) {
+    await db.updateTable("projects_tasks").set({ order_within: i }).where("id", "=", id).execute();
+  }
+}
+
 /** Put the named tasks first, in that order; the ones not named keep their
  *  places after them. Returns the ids that are not in the project, if any,
  *  and writes nothing then. */
@@ -27,12 +35,24 @@ export async function writeTaskOrder(db: Kysely<ProjectsDB>, projectId: string, 
   if (stray.length > 0) return stray;
   const named = new Set(ids);
   const rest = own.filter((id) => !named.has(id));
-  await db.transaction().execute(async (trx) => {
-    for (const [i, id] of [...ids, ...rest].entries()) {
-      await trx.updateTable("projects_tasks").set({ order_within: i }).where("id", "=", id).execute();
-    }
-  });
+  await db.transaction().execute((trx) => numberTasks(trx, [...ids, ...rest]));
   return [];
+}
+
+/** Where a task made in a project's list goes: first (the top, where a new task
+ *  has always gone), last, or its place counting from 1, as projects:move-task
+ *  takes it. */
+export const TaskPosition = z.union([z.enum(["first", "last"]), z.number().int().min(1)]);
+export type TaskPosition = z.infer<typeof TaskPosition>;
+
+/** Put a task just made in `projectId` where it was asked to go, inside the
+ *  caller's transaction. "first" is the plain create: the task is already on top. */
+export async function placeNewTask(db: Kysely<ProjectsDB>, projectId: string, taskId: string, position: TaskPosition): Promise<void> {
+  if (position === "first") return;
+  const others = (await taskOrder(db, projectId)).filter((id) => id !== taskId);
+  const at = position === "last" ? others.length : Math.min(position - 1, others.length);
+  others.splice(at, 0, taskId);
+  await numberTasks(db, others);
 }
 
 const MOVES = ["first", "last", "up", "down"] as const;
