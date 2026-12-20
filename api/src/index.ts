@@ -88,6 +88,7 @@ let offerIntakeImpl: OfferIntake | null = null;
 import { startBridgeOutageWatch } from "./platform/edge-outages.js";
 import { startPhotoRetentionSweeper } from "./platform/photo-retention.js";
 import { tidy, registerTidySweep } from "./platform/tidy-suggestions.js";
+import { listAppSources } from "./platform/app-sources.js";
 import { tenantSweeps, startTenantSweeps } from "./platform/tenant-sweeps.js";
 import { startPoolWatch, poolCounts } from "./db/pool-stats.js";
 import { poolHolders } from "./db/client-error-guard.js";
@@ -648,6 +649,7 @@ async function boot() {
     },
     panels: { registerPresence: registerPanelPresence },
     parts: { isOn: partIsOn },
+    appSources: { list: listAppSources },
     actions: {
       registerHandler: actions.registerHandler,
       registerPlanner: actions.registerPlanner,

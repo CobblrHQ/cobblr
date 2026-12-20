@@ -324,6 +324,8 @@ export interface ListParams {
   apiTokenId?: string;
   /** Filter by entity type. */
   entityType?: string;
+  /** Only what one module wrote (an app's feed of one module). */
+  moduleName?: string;
   /** With entityType: one thing logged with no module of its own, like a
    *  wire's firings (entity_type "binding", its id), #6129. */
   entityId?: string;
@@ -358,6 +360,7 @@ function selected(p: ListParams) {
   if (p.actions && p.actions.length > 0) q = q.where("action", "in", p.actions);
   if (p.authMethods && p.authMethods.length > 0) q = q.where("auth_method", "in", p.authMethods);
   if (p.apiTokenId) q = q.where("api_token_id", "=", p.apiTokenId);
+  if (p.moduleName) q = q.where("module_name", "=", p.moduleName);
   if (p.entityType) q = q.where("entity_type", "=", p.entityType);
   if (p.entityType && p.entityId) q = q.where("entity_id", "=", p.entityId);
   if (p.entity) {

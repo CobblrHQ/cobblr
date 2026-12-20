@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ActionAppliesTo, CONFIGURATION_SECTION_HOSTS, EntityAction, LiveControl, MODULE_PART_ID, ModuleCapability, ModuleCommand, NotificationKind, WireTarget } from "@cobblr/platform-contract/module-parts";
 import { AXIS_OF_TRAIT, type PresetName, type RawTraitsDecl, TRAIT_PRESETS, type TraitName } from "@cobblr/platform-contract/traits";
 import { EntityKind } from "@cobblr/platform-contract/kind-schema";
+import { AppSourceDecl, appSourceProblems } from "@cobblr/platform-contract/app-sources";
 import { FieldAggregateSchema } from "@cobblr/platform-contract/field-aggregate";
 import { type EntityField, FaceSchema, FieldRoleSchema, FieldTypeSchema, Intent, NavItem } from "@cobblr/platform-contract/entity-fields";
 
@@ -254,8 +255,13 @@ const ModuleManifest = z.object({
       // still delivered; it just cannot be pointed at fewer people than
       // everyone until it is.
       notifications: z.array(NotificationKind).default([]),
+      // What an app may READ from this module beyond records: a name, the GET
+      // route it maps to, what it returns and the block that shows it
+      // (app-sources.ts). Declared here, an app token reads it and the app
+      // editor offers its block with no change to core-apps.
+      appSources: z.array(AppSourceDecl).default([]),
     })
-    .default({ events: [], eventPayloads: {}, api: [], actions: [], commands: [], live: [], notifications: [] }),
+    .default({ events: [], eventPayloads: {}, api: [], actions: [], commands: [], live: [], notifications: [], appSources: [] }),
   // Pillar A — entity kinds the module provides for the rest of
   // the platform to introspect.
   provides: z
@@ -429,6 +435,7 @@ const ModuleManifest = z.object({
   // name, and it is not one of the module's actions under a second label
   // (grantableActions lists the action first and would drop this one's words
   // without a sound).
+  for (const problem of appSourceProblems(m.name, m.exposes.appSources)) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["exposes", "appSources"], message: problem });
   const actionIds = new Set(m.exposes.actions.map((a) => a.id));
   m.capabilities.forEach((c, i) => {
     if (!c.id.startsWith(`${m.name}:`)) {

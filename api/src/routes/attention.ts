@@ -19,6 +19,7 @@ import type { TidyCandidate } from "@cobblr/platform-contract";
 import { Router } from "express";
 import { readAttentionCollection } from "./attention-reads.js";
 import { requireAuth } from "../auth/middleware.js";
+import { signSession } from "../auth/jwt.js";
 import { withTenant } from "../middleware/tenant.js";
 import { facesForKind } from "../platform/faces.js";
 import { getActionScope, listApplicable } from "../platform/actions.js";
@@ -130,7 +131,12 @@ async function readAs<T>(path: string, token: string, viewing: string | undefine
 attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
   try {
     const slug = String(req.params.slug);
-    const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
+    // An app token reads this feed as its member, but the feed is made of reads
+    // of other routes that the token's clamp refuses (the capture inbox, the
+    // instances, the tasks), and each refused read would leave the feed saying
+    // nothing needs the owner. The member's own sign-in carries them, for this
+    // request only; what leaves is the feed, which they may read in any case.
+    const token = req.session?.app_scope ? await signSession(req.session.id) : (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     const viewing = req.header("X-Impersonation");
     const j = <T,>(path: string, bearer: string) => readAs<T>(path, bearer, viewing);
     const rows: AttentionRow[] = [];

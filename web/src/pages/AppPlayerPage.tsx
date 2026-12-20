@@ -32,6 +32,9 @@ import { askBeforePress, pressAnswersToArgs } from "@cobblr/platform-contract/ac
 import { statValue } from "@cobblr/platform-contract/stat-value";
 import { AskForItButton } from "../components/AskForItButton";
 import { AppEditForm } from "../components/AppEditForm";
+import { SourceBlock } from "../components/AppSourceBlocks";
+import type { AppSourceListing } from "@cobblr/platform-contract/app-sources";
+import { readSourceForApp, sourceMethodsScript } from "../lib/app-source-bridge";
 // Per-surface theme → CSS variables. Shared with the member portal so the
 // launcher can wear the same brand. See web/src/lib/appTheme.ts.
 import {
@@ -410,6 +413,8 @@ function BlockRenderer({
       return <RecordView slug={slug} appSlug={appSlug} kind={block.kind} id={block.id_from} />;
     case "scan":
       return <ScanBlock slug={slug} theme={theme} />;
+    case "source":
+      return <SourceBlock slug={slug} source={block.source} title={block.title} options={block.options} theme={theme} />;
     case "custom":
       // Held code is never started for anyone but the owner: no token is minted for it.
       return codeRuns ? <CustomBlock slug={slug} appSlug={appSlug} html={block.html} height={block.height} theme={theme} /> : <CodeWaiting theme={theme} />;
@@ -782,9 +787,16 @@ function RecordView({
 //   cobblr.invoke(id,{entityKind,entityId,args,photo}) / cobblr.action(…) — a write;
 //                                    `photo` (an image Blob) travels with it as the action's document
 //   cobblr.mount(el, loader, render) — loading/error boilerplate, done once
+//   cobblr.source(name, args)        — a data source a module or the kernel declares an app
+//                                    may read (app-sources); the typed methods below are
+//                                    this with the name filled in: cobblr.floor(),
+//                                    cobblr.printHistory({days, printer}), cobblr.activity({module,
+//                                    kind, limit}), cobblr.attention(), cobblr.cameraFrame(printer)
+//                                    (a data URL, or null). A read the viewer may not make rejects
+//                                    with a sentence saying so, and err.code "no-access".
 const SDK_SCRIPT = `<script>(function(){
 var pending={},seq=0;
-window.addEventListener("message",function(e){var m=e.data;if(!m||m.type!=="cobblr:result")return;var p=pending[m.id];if(!p)return;delete pending[m.id];m.ok?p.resolve(m.data):p.reject(new Error(m.error||"request failed"));});
+window.addEventListener("message",function(e){var m=e.data;if(!m||m.type!=="cobblr:result")return;var p=pending[m.id];if(!p)return;delete pending[m.id];if(m.ok)p.resolve(m.data);else{var er=new Error(m.error||"request failed");if(m.code)er.code=m.code;p.reject(er);}});
 function send(type,payload){return new Promise(function(res,rej){var id=++seq;pending[id]={resolve:res,reject:rej};var msg={type:type,id:id};if(payload)for(var k in payload)msg[k]=payload[k];parent.postMessage(msg,"*");});}
 function fetchPath(path){return send("cobblr:fetch",{path:path});}
 function invoke(actionId,opts){opts=opts||{};return send("cobblr:invoke",{actionId:actionId,entityKind:opts.entityKind||"",entityId:opts.entityId||"",args:opts.args||null,photo:opts.photo||null,photoName:opts.photoName||null});}
@@ -797,6 +809,8 @@ me:function(){return fetchPath("/me/capabilities");},
 can:function(actionId){return window.cobblr.me().then(function(c){return !!c&&(c.all===true||((c.grants||[]).indexOf(actionId)>=0));});},
 invoke:invoke,
 action:invoke,
+source:function(name,args){return send("cobblr:source",{source:name,args:args||{}});},
+sources:function(){return send("cobblr:source",{list:true});},
 image:function(path){if(!path)return Promise.resolve(null);return send("cobblr:image",{path:path}).then(function(r){return (r&&r.dataUrl)||null;}).catch(function(){return null;});},
 appLoad:function(key){return send("cobblr:appdata",{op:"load",key:key}).then(function(r){return r?r.value:null;});},
 appSave:function(key,value,options){var payload={op:"save",key:key,value:value};if(options&&Object.prototype.hasOwnProperty.call(options,"opened"))payload.opened=options.opened;return send("cobblr:appdata",payload);},
@@ -834,6 +848,26 @@ export function CustomBlock({
   // A token the app could not get is said, never an endless Loading: a guest's
   // app sat there behind a sheet about something they had not done (#6044).
   const [startError, setStartError] = useState<string | null>(null);
+  // What this workspace lets an app read beyond records (app-sources): the
+  // bridge binds `cobblr.source(name)` against it and the typed methods are
+  // made from it. A list that cannot be read leaves the bridge without them.
+  const [sources, setSources] = useState<AppSourceListing[]>([]);
+  const sourcesRef = useRef<AppSourceListing[]>([]);
+  const [sourcesRead, setSourcesRead] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.resolve()
+      .then(() => api.listAppSources(slug))
+      .then((r) => {
+        if (!alive) return;
+        sourcesRef.current = r.items;
+        setSources(r.items);
+      })
+      .catch(() => {})
+      .finally(() => { if (alive) setSourcesRead(true); });
+    return () => { alive = false; };
+  }, [slug]);
 
   useEffect(() => {
     let alive = true;
@@ -869,8 +903,10 @@ export function CustomBlock({
         key?: string;
         value?: unknown;
         opened?: unknown;
+        source?: string;
+        list?: boolean;
       };
-      const KNOWN = ["cobblr:fetch", "cobblr:invoke", "cobblr:image", "cobblr:appdata"];
+      const KNOWN = ["cobblr:fetch", "cobblr:invoke", "cobblr:image", "cobblr:appdata", "cobblr:source"];
       if (!m || !m.type || !KNOWN.includes(m.type)) return;
       const reply = (payload: Record<string, unknown>) =>
         ifr.contentWindow?.postMessage({ type: "cobblr:result", id: m.id, ...payload }, "*");
@@ -903,6 +939,18 @@ export function CustomBlock({
             });
             const data = await res.json().catch(() => null);
             reply({ ok: res.ok, data, error: res.ok ? undefined : "request failed" });
+          } else if (m.type === "cobblr:source") {
+            // DECLARED SOURCES: a read of something a module or the kernel
+            // declares an app may read (the floor, activity, what needs the
+            // owner). The Player reads its route as the viewer with the scoped
+            // token, GET only, and a read the viewer may not make comes back as
+            // a sentence saying so. The server's allowlist is the same registry.
+            if (m.list) {
+              reply({ ok: true, data: sourcesRef.current.map((s) => ({ source: s.source, label: s.label, description: s.description, method: s.method ?? null, enabled: s.enabled })) });
+            } else {
+              const read = await readSourceForApp({ slug, token, sources: sourcesRef.current, name: String(m.source ?? ""), args: m.args });
+              reply(read.ok ? { ok: true, data: read.data } : { ok: false, error: read.error, code: read.code });
+            }
           } else if (m.type === "cobblr:image") {
             // IMAGE READS — an entity's `image_path` (core-files raw) fetched
             // with the scoped token and returned as a data URL, so a sandboxed
@@ -1001,7 +1049,7 @@ export function CustomBlock({
       ? FONT_STACKS[theme.font]
       : "system-ui,-apple-system,sans-serif";
   const fontFace = fontFaceCss(theme) ?? "";
-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><style>${fontFace}body{font-family:${bodyFont};margin:0;padding:14px;color:${bodyText};background:${bodyBg};font-size:14px}</style>${SDK_SCRIPT}</head><body>${html}</body></html>`;
+  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><style>${fontFace}body{font-family:${bodyFont};margin:0;padding:14px;color:${bodyText};background:${bodyBg};font-size:14px}</style>${SDK_SCRIPT}${sourceMethodsScript(sources)}</head><body>${html}</body></html>`;
   // FROM A URL, NOT srcdoc (#3300). A srcdoc document inherits this page's
   // Content-Security-Policy, so with `script-src 'self'` enforced the SDK and
   // the author's scripts are both refused and every custom block goes blank.
@@ -1030,7 +1078,7 @@ export function CustomBlock({
         This app could not start: {startError}
       </div>
     );
-  if (!ready || (!frameUrl && !frameError))
+  if (!ready || !sourcesRead || (!frameUrl && !frameError))
     return (
       <div className={frameClass + " flex items-center justify-center text-xs text-faint italic"} style={frameStyle}>
         Loading…

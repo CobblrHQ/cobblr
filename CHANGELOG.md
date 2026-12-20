@@ -27,10 +27,16 @@ User-facing changes, newest first. Dates are release dates.
 
 ## 2026-12-17
 
+### Security
+- An app's sign-in can no longer run an action that starts, pauses or stops a machine; before, an app could press Start on a printer the person using it could start.
+
 ### Features
+- Apps can show print history, the activity feed and what needs the owner, and the activity feed can be narrowed to one module or kind of record. Custom code reads them with cobblr.printHistory(), cobblr.activity() and cobblr.attention().
+- Apps can show the printer farm: a card for each printer with its state, progress, temperatures, bed and camera picture, and custom code can read it with cobblr.floor(). An app can look at machines but never start, pause or stop one.
 - Your AI assistant can build, check, change and remove apps for you; custom code it writes waits for the owner to allow it, and a block whose view is gone says so.
 - A field now says Saved with an Undo as it saves, and a machine's serial number and address stay locked until you press Edit, then ask before changing.
 - Each printer's bed now reads Printing, Needs clearing or Clear, the next print starts only from Clear, and the card says what happened to each print's parts.
+- Print updates can make a Discord channel for each printer, and Setup links a Discord server and shows which of its channels Cobblr manages.
 - An assistant connected over MCP can now run a short read-only script that searches, joins and counts for it, so a question that took many tool calls takes one and only the answer comes back.
 - You can let one connected assistant start a print on a Bambu printer when you tell it to, with a switch per assistant that is off until you turn it on.
 - Printers with a camera can keep a timelapse of every print, whoever started it, with a video on the print's history entry. It is off until you turn it on, and print-update rules can now cover printers by tag or family and keep what they post.

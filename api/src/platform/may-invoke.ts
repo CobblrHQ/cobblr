@@ -10,6 +10,7 @@
 // and the door cannot disagree. The guard drives both for every role
 // (api/tests/an-action-offered-is-an-action-allowed.test.ts).
 
+import { serviceMovesAMachine } from "@cobblr/platform-contract/service-consent";
 import { effectNeedsAPerson } from "@cobblr/platform-contract/action-consent";
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
 import { platform } from "@cobblr/platform-contract";
@@ -75,6 +76,9 @@ export interface InvokeRefusal {
   body: { error: Record<string, unknown> };
 }
 
+/** What an app is told when it asks to start, pause or stop a machine. */
+export const MACHINE_FROM_AN_APP = "An app can show the machines but cannot start, pause or stop one. Run it from the workspace itself.";
+
 const refuse = (status: number, error: Record<string, unknown>): InvokeRefusal => ({ status, body: { error } });
 
 /** Whether an assistant is the one asking: an MCP or connector session, or
@@ -92,6 +96,10 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
   if (asker.appScope) {
     const refusal = appTokenInvokeRefusal(actionId, args, [...(asker.appEditKinds ?? [])]);
     if (refusal) return refuse(403, { code: "app_token_out_of_scope", message: refusal });
+    // An app reads the machines (the floor, a camera frame) and never runs one:
+    // start, pause and stop wait for a decision on who may press them from an app.
+    const safety = await once(asker, `safety:${actionId}`, () => actionSafety(actionId));
+    if (safety?.effect && serviceMovesAMachine(safety.effect)) return refuse(403, { code: "app_token_out_of_scope", message: MACHINE_FROM_AN_APP });
   }
   // A personal token that may change only records never changes the workspace (#7138, #7343, #7356).
   if (asker.tokenAccess === "change" && actionChangesWorkspace(actionId)) return refuse(403, { code: "token_access", message: accessMessage("change") });

@@ -957,7 +957,11 @@ orgsRouter.get("/:slug/activity", requireAuth, withTenant, async (req, res, next
             s === "session" || s === "api_token" || s === "system"))
       : undefined;
     const apiTokenId = typeof req.query.api_token_id === "string" ? req.query.api_token_id : undefined;
-    const entityType = typeof req.query.entity_type === "string" ? req.query.entity_type : undefined;
+    // `kind` is how an app names a kind ("digifab:job", or a bare "job"); it narrows by the module and type the log keeps.
+    const kindParam = typeof req.query.kind === "string" ? /^(?:([a-z0-9][a-z0-9_-]*):)?([a-z0-9_-]+)$/.exec(req.query.kind) : null;
+    const entityType = typeof req.query.entity_type === "string" ? req.query.entity_type : kindParam?.[2];
+    const moduleParam = typeof req.query.module === "string" ? req.query.module : kindParam?.[1];
+    const moduleName = moduleParam && /^[a-z0-9][a-z0-9_-]*$/.test(moduleParam) ? moduleParam : undefined;
     // Older than this entry: the log is newest-first by id, so the last id of
     // a page is where the next one starts, and new entries arriving meanwhile
     // cannot shift it.
@@ -977,7 +981,7 @@ orgsRouter.get("/:slug/activity", requireAuth, withTenant, async (req, res, next
     const ownId = entityType && entityId && !entityKind ? entityId : undefined;
     // Only a box that hands out sandboxes has hand-over rows to look for.
     const fromId = sandboxEnabled() ? await handedOverId(req.tenant!.org.id) : null;
-    const filters = { orgId: req.tenant!.org.id, ...(fromId != null ? { fromId } : {}), limit, actions, authMethods, apiTokenId, entityType, ...(ownId ? { entityId: ownId } : {}), ...(entity ? { entity } : {}) };
+    const filters = { orgId: req.tenant!.org.id, ...(fromId != null ? { fromId } : {}), limit, actions, authMethods, apiTokenId, entityType, ...(moduleName ? { moduleName } : {}), ...(ownId ? { entityId: ownId } : {}), ...(entity ? { entity } : {}) };
     const [items, total] = await Promise.all([
       activity.list({ ...filters, ...(Number.isSafeInteger(before) && before > 0 ? { cursorBeforeId: before } : {}) }),
       activity.count(filters),

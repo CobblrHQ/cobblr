@@ -6,6 +6,7 @@
 // ./drivers; this is the connection registry + its HTTP surface.
 
 import { defineModule } from "@cobblr/platform-contract";
+import { DIGIFAB_APP_SOURCES } from "./app-sources.js";
 import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } from "./families/manifests.js";
 
 export default defineModule({
@@ -198,6 +199,8 @@ export default defineModule({
   ],
 
   exposes: {
+    // What an app may read: the floor, a camera picture, the print history.
+    appSources: DIGIFAB_APP_SOURCES,
     // What the print events carry for the stock wires: partId, delta and
     // reason only when the job named a material.
     eventPayloads: {

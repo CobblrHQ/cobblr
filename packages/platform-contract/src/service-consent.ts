@@ -149,6 +149,12 @@ export function serviceWaitsForAPerson(effect: ServiceEffect | string): boolean 
   return serviceConsent(effect, "cobb", { writeMode: "auto" }).verdict !== "run";
 }
 
+/** Whether a job of this effect starts, pauses or stops a machine. A door that may only look
+ *  at the machines (an app's sign-in) refuses these, and reads the rule here. */
+export function serviceMovesAMachine(effect: ServiceEffect | string): boolean {
+  return effect === "physical" || effect === "stops";
+}
+
 /** Whether an effect is the one that starts or moves a machine. The owner's
  *  start switch (assistant-start.ts) opens only an action that is this, so a
  *  declaration of `ownerMayAllow` on a non-physical action opens nothing. */

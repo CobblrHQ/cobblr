@@ -38,6 +38,17 @@ export const Block = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("markdown"), body: z.string().max(20_000) }),
   z.object({ type: z.literal("scan") }),
+  // A block that shows something a module or the kernel declares an app may
+  // read (the printer farm, the activity feed, what needs the owner): `source`
+  // names it (`module:id`), `options` narrows it (`module`, `kind`, `limit`).
+  // core-apps names no source: the list is whatever is declared
+  // (platform().appSources), so a module that joins later needs no change here.
+  z.object({
+    type: z.literal("source"),
+    source: z.string().regex(/^[a-z0-9][a-z0-9_-]*:[a-z][a-z0-9-]*$/, "a source is named module:id"),
+    title: z.string().max(160).optional(),
+    options: z.record(z.union([z.string().max(200), z.number(), z.boolean()])).refine((o) => Object.keys(o).length <= 12, "at most 12 options").optional(),
+  }),
   // Tier B — a custom, author/AI-written frontend bundle (HTML+JS) the
   // App Player renders in a SANDBOXED iframe. The bundle never holds a
   // token nor calls the API directly: it requests reads via postMessage
@@ -147,6 +158,7 @@ export async function appReferentialErrors(orgId: string, pages: z.infer<typeof 
   // bare module registry rejected the platform's own output as unknown_kind.
   const kinds = await platform().entities.listKindsForOrg(orgId);
   const kindIds = new Set(kinds.map((k) => k.id));
+  const declared = pages.some((pg) => pg.blocks.some((b) => b.type === "source")) ? new Set((await platform().appSources.list(orgId)).filter((s) => s.block).map((s) => s.source)) : new Set<string>();
   // Cache applicable-action ids per kind so we don't re-resolve per block.
   const actionsByKind = new Map<string, Set<string>>();
   const actionsFor = async (kind: string): Promise<Set<string>> => {
@@ -162,6 +174,9 @@ export async function appReferentialErrors(orgId: string, pages: z.infer<typeof 
     for (let b = 0; b < blocks.length; b++) {
       const block = blocks[b]!;
       const at = `pages[${p}].blocks[${b}]`;
+      if (block.type === "source" && !declared.has(block.source)) {
+        errors.push({ path: `${at}.source`, code: "unknown_source", message: `"${block.source}" is not a source an app can show. Use one listed by GET /modules/core-apps/sources that has a block.` });
+      }
       if ((block.type === "record" || block.type === "form") && !kindIds.has(block.kind)) {
         errors.push({ path: `${at}.kind`, code: "unknown_kind", message: `Entity kind "${block.kind}" doesn't exist. Use one of the kinds listed in the context.` });
       }

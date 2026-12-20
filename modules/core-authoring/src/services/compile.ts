@@ -511,6 +511,9 @@ THE \`window.cobblr\` BRIDGE your code may call (all return Promises):
 - cobblr.can(actionId) — boolean: may the viewer run this action
 - cobblr.invoke(actionId, { entityKind, entityId, args }) — run an action (a write)
 - cobblr.appLoad(key) / cobblr.appSave(key, value) — this app's OWN private key/value store (use this for the app's saved state; it can't touch real entities)
+- cobblr.floor() — every printer's live state, file, progress, temperatures, bed and whether it has a camera (read-only; it rejects with a sentence when the viewer may not see the floor)
+- cobblr.printHistory({ days, printer, limit }) / cobblr.activity({ module, kind, limit }) / cobblr.attention() — recent prints, what was done in the workspace, what needs the owner (read-only)
+- cobblr.cameraFrame(printer) — a data-URL picture from a printer's camera, or null. An app can look at machines but never start, pause or stop one.
 - cobblr.mount(el, loader, render) — optional helper: shows loading/error around an async loader
 
 THE USER WANTS AN APP THAT:

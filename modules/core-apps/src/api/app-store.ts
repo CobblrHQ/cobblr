@@ -119,7 +119,7 @@ export async function otherMembers(orgId: string): Promise<number> {
   return Number(row?.n ?? 0);
 }
 
-const viewOnly = (errors: AppValidationError[]) => errors.filter((e) => e.code === "unknown_view" || e.code === "unknown_field");
+const viewOnly = (errors: AppValidationError[]) => errors.filter((e) => e.code === "unknown_view" || e.code === "unknown_field" || e.code === "unknown_source");
 
 function viewRefusal(errors: AppValidationError[]): Refusal {
   const first = errors[0]!;

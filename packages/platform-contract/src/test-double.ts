@@ -35,6 +35,7 @@ export const PLATFORM_NAMESPACES = [
   "actions",
   "panels",
   "parts",
+  "appSources",
   "live",
   "templates",
   "wires",

@@ -5,6 +5,7 @@
 // tenant routing (milestone 3). Here we just establish "who is this
 // person and are they still active."
 
+import { appSourcePathAllowed } from "../platform/app-sources.js";
 import { shareViewPathAllowed, SHARE_VIEW_BLOCKED, SHARE_VIEW_READ_ONLY } from "@cobblr/platform-contract/share-view";
 import { isMcpProxyCall } from "./mcp-proxy.js";
 import { aiDoorOf, DOOR_HEADER, type AiDoor } from "@cobblr/platform-contract/ai-door";
@@ -108,7 +109,7 @@ function orgRelativePath(originalUrl: string): string | null {
   if (!m) return null; // not an org-scoped path → not reachable by an app token
   return m[1] ?? "/";
 }
-function appTokenPathAllowed(method: string, rel: string, appScope: string): boolean {
+export function appTokenPathAllowed(method: string, rel: string, appScope: string): boolean {
   if (rel.includes("..")) return false;
   // An app's OWN key/value scratchpad (cobblr.appLoad/appSave) — scoped to the
   // token's app slug so one app can't read/write another's bag.
@@ -123,6 +124,12 @@ function appTokenPathAllowed(method: string, rel: string, appScope: string): boo
       // app can render garment/part photos via the scoped token (member-bounded;
       // the raw handler enforces its own access). Read-only, GET-only.
       /^\/modules\/core-files\/files\/[^/]+\/raw(\?|$)/.test(rel) ||
+      // The data sources a module or the kernel declares an app may read (the
+      // floor, the activity feed, what needs the owner: app-sources.ts), and the
+      // list that names them. Read from the registry, so a module that declares
+      // one is reachable with no change here. GET only, as the viewer.
+      rel === "/modules/core-apps/sources" ||
+      appSourcePathAllowed(rel) ||
       ownData
     );
   }

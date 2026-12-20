@@ -2,6 +2,7 @@ import type { PlatformAccounts, PlatformEntitlements, PlatformMetering, Platform
 import type { PlatformActions } from "@cobblr/platform-contract/module-actions";
 import type { PlatformActivity, PlatformDeletedRecords, PlatformDispositions, PlatformEvents } from "@cobblr/platform-contract/activity-and-events";
 import type { PlatformAddresses } from "@cobblr/platform-contract/overdue-and-addresses";
+import type { PlatformAppSources } from "@cobblr/platform-contract/app-sources";
 import type { PlatformAi } from "@cobblr/platform-contract/ai";
 import type { PlatformAuth, PlatformQueue } from "@cobblr/platform-contract/queue-and-auth";
 import type { PlatformCalendar } from "@cobblr/platform-contract/calendar";
@@ -49,6 +50,8 @@ export interface Platform {
   actions: PlatformActions;
   panels: PlatformPanels;
   parts: PlatformParts;
+  /** What an app may read beyond records, as modules and the kernel declare it (app-sources.ts). */
+  appSources: PlatformAppSources;
   live: PlatformLive;
   templates: PlatformTemplates;
   wires: PlatformWires;

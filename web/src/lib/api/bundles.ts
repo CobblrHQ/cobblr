@@ -1,5 +1,6 @@
 import type { FieldDefType, FieldRole } from "@cobblr/platform-contract/field-vocabulary";
 import type { FactScope } from "@cobblr/platform-contract/fact-scope";
+import type { AppSourceListing } from "@cobblr/platform-contract/app-sources";
 import { request } from "./client";
 import type { BundleInstallSummary } from "./workspace";
 import type { BundleValidation } from "./authoring";
@@ -103,6 +104,7 @@ export type AppBlock =
   | { type: "stat"; view_id: string; agg: "count" | "sum"; field?: string; times?: string; label?: string }
   | { type: "markdown"; body: string }
   | { type: "scan" }
+  | { type: "source"; source: string; title?: string; options?: Record<string, string | number | boolean> }
   | { type: "custom"; html: string; height?: number }
   /** What the server sends in place of custom code the owner has not allowed
    *  yet, to anyone it may not run for. Never written back. */
@@ -760,6 +762,13 @@ export const bundlesApi = {
       "POST",
       `/orgs/${slug}/modules/core-apps/apps/${appSlug}/token`,
     ),
+  /** The data sources a module or the kernel declares an app may read, with
+   *  whether each module is on here (packages/platform-contract app-sources). */
+  listAppSources: (slug: string) =>
+    request<{ items: AppSourceListing[] }>("GET", `/orgs/${slug}/modules/core-apps/sources`),
+  /** One read of a declared source, as the signed-in person: `path` is the
+   *  workspace-relative route the source binds (`bindAppSource`). */
+  readAppSource: (slug: string, path: string) => request<unknown>("GET", `/orgs/${slug}${path}`),
   /** POST to a module path supplied by that module's own action result (the
    *  `ui.print` directive's record callback). Constrained to /modules/ so a
    *  malformed directive cannot be pointed at an arbitrary platform route. */

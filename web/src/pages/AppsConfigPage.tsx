@@ -23,9 +23,11 @@ import {
   type WorkspaceApp,
   type WorkspaceAppMeta,
 } from "../lib/api";
+import type { AppSourceListing } from "@cobblr/platform-contract/app-sources";
 
-/** The blocks a person adds: custom_waiting is only what the server sends for held code. */
-type AuthorableType = Exclude<AppBlock["type"], "custom_waiting">;
+/** The blocks a person adds: custom_waiting is only what the server sends for held code, and
+ *  `source` blocks are offered one per declared source (below), not as one type. */
+type AuthorableType = Exclude<AppBlock["type"], "custom_waiting" | "source">;
 const BLOCK_TYPES: AuthorableType[] = [
   "markdown",
   "view",
@@ -61,6 +63,14 @@ export function AppsConfigPage() {
   const kinds = useQuery({
     queryKey: ["config-kinds", slug],
     queryFn: () => api.listEntityKinds(slug),
+    enabled: !!slug,
+  });
+  // What an app may show beyond records: a block per source a module or the
+  // kernel declares, so a module that declares one is offered here with no
+  // change to this page (app-sources).
+  const appSources = useQuery({
+    queryKey: ["app-sources", slug],
+    queryFn: () => api.listAppSources(slug),
     enabled: !!slug,
   });
   const grantable = useQuery({
@@ -123,9 +133,9 @@ export function AppsConfigPage() {
   const updatePage = (pi: number, patch: Partial<AppPage>) =>
     editing && setPages(editing.pages.map((p, i) => (i === pi ? { ...p, ...patch } : p)));
   const removePage = (pi: number) => editing && setPages(editing.pages.filter((_, i) => i !== pi));
-  const addBlock = (pi: number, type: AuthorableType) => {
+  const addBlock = (pi: number, type: AuthorableType | "source", source?: string) => {
     if (!editing) return;
-    const fresh = defaultBlock(type);
+    const fresh: AppBlock = type === "source" ? { type, source: source ?? "" } : defaultBlock(type);
     updatePage(pi, { blocks: [...editing.pages[pi]!.blocks, fresh] });
   };
   const updateBlock = (pi: number, bi: number, block: AppBlock) =>
@@ -323,6 +333,7 @@ export function AppsConfigPage() {
                           slug={slug}
                           appSlug={editing.slug}
                           appTheme={editing.theme ?? null}
+                          sources={appSources.data?.items ?? []}
                         />
                       </div>
                       <button type="button" onClick={() => removeBlock(pi, bi)} aria-label="Remove block" title="Remove block" className="text-faint hover:text-ember-500 p-1">
@@ -340,6 +351,17 @@ export function AppsConfigPage() {
                         className="text-[11px] px-2 py-0.5 rounded border border-line dark:border-slate-700 text-accent hover:bg-subtle dark:hover:bg-slate-800"
                       >
                         + {t}
+                      </button>
+                    ))}
+                    {(appSources.data?.items ?? []).filter((src) => src.block).map((src) => (
+                      <button
+                        key={src.source}
+                        type="button"
+                        onClick={() => addBlock(pi, "source", src.source)}
+                        title={src.block!.description}
+                        className="text-[11px] px-2 py-0.5 rounded border border-line dark:border-slate-700 text-accent hover:bg-subtle dark:hover:bg-slate-800"
+                      >
+                        + {src.block!.label.toLowerCase()}
                       </button>
                     ))}
                   </div>
@@ -380,6 +402,36 @@ function defaultBlock(type: AuthorableType): AppBlock {
   }
 }
 
+const SOURCE_OPTIONS: Record<string, Array<{ name: string; label: string; numeric?: boolean }>> = {
+  farm: [{ name: "connection", label: "Only this connection (name or id)" }],
+  history: [{ name: "days", label: "Days back (1 to 365)", numeric: true }, { name: "printer", label: "Only this printer (name or id)" }, { name: "limit", label: "Prints shown", numeric: true }],
+  activity: [{ name: "module", label: "Only this module (e.g. digifab)" }, { name: "kind", label: "Only this kind (e.g. job)" }, { name: "limit", label: "Rows shown", numeric: true }],
+  attention: [],
+};
+
+/** A block that shows a declared source: what it is, and the options its renderer takes. */
+function SourceBlockEditor({ block, sources, onChange, inputCls }: { block: Extract<AppBlock, { type: "source" }>; sources: AppSourceListing[]; onChange: (b: AppBlock) => void; inputCls: string }) {
+  const src = sources.find((s) => s.source === block.source);
+  const fields = SOURCE_OPTIONS[src?.block?.renderer ?? ""] ?? [];
+  const set = (name: string, value: string, numeric?: boolean) => {
+    const next = { ...(block.options ?? {}) };
+    if (value === "") delete next[name];
+    else next[name] = numeric && Number.isFinite(Number(value)) ? Number(value) : value;
+    onChange({ ...block, options: Object.keys(next).length ? next : undefined });
+  };
+  return (
+    <div className="space-y-1">
+      <div className="text-[11px] text-content dark:text-mortar-200">{src?.block?.label ?? block.source}</div>
+      {src && !src.enabled && <div className="text-[10px] text-ember-600 dark:text-ember-400">{src.label} is not turned on in this workspace, so this block says so until it is.</div>}
+      {!src && <div className="text-[10px] text-ember-600 dark:text-ember-400">This workspace does not offer "{block.source}".</div>}
+      <input aria-label="Block title" value={block.title ?? ""} onChange={(e) => onChange({ ...block, title: e.target.value || undefined })} placeholder="Title (optional)" className={inputCls} />
+      {fields.map((f) => (
+        <input key={f.name} aria-label={f.label} value={String(block.options?.[f.name] ?? "")} onChange={(e) => set(f.name, e.target.value, f.numeric)} placeholder={f.label} className={inputCls} />
+      ))}
+    </div>
+  );
+}
+
 function BlockEditor({
   block,
   views,
@@ -388,7 +440,9 @@ function BlockEditor({
   slug,
   appSlug,
   appTheme,
+  sources,
 }: {
+  sources: AppSourceListing[];
   block: AppBlock;
   views: { id: string; name: string; entity_kind: string }[];
   kinds: string[];
@@ -464,6 +518,7 @@ function BlockEditor({
         <KindSelect value={block.kind} onPick={(v) => onChange({ ...block, kind: v })} />
       )}
       {block.type === "scan" && <div className="text-[11px] text-faint italic">scanner link - no config</div>}
+      {block.type === "source" && <SourceBlockEditor block={block} sources={sources} onChange={onChange} inputCls={inputCls} />}
       {block.type === "custom" && (
         <div className="space-y-1">
           <div className="text-[10px] text-faint">
