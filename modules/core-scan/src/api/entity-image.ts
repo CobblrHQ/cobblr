@@ -138,7 +138,8 @@ entityImageRouter.get(
 );
 
 // AI-REACH: exempt — sets a record's picture from a photo a person took or
-// uploaded; the assistant holds no image bytes
+// uploaded; the assistant uploads one with core-files:upload-photo and sets it
+// with core-scan:set-photo
 entityImageRouter.post(
   "/entity-image",
   asyncHandler(async (req, res) => {
@@ -244,7 +245,7 @@ const MainBody = z
     image_path: imagePathField(2000).nullable().optional(),
   })
   .refine((b) => b.file_id !== undefined || b.image_path !== undefined, { message: "file_id or image_path is required" });
-// AI-REACH: exempt — the star on a record's photo tile and its Undo, a person choosing which of their own pictures leads; the assistant sets a record's picture through update_record
+// AI-REACH: exempt — the star on a record's photo tile and its Undo, a person choosing which of their own pictures leads; the assistant sets a record's picture through core-scan:set-photo
 entityImageRouter.post(
   "/entity-image/main",
   asyncHandler(async (req, res) => {

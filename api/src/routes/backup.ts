@@ -802,8 +802,18 @@ backupRouter.patch("/destinations/:id", requireAuth, withTenant, async (req, res
     // (so a plain field edit with the secret left blank preserves it).
     if (body.data.config !== undefined) {
       const { publicConfig, secrets } = splitSecrets(existing.driver, body.data.config);
-      patch.config = sql`${JSON.stringify(publicConfig)}::jsonb`;
       const allCreds = { ...secrets, ...(body.data.credentials ?? {}) };
+      // The saved keys go to whatever address is saved: a new address needs the
+      // keys typed again, so an edit can never aim the stored ones elsewhere.
+      const endpointOf = (c: unknown): string => {
+        const e = (c as { endpoint?: unknown } | null)?.endpoint;
+        return typeof e === "string" ? e.trim().replace(/\/+$/, "").toLowerCase() : "";
+      };
+      if (endpointOf(publicConfig) !== endpointOf(existing.config) && !Object.keys(allCreds).length) {
+        res.status(400).json({ error: { code: "keys_needed", message: "Changing the endpoint needs the access keys entered again." } });
+        return;
+      }
+      patch.config = sql`${JSON.stringify(publicConfig)}::jsonb`;
       if (Object.keys(allCreds).length) patch.credentials_enc = await encryptDestCredentials(orgId, allCreds);
     } else if (body.data.credentials !== undefined) {
       patch.credentials_enc = Object.keys(body.data.credentials).length ? await encryptDestCredentials(orgId, body.data.credentials) : "";

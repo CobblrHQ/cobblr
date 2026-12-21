@@ -55,7 +55,6 @@ const NEWEST_MAX_OUTPUT = 128_000;
 const ANTHROPIC_MAX_OUTPUT: Readonly<Record<string, number>> = {
   "claude-opus-4-5": 64_000,
   "claude-haiku-4-5": 64_000,
-  "claude-sonnet-4-5": 64_000,
 };
 export function anthropicMaxOutput(model: string): number {
   return ANTHROPIC_MAX_OUTPUT[anthropicAlias(model)] ?? NEWEST_MAX_OUTPUT;
@@ -122,12 +121,13 @@ export const ANTHROPIC_DEFAULT_FAMILY: Partial<Record<AiCapability, string>> = {
  *  recorded listing it is tested against. */
 export const ANTHROPIC_FALLBACK_MODELS: readonly AiListedModel[] = [
   { id: "claude-haiku-5-5", label: "Haiku 5.5", vision: true },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6", vision: true },
+  { id: "claude-opus-5-6", label: "Opus 5.6", vision: true },
   { id: "claude-sonnet-5-5", label: "Sonnet 5.5", vision: true },
   { id: "claude-opus-5-5", label: "Opus 5.5", vision: true },
+  { id: "claude-fable-5-2", label: "Fable 5.2", vision: true },
   { id: "claude-fable-5-1", label: "Fable 5.1", vision: true },
   { id: "claude-haiku-4-5", label: "Haiku 4.5", vision: true },
-  { id: "claude-sonnet-4-5", label: "Sonnet 4.5", vision: true },
-  { id: "claude-opus-4-5", label: "Opus 4.5", vision: true },
 ];
 
 /** Cents per million tokens. `over` is a higher rate the whole call pays once
@@ -137,19 +137,21 @@ export const ANTHROPIC_FALLBACK_MODELS: readonly AiListedModel[] = [
 export type ModelPrice = { input: number; output: number; over?: { above: number; input: number; output: number } } | "unknown";
 
 export const ANTHROPIC_PRICES: Readonly<Record<string, ModelPrice>> = {
+  "claude-fable-5-2": { input: 800, output: 4000 },
   "claude-fable-5-1": { input: 1000, output: 5000 },
   "claude-fable-5": { input: 1000, output: 5000 },
+  "claude-opus-5-6": { input: 400, output: 2000 },
   "claude-opus-5-5": { input: 400, output: 2000 },
   "claude-opus-5": { input: 500, output: 2500 },
   "claude-opus-4-8": { input: 500, output: 2500 },
   "claude-opus-4-7": { input: 500, output: 2500 },
   "claude-opus-4-6": { input: 500, output: 2500 },
-  "claude-opus-4-5": { input: 500, output: 2500 },
+  "claude-sonnet-5-6": { input: 200, output: 1000 },
   "claude-sonnet-5-5": { input: 200, output: 1000 },
   "claude-sonnet-5": { input: 200, output: 1000 },
   "claude-sonnet-4-6": { input: 300, output: 1500 },
-  "claude-sonnet-4-5": { input: 300, output: 1500 },
   "claude-haiku-5-5": { input: 10, output: 50, over: { above: 100_000, input: 50, output: 250 } },
+  "claude-opus-4-5": { input: 500, output: 2500 },
   "claude-haiku-4-5": { input: 100, output: 500 },
 };
 

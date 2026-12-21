@@ -146,6 +146,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   station_member_pins: { travels: "never", why: CREDENTIAL },
   station_crews: { travels: "never", why: "who works at a station names the screen's members by their accounts here; a restored workspace's screens are approved again, and their crews named with them" },
   integration_inbound_token_lookup: { travels: "never", why: CREDENTIAL },
+  discord_linked_servers: { travels: "never", why: "a Discord server is linked to one workspace on one server; a restored copy elsewhere must be linked again by its owner, or two workspaces would both manage one server" },
   user_credential_orgs: { travels: "never", why: CREDENTIAL },
   org_personal_documents_reader: { travels: "never", why: "a consent to send personal documents to a cloud company is given by the owner where the workspace runs, never carried in a backup" },
   // The workspace's own outbound email: its provider settings and keys.

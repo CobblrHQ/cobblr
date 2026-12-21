@@ -490,7 +490,7 @@ attachRouter.post(
         // Another place of an item: that place's row goes, through its module's
         // own delete (which unhooks it from the item), and the item stays.
         const target = attached.kind ? await scanTargetOf(ctx.org.id, attached.kind, attached.instance ?? undefined).catch(() => null) : null;
-        const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+        const baseUrl = INTERNAL_API;
         const path = target?.instance
           ? `${baseUrl}/api/v1/orgs/${ctx.org.slug}/instances/${target.instance}/items/${attached.id}`
           : target
@@ -520,7 +520,7 @@ attachRouter.post(
             : `Took the ${Number(attached.qty_added ?? 0)} back off ${restored.title}, and the lot it started.`;
         } else {
           const token = bearer(req) ?? "";
-          const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+          const baseUrl = INTERNAL_API;
           const took = await reverseAttachedQty(ctx.org.id, id, attached, who, {
             baseUrl,
             slug: ctx.org.slug,
@@ -597,7 +597,7 @@ attachRouter.post(
         const token = bearer(req);
         if (token) {
           const released = await claimOrderLine({
-            baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+            baseUrl: INTERNAL_API,
             slug: ctx.org.slug,
             headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
             orderId: receiptOrderId,
@@ -607,7 +607,7 @@ attachRouter.post(
           if (released) note = note ? `${note} Its line on the purchase order is unclaimed again.` : "Its line on the purchase order is unclaimed again.";
           for (const line of await absorbedOrderLines(db, id)) {
             await claimOrderLine({
-              baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+              baseUrl: INTERNAL_API,
               slug: ctx.org.slug,
               headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
               orderId: line.orderId,
@@ -931,7 +931,7 @@ attachRouter.post(
       });
       return;
     }
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     // The entity's CRUD path: instance items live under /instances/:slug/items,
     // everything else under the module's own route (same rule confirm uses).
     const entityPath = instance
@@ -1380,7 +1380,7 @@ attachRouter.post(
       return;
     }
     const { scannable, instance } = target;
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const entityPath = instance
       ? `${baseUrl}/api/v1/orgs/${ctx.org.slug}/instances/${instance}/items/${parsed.data.entity_id}`
       : `${baseUrl}/api/v1/orgs/${ctx.org.slug}/modules/${scannable.createEndpoint}/${parsed.data.entity_id}`;

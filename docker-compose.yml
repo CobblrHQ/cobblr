@@ -40,8 +40,8 @@ services:
       # place on boot — see docker/db-auto-upgrade.sh.
       - ./data/postgres:/var/lib/postgresql
     ports:
-      # Exposed on the host so you can connect with psql / a GUI.
-      - "5432:5432"
+      # Reachable from this machine only, for psql / a GUI. Never the network.
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cobblr} -d ${POSTGRES_DB:-cobblr_meta}"]
       interval: 5s
@@ -55,7 +55,12 @@ services:
       context: .
       dockerfile: docker/api.Dockerfile
     environment:
-      NODE_ENV: ${NODE_ENV:-development}
+      # Production unless you say otherwise: a server nobody marked is the one that must be safe.
+      # Local development sets NODE_ENV=development and COBBLR_DEV_TOKENS=true in .env (see .env.example).
+      NODE_ENV: ${NODE_ENV:-production}
+      # DEVELOPMENT ONLY: hands reset and signup tokens back in the response, opens signup, drops the
+      # rate limits. Refused at boot when the server is production or its address is not this machine.
+      COBBLR_DEV_TOKENS: ${COBBLR_DEV_TOKENS:-false}
       # Deploy label for the web's env indicator (navbar tint + chip).
       COBBLR_ENV: ${COBBLR_ENV:-development}
       COBBLR_MEMORY_LOG_S: ${COBBLR_MEMORY_LOG_S:-}
@@ -94,11 +99,11 @@ services:
       CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-}
       # Public signup gate. Default off in prod (POST /auth/signup
       # returns 403); flip via .env to open self-service signup.
-      # Dev default: unset → falls back to NODE_ENV check (open in dev).
+      # Unset → closed, unless COBBLR_DEV_TOKENS=true (local development).
       PUBLIC_SIGNUP_ENABLED: ${PUBLIC_SIGNUP_ENABLED:-}
       # Self-serve "invite a friend to their own Cobblr" (owners minting
       # own-workspace signup invites). The uncontrolled-growth lever, so it's
-      # OFF in prod by default (unset → NODE_ENV check). Set "true" to open it.
+      # OFF by default (unset → closed unless COBBLR_DEV_TOKENS=true). Set "true" to open it.
       COBBLR_SELF_SERVE_INVITES: ${COBBLR_SELF_SERVE_INVITES:-}
       # Box-level barcode resolver (one shared cache + provider chain for
       # every product on the host; see the box.s barcode-resolver service).
@@ -245,6 +250,9 @@ services:
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}
       DISCORD_REDIRECT_URI: ${DISCORD_REDIRECT_URI:-}
+      DISCORD_SERVER_REDIRECT_URI: ${DISCORD_SERVER_REDIRECT_URI:-}
+      COBBLR_DISCORD_BOT_TOKEN: ${COBBLR_DISCORD_BOT_TOKEN:-}
+      COBBLR_DISCORD_BOT_TOKEN_FILE: ${COBBLR_DISCORD_BOT_TOKEN_FILE:-}
       DISCORD_INVITE_URL: ${DISCORD_INVITE_URL:-}
       # "Connect Gmail" (a mailbox Cobblr reads) uses the same Google client as the
       # Drive backup broker above, GOOGLE_OAUTH_CLIENT_ID / _SECRET, and only adds
@@ -341,9 +349,8 @@ services:
       db:
         condition: service_healthy
     ports:
-      # Expose for local-dev curl/postman; in prod only the web
-      # container reaches it.
-      - "4000:4000"
+      # This machine only (curl/postman); the web container reaches it on the compose network.
+      - "127.0.0.1:4000:4000"
     volumes:
       - ./data/sandboxed-modules:/var/cobblr/sandboxed-modules
       - ./data/files:/var/cobblr/files
@@ -362,7 +369,9 @@ services:
     ports:
       # Local dev defaults to 8088 to leave 8080 free for other
       # stacks on the same host. Prod compose can override via WEB_PORT.
-      - "${WEB_PORT:-8088}:8080"
+      # Bound to this machine; put a proxy (Tailscale serve, Caddy) in front to share it,
+      # or set WEB_BIND=0.0.0.0 to publish it on the network on purpose.
+      - "${WEB_BIND:-127.0.0.1}:${WEB_PORT:-8088}:8080"
     restart: unless-stopped
     labels:
       com.centurylinklabs.watchtower.enable: "true"

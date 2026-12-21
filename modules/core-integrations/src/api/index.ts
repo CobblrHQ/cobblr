@@ -12,10 +12,13 @@ import { connectorsRouter } from "./connectors.js";
 import { inboundTokensRouter } from "./inbound-tokens.js";
 import { syncRouter } from "./sync.js";
 import { sourceDefsRouter } from "./source-defs.js";
+import { discordServersRouter } from "./discord-servers.js";
+import { registerDiscordServerActions } from "./discord-actions.js";
 import { register as registerWebhook } from "../connectors/webhook.js";
 import { register as registerHttp } from "../connectors/http.js";
 import { register as registerSlack } from "../connectors/slack.js";
 import { register as registerDiscord } from "../connectors/discord.js";
+import { register as registerDiscordServer } from "../connectors/discord-server.js";
 import { register as registerInboundWebhook } from "../connectors/inbound-webhook.js";
 import { registerSyncInboundHandler } from "../sync/inbound.js";
 import { registerSyncWorker } from "../sync/worker.js";
@@ -37,6 +40,7 @@ registerArchiveSyncConnectionAction();
 registerUnarchiveSyncConnectionAction();
 registerTestSyncConnectionAction();
 registerTestConnectionAction();
+registerDiscordServerActions();
 import { SNIPEIT_MANIFEST } from "../sync/sources/snipeit.js";
 
 let registered = false;
@@ -47,6 +51,7 @@ function registerBuiltins(): void {
   registerHttp();
   registerSlack();
   registerDiscord();
+  registerDiscordServer();
   registerInboundWebhook();
   // Sync sources are declarative manifests. Most are installed per workspace
   // (sync/declarative.ts + api/source-defs.ts); a few first-party ones ship as
@@ -70,5 +75,6 @@ router.use("/connectors", connectorsRouter);
 router.use("/inbound-tokens", inboundTokensRouter);
 router.use("/sync", syncRouter);
 router.use("/sync-sources", sourceDefsRouter);
+router.use("/discord", discordServersRouter);
 
 export default router;

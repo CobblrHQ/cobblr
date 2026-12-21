@@ -17,7 +17,7 @@
 
 import { Router } from "express";
 import { EdgeNotRegistered, platform } from "@cobblr/platform-contract";
-import type { Request } from "express";
+import type { Request, Response } from "express";
 import { tenantContext } from "../db.js";
 import { asyncHandler, requireRole } from "./util.js";
 import { edgeBridgeName, edgeChannelKey, parseBridgeReport, parsePollLanes, parseRelayResponse } from "@cobblr/platform-contract/edge-channel";
@@ -37,11 +37,24 @@ function bridgeOf(req: Request): string | null {
 
 export const edgeRelayRouter = Router({ mergeParams: true });
 
+/** The one check the kernel's wire makes (platform().edge.bridgeCallerRefusal): the bridge's own
+ *  key, never a person's sign-in. Sends the refusal itself. */
+async function bridgeOnly(req: Request, res: Response): Promise<boolean> {
+  const refusal = await platform().edge.bridgeCallerRefusal({
+    channelKey: channelKeyOf(req),
+    role: tenantContext(req).role,
+    session: (req as unknown as { session?: { auth_method?: string; api_token_id: string | null; token_scopes: string[] | null } }).session,
+  });
+  if (!refusal) return true;
+  res.status(refusal.status).json({ error: { code: refusal.code, message: refusal.message } });
+  return false;
+}
+
 // POST /register — the bridge announces itself (Bearer = a workspace API token).
 // AI-REACH: exempt — the bridge announcing itself with its own token: the
 // device wire, never something a person or the assistant starts
 edgeRelayRouter.post("/register", asyncHandler(async (req, res) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  if (!(await bridgeOnly(req, res))) return;
   // Same report as the kernel's /register, so a bridge on this older path is
   // named and described the same way.
   await platform().edge.relayTouch(
@@ -53,7 +66,7 @@ edgeRelayRouter.post("/register", asyncHandler(async (req, res) => {
 
 // GET /poll — long-poll for the next queued request; 204 keep-alive on timeout.
 edgeRelayRouter.get("/poll", asyncHandler(async (req, res) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  if (!(await bridgeOnly(req, res))) return;
   const ac = new AbortController();
   req.on("close", () => ac.abort());
   try {
@@ -70,7 +83,7 @@ edgeRelayRouter.get("/poll", asyncHandler(async (req, res) => {
 // AI-REACH: exempt — the bridge returning a relayed call's result: the
 // device wire, never something a person or the assistant starts
 edgeRelayRouter.post("/respond", asyncHandler(async (req, res) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  if (!(await bridgeOnly(req, res))) return;
   const parsed = parseRelayResponse(req.body);
   if (!parsed) {
     res.status(400).json({ error: { code: "bad_body", message: "id + numeric status required" } });
@@ -83,7 +96,7 @@ edgeRelayRouter.post("/respond", asyncHandler(async (req, res) => {
 // Files through the bridge (the same handler as the kernel wire's /blobs/:id).
 // AI-REACH: exempt the bridge's own file transport (a devices:edge token moving bytes for a relayed call), never an operation a person or Cobb starts
 const blobRoute = asyncHandler(async (req, res) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  if (!(await bridgeOnly(req, res))) return;
   await platform().edge.serveBlob(channelKeyOf(req), String(req.params.id ?? ""), req, res);
 });
 edgeRelayRouter.get("/blobs/:id", blobRoute);

@@ -33,6 +33,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Trash2, Wifi, Printer, Send, RefreshCw, AlertTriangle, Layers, X, Ban, Camera, Pause, Play, Thermometer, Sliders, ShieldCheck } from "lucide-react";
 import { TimelapsePlayer } from "./TimelapsePlayer";
 import { api, fetchAuthBlobUrl, type DigifabFleet, type DigifabFleetDevice, type DigifabDeviceClass, type DigifabHistory, type DigifabDeviceDetail, type DigifabFileInfo } from "../../lib/api";
+import { plannedLine } from "./plannedLine";
+import { PlannedPrintsPanel } from "./PlannedPrintsPanel";
 import { deviceBucket, fleetStatusChip, outOfContactLine } from "../../lib/fleet-status";
 import { BambuConnectWizard } from "../../components/BambuConnectWizard";
 import { BambuSignInAgainButton } from "../../components/BambuSignInAgain";
@@ -1083,6 +1085,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
                 </div>
               );
             })}
+            {!machineIds && <PlannedPrintsPanel slug={slug} />}
             {errored.map((c) => (
               <div key={c.connection_id} className="flex items-center gap-1.5 text-xs text-ember-600 dark:text-ember-500">
                 <AlertTriangle size={13} className="shrink-0" /> {c.label} unreachable - {c.error}
@@ -1650,6 +1653,12 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       {d.next_job && !att && (
         <div className="mt-1 text-[10px] text-faint truncate" title={jobDisplayName(d.next_job)}>
           ⏭ next: <span className="text-muted dark:text-slate-400">{jobDisplayName(d.next_job)}</span>{d.next_job.pooled ? " · pool" : ""}
+        </div>
+      )}
+      {/* Planned — a print task in a project, linked to this printer, while no job is queued for it. */}
+      {!d.next_job && !att && d.planned?.[0] && (
+        <div className="mt-1 text-[10px] text-faint truncate" title={plannedLine(d.planned[0])}>
+          ⏭ planned: <span className="text-muted dark:text-slate-400">{plannedLine(d.planned[0])}</span>
         </div>
       )}
       {camOpen && setsCamera && (

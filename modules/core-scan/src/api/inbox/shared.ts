@@ -101,8 +101,8 @@ registerMatchRunners({
 // BROWSER's origin (nginx forwards `Host: $host`); fetching it from inside the
 // api container is unreachable (ECONNREFUSED → confirm 500) and would leak the
 // token to whatever host the caller named. Mirrors services/enrich.ts. The
-// `x-cobblr-base-url` override stays for isolated-stack e2e (home-life maps
-// :4055→:4000); it's an explicit opt-in, not the default.
+// No request header can name it (the old x-cobblr-base-url override is gone):
+// the base is this process's own origin and nothing else.
 /** Exported so the import path reaches the api by THIS url rather than its own
  *  copy. A second spelling of a base url does not fail loudly - the caller still
  *  runs, just against nothing. */
@@ -175,7 +175,7 @@ export const RecordRef = z.object({ kind: z.string().min(3).max(120), id: z.stri
 
 export function paperworkHttp(req: Parameters<Parameters<typeof asyncHandler>[0]>[0], slug: string) {
   return {
-    baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+    baseUrl: INTERNAL_API,
     slug,
     headers: { Authorization: `Bearer ${bearer(req)}`, "Content-Type": "application/json" },
   };
@@ -400,7 +400,7 @@ export async function destinationTablesFor(req: Request): Promise<ScanResolverTa
     const hit = DEST_TABLES_CACHE.get(ctx.org.id);
     if (hit && Date.now() - hit.at < DEST_TABLES_TTL_MS) return hit.tables;
     try {
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       const tables = destinationTables(await assembleScanMenu(baseUrl, ctx.org.slug, token, ctx.org.id));
       DEST_TABLES_CACHE.set(ctx.org.id, { at: Date.now(), tables });
       return tables;

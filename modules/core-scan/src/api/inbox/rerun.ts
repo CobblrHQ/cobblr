@@ -265,7 +265,7 @@ rerunRouter.post(
         .where("id", "=", id)
         .execute();
       const uidHint = sessionUser(req).id;
-      const baseUrlHint = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrlHint = INTERNAL_API;
       const lookup = (async () => {
         const workDb = (await platform().tenants.getDb(ctx.org.id)) as unknown as typeof db;
         const outcome = await identifyTypedIdentifier({ db: workDb, orgId: ctx.org.id, itemId: id, code, userId: uidHint, fromHint: true });
@@ -385,7 +385,7 @@ rerunRouter.post(
           .where("id", "=", id)
           .execute();
         const uidName = sessionUser(req).id;
-        const baseUrlName = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+        const baseUrlName = INTERNAL_API;
         // DETACHED: a catalog picture for the name; the row keeps its picture until then
         void (async () => {
           try {
@@ -419,7 +419,7 @@ rerunRouter.post(
         return;
       }
       const imageFileId = row.image_file_id;
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       const photoHint = modelHint ?? undefined;
       // Mark the pipeline RUNNING before we return, and clear the terminal
       // markers the last run left behind. Without this the card kept the previous
@@ -581,7 +581,7 @@ rerunRouter.post(
     // refinement, no cache read and no degrade path.
     const replayBarcode = !!rerun?.no_ai;
     const baseUrl =
-      (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      INTERNAL_API;
     if (!replayBarcode) {
     // Bypass the cache by clearing the cache row for this UPC.
     try {
@@ -1549,7 +1549,7 @@ function finishPutBackMatch(req: Request, itemId: string): void {
     userId: sessionUser(req)?.id ?? null,
     orgSlug: ctx.org.slug,
     token,
-    baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+    baseUrl: INTERNAL_API,
     itemId,
     force: true,
     replay: true,

@@ -46,7 +46,7 @@ export async function signSession(userId: string): Promise<string> {
 
 // Capability-scoped app token (H1 Tier B). A SHORT-LIVED token carrying
 // the member's own identity (sub = userId) + an `app:<slug>` audience.
-// It verifies as a normal session (verifySession ignores aud), so every
+// It verifies as a normal session (verifySession accepts this audience), so every
 // call it makes runs as the member — bounded by their capabilities +
 // field-read-scope (H2). It can NEVER exceed the member; the short TTL
 // and audience just limit blast radius + make it auditable. Minted for
@@ -74,7 +74,7 @@ export async function signAppToken(
 
 // MCP read-grant (Ask Cobb over the subscription bridge). A SHORT-LIVED token
 // carrying the member's own identity (sub = userId) + an `mcp-read:<slug>`
-// audience. It verifies as a normal session (verifySession ignores aud), so
+// audience. It verifies as a normal session (verifySession accepts this audience), so
 // every call runs AS the member — bounded by their capabilities + field-read
 // scope. requireAuth clamps it HARD to GET-only workspace reads pinned to
 // <slug> (mcpReadPathAllowed), so a write (POST /actions/invoke) or a different
@@ -199,6 +199,12 @@ export async function verifyImpersonation(token: string): Promise<ImpersonationC
   return { typ: "impersonation", sub, act, org, sid, iat: payload.iat as number, exp: payload.exp as number };
 }
 
+/** The audiences a token may carry and still be a login: none (a session), or
+ *  one of the kinds requireAuth clamps. Every other token signed with this key
+ *  (a stream ticket, an OAuth state, a backup state) names its own door and is
+ *  refused here, so a short-lived grant can never be presented as an account. */
+export const SESSION_AUDIENCE_PREFIXES = ["app:", "mcp-read:", "mcp-write:", "share-view:"] as const;
+
 export async function verifySession(token: string): Promise<SessionClaims> {
   // Pin the algorithm allowlist explicitly — don't rely solely on the
   // symmetric key type to reject RS256/none confusion.
@@ -211,11 +217,14 @@ export async function verifySession(token: string): Promise<SessionClaims> {
   if (payload.typ === "impersonation") {
     throw new TokenRefused("Impersonation token cannot be used as a session");
   }
+  if (payload.aud !== undefined && !(typeof payload.aud === "string" && SESSION_AUDIENCE_PREFIXES.some((p) => (payload.aud as string).startsWith(p)))) {
+    throw new TokenRefused("This token is for something other than signing in");
+  }
   return {
     sub: payload.sub,
     iat: payload.iat as number,
     exp: payload.exp as number,
-    aud: typeof payload.aud === "string" ? payload.aud : Array.isArray(payload.aud) ? payload.aud[0] : undefined,
+    aud: typeof payload.aud === "string" ? payload.aud : undefined,
     ...(typeof payload.ins === "string" ? { ins: payload.ins } : {}),
     ...(Array.isArray(payload.edits) ? { edits: payload.edits.filter((k): k is string => typeof k === "string") } : {}),
   };

@@ -10,6 +10,8 @@ import type { Kysely } from "kysely";
 import { platform, type ResolvedEntity, textSearchWhere } from "@cobblr/platform-contract";
 import type { DigifabDB } from "../db.js";
 import { listMakes } from "./makes.js";
+import { poolGroupCondition } from "../pool-groups.js";
+import { byName } from "@cobblr/platform-contract/name-order";
 
 let registered = false;
 
@@ -53,6 +55,45 @@ export function registerFarmResolvers(): void {
     if (query.q?.trim()) source = source.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["name", "prompt", "material", "outcome"] })!);
     const rows = (await groupListRows(db, source.orderBy("created_at", "desc"), query)) ?? await listMakes(db, query.q, Math.min(query.limit ?? 50, 200), query.offset ?? 0);
     return { items: rows.map(makeEntity) };
+  });
+
+  // A pool and a print file are kinds so a project task can be linked to them
+  // (prints-on a pool, prints-file a file): read only, from the pool and library tables.
+  const poolEntity = (r: { id: string; name: string; printers: number }) =>
+    ({ kind: "digifab:pool", id: r.id, title: r.name, subtitle: `${r.printers} ${r.printers === 1 ? "printer" : "printers"}`, fields: { name: r.name, printers: r.printers } }) satisfies ResolvedEntity;
+  const poolRows = (db: Kysely<DigifabDB>) =>
+    db.selectFrom("digifab_pools as p").where(poolGroupCondition("p.config")).select(["p.id", "p.name", (eb) => eb.selectFrom("digifab_pool_members as m").whereRef("m.pool_id", "=", "p.id").select((e) => e.fn.countAll<number>().as("n")).as("printers")]);
+  platform().entities.registerResolver("digifab:pool", async (orgId, id) => {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    const row = await poolRows(db).where("p.id", "=", id).executeTakeFirst();
+    return row ? poolEntity({ id: row.id, name: row.name, printers: Number(row.printers ?? 0) }) : null;
+  });
+  platform().entities.registerListResolver("digifab:pool", async (orgId, query) => {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    let q = poolRows(db);
+    if (query.q?.trim()) q = q.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["p.name"] })!);
+    const rows = await q.orderBy(byName("p.name")).orderBy("p.id").limit(Math.min(query.limit ?? 50, 200)).offset(query.offset ?? 0).execute();
+    return { items: rows.map((r) => poolEntity({ id: r.id, name: r.name, printers: Number(r.printers ?? 0) })) };
+  });
+  const fileEntity = (r: { id: string; name: string; kind: string; metadata: Record<string, unknown> | null }) => {
+    const m = r.metadata ?? {};
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    return {
+      kind: "digifab:print-file", id: r.id, title: r.name, subtitle: r.kind,
+      fields: { name: r.name, kind: r.kind, estimated_sec: num(m.estimated_sec), filament_g: num(m.filament_g), material: typeof m.material === "string" ? m.material : null },
+    } satisfies ResolvedEntity;
+  };
+  platform().entities.registerResolver("digifab:print-file", async (orgId, id) => {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    const row = await db.selectFrom("digifab_library").select(["id", "name", "kind", "metadata"]).where("id", "=", id).executeTakeFirst();
+    return row ? fileEntity(row) : null;
+  });
+  platform().entities.registerListResolver("digifab:print-file", async (orgId, query) => {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    let q = db.selectFrom("digifab_library").select(["id", "name", "kind", "metadata"]).where("kind", "not in", ["svg", "dxf"]);
+    if (query.q?.trim()) q = q.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["name"] })!);
+    const rows = await q.orderBy(byName("name")).orderBy("id").limit(Math.min(query.limit ?? 50, 200)).offset(query.offset ?? 0).execute();
+    return { items: rows.map(fileEntity) };
   });
 
   platform().entities.registerResolver("digifab:job", async (orgId, id) => {

@@ -34,6 +34,8 @@ import * as activity from "../platform/activity.js";
 import { ORG_ROLES } from "@cobblr/platform-contract/org-roles";
 import { canActOnRole } from "../auth/capability.js";
 import { makeIpLimiter, rateLimited } from "../platform/ip-limiter.js";
+import { accountRefusal, accountRefusalMessage } from "../platform/account-authority.js";
+import { announceSignInsEnded, endSignIns } from "../platform/sign-ins-ended.js";
 import { MEMBER_PAIR_CODE_TTL_MS, mintPairCode, pairMintRefusal, revokeMemberPairCodes } from "../platform/pair-codes.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
@@ -235,10 +237,11 @@ adminUsersRouter.post(
       // Verify the target user is actually a member of this workspace.
       // Admins from workspace A can't reset workspace B users.
       const member = await meta
-        .selectFrom("org_memberships")
-        .select(["user_id", "role"])
-        .where("org_id", "=", req.tenant!.org.id)
-        .where("user_id", "=", parsed.data.user_id)
+        .selectFrom("org_memberships as m")
+        .innerJoin("users as u", "u.id", "m.user_id")
+        .select(["m.user_id", "m.role", "u.email"])
+        .where("m.org_id", "=", req.tenant!.org.id)
+        .where("m.user_id", "=", parsed.data.user_id)
         .executeTakeFirst();
       if (!member) {
         res.status(404).json({
@@ -246,25 +249,20 @@ adminUsersRouter.post(
         });
         return;
       }
-      // Can't reset the password of someone who outranks you (audit H2). Only
-      // an owner may reset an owner — otherwise an admin could rotate the
-      // owner's password (shown once) and log in as them.
-      if (!canActOnRole(req.tenant!.role, member.role)) {
-        res.status(403).json({
-          error: {
-            code: "forbidden",
-            message: "You can't reset the password of a member who outranks you.",
-          },
-        });
+      // A password belongs to the account, not to this workspace: only an
+      // account that is this workspace's alone, that does not outrank the
+      // actor and is not a platform account can have it set from here.
+      const refused = await accountRefusal(req.tenant!.org.id, req.tenant!.role, { id: member.user_id, email: member.email, role: member.role });
+      if (refused) {
+        res.status(403).json({ error: { code: refused === "member_elsewhere" ? "member_elsewhere" : "forbidden", message: accountRefusalMessage(refused, "password") } });
         return;
       }
       const tempPassword = generateTempPassword();
       const passwordHash = await hashPassword(tempPassword);
-      await meta
-        .updateTable("users")
-        .set({ password_hash: passwordHash, must_reset_password: true })
-        .where("id", "=", parsed.data.user_id)
-        .execute();
+      // Their other sign-ins end with the old password, and a reset link sent
+      // earlier no longer works.
+      await endSignIns(meta, parsed.data.user_id, new Date(), { password_hash: passwordHash, must_reset_password: true });
+      announceSignInsEnded(parsed.data.user_id);
       await activity
         .log({
           orgId: req.tenant!.org.id,
@@ -330,23 +328,9 @@ async function memberPairTarget(
     res.status(404).json({ error: { code: "not_member", message: "That person isn't a member of this workspace." } });
     return null;
   }
-  if (!canActOnRole(req.tenant!.role, member.role)) {
-    res.status(403).json({ error: { code: "forbidden", message: "You can't sign in someone who outranks you." } });
-    return null;
-  }
-  const elsewhere = await meta
-    .selectFrom("org_memberships")
-    .select("org_id")
-    .where("user_id", "=", userId)
-    .where("org_id", "!=", req.tenant!.org.id)
-    .executeTakeFirst();
-  if (elsewhere) {
-    res.status(403).json({
-      error: {
-        code: "member_elsewhere",
-        message: "This person also belongs to another workspace, so only they can sign their phone in: from Pair phone in their own menu.",
-      },
-    });
+  const refused = await accountRefusal(req.tenant!.org.id, req.tenant!.role, { id: userId, email: member.email, role: member.role });
+  if (refused) {
+    res.status(403).json({ error: { code: refused === "member_elsewhere" ? "member_elsewhere" : "forbidden", message: accountRefusalMessage(refused, "phone") } });
     return null;
   }
   return { userId, displayName: member.display_name || member.email };

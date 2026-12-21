@@ -5,6 +5,7 @@
 // to other channels even when one is down).
 
 import { guardedFetch } from "../egress.js";
+import { devMode } from "../dev-mode.js";
 
 /** The send every webhook-style channel uses: the workspace's egress guard, so a
  *  person's URL is resolved once, checked and pinned, and a redirect is checked
@@ -12,7 +13,7 @@ import { guardedFetch } from "../egress.js";
  *  honors too (COBBLR_WEBHOOK_ALLOW_INTERNAL, ignored in production), so the
  *  test suite's loopback fixture can be the receiver. */
 export function notifyFetch(orgId: string, url: string, init: RequestInit): Promise<Response> {
-  if (process.env.COBBLR_WEBHOOK_ALLOW_INTERNAL === "1" && process.env.NODE_ENV !== "production") {
+  if (process.env.COBBLR_WEBHOOK_ALLOW_INTERNAL === "1" && devMode()) {
     // EGRESS: operator-configured - the dev/test escape the deployment's environment sets; never honored in production
     return fetch(url, init);
   }

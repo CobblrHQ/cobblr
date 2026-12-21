@@ -18,7 +18,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-integrations",
-  version: "0.2.5",
+  version: "0.3.0",
   displayName: "Integrations",
   description:
     "Connect your workspace to Slack, Discord, email and other services, sending and receiving updates as things happen.",
@@ -169,6 +169,175 @@ export default defineModule({
         userInvokable: true,
         argsSchema: {
           connector: { label: "Which connector (its name)", type: "text", required: true },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:show-discord-servers", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "records",
+        runBy: "member",
+        examples: ["which discord channels does cobblr manage"],
+        label: "Show linked Discord servers",
+        description:
+          "List the Discord servers linked to this workspace with their categories and channels, which ones Cobblr manages, and which were made for a print-update rule.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.show-discord-servers",
+        userInvokable: true,
+        argsSchema: {},
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:sync-discord-server", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: reading a server rewrites what Setup shows about it, which only an owner or admin manages; the page's route POST /discord/servers/:id/sync gates on this action's own id
+        runBy: "admin",
+        examples: ["refresh the discord channels"],
+        label: "Read a Discord server again",
+        description:
+          "Read a linked server's categories and channels from Discord, so a channel made by hand shows up in Setup. Changes nothing in Discord.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.sync-discord-server",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:create-discord-category", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: makes a category in a server the workspace manages; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["make a Printers category in discord"],
+        label: "Make a Discord category",
+        description:
+          "Make a category in a linked Discord server, as the Cobblr bot. Cobblr will manage it afterwards.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.create-discord-category",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          name: { label: "The category's name", type: "text", required: true },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:create-discord-channel", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: makes a channel in a server the workspace manages; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["make a discord channel for the new printer"],
+        label: "Make a Discord channel",
+        description:
+          "Make a text channel in a linked Discord server, optionally inside a category. Undo moves it to Archived; Cobblr never deletes a channel.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.create-discord-channel",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          name: { label: "The channel's name", type: "text", required: true },
+          category: { label: "Which category it goes in (its name)", type: "text" },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:rename-discord-channel", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: renames a channel others read; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["rename the bambi channel"],
+        label: "Rename a Discord channel",
+        description:
+          "Rename a channel Cobblr manages (one it made, or one handed over). A channel Cobblr does not manage is never changed.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.rename-discord-channel",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          channel: { label: "Which channel (its name)", type: "text", required: true },
+          name: { label: "The new name", type: "text", required: true },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:move-discord-channel", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: moves a channel between categories; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["move the thumper channel into Printers"],
+        label: "Move a Discord channel",
+        description:
+          "Move a channel Cobblr manages into another category, or out of its category when none is named.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.move-discord-channel",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          channel: { label: "Which channel (its name)", type: "text", required: true },
+          category: { label: "Which category to move it to (its name; empty for none)", type: "text" },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:archive-discord-channel", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: takes a channel out of use for everyone in the server; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["archive the retired printer's channel"],
+        label: "Archive a Discord channel",
+        description:
+          "Move a channel Cobblr manages to the server's Archived category and stop posting to it. Nothing is deleted: deleting is done in Discord. It acts outside the workspace, so it is confirmed first.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.archive-discord-channel",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          channel: { label: "Which channel (its name)", type: "text", required: true },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:hand-over-discord-channel", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: decides which channels Cobblr may change; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["let cobblr manage the general channel"],
+        label: "Hand a Discord channel to Cobblr",
+        description:
+          "Let Cobblr rename, move and archive a channel someone made in Discord (handed true), or take it back (handed false).",
+        scope: "workspace",
+        invokeHandler: "core-integrations.hand-over-discord-channel",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
+          channel: { label: "Which channel (its name)", type: "text", required: true },
+          handed: { label: "true to hand it over, false to take it back", type: "boolean", required: true },
+        },
+      },
+      {
+        group: "more",
+        // UI-SCREEN: /configuration/integrations
+        id: "core-integrations:unlink-discord-server", // ACTION-TEMPLATE: the Discord actions share one handler file, api/discord-actions.ts, as their routes share api/discord-servers.ts; a test names each id
+        changes: "workspace",
+        // ADMIN-ONLY: stops Cobblr managing a whole server; the page's route gates on this action's own id, owner or admin
+        runBy: "admin",
+        examples: ["unlink the discord server"],
+        label: "Unlink a Discord server",
+        description:
+          "Stop managing a linked Discord server. Its channels stay in Discord exactly as they are; the server can then be linked again, to this or another workspace.",
+        scope: "workspace",
+        invokeHandler: "core-integrations.unlink-discord-server",
+        userInvokable: true,
+        argsSchema: {
+          server: { label: "Which server (its name; optional when only one is linked)", type: "text" },
         },
       },
     ],

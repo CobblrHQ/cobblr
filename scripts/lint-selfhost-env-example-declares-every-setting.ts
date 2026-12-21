@@ -38,6 +38,7 @@ const ROOTS: Array<{ dir: string; names: RegExp }> = [
 /** Settings a self-hoster never sets, each with why. */
 export const INTERNAL: Record<string, string> = {
   NODE_ENV: "set by the image or the compose file itself, not by the .env",
+  COBBLR_DEV_TOKENS: "a development-only switch the server refuses to boot with on a production or off-machine server; a self-hoster never sets it",
   API_PORT: "set by the image or the compose file itself, not by the .env",
   COBBLR_BUILD_SHA: "set by the image or the compose file itself, not by the .env",
   COBBLR_FILES_ROOT: "set by the image or the compose file itself, not by the .env",

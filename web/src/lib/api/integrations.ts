@@ -411,7 +411,51 @@ export interface IntegrationCall {
 }
 export type { ServiceCapabilityView, ServiceJob, ServiceRun, ServiceRunStep, ServiceRunWait } from "@cobblr/platform-contract/services";
 
+/** A Discord server linked to this workspace, and the channels Cobblr knows in it (#9912). */
+export interface DiscordServer {
+  id: string;
+  guild_id: string;
+  name: string;
+  last_synced_at: string | null;
+  last_sync_error: string | null;
+}
+export interface DiscordChannelRow {
+  id: string;
+  discord_id: string;
+  kind: "category" | "text" | "other";
+  name: string;
+  parent_id: string | null;
+  position: number;
+  managed: boolean;
+  managed_by: "cobblr" | "handed" | null;
+  for_a_rule: boolean;
+  archived: boolean;
+}
+
 export const integrationsApi = {
+  // Discord servers: link one through Discord's own screen, then manage its channels.
+  discordServerStatus: (slug: string) =>
+    request<{ configured: boolean; missing: string[] }>("GET", `/orgs/${slug}/modules/core-integrations/discord/status`),
+  discordLinkInfo: (slug: string) => request<{ configured: boolean; redirect_uri: string | null }>("GET", `/orgs/${slug}/discord/link-info`),
+  linkDiscordServer: (slug: string) => request<{ url: string }>("POST", `/orgs/${slug}/discord/servers/link`, {}),
+  listDiscordServers: (slug: string) => request<{ items: DiscordServer[] }>("GET", `/orgs/${slug}/modules/core-integrations/discord/servers`),
+  listDiscordChannels: (slug: string, serverId: string) =>
+    request<{ items: DiscordChannelRow[] }>("GET", `/orgs/${slug}/modules/core-integrations/discord/servers/${serverId}/channels`),
+  syncDiscordServer: (slug: string, serverId: string) => request<{ ok: true; channels: number }>("POST", `/orgs/${slug}/modules/core-integrations/discord/servers/${serverId}/sync`, {}),
+  unlinkDiscordServer: (slug: string, serverId: string) => request<void>("POST", `/orgs/${slug}/modules/core-integrations/discord/servers/${serverId}/unlink`, {}),
+  createDiscordCategory: (slug: string, serverId: string, name: string) =>
+    request<{ ok: true; channel: DiscordChannelRow }>("POST", `/orgs/${slug}/modules/core-integrations/discord/servers/${serverId}/categories`, { name }),
+  createDiscordChannel: (slug: string, serverId: string, body: { name: string; category_id: string | null }) =>
+    request<{ ok: true; channel: DiscordChannelRow }>("POST", `/orgs/${slug}/modules/core-integrations/discord/servers/${serverId}/channels`, body),
+  renameDiscordChannel: (slug: string, channelId: string, name: string) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/modules/core-integrations/discord/channels/${channelId}/rename`, { name }),
+  moveDiscordChannel: (slug: string, channelId: string, categoryId: string | null) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/modules/core-integrations/discord/channels/${channelId}/move`, { category_id: categoryId }),
+  archiveDiscordChannel: (slug: string, channelId: string) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/modules/core-integrations/discord/channels/${channelId}/archive`, {}),
+  handOverDiscordChannel: (slug: string, channelId: string, handed: boolean) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/modules/core-integrations/discord/channels/${channelId}/hand-over`, { handed }),
+
   // The workspace's own outbound email (Configuration → Email): how it mails a
   // customer from its own address. Owner/admin.
   getOutboundEmail: (slug: string) => request<OutboundEmailStatus>("GET", `/orgs/${slug}/outbound-email`),

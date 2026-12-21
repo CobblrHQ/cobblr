@@ -14,6 +14,7 @@ const FAN_OUT_SHARE = 3;
 const DEFAULTS = {
   db: {
     fanOut: <T, R>(_orgId: string, items: readonly T[], fn: (item: T, i: number) => Promise<R>) => mapLimit(items, FAN_OUT_SHARE, fn),
+    share: <R>(_orgId: string, fn: () => Promise<R>) => fn(),
   },
 };
 

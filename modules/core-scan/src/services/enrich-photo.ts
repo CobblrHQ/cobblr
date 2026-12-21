@@ -13,7 +13,7 @@ import { IDENTIFY_OUTPUT_SCHEMA, VERDICT_OUTPUT_SCHEMA } from "@cobblr/platform-
 
 import { nameCompletedFromLabel } from "./label-completes-name.js";
 import { withContribution } from "@cobblr/platform-contract/field-contributions";
-import { looksOfRow, picturesThatAgree, statedColoursOf } from "./picture-agrees.js";
+import { looksOfRow, picturesThatAgree, statedColoursOf, variantClash } from "./picture-agrees.js";
 import { applyHintWithoutAi } from "./hint-without-ai.js";
 import { isStockPreviewUrl } from "./stock-preview.js";
 import { rechoosePictureForColour, withholdContradictedPicture } from "./withhold-picture.js";
@@ -252,7 +252,11 @@ export async function refreshCatalogImageByName(
   // above the search, which is the thing being corrected: a Lidl till slip says
   // "Baby Carrots" and the search kept coming home with a tin of peas and
   // carrots, every time, for everyone (2026-08-31). See picked-images.ts.
-  const remembered = curated ? null : await pickedImageUrl(soldBy ?? brand ?? null, name);
+  // A pick whose own address names the other variant of this thing is not
+  // served (#9971): the key already tells variants apart, this stops a pick
+  // made before that, or under a name that lost its bracket, from crossing.
+  const picked = curated ? null : await pickedImageUrl(soldBy ?? brand ?? null, name);
+  const remembered = picked && !variantClash(name, picked) ? picked : null;
   const chosen = curated ?? remembered;
   // The same ladder every strip climbs (services/picture-options.ts): the
   // library first for a fresh thing, the engine one ask at a time, the plain

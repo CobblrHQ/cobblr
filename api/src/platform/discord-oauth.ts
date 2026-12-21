@@ -14,6 +14,7 @@ import { SignJWT, jwtVerify } from "jose";
 import { env } from "../env.js";
 import { publicBaseUrl } from "./public-url.js";
 import { discordDmConfigured } from "./discord-bot-trigger.js";
+import { DISCORD_BOT_PERMISSION_BITS } from "@cobblr/platform-contract/discord-server-channels";
 
 const CLIENT_ID = process.env.DISCORD_CLIENT_ID || "";
 const CLIENT_SECRET = process.env.DISCORD_CLIENT_SECRET || "";
@@ -121,6 +122,80 @@ export async function exchangeCodeForIdentity(code: string): Promise<DiscordIden
     const u = (await meRes.json()) as { id?: string; username?: string; global_name?: string };
     if (!u.id) return null;
     return { id: String(u.id), username: String(u.global_name || u.username || "discord-user") };
+  } catch {
+    return null;
+  }
+}
+
+// ── Adding the bot to a server (#9912) ─────────────────────────────────────────
+// A workspace owner adds the Cobblr bot to a Discord server through Discord's
+// own authorization screen, asking only for the permissions in
+// DISCORD_BOT_PERMISSION_BITS. Discord sends the person back here with a code;
+// exchanging it (with the app's secret) answers which server the bot was added
+// to, which is the proof the person really had the right to add it there. The
+// server named in the query string alone is never trusted.
+
+const SERVER_REDIRECT_URI =
+  process.env.DISCORD_SERVER_REDIRECT_URI ||
+  (publicBaseUrl() ? `${publicBaseUrl()}/api/v1/discord/server-callback` : "");
+const SERVER_STATE_AUD = "discord-server-link";
+
+/** The app (client id and secret) and a redirect address to register on it. */
+export function discordServerLinkConfigured(): boolean {
+  return Boolean(CLIENT_ID && CLIENT_SECRET && SERVER_REDIRECT_URI);
+}
+
+/** The address Discord must be told about (Developer Portal, OAuth2, Redirects). */
+export function discordServerRedirectUri(): string {
+  return SERVER_REDIRECT_URI;
+}
+
+export async function signServerLinkState(b: { userId: string; orgId: string; slug: string }): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return new SignJWT({ org: b.orgId, slug: b.slug })
+    .setProtectedHeader({ alg: STATE_ALG })
+    .setIssuer("cobblr")
+    .setAudience(SERVER_STATE_AUD)
+    .setSubject(b.userId)
+    .setIssuedAt(now)
+    .setExpirationTime(now + STATE_TTL_SECONDS)
+    .sign(new TextEncoder().encode(env.JWT_SECRET));
+}
+
+export async function verifyServerLinkState(state: string): Promise<{ userId: string; orgId: string; slug: string } | null> {
+  try {
+    const { payload } = await jwtVerify(state, new TextEncoder().encode(env.JWT_SECRET), { issuer: "cobblr", audience: SERVER_STATE_AUD, algorithms: [STATE_ALG] });
+    if (typeof payload.sub !== "string" || typeof payload.org !== "string" || typeof payload.slug !== "string") return null;
+    return { userId: payload.sub, orgId: payload.org, slug: payload.slug };
+  } catch {
+    return null;
+  }
+}
+
+export function discordServerAuthorizeUrl(state: string): string {
+  const p = new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: SERVER_REDIRECT_URI,
+    response_type: "code",
+    scope: "bot",
+    permissions: DISCORD_BOT_PERMISSION_BITS,
+    state,
+  });
+  return `https://discord.com/oauth2/authorize?${p.toString()}`;
+}
+
+/** The server the bot was just added to, from the code Discord handed back. */
+export async function exchangeCodeForGuild(code: string): Promise<{ id: string; name: string; permissions: string | null } | null> {
+  try {
+    const res = await fetch("https://discord.com/api/oauth2/token", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, grant_type: "authorization_code", code, redirect_uri: SERVER_REDIRECT_URI }),
+    });
+    if (!res.ok) return null;
+    const tok = (await res.json()) as { guild?: { id?: string; name?: string }; scope?: string };
+    if (!tok.guild?.id) return null;
+    return { id: String(tok.guild.id), name: String(tok.guild.name || "Discord server"), permissions: DISCORD_BOT_PERMISSION_BITS };
   } catch {
     return null;
   }

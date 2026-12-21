@@ -54,7 +54,8 @@ const upload = uploadOne({});
 // Naming: keep them snake_case to match the rest of the API and the
 // /attachments POST body. `attach_role` defaults to null = primary.
 // AI-REACH: exempt — a multipart upload of the file's bytes; the assistant
-// holds no file, and what it reads arrives through the scan inbox
+// uploads a picture it was handed through core-files:upload-photo (base64), and
+// what it reads arrives through the scan inbox
 filesRouter.post(
   "/",
   upload,

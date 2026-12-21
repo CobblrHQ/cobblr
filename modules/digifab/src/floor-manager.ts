@@ -9,6 +9,7 @@ import { familyFloorFields, familyMaterialRefusal, familyPrinting } from "./core
 import { materialShortages, type FloorSheet } from "./material-dispatch.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 import { printersNotOnTheFloor } from "./farm-records.js";
+import { plannedPrints } from "./planned-prints.js";
 export const Dispatch = z.object({ library_id: z.string().uuid(), quantity: z.number().int().min(1).max(10000), material: z.string().trim().min(1).max(120), thickness_mm: z.number().positive().max(1000), operations: z.record(z.enum(["cut", "score", "engrave"])), spacing_mm: z.number().min(0).max(100).default(1), kerf_mm: z.number().min(0).max(100).default(0), rotate: z.boolean().default(true), dxf_units: z.enum(["mm", "in"]).default("mm") });
 export type DispatchRequest = z.infer<typeof Dispatch>;
 // SYSTEM-READ: Internal dispatch and digest checks need the actual stock; screen reads pass their viewer.
@@ -68,6 +69,7 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
   openObservedPrints(db),
  ]);
  const family = await familyFloorFields(db);
+ const planned = await plannedPrints(db, orgId, viewer);
  const planIds = batches.flatMap(b => b.plan_ids);
  return {
   jobs: jobs.map(job => {
@@ -76,6 +78,8 @@ export async function floorSnapshot(db: Kysely<DigifabDB>, orgId: string, viewer
    return { ...job, blocked: needsMaterial ? eligible.some(c => !familyMaterialRefusal(job, c.loaded)) ? null : familyMaterialRefusal(job, []) : null };
   }), batches, layouts: planIds.length ? await db.selectFrom("digifab_laser_plans").selectAll().where("id", "in", planIds).execute() : [], reorders: materialShortages(jobs, batches, stock), laser_devices: profiles.map(p => ({ connection_id: p.connection_id, device_id: p.remote_device_id })), stock: stock.materials, stock_complete: stock.complete, drawings, pools, members,
   not_on_floor: notOnFloor,
+  // Print tasks in projects, linked to a printer and not yet a job: the one order to do them in (what to print next).
+  planned: planned.items,
   // Prints started outside Cobblr (the Bambu app, a printer's screen) that are printing now; each printer's progress, layer and time left are on its /fleet card.
   outside_prints: [...outside.values()].map(o => ({ id: o.id, connection_id: o.connection_id, device_id: o.serial, file: printName(o.file_ref), started_at: o.started_at ? o.started_at.toISOString() : null, started_outside_cobblr: true as const })),
   ...family,

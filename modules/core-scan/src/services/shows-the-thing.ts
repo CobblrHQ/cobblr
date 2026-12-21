@@ -24,6 +24,7 @@
 
 import type { DdgImageResult } from "./ddg-images.js";
 import { isColorWord } from "./ddg-images.js";
+import { variantClash } from "./picture-agrees.js";
 
 export interface ThingToPicture {
   /** The record's name, as the person wrote it. */
@@ -131,6 +132,10 @@ export function showsTheThing(r: DdgImageResult, item: ThingToPicture): PictureV
   if (title.some((w) => COMPARISON.test(w)) && !named.some((w) => COMPARISON.test(w))) return { ok: false, reason: "compares several, not a photo of one" };
   if (!named.includes("for") && madeFor(title, item, head, models)) return { ok: false, reason: "a part made for it, not it" };
   const words = pictureWords(r);
+  // The other variant of the same thing ("(wooden)" for an "(acrylic)"
+  // record) shares every word the checks below look for (#9971).
+  const otherVariant = variantClash(item.name, words.join(" "));
+  if (otherVariant) return { ok: false, reason: `the other variant: ${otherVariant}` };
   const joined = words.join(" ");
   if (models.length) return models.some((m) => joined.includes(m)) ? { ok: true } : { ok: false, reason: `never says ${models[0]}` };
   if (head && words.some((w) => sameWord(head, w))) return { ok: true };

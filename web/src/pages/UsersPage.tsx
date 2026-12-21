@@ -151,7 +151,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
                   {m.grants.length === 0 ? "—" : `${m.grants.length} grant${m.grants.length === 1 ? "" : "s"}`}
                 </td>
                 <td className="px-3 py-2 text-right space-x-3">
-                  {m.id !== user?.id && (
+                  {m.can_sign_in_phone && m.id !== user?.id && (
                     <button
                       type="button"
                       onClick={() => setPhoneFor({ id: m.id, name: m.display_name || m.email })}
@@ -161,15 +161,21 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <Smartphone size={11} /> Sign in their phone
                     </button>
                   )}
-                  <button
-                    type="button"
-                    disabled={regen.isPending}
-                    onClick={() => regen.mutate(m.id)}
-                    className="text-[10px] uppercase tracking-widest text-faint hover:text-accent transition inline-flex items-center gap-1"
-                    title="Generate a new temp password for this user"
-                  >
-                    <RefreshCw size={11} /> reset pwd
-                  </button>
+                  {m.can_set_password ? (
+                    <button
+                      type="button"
+                      disabled={regen.isPending}
+                      onClick={() => regen.mutate(m.id)}
+                      className="text-[10px] uppercase tracking-widest text-faint hover:text-accent transition inline-flex items-center gap-1"
+                      title="Generate a new temp password for this user"
+                    >
+                      <RefreshCw size={11} /> reset pwd
+                    </button>
+                  ) : (
+                    <span className="text-[10px] text-faint" title={m.account_note ?? undefined}>
+                      only they can reset their password
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

@@ -602,13 +602,13 @@ organizeRouter.post(
     const token = bearer(req);
     const door = token
       ? {
-          baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+          baseUrl: INTERNAL_API,
           slug: ctx.org.slug,
           authHeaders: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
           canInstall: roleSatisfies((req as unknown as { tenant?: { role: string } }).tenant?.role as "owner", ["owner", "admin"]),
           // The card's tables, so each row files where its card said it goes
           // (services/destination.ts, #3618).
-          tables: await assembleScanMenu((req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API, ctx.org.slug, token, ctx.org.id)
+          tables: await assembleScanMenu(INTERNAL_API, ctx.org.slug, token, ctx.org.id)
             .then(destinationTables)
             .catch(() => []),
         }

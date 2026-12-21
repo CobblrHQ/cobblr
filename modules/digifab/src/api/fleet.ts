@@ -51,6 +51,7 @@ import { optionalField, optionalText } from "@cobblr/platform-contract/optional-
 import { fetchDevicesCached, withTimeout } from "./fleet-device-cache.js";
 import { runBedClearHooks } from "../print-seams.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { plannedPrints } from "../planned-prints.js";
 
 export const fleetRouter = Router({ mergeParams: true });
 
@@ -79,7 +80,7 @@ async function fileDriverFor(
 
 fleetRouter.get(
   "/",
-  asyncHandler(async (req, res) => {
+  asyncHandler((req, res) => platform().db.share(tenantContext(req).org.id, async () => {
     const orgId = tenantContext(req).org.id;
     const db = tenantDb(req);
 
@@ -193,6 +194,8 @@ fleetRouter.get(
     // Printers lent out (record-loans.md): away, and the farm skips them.
     const lent = await lentDeviceRefs(db, orgId).catch(() => new Map<string, string>());
 
+    // Print tasks in projects linked to a printer: its "up next" until a job is queued (planned-prints.ts).
+    const planned = await plannedPrints(db, orgId, { role: tenantContext(req).role });
     const connections = await platform().db.fanOut(orgId, conns, async (c) => {
         // A Bambu account's printers are listed by the cloud, so one it gained is on no machine record until linked; the sign-in is the account's, shown at its group. Only this read's own answer says it is expired: a stale last-sync note would outlive the fix.
         const account = c.type === "bambu" ? { account_email: String((c.config as { account_email?: unknown } | null)?.account_email ?? "") || null } : {};
@@ -318,6 +321,7 @@ fleetRouter.get(
                 : null,
               // What this machine will do next (queued to it or its pool).
               next_job: next ? { id: next.id, file_ref: next.file_ref, metadata: next.metadata, pooled: !!next.target_pool } : null,
+              planned: planned.on(c.id, d.id),
             };
           });
           const unlinked = c.type === "bambu" ? unlinkedDevices(devices, new Set(links.filter((l) => l.connection_id === c.id).map((l) => l.remote_device_id))).map((d) => ({ id: d.id, name: d.name })) : [];
@@ -346,7 +350,7 @@ fleetRouter.get(
     // already running server-side).
     const stale = connections.some((c) => (c as { stale?: boolean }).stale);
     res.json({ connections, summary, stale });
-  }),
+  })),
 );
 
 // F-1 + F-13: a human clears the bed and gives the verdict — "this printer is

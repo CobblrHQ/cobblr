@@ -1,6 +1,17 @@
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 
 export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
+  "discord-category_created": "made a Discord category named",
+  "discord-channel_archived": "archived the Discord channel",
+  "discord-channel_created": "made a Discord channel named",
+  "discord-channel_handed_back": "took back from Cobblr the Discord channel",
+  "discord-channel_handed_over": "handed to Cobblr the Discord channel",
+  "discord-channel_moved": "moved the Discord channel",
+  "discord-channel_renamed": "renamed the Discord channel",
+  "discord-server_unlinked": "stopped managing the Discord server",
+  "print-update-channel_archived": "archived a printer's Discord channel for",
+  "print-update-channel_blocked": "could not make a Discord channel for",
+  "print-update-channel_made": "made a Discord channel for",
   "action_predicate_overridden": "changed when you can use",
   "action_predicate_reverted": "reset when you can use",
   "add": "added",

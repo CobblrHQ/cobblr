@@ -111,6 +111,24 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
   const [label, setLabel] = useState("");
   const [url, setUrl] = useState("");
   const inval = () => void qc.invalidateQueries({ queryKey: ["digifab-channels", slug] });
+  // A channel template: one channel per printer in a category of a linked Discord server.
+  const [template, setTemplate] = useState(false);
+  const [serverId, setServerId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [pattern, setPattern] = useState("{{printer}}");
+  const [oneChannel, setOneChannel] = useState(false);
+  const [targetId, setTargetId] = useState("");
+  const servers = useQuery({ queryKey: ["discord-servers", slug], queryFn: () => api.listDiscordServers(slug), enabled: template });
+  const cats = useQuery({ queryKey: ["discord-channels", slug, serverId], queryFn: () => api.listDiscordChannels(slug, serverId), enabled: template && !!serverId });
+  const categories = (cats.data?.items ?? []).filter((c) => c.kind === "category" && !c.archived);
+  const texts = (cats.data?.items ?? []).filter((c) => c.kind === "text" && !c.archived);
+  const addTemplate = useMutation({
+    mutationFn: () => api.createDigifabChannel(slug, oneChannel
+      ? { label: label.trim(), kind: "discord_template", server_id: serverId, target_channel_id: targetId }
+      : { label: label.trim(), kind: "discord_template", server_id: serverId, category_id: categoryId, channel_pattern: pattern.trim() || "{{printer}}" }),
+    onSuccess: () => { toast.success(oneChannel ? "Destination added" : "Channel template added. Rules that use it make each printer's channel"); setTemplate(false); setLabel(""); inval(); },
+    onError: (e) => toast.error(errorSentence(e, "Couldn't add the channel template")),
+  });
   const create = useMutation({
     mutationFn: () => editing
       ? api.patchDigifabChannel(slug, editing.id, { label: label.trim(), enabled, ...(url.trim() ? { webhook_url: url.trim() } : {}) })
@@ -133,13 +151,19 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
     <div>
       <div className="flex items-center justify-between mb-1.5">
         <div className={lbl}>Discord channels <span className="normal-case text-faint/70"> - defined once, used by any rule</span></div>
-        {!adding && <button type="button" onClick={() => { setEditing(null); setLabel(""); setUrl(""); setEnabled(true); setAdding(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Add channel</button>}
+        {!adding && !template && (
+          <span className="flex items-center gap-3">
+            <button type="button" onClick={() => { setEditing(null); setLabel(""); setUrl(""); setEnabled(true); setAdding(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Add channel</button>
+            <button type="button" onClick={() => { setLabel("A channel per printer"); setServerId(""); setCategoryId(""); setPattern("{{printer}}"); setOneChannel(false); setTargetId(""); setTemplate(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Add a channel per printer</button>
+            <button type="button" onClick={() => { setLabel("A Discord server channel"); setServerId(""); setCategoryId(""); setOneChannel(true); setTargetId(""); setTemplate(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Use a channel in a linked server</button>
+          </span>
+        )}
       </div>
       {channels.length > 0 && (
         <ul className="divide-y divide-line dark:divide-slate-800 border border-line dark:border-slate-700 rounded mb-2">
           {channels.map((c) => (
             <li key={c.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
-              <span className="text-content dark:text-mortar-100 flex-1 truncate">{c.label}</span>
+              <span className="text-content dark:text-mortar-100 flex-1 truncate">{c.label}{c.kind === "discord_template" && <span className="text-faint"> · in a linked Discord server</span>}</span>
               <button type="button" aria-label={`Edit ${c.label}`} onClick={() => { setEditing(c); setLabel(c.label); setUrl(""); setEnabled(c.enabled); setAdding(true); }} className="text-accent hover:underline">Edit</button>
               {!c.enabled && <span className="text-muted">Paused</span>}
               <button aria-label="Send a test message" type="button" onClick={() => test.mutate(c.id)} disabled={test.isPending} title="Send a test message" className="text-faint hover:text-accent"><Send size={13} /></button>
@@ -147,6 +171,41 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
             </li>
           ))}
         </ul>
+      )}
+      {template && (
+        <div className="border border-line dark:border-slate-700 rounded p-2 space-y-1.5">
+          <label className="block text-sm">Name<input value={label} onChange={(e) => setLabel(e.target.value)} className={field} /></label>
+          <label className="block text-sm">Discord server
+            <select value={serverId} onChange={(e) => { setServerId(e.target.value); setCategoryId(""); }} className={field}>
+              <option value="">Choose a linked server</option>
+              {(servers.data?.items ?? []).map((sv) => <option key={sv.id} value={sv.id}>{sv.name}</option>)}
+            </select>
+          </label>
+          {servers.data && servers.data.items.length === 0 && <p className="text-[11px] text-faint">No server is linked yet. Add the bot to one under Integrations, Discord servers.</p>}
+          {oneChannel ? (
+            <label className="block text-sm">Channel
+              <select value={targetId} onChange={(e) => setTargetId(e.target.value)} disabled={!serverId} className={field}>
+                <option value="">Choose a channel</option>
+                {texts.map((c) => <option key={c.id} value={c.id}>#{c.name}{c.managed ? "" : " (made by hand)"}</option>)}
+              </select>
+            </label>
+          ) : (
+            <>
+              <label className="block text-sm">Category the channels go in
+                <select value={categoryId} onChange={(e) => setCategoryId(e.target.value)} disabled={!serverId} className={field}>
+                  <option value="">Choose a category</option>
+                  {categories.map((c) => <option key={c.id} value={c.discord_id}>{c.name}</option>)}
+                </select>
+              </label>
+              <label className="block text-sm">Channel name<input value={pattern} onChange={(e) => setPattern(e.target.value)} className={field} /></label>
+              <p className="text-[11px] text-faint">{"{{printer}}"} is the printer's name, written the way Discord wants (lowercase, dashes). A new printer gets its channel as soon as it joins; a renamed one has it renamed; a removed one has it archived, never deleted.</p>
+            </>
+          )}
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => addTemplate.mutate()} disabled={addTemplate.isPending || !label.trim() || !serverId || (oneChannel ? !targetId : !categoryId || !pattern.includes("{{printer}}"))} className="px-2.5 py-1 text-xs rounded bg-cobble-600 hover:bg-cobble-700 text-white disabled:opacity-50">{addTemplate.isPending ? "Saving…" : "Save"}</button>
+            <button type="button" onClick={() => setTemplate(false)} className="text-xs text-faint hover:text-content">Cancel</button>
+          </div>
+        </div>
       )}
       {adding && (
         <div className="border border-line dark:border-slate-700 rounded p-2 space-y-1.5">
@@ -267,8 +326,11 @@ function RuleEditor({
           <label className="block">
             <span className={lbl + " block mb-1"}>Post to</span>
             <select value={channelId} onChange={(e) => setChannelId(e.target.value)} className={field}>
-              {channels.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+              {channels.map((c) => <option key={c.id} value={c.id}>{c.kind === "discord_template" ? `${c.label} (linked Discord server)` : c.label}</option>)}
             </select>
+            {channels.find((c) => c.id === channelId)?.kind === "discord_template" && (
+              <span className="block text-[11px] text-faint mt-1">This posts into a linked Discord server. When the destination makes a channel for each printer, each printer this rule covers gets one, made now and whenever a printer joins; if that would pass Discord's channel limits nothing is made and the rule is not saved.</span>
+            )}
           </label>
 
           <div>

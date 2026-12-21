@@ -4,6 +4,14 @@
     "why": "A catalog's entries arrive in bulk from the catalog's source (a pull, an import), thousands at a time; they are reference data the catalog carries, and the catalog itself is the record the person made (catalog_created)."
   },
   {
+    "key": "digifab:pool",
+    "why": "A printer pool is made and removed by its own actions (digifab:make-pool, digifab:remove-pool), which are the record of it; the kind exists so a project task can link to a pool."
+  },
+  {
+    "key": "digifab:print-file",
+    "why": "A print file is uploaded to and deleted from the library by its own routes; the kind exists so a project task can link to the file it prints."
+  },
+  {
     "key": "purchases:order_item",
     "why": "A line inside a purchase order, made and removed as part of editing the order; the order is the record (order_created) and its lines travel with it."
   },

@@ -6,6 +6,7 @@ import { parseSendCaps } from "./platform/channel-send-cap-rule.js";
 import { destinationsProblem } from "./platform/cloud.js";
 import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import { z } from "zod";
+import { devModeRefusal } from "./platform/dev-mode.js";
 import { weakSecretReasons } from "./env-secret-guard.js";
 
 const Schema = z.object({
@@ -44,6 +45,14 @@ const Schema = z.object({
   COBBLR_TEST_ORG_POOL_SIZE: z.coerce.number().int().positive().optional(),
   // HARNESS and STAGING only: deliver a recorded .eml to a workspace through the Email Worker's ingest
   // (platform/email-delivery-door.ts, which refuses it on a node with an inbound secret or a request guard).
+  // DEVELOPMENT ONLY: the one switch for behaviour that exists to make development easy (a reset or
+  // signup token returned in the response, signup open by default, no rate limits, full error text).
+  // NODE_ENV opens none of it. Refused at boot on a production, staging or hosted server and on one
+  // whose public address is not on this machine (platform/dev-mode.ts). The documented self-host
+  // paths never set it.
+  COBBLR_DEV_TOKENS: z
+    .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
+    .transform((v) => v === "true"),
   COBBLR_EMAIL_DELIVERY_DOOR: z
     .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
     .transform((v) => v === "true"),
@@ -420,8 +429,7 @@ const Schema = z.object({
  *  The rule lives in env-secret-guard.ts so lint:selfhost-secrets shares it.
  *  See docs/history/2026-08-25-prerelease-audit.md B1. */
 function assertNoDevSecretsInProd(val: Env): string[] {
-  if (val.NODE_ENV !== "production") return [];
-  return weakSecretReasons(val);
+  return val.NODE_ENV === "production" ? weakSecretReasons(val) : [];
 }
 
 export type Env = z.infer<typeof Schema>;
@@ -469,6 +477,11 @@ function loadEnv(): Env {
   if (devSecretErrs.length > 0) {
     console.error("Refusing to boot with dev/placeholder secrets in production:");
     for (const e of devSecretErrs) console.error(`  ${e}`);
+    process.exit(1);
+  }
+  const devRefusal = devModeRefusal(process.env);
+  if (devRefusal) {
+    console.error(`Refusing to boot: ${devRefusal}`);
     process.exit(1);
   }
   const destinations = destinationsProblem(publicBaseUrl());

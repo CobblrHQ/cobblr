@@ -692,7 +692,7 @@ listRouter.patch(
     const token = bearer(req);
     if (parsed.data.name !== undefined && parsed.data.name.trim() && token) {
       const ctx = tenantContext(req);
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       // DETACHED: re-matching after a rename; the suggestion refreshes when it lands
       void matchItem({
         orgId: ctx.org.id, userId: sessionUser(req)?.id ?? null,
@@ -735,7 +735,7 @@ listRouter.patch(
     // the two are one row, units and money added (pack-groups.ts, #5764).
     if (parsed.data.name !== undefined && row.status === "pending") {
       const token = bearer(req);
-      const http = token ? { baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API, slug: tenantContext(req).org.slug, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } } : null;
+      const http = token ? { baseUrl: INTERNAL_API, slug: tenantContext(req).org.slug, headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" } } : null;
       const { merged } = await regroupPack(db, id, http).catch((err: Error) => {
         console.error("[core-scan] regrouping the pack after a rename failed:", err.message);
         return { merged: [] };
@@ -843,7 +843,7 @@ listRouter.post("/inbox/file-selected", asyncHandler(async (req, res) => {
   const token = bearer(req);
   if (!token) { res.status(401).json({ error: { code: "no_auth", message: "Bearer token required" } }); return; }
   const ctx = tenantContext(req);
-  const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+  const baseUrl = INTERNAL_API;
   const { ids, allow_duplicate, catalog_entries, file_past_date, already_gone, ...target } = parsed.data;
   // This door CREATES a record per item. One the workspace already tracks
   // (its card offers "+1 more") or whose match is a choice a person must

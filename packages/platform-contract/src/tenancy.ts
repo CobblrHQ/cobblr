@@ -76,4 +76,11 @@ export interface PlatformDb {
    *  branches than that when each mostly waits on something else (a printer
    *  over the network); their connections come out of the same share. */
   fanOut<T, R>(orgId: string, items: readonly T[], fn: (item: T, i: number) => Promise<R>, opts?: { atOnce?: number }): Promise<R[]>;
+  /** Run fn with every connection it takes from the workspace's pool, however
+   *  many queries it starts at once (a Promise.all of reads), drawn from the
+   *  same share a fan-out has: the pool less two, at least one. A fan-out
+   *  inside joins it and adds none. A handler that reads many things at once,
+   *  or reads then fans out, runs in one share so a request sent beside it
+   *  is never queued behind it. */
+  share<R>(orgId: string, fn: () => Promise<R>): Promise<R>;
 }

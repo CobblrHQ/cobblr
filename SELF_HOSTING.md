@@ -131,8 +131,11 @@ Trade-off vs. DuckDNS: every device that opens Cobblr must be on your tailnet
 (install the app + sign in once). In return you get encrypted access from
 anywhere, free. For a plain-LAN, no-account setup - a shared shop screen, a
 guest's phone - DuckDNS (above) or the offline option (below) stay the right
-pick. (The base compose also publishes Postgres/the API on the box's local ports
-for convenience; on a shared machine, drop those `ports:` or firewall them.)
+pick. (The base compose runs the server as production and publishes Postgres, the
+API and the web port on the box's own loopback address only, which is all
+`tailscale serve` needs. To publish the web port on your network on purpose, set
+`WEB_BIND=0.0.0.0` in `.env`. Because it runs as production, the secrets above
+must be real values: placeholders stop it booting.)
 
 ## Offline (no domain, no internet for TLS)
 
@@ -580,7 +583,9 @@ on **Your account → Notifications → Phone, Discord, email & in-app**.
 |---|---|
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | A Discord application's OAuth2 credentials (Discord Developer Portal → your application → OAuth2). Used only to learn who the person is (`identify`). |
 | `DISCORD_REDIRECT_URI` | The callback registered on that application. Defaults to `PUBLIC_BASE_URL` + `/api/v1/me/discord/oauth-callback` when `PUBLIC_BASE_URL` is set. |
-| `COBBLR_DISCORD_BOT_URL` | The bot that sends the messages. Cobblr never talks to Discord itself; it posts each message to this URL's `/dm`. |
+| `COBBLR_DISCORD_BOT_URL` | The bot that sends the messages. Direct messages go to this URL's `/dm`; Cobblr does not hold the bot's token for them. |
+| `COBBLR_DISCORD_BOT_TOKEN`, `COBBLR_DISCORD_BOT_TOKEN_FILE` | The bot's token (or a file holding it), for managing a linked Discord server's channels (Integrations, Discord servers). Optional: without it that section says it is not set up. It stays on the server, in no page and no assistant reply. |
+| `DISCORD_SERVER_REDIRECT_URI` | Where Discord sends a person back after they add the bot to a server. Defaults to `PUBLIC_BASE_URL` + `/api/v1/discord/server-callback`; register it on the Discord application. |
 
 Set all of them and restart the api: the doors come back, and connecting sends
 a test message to prove a message reaches the person.

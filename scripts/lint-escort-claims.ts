@@ -54,6 +54,8 @@ function actionBelongsToDestination(destination: string, action: string): boolea
   if (destination === "ai-config") {
     return operation.includes("config") && (owner === "core-ai" || owner === "platform" && operation.split("-").includes("ai"));
   }
+  // A person's own notification channels, not a Discord server's channels (a different sense of the word).
+  if (destination === "my-channels") return operation.includes("channel") && !operation.includes("discord");
   const noun = destination.replace(/s$/, "").split("-").pop()!;
   return noun.length >= 4 && operation.includes(noun);
 }

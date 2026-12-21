@@ -35,6 +35,7 @@ import {
 } from "../platform/edge-drivers.js";
 import { requireAuth } from "../auth/middleware.js";
 import { requireRole } from "../auth/capability.js";
+import { bridgeCallerRefusal } from "../platform/edge-caller.js";
 import { withTenant } from "../middleware/tenant.js";
 import { meta } from "../db/meta.js";
 import { createPairingCode, redeemPairingCode } from "../platform/edge-pairing.js";
@@ -71,8 +72,20 @@ export function bridgeReportOf(req: Request): ReturnType<typeof parseBridgeRepor
 
 // ── The wire (spoken by the bridge, authed with a devices:edge token) ──
 
+/** The bridge's own key, or a refusal already sent: the wire is not a person's door. */
+async function bridgeOnly(req: Request, res: Response): Promise<boolean> {
+  const refusal = await bridgeCallerRefusal({ channelKey: channelKeyOf(req), role: req.tenant!.role, session: req.session });
+  if (!refusal) return true;
+  res.status(refusal.status).json({ error: { code: refusal.code, message: refusal.message } });
+  return false;
+}
+
 edgeRouter.post("/register", async (req, res, next) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  try {
+    if (!(await bridgeOnly(req, res))) return;
+  } catch (e) {
+    return void next(e);
+  }
   // Express 4 does not forward a rejected promise, so an unhandled DB error
   // here leaves the bridge's request open until something times it out.
   try {
@@ -84,7 +97,11 @@ edgeRouter.post("/register", async (req, res, next) => {
 });
 
 edgeRouter.get("/poll", async (req, res, next) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  try {
+    if (!(await bridgeOnly(req, res))) return;
+  } catch (e) {
+    return void next(e);
+  }
   const ac = new AbortController();
   req.on("close", () => ac.abort());
   try {
@@ -98,7 +115,11 @@ edgeRouter.get("/poll", async (req, res, next) => {
 });
 
 edgeRouter.post("/respond", async (req, res, next) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
+  try {
+    if (!(await bridgeOnly(req, res))) return;
+  } catch (e) {
+    return void next(e);
+  }
   const parsed = parseRelayResponse(req.body);
   if (!parsed) {
     res.status(400).json({ error: { code: "bad_body", message: "id + numeric status required" } });
@@ -118,8 +139,8 @@ edgeRouter.post("/respond", async (req, res, next) => {
 // of a delivery Cobblr holds, PUT (with Content-Range) the delivery itself.
 // Streamed both ways, outside every JSON parser.
 const blobRoute = async (req: Request, res: Response, next: NextFunction) => {
-  if (!requireRole(req, res, "owner", "admin", "member")) return;
   try {
+    if (!(await bridgeOnly(req, res))) return;
     await platform().edge.serveBlob(channelKeyOf(req), String(req.params.id ?? ""), req, res);
   } catch (e) {
     next(e);

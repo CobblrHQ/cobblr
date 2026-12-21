@@ -35,7 +35,6 @@ scanDriveRouter.post("/:slug/scan-drive", requireAuth, withTenant, async (req, r
       return;
     }
     const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
-    const baseUrl = req.headers["x-cobblr-base-url"] as string | undefined;
     const result = await routeScanToDrive({
       orgId: req.tenant!.org.id,
       orgSlug: req.tenant!.org.slug,
@@ -43,7 +42,6 @@ scanDriveRouter.post("/:slug/scan-drive", requireAuth, withTenant, async (req, r
       code: b.data.code,
       token,
       scanBatchId: b.data.scan_batch_id ?? undefined,
-      baseUrl,
       disposition: b.data.disposition ?? undefined,
       deviceId: b.data.device_id,
       requestId: b.data.request_id ?? undefined,

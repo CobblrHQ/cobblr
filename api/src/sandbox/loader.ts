@@ -21,6 +21,7 @@ import { invokeSandbox } from "./runtime.js";
 import { retireWorkersForWasmPath } from "./pool.js";
 import { setSandboxedModuleInfo, deleteSandboxedModuleInfo } from "./sandboxed-module-info.js";
 import { envNumber } from "@cobblr/platform-contract/env-number";
+import { devMode } from "../platform/dev-mode.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 export const SANDBOXED_MODULES_DIR = resolve(__dirname, "..", "..", "..", "sandboxed-modules");
@@ -91,7 +92,7 @@ async function scanDir(dir: string): Promise<string[]> {
     try {
       await registerAsModule(parsed);
       loaded.push(parsed.manifest.name);
-      if (process.env.NODE_ENV !== "production") {
+      if (devMode()) {
         watchWasmForReload(parsed.wasmPath, parsed.manifest.name);
       }
     } catch (err) {
@@ -150,7 +151,7 @@ export async function loadOneSandboxedModule(rootPath: string): Promise<Sandboxe
     );
   }
   await registerAsModule(parsed);
-  if (process.env.NODE_ENV !== "production") {
+  if (devMode()) {
     watchWasmForReload(parsed.wasmPath, parsed.manifest.name);
   }
   return parsed.manifest;

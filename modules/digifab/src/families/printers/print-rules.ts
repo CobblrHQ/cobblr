@@ -16,6 +16,7 @@ import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
+import { TEMPLATE_KIND, asTemplate, postToPrinterChannel, printerSubject } from "./discord-template.js";
 import { printerTraits, scopeMatches, type PrinterTraits } from "./print-rule-scope.js";
 import { keepPost } from "./print-rule-posts.js";
 import { currentPicture, type CameraReader } from "./camera/camera-feed.js";
@@ -129,6 +130,17 @@ export function buildParams(f: PrintFacts): Record<string, string> {
   return p;
 }
 
+/** The embed a print update is: the card in a webhook post and in a channel Cobblr posts to. */
+export function printEmbed(o: { title: string; body: string; event: PrintEvent; photo?: Buffer | null }): Record<string, unknown> {
+  const embed: Record<string, unknown> = {
+    title: o.title.slice(0, 256),
+    description: o.body.slice(0, 4096),
+    color: COLOR[o.event],
+  };
+  if (o.photo && o.photo.length) embed.image = { url: "attachment://frame.jpg" };
+  return embed;
+}
+
 /** Post a rich embed (+ optional photo, uploaded as an attachment so a LAN camera
  *  with no public URL still shows) to a Discord webhook. SSRF-locked to Discord. */
 export async function postDiscord(
@@ -141,12 +153,7 @@ export async function postDiscord(
   ) {
     throw new Error("discord: webhook must be a https://discord.com/api/webhooks/ address");
   }
-  const embed: Record<string, unknown> = {
-    title: o.title.slice(0, 256),
-    description: o.body.slice(0, 4096),
-    color: COLOR[o.event],
-  };
-  if (o.photo && o.photo.length) embed.image = { url: "attachment://frame.jpg" };
+  const embed = printEmbed(o);
 
   if (o.photo && o.photo.length) {
     // multipart: payload_json + the frame as files[0], referenced by the embed.
@@ -250,6 +257,11 @@ export async function fireRule(
       },
       "deliver",
     );
+  } else if (channelKind === TEMPLATE_KIND) {
+    // A channel template: this printer's own channel in a linked Discord server,
+    // made on first use. See ./discord-template.ts.
+    const template = asTemplate(creds);
+    if (template) await postToPrinterChannel(orgId, template, printerSubject(connectionId, serial, facts.printer), { embeds: [printEmbed({ title, body, event: facts.event, photo })], photo });
   } else {
     // FREE tier — post straight to the channel's incoming webhook.
     const webhook = String(creds.webhook_url ?? "");
@@ -408,7 +420,7 @@ export async function evaluatePrintRules(
 
       const creds = await platform().integrations.decryptCredentials(orgId, r.credentials_enc);
       const kind = String(r.channel_kind ?? "discord");
-      if (kind !== "discord_bot" && !creds.webhook_url) continue; // webhook channel with no URL
+      if (kind !== "discord_bot" && kind !== TEMPLATE_KIND && !creds.webhook_url) continue; // webhook channel with no URL
 
       // CLAIM the cadence slot before firing. The write advances the state so
       // this process's next poll won't re-fire — but it is also what stops a

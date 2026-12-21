@@ -120,6 +120,7 @@ import { liveRouter } from "./routes/live.js";
 import { recordStreamRouter } from "./routes/record-stream.js";
 import { instancesRouter, overridesRouter } from "./routes/instances.js";
 import { navHeadingsRouter } from "./routes/nav-headings.js";
+import { discordServersRouter, discordServerCallbackRouter } from "./routes/discord-servers.js";
 import { approvalRequestsRouter } from "./routes/approval-requests.js";
 import { recordMoveRouter } from "./routes/record-move.js";
 import { requireAuth } from "./auth/middleware.js";
@@ -133,6 +134,7 @@ import { hooksRouter } from "./routes/hooks.js";
 import { desktopUpdatesRouter } from "./routes/desktop-updates.js";
 import { hostedPanelsRouter } from "./routes/hosted-panels.js";
 import { productEventsObserver } from "./platform/product-events.js";
+import { devMode } from "./platform/dev-mode.js";
 
 export interface AppHandles {
   app: Application;
@@ -196,7 +198,7 @@ export function createApp(): AppHandles {
     }),
   );
   if (env.NODE_ENV !== "test") {
-    app.use(morgan(env.NODE_ENV === "production" ? "combined" : "dev"));
+    app.use(morgan(devMode() ? "dev" : "combined"));
   }
 
   // Thesis telemetry: every org-scoped 403 that leaves the api is a WALL a
@@ -602,6 +604,8 @@ export function createApp(): AppHandles {
   );
   v1.use("/orgs/:slug/entity-kind-overrides", overridesRouter);
   v1.use("/orgs/:slug/nav-headings", navHeadingsRouter);
+  v1.use("/orgs/:slug/discord", discordServersRouter);
+  v1.use(discordServerCallbackRouter);
   v1.use("/orgs/:slug/approval-requests", approvalRequestsRouter);
   v1.use("/orgs/:slug/record-move", recordMoveRouter);
   // /invites/:token + accept don't take a tenant slug — auth-only.
@@ -724,7 +728,7 @@ export function completeApp(app: Application): void {
       // The database failing is the server's outage: a bridge silent through
       // it is not blamed for it (server-hearing.ts).
       noteServerFault(err);
-      answerServerError(err, req, res, env.NODE_ENV === "production");
+      answerServerError(err, req, res, !devMode());
     },
   );
 }

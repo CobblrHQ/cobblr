@@ -12,6 +12,7 @@
 // limit is N× the configured value. Fine for the single-replica deploys we
 // run today; the overlay's guard is the multi-replica answer.
 
+import { devMode } from "./dev-mode.js";
 import {
   registerRequestGuard,
   hasRequestGuard,
@@ -205,9 +206,9 @@ export function decide(
 export function registerDefaultRequestGuard(now: () => number = Date.now): boolean {
   if (hasRequestGuard()) return false;
   if (process.env.COBBLR_RATELIMIT === "off") return false;
-  // On by default in production (the public surface); off in dev/test so the
+  // On by default (the public surface); off only under the dev switch so the
   // app and e2e suite aren't throttled. Force-on anywhere with COBBLR_RATELIMIT=on.
-  if (process.env.COBBLR_RATELIMIT !== "on" && process.env.NODE_ENV !== "production") {
+  if (process.env.COBBLR_RATELIMIT !== "on" && devMode()) {
     return false;
   }
 

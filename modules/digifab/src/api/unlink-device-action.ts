@@ -6,6 +6,7 @@ import type { Kysely } from "kysely";
 import type { DigifabDB } from "../db.js";
 import { findMachine } from "../farm-records.js";
 import { saveDeviceLink } from "./links.js";
+import { familyDeviceLinkChanged } from "../core/families.js";
 
 export function registerUnlinkDeviceAction(): void {
   platform().actions.registerHandler("digifab.unlink-device", async (ctx) => {
@@ -13,9 +14,12 @@ export function registerUnlinkDeviceAction(): void {
     const device = typeof ctx.args?.device === "string" ? ctx.args.device : "";
     const machine = typeof ctx.args?.machine === "string" ? ctx.args.machine : "";
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<DigifabDB>;
-    const row = await db.selectFrom("digifab_device_links").select(["id", "remote_device_name"]).where("connection_id", "=", connection).where("remote_device_id", "=", device).executeTakeFirst();
+    const row = await db.selectFrom("digifab_device_links").select(["id", "remote_device_name", "machine_label", "connection_id", "remote_device_id"]).where("connection_id", "=", connection).where("remote_device_id", "=", device).executeTakeFirst();
     if (!machine) {
-      if (row) await db.deleteFrom("digifab_device_links").where("id", "=", row.id).execute();
+      if (row) {
+        await familyDeviceLinkChanged(db, ctx.orgId, { kind: "left", link: row });
+        await db.deleteFrom("digifab_device_links").where("id", "=", row.id).execute();
+      }
       return { ok: true, summary: "The printer is no longer linked to that record." };
     }
     const m = await findMachine(ctx.orgId, machine);

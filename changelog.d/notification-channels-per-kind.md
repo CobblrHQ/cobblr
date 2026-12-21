@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-18
 docs_target: docs/user-guide/notifications.md#4.7 Notifications
+docs_published: 2026-12-21
 ---
 
 You can choose, kind by kind, which channels a notification uses (for example assistant print starts to your phone and not Discord), your assistant can ask for it, and file names in Discord messages show as written.

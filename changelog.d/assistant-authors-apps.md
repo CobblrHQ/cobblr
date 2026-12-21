@@ -3,6 +3,7 @@ type: feature
 scope: apps
 date: 2026-12-17
 docs_target: docs/user-guide/apps.md#3.15 Apps (`core-apps`, stock)
+docs_published: 2026-12-21
 ---
 
 Your AI assistant can build, check, change and remove apps for you; custom code it writes waits for the owner to allow it, and a block whose view is gone says so.

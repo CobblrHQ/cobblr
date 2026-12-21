@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-17
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-21
 ---
 
 Each printer's bed now reads Printing, Needs clearing or Clear, the next print starts only from Clear, and the card says what happened to each print's parts.

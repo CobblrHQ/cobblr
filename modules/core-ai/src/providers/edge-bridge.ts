@@ -42,11 +42,11 @@ export const SUPPORTED: Partial<Record<AiCapability, { models: string[]; default
   // -p --model`). Opus for a change is a real choice, and the chat's model
   // pill is where it gets made.
   // A full id pins one model; an alias is whatever the bridge's CLI calls its
-  // newest of that tier. Both are offered: "Sonnet 5.5" means that model
+  // newest of that tier. Both are offered: "Sonnet 5.6" means that model
   // even after a newer Sonnet ships.
-  chat: { models: ["sonnet", "claude-sonnet-5-5", "opus", "haiku", "llama3.2", "qwen2.5"], defaultModel: "sonnet" },
+  chat: { models: ["sonnet", "claude-sonnet-5-6", "opus", "haiku", "llama3.2", "qwen2.5"], defaultModel: "sonnet" },
   // Never haiku for a plan that deletes or reshapes.
-  "plan-changes": { models: ["sonnet", "claude-sonnet-5-5", "opus"], defaultModel: "sonnet" },
+  "plan-changes": { models: ["sonnet", "claude-sonnet-5-6", "opus"], defaultModel: "sonnet" },
   "design-workspace": { models: ["opus", "sonnet", "haiku", "llama3.2", "qwen2.5"], defaultModel: "sonnet" },
   summarise: { models: ["sonnet", "llama3.2", "qwen2.5"], defaultModel: "sonnet" },
   "classify-image": { models: ["sonnet", "llava", "llama3.2-vision"], defaultModel: "sonnet" },
@@ -209,6 +209,8 @@ export function register(): void {
     autoSelectable: false,
     modelNotes: {
       sonnet: { label: "Sonnet (newest)", short: "Sonnet", note: "The newest Sonnet the bridge's Claude CLI knows" },
+      "claude-sonnet-5-6": { label: "Sonnet 5.6", short: "Sonnet 5.6", note: "Pinned: stays on 5.6 when a newer Sonnet ships" },
+      // No longer suggested, still somebody's pick: it keeps its name.
       "claude-sonnet-5-5": { label: "Sonnet 5.5", short: "Sonnet 5.5", note: "Pinned: stays on 5.5 when a newer Sonnet ships" },
       opus: { label: "Opus (newest)", short: "Opus", note: "The newest Opus the bridge's Claude CLI knows" },
       haiku: { label: "Haiku (newest)", short: "Haiku" },

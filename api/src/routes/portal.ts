@@ -8,6 +8,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { isSafeFontUrl } from "@cobblr/platform-contract/safe-font-url";
 import { sql } from "kysely";
+import { accountRefusalMessage, accountRefusals } from "../platform/account-authority.js";
 import { requireAuth } from "../auth/middleware.js";
 import { requireRole } from "../auth/capability.js";
 import { withTenant } from "../middleware/tenant.js";
@@ -189,15 +190,24 @@ portalRouter.get(
       for (const a of roleAssigns) {
         (roleIdsByUser[a.user_id] ||= []).push(a.role_id);
       }
+      // What this admin may do to each account (account-authority.ts), so the
+      // screen offers only what the server will do.
+      const reach = await accountRefusals(req.tenant!.org.id, req.tenant!.role, members.map((m) => ({ id: m.id, email: m.email, role: m.role })));
       res.json({
-        members: members.map((m) => ({
-          id: m.id,
-          email: m.email,
-          display_name: m.display_name,
-          role: m.role,
-          grants: grantsByUser[m.id] ?? [],
-          custom_role_ids: roleIdsByUser[m.id] ?? [],
-        })),
+        members: members.map((m) => {
+          const refused = reach.get(m.id) ?? null;
+          return {
+            id: m.id,
+            email: m.email,
+            display_name: m.display_name,
+            role: m.role,
+            grants: grantsByUser[m.id] ?? [],
+            custom_role_ids: roleIdsByUser[m.id] ?? [],
+            can_set_password: refused === null,
+            can_sign_in_phone: refused === null && m.id !== req.session!.id,
+            account_note: refused === null ? null : accountRefusalMessage(refused, "password"),
+          };
+        }),
       });
     } catch (err) {
       next(err);

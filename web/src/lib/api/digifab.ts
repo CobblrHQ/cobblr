@@ -245,6 +245,23 @@ export type BambuLoginResponse =
   | { status: "need_tfa"; session: string }
   | { status: "ready"; session: string; devices: BambuDiscoveredDevice[] };
 
+export interface DigifabPlannedPrint {
+  task_id: string;
+  title: string;
+  project: { id: string; name: string } | null;
+  priority: string | null;
+  due_date: string | null;
+  ready: boolean;
+  waiting_on: string[];
+  file: { id: string; name: string } | null;
+  estimated_sec: number | null;
+  filament_g: number | null;
+  material: string | null;
+  pool: { id: string; name: string } | null;
+  position: number | null;
+  printers: Array<{ machine_id: string | null; name: string; connection_id: string; device_id: string }>;
+}
+
 export interface DigifabFleetDevice {
   /** Its manager stopped answering (#7902): state, temperatures and progress
    *  are the last reading, taken at `last_contact`; `error` says why. */
@@ -308,6 +325,8 @@ export interface DigifabFleetDevice {
   active_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; priority: number; attempts: number; max_attempts: number; eta_sec: number | null } | null;
   /** What this machine will do next — the top queued job aimed at it (or its pool). */
   next_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; pooled: boolean } | null;
+  /** Print tasks in projects linked to this printer, the one to do first at the top. */
+  planned?: DigifabPlannedPrint[];
   /** Spatial floor-grid cell (arrange mode); null = unplaced. */
   position: { x: number; y: number } | null;
   /** Free-form layout: order in the flow (null = unplaced, trails in its own
@@ -762,6 +781,9 @@ export const digifabApi = {
   // The live fleet/floor view: every enabled connection's devices + state, with
   // Cobblr's in-flight jobs overlaid. Read-only; the page polls it.
   getFabricationFloor: (slug: string) => request<FabricationFloor>("GET", `/orgs/${slug}/modules/digifab/floor`),
+  getDigifabPlanned: (slug: string) => request<{ planned: DigifabPlannedPrint[] }>("GET", `/orgs/${slug}/modules/digifab/planned`),
+  orderDigifabPlanned: (slug: string, taskIds: string[]) => request<{ order: string[] }>("PUT", `/orgs/${slug}/modules/digifab/planned/order`, { task_ids: taskIds }),
+  queueDigifabPlanned: (slug: string, taskId: string, printer?: string) => request<{ job_id: string; file: string; printer: string }>("POST", `/orgs/${slug}/modules/digifab/planned/queue`, { task_id: taskId, printer: printer ?? null }),
   getDigifabFleet: (slug: string) =>
     request<DigifabFleet>("GET", `/orgs/${slug}/modules/digifab/fleet`),
   // F-1: clear a printer's bed-clear flag — "cleared, ready for the next job".
@@ -827,6 +849,10 @@ export const digifabApi = {
     request<{ own: boolean | null; on: boolean }>("GET", `/orgs/${slug}/modules/digifab/timelapse/printers/${connId}/${encodeURIComponent(deviceId)}`),
   setDigifabPrinterTimelapse: (slug: string, connId: string, deviceId: string, enabled: boolean | null) =>
     request<{ own: boolean | null; on: boolean }>("PUT", `/orgs/${slug}/modules/digifab/timelapse/printers/${connId}/${encodeURIComponent(deviceId)}`, { enabled }),
+  getDigifabPurgeOnChange: (slug: string, connId: string, deviceId: string) =>
+    request<{ on: boolean }>("GET", `/orgs/${slug}/modules/digifab/purge-on-change/printers/${connId}/${encodeURIComponent(deviceId)}`),
+  setDigifabPurgeOnChange: (slug: string, connId: string, deviceId: string, enabled: boolean) =>
+    request<{ on: boolean }>("PUT", `/orgs/${slug}/modules/digifab/purge-on-change/printers/${connId}/${encodeURIComponent(deviceId)}`, { enabled }),
   deleteDigifabTimelapse: (slug: string, id: string) => request<void>("DELETE", `/orgs/${slug}/modules/digifab/timelapse/${id}`),
   digifabTimelapseFramePath: (slug: string, id: string, frameId: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/frames/${frameId}/raw`,
   digifabTimelapseThumbPath: (slug: string, id: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/thumb`,
@@ -892,7 +918,7 @@ export const digifabApi = {
   // ── Print-update rules: channels (destinations) + rules ──
   listDigifabChannels: (slug: string) =>
     request<{ items: DigifabChannel[] }>("GET", `/orgs/${slug}/modules/digifab/print-rules/channels`),
-  createDigifabChannel: (slug: string, body: { label: string; webhook_url: string }) =>
+  createDigifabChannel: (slug: string, body: { label: string; webhook_url: string } | { label: string; kind: "discord_template"; server_id: string; category_id?: string; channel_pattern?: string; target_channel_id?: string }) =>
     request<DigifabChannel>("POST", `/orgs/${slug}/modules/digifab/print-rules/channels`, body),
   patchDigifabChannel: (slug: string, id: string, body: { label?: string; webhook_url?: string; enabled?: boolean }) =>
     request<DigifabChannel>("PATCH", `/orgs/${slug}/modules/digifab/print-rules/channels/${id}`, body),

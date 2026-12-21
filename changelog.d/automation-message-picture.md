@@ -3,6 +3,7 @@ type: feature
 scope: core-notifications
 date: 2026-12-19
 docs_target: docs/user-guide/notifications.md#4.7 Notifications
+docs_published: 2026-12-21
 ---
 
 An automation that messages someone can now include the record's picture, such as a new printer's photo.

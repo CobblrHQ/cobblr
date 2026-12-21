@@ -17,6 +17,7 @@ import { env } from "../env.js";
 import { sendAuthEmail } from "./hosted-seams.js";
 import { sandboxDecisionMs } from "./try-sandbox.js";
 import { trialLedger } from "./trial-ledger.js";
+import { devMode } from "./dev-mode.js";
 
 export const KEPT_TRIALS_PER_ADDRESS = 3;
 /** However little of its hour was left, a sandbox waiting on a join is held
@@ -102,7 +103,7 @@ export async function requestKeepJoin(o: {
       `If this was not you, ignore this email and the sandbox is deleted as planned.`,
     kind: "magic_link",
   }).catch(() => false);
-  return { ok: true, emailed: sent, heldUntil, devToken: !sent && env.NODE_ENV !== "production" ? plain : undefined };
+  return { ok: true, emailed: sent, heldUntil, devToken: !sent && devMode() ? plain : undefined };
 }
 
 export type JoinResult =

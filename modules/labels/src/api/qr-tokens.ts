@@ -19,15 +19,12 @@ export const qrTokensRouter = Router({ mergeParams: true });
 
 /** The origin a freshly-minted / rendered QR should encode, in priority order:
  *  1. the workspace's custom label base URL (stable name it forwards to us),
- *  2. the x-cobblr-base-url header (isolated-stack e2e only),
- *  3. this instance's public address (PUBLIC_BASE_URL): a printed QR outlives the request,
- *  4. the incoming request's own protocol + Host, only when none is configured.
+ *  2. this instance's public address (PUBLIC_BASE_URL): a printed QR outlives the request,
+ *  3. the incoming request's own protocol + Host, only when none is configured.
  *  The `/qr/<token>` path is appended by qrScanUrl(). */
 export async function effectiveBase(req: Request): Promise<string> {
   const stored = await getQrLabelBaseUrl(qrTenantDb(req));
   if (stored) return stored;
-  const header = req.headers["x-cobblr-base-url"] as string | undefined;
-  if (header) return header.replace(/\/+$/, "");
   // A printed QR outlives the request: the instance's public address first.
   if (publicBaseUrl()) return publicBaseUrl();
   // HOST-OK: only when no public address is configured (a laptop, a rig).

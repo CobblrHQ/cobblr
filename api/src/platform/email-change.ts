@@ -38,6 +38,7 @@ import { verifyPassword } from "../auth/password.js";
 import { sendAuthEmail } from "./hosted-seams.js";
 import { blockDisposableEnabled, isDisposableEmail } from "./disposable-emails.js";
 import { productName } from "./product-name.js";
+import { devMode } from "./dev-mode.js";
 
 const CONFIRM_HOURS = 24;
 const REVERT_DAYS = 7;
@@ -61,7 +62,7 @@ async function logAccountEvent(userId: string, action: string, diff: Record<stri
     .log({ orgId: first.org_id, userId, action, ref: { module: null, entityType: "user", entityId: userId }, diff })
     .catch((err) => console.error(`[email-change] activity log failed:`, (err as Error).message));
 }
-const devToken = (emailed: boolean, plain: string) => (!emailed && process.env.NODE_ENV !== "production" ? plain : undefined);
+const devToken = (emailed: boolean, plain: string) => (!emailed && devMode() ? plain : undefined);
 
 export type ChangeRefusal =
   | { code: "bad_current_password"; status: 403; message: string }

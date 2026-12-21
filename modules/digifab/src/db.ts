@@ -68,6 +68,8 @@ export interface DigifabJobsTable {
   material_pending: Generated<boolean>;
   /** The filament length the printer's firmware counted, mm per extruder (0109). */
   firmware_extruded_mm: ColumnType<number[] | null, string | null, string | null>;
+  /** What a Bambu print was told to purge at its start, and why; its filament is what the next print to that printer compares with (0112). */
+  start_purge: ColumnType<Record<string, unknown> | null, string | null, string | null>;
   /** A build (bill-of-materials) this job produces. On send, a seeded wire fires
    *  builds:build-one to consume the build's components from inventory; the
    *  output part is credited only when the plate is judged good (#4050).
@@ -283,6 +285,8 @@ export interface DigifabDeviceSettingsTable {
   timelapse: boolean | null;
   /** This printer's own camera-watch switch (0101): null follows the workspace, false is its off switch. */
   camera_watch: boolean | null;
+  /** "Purge only when the filament changes" for this printer: off until switched on (0113). */
+  purge_on_change: Generated<boolean>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -455,6 +459,7 @@ export interface DigifabDB {
   digifab_print_draws: DigifabPrintDrawsTable;
   digifab_bambu_tasks: DigifabBambuTasksTable;
   digifab_library: DigifabLibraryTable;
+  digifab_planned_order: { task_id: string; position: number; updated_at: Generated<Date> };
   digifab_printer_files: DigifabPrinterFilesTable;
   digifab_printer_file_meta: DigifabPrinterFileMetaTable;
   digifab_fleet_device_cache: DigifabFleetDeviceCacheTable;

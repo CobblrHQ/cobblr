@@ -237,6 +237,15 @@ export interface PlatformEdge {
    *  along (its version and machine, and the token it installed with, whose
    *  name becomes the bridge's first name). */
   relayTouch(key: string, report?: { version?: string | null; hostname?: string | null; tokenId?: string | null; allow?: string[] | null; features?: string[] | null }): Promise<void>;
+  /** Whether this request may speak a bridge's wire (register, poll, respond,
+   *  blobs): null when it may, else the refusal to answer with. One check for the
+   *  kernel's door and every module's alias of it. */
+  bridgeCallerRefusal(c: {
+    channelKey: string;
+    role: string;
+    session: { auth_method?: string; api_token_id: string | null; token_scopes: string[] | null } | undefined;
+    registering?: boolean;
+  }): Promise<{ status: number; code: string; message: string } | null>;
   /** Every bridge this workspace has, online or not, by the name a person
    *  recognises. */
   listBridges(orgId: string): Promise<EdgeBridgeRecord[]>;

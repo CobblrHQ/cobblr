@@ -9,6 +9,7 @@
 // fetch the connection (with creds) from the store and build a driver via digifab's
 // registry. See docs/architecture/core-devices-extraction.md §6.
 
+import { familyDeviceLinkChanged } from "../core/families.js";
 import { BenchConnectionConfig } from "../bench-config.js";
 import { familyConnectionCreated } from "../core/families.js";
 import { readBridgeConfig, publicBridgeConfig } from "../bridge-identity.js";
@@ -245,6 +246,8 @@ export async function deleteMachineConnection(
   }
   await db.deleteFrom("digifab_laser_profiles").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_laser_plans").where("connection_id", "=", id).where("run_id", "is", null).execute();
+  // The printers on it leave the farm: their update channels are archived while the connection still says what it is.
+  for (const l of await db.selectFrom("digifab_device_links").select(["connection_id", "remote_device_id", "machine_label", "remote_device_name"]).where("connection_id", "=", id).execute()) await familyDeviceLinkChanged(db, orgId, { kind: "left", link: l });
   await db.deleteFrom("digifab_device_links").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_pool_members").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_device_attention").where("connection_id", "=", id).execute();

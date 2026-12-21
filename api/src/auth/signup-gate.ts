@@ -1,3 +1,5 @@
+import { devMode } from "../platform/dev-mode.js";
+
 // Public-signup feature flag. Lives in its own module so unit tests
 // can import it without dragging in the full route + DB graph
 // (which calls process.exit on missing env at import time).
@@ -5,13 +7,13 @@
 // Precedence:
 //   1. Explicit PUBLIC_SIGNUP_ENABLED true/1/yes → open.
 //   2. Explicit false/0/no → closed.
-//   3. Unset → open in dev/test, CLOSED in production (failure-safe).
+//   3. Unset → closed, unless the dev switch (COBBLR_DEV_TOKENS) is on (failure-safe).
 
 export function publicSignupEnabled(): boolean {
   const raw = process.env.PUBLIC_SIGNUP_ENABLED?.toLowerCase();
   if (raw === "true" || raw === "1" || raw === "yes") return true;
   if (raw === "false" || raw === "0" || raw === "no") return false;
-  return process.env.NODE_ENV !== "production";
+  return devMode();
 }
 
 // Managed-app signup: whether a `/start/:app` consumer signup ("Cobblr for Yarn")
@@ -22,13 +24,13 @@ export function publicSignupEnabled(): boolean {
 // outward-facing go-live decision: cost / abuse / support) — set
 // COBBLR_MANAGED_APP_SIGNUP_ENABLED=true on a deployment to open the funnel there
 // (e.g. staging, to test the flow). Same precedence as public signup; unset = open
-// in dev/test, closed in prod. (When publicSignupEnabled() is already true this is
+// with the dev switch, closed otherwise. (When publicSignupEnabled() is already true this is
 // moot — generic signup, managed-app included, is open.)
 export function managedAppSignupEnabled(): boolean {
   const raw = process.env.COBBLR_MANAGED_APP_SIGNUP_ENABLED?.toLowerCase();
   if (raw === "true" || raw === "1" || raw === "yes") return true;
   if (raw === "false" || raw === "0" || raw === "no") return false;
-  return process.env.NODE_ENV !== "production";
+  return devMode();
 }
 
 // Self-serve invites: whether a regular workspace OWNER can mint a "start your
@@ -36,12 +38,12 @@ export function managedAppSignupEnabled(): boolean {
 // uncontrolled-growth lever — each invitee becomes an owner who can invite
 // more — so it defaults CLOSED in production (alpha-safe). Flip
 // COBBLR_SELF_SERVE_INVITES=true when ready to open the floodgates. Same
-// precedence as public signup; unset = open in dev/test, closed in prod.
+// precedence as public signup; unset = closed unless the dev switch (COBBLR_DEV_TOKENS) is on.
 export function selfServeInvitesEnabled(): boolean {
   const raw = process.env.COBBLR_SELF_SERVE_INVITES?.toLowerCase();
   if (raw === "true" || raw === "1" || raw === "yes") return true;
   if (raw === "false" || raw === "0" || raw === "no") return false;
-  return process.env.NODE_ENV !== "production";
+  return devMode();
 }
 
 // Signup-invite expiry (audit L-INVITE). An invite link is a credential;

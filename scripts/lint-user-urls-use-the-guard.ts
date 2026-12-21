@@ -21,7 +21,9 @@
 //       operator-configured   an address the operator sets in the environment
 //                             or the instance's own settings (CLAUDE.md:
 //                             "Staging is not prod for egress")
-//       vendor-fixed          a host written in the code (a vendor's API)
+//       vendor-fixed          a host written in the code (a vendor's API); on a call, the
+//                             address must BE written there (a literal https URL or a CONSTANT),
+//                             never a variable a person's settings could fill
 //       workspace-lan-device  a device or service on the workspace's own
 //                             network, reached on purpose, after the policy check
 //       guarded-elsewhere     the call is made by a fetch handed in, and the
@@ -107,6 +109,7 @@ const CLIENT_MODULES: Record<string, { names: string[] | null }> = {
   net: { names: ["connect", "createConnection", "Socket"] },
   tls: { names: ["connect"] },
   dgram: { names: null },
+  aws4fetch: { names: null },
   axios: { names: null },
   got: { names: null },
   ky: { names: null },
@@ -197,7 +200,13 @@ export function check(file: string, src: string, counter?: { seen: number }): Vi
     if (counter) counter.seen++;
     const own = tagOf(line, "EGRESS") ?? tagOf(lines[i - 1] ?? "", "EGRESS");
     if (own) {
-      judge(own, own === tagOf(line, "EGRESS") ? i : i - 1);
+      const at = own === tagOf(line, "EGRESS") ? i : i - 1;
+      if (judge(own, at) && own.cls === "vendor-fixed" && call) {
+        // A vendor's address is written in the code. A call tagged for it whose address is a variable
+        // (a bucket endpoint a workspace typed, a config value) is exactly what the guard is for.
+        const rest = code.slice(code.search(/fetch\s*\(/)).replace(/^fetch\s*\(\s*/, "");
+        if (!/^[`"']https?:/.test(rest) && !/^[A-Z][A-Z0-9_]*\b/.test(rest)) out.push({ file, line: i + 1, what: "tagged vendor-fixed, but the address is not written in the code at this call: a variable can be anything, so use the guard" });
+      }
       continue;
     }
     if (fileTag) continue;

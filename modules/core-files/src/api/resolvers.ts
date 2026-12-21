@@ -14,6 +14,7 @@ import { RecordRestoreRefused } from "@cobblr/platform-contract";
 import { readableFilename } from "./filename.js";
 import { sameBytes } from "./intake.js";
 import { notePhotoSource, photoSourceOf } from "./photo-source.js";
+import { photoSourceLabel } from "@cobblr/platform-contract/photo-source";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { registerRowHistoryWriter, platform, textSearchWhere, type ResolvedEntity } from "@cobblr/platform-contract";
@@ -126,7 +127,7 @@ export function registerFileResolvers(): void {
     // the question and the insert hold one lock per content hash.
     return db.transaction().execute(async (tx) => {
       await sql`select pg_advisory_xact_lock(hashtext(${"core-files:" + sha}))`.execute(tx);
-      const same = await sameBytes(tx, fp);
+      const same = await sameBytes(tx, fp, { catalogOnly: !!opts.photoSource && photoSourceLabel(opts.photoSource.kind) === "Catalog photo" });
       if (same) {
         if (opts.photoSource) await notePhotoSource(tx, same.id, opts.photoSource);
         return { fileId: same.id, mimeType: same.mime_type, sizeBytes: Number(same.size_bytes), kind: same.kind, existed: true };

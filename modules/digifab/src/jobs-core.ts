@@ -36,7 +36,7 @@ import { notifyPrint, progressBucket } from "./notify.js";
 // resolves it when the retry fires.
 import { kickAssign } from "./assign-worker.js";
 import { edgeChannelKey } from "@cobblr/platform-contract/edge-channel";
-import { checkFamilyJobOutcome, familyMaterialRefusal, familyPreferredDriver, familyPrinting, planJobMaterial, planStoppedJobMaterial, requireFamilyPrinting, familyRecordPoll, requireFamilyProcess, requireFamilyStart, type FamilyProcess, type FamilyStart } from "./core/families.js";
+import { checkFamilyJobOutcome, familyMaterialRefusal, familyPreferredDriver, familyPrepareStartFile, familyPrinting, planJobMaterial, planStoppedJobMaterial, requireFamilyPrinting, familyRecordPoll, requireFamilyProcess, requireFamilyStart, type FamilyProcess, type FamilyStart } from "./core/families.js";
 
 /** The manual camera URL set for a device (for the "Live view" link in print
  *  notifications). Null when none or no device. */
@@ -1000,6 +1000,13 @@ async function sendClaimed(
     if (lan) sendDriver = lan;
   }
 
+  // A family may set something in the file before it goes (a Bambu printer's purge); what it set is kept on the job.
+  let startPurge: Record<string, unknown> | null = null;
+  if (deviceId && connectionId && fileBytes.byteLength > 0) {
+    const prepared = await familyPrepareStartFile({ db, orgId, connectionId, deviceId, jobId, filename: uploadName, bytes: fileBytes }).catch((e) => { console.warn(`[digifab] job ${jobId}: start file not prepared:`, (e as Error).message); return null; });
+    if (prepared) { fileBytes = new Uint8Array(prepared.bytes); startPurge = prepared.record; }
+  }
+
   // A manager that refuses, times out or cannot be reached ends the send
   // here with a sentence on the job. It used to throw out through the route
   // as a raw 500 carrying the manager's URL and JSON body, and the job itself
@@ -1121,6 +1128,7 @@ async function sendClaimed(
       remote_file_id: up.fileId,
       remote_job_id: remoteJobId,
       target_device: sub.deviceId ?? deviceId,
+      ...(startPurge ? { start_purge: JSON.stringify(startPurge) } : {}),
       status,
       sent_at: new Date(),
       ...(sendDriver.laserBackend || cnc || cutter || ["resin", "large-format"].includes(sendDriver.printProcess ?? "") ? {} : { cancel_requested_at: null }),

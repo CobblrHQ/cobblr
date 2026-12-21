@@ -60,6 +60,12 @@ export interface PermissionsMember {
   grants: string[];
   /** Custom-role assignments — array of workspace_roles.id values. */
   custom_role_ids: string[];
+  /** Whether this admin may set this account's password, or sign its phone in
+   *  (an account in another workspace too is only its owner's to change). */
+  can_set_password: boolean;
+  can_sign_in_phone: boolean;
+  /** Why not, in plain words, when can_set_password is false. */
+  account_note: string | null;
 }
 
 export interface GrantableAction {

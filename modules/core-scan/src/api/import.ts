@@ -828,7 +828,7 @@ importRouter.post(
       const token = bearer(req);
       if (token) {
         try {
-          const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+          const baseUrl = INTERNAL_API;
           menu = await assembleScanMenu(baseUrl, ctx.org.slug, token, ctx.org.id);
         } catch (err) {
           // No menu means no routing, which is a worse import, not a failed one.

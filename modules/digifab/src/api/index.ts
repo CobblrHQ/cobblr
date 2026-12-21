@@ -58,6 +58,10 @@ registerRefreshJobAction();
 registerPrioritizeJobAction();
 import { registerMakePoolAction } from "./make-pool-action.js";
 import { registerRemovePoolAction } from "./remove-pool-action.js";
+import { registerOrderPlannedPrintsAction } from "./order-planned-prints-action.js";
+import { registerRestorePlannedOrderAction } from "./restore-planned-order-action.js";
+import { registerQueuePlannedPrintAction } from "./queue-planned-print-action.js";
+import { plannedRouter } from "./planned.js";
 import { registerRemoveFromPoolAction } from "./remove-from-pool-action.js";
 import { registerHoldRunAction } from "./hold-run-action.js";
 import { registerDigifabIdentityFields } from "./identity-fields.js";
@@ -72,6 +76,9 @@ registerHoldRunAction();
 registerRemoveFromPoolAction();
 
 registerRemovePoolAction();
+registerOrderPlannedPrintsAction();
+registerRestorePlannedOrderAction();
+registerQueuePlannedPrintAction();
 
 registerMakePoolAction();
 import { registerTestConnectionAction } from "./test-connection-action.js";
@@ -153,6 +160,7 @@ router.use("/fleet", fleetRouter);
 router.use("/care", careRouter);
 router.use("/floor", floorRouter);
 router.use("/pools", poolsRouter);
+router.use("/planned", plannedRouter);
 router.use("/runs", runsRouter); // quantity-driven production runs (mint-to-ceiling on pools)
 router.use("/makes", makesRouter); // Makes: one fabrication run, request to outcome (services.md §13)
 router.use("/import", importRouter);

@@ -10,7 +10,7 @@ export const printersManifest: FamilyManifest = {
     label: "Printers",
     description: "3D printers, FDM and resin: their own controls, finding them on the network, a resin print's washing and curing, watching a print for failure, a Bambu Lab account's live readings and print updates, the spools loaded on each printer, and Print this.",
     default: "on",
-    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse"],
+    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse", "/purge-on-change"],
   },
   panels: [
     { part: "printers", id: "digifab:printing-profile", surface: "entity-detail-panel" as const, target: "machines:machine", title: "Printing profile", collections: ["3d-printers"], presence: true },
@@ -138,6 +138,28 @@ export const printersManifest: FamilyManifest = {
         connection_id: { label: "Connection", type: "text", required: true },
         device_id: { label: "Device", type: "text", required: true },
         mode: { label: "On, off, or follow the workspace", type: "text", required: true, choices: ["on", "off", "workspace"].map((value) => ({ value, label: value })) },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /digifab
+      id: "digifab:set-purge-on-change",
+      changes: "workspace",
+      // ADMIN-ONLY: the page's own route PUT /purge-on-change/printers/:connectionId/:deviceId is owner or admin (purge-on-change.ts)
+      runBy: "admin",
+      examples: ["purge only when the filament changes on the P1P", "stop adjusting the purge on the P1P"],
+      undoable: true,
+      label: "Purge only when the filament changes",
+      description:
+        "Turn on or off, for one Bambu printer, setting the start purge of the files Cobblr sends it from the filament last on it: none for the same filament, a short purge for a darker colour of the same type, Bambu's own otherwise. Off by default. Takes the printer's connection and device as read_fabrication_floor lists them.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-purge-on-change",
+      userInvokable: true,
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        device_id: { label: "Device", type: "text", required: true },
+        mode: { label: "On or off", type: "text", required: true, choices: ["on", "off"].map((value) => ({ value, label: value })) },
       },
     },
     {

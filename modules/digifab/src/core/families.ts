@@ -101,6 +101,12 @@ export interface FamilyDeviceLan {
 /** What a family declares in Digital Fabrication's manifest (families/manifests.ts). */
 export interface FamilyManifest { part: ModulePartInput; panels: ModulePanelInput[]; actions: ModuleActionInput[]; notifications?: { eventType: string; label: string; description: string }[] }
 
+/** A device link as the families see it when a machine joins, is renamed or leaves. */
+export interface DeviceLinkChange {
+  kind: "joined" | "renamed" | "left";
+  link: { connection_id: string; remote_device_id: string; machine_label: string | null; remote_device_name: string | null };
+}
+
 export interface DigifabFamily {
   /** The module part this family is (manifest `parts`): off in a workspace,
    *  the kernel hides its actions, panels, tools and routes there. */
@@ -111,6 +117,10 @@ export interface DigifabFamily {
   routes: ReadonlyArray<{ path: string; router: Router }>;
   /** Action handlers, resolvers and panel presence, once when the api loads. */
   register(): void;
+  /** A machine joined the farm (linked to a record), was renamed, or left it:
+   *  the family's own follow-up, best-effort and never throwing into the link.
+   *  A printer's Discord channel for print updates is made, renamed and archived here. */
+  deviceLinkChanged?(db: Kysely<DigifabDB>, orgId: string, change: DeviceLinkChange): Promise<void>;
   /** Sweeps and heal passes, once at boot. */
   onBoot?(): Promise<void> | void;
   hasMachines?(db: Kysely<DigifabDB>, orgId: string): Promise<boolean>;
@@ -160,6 +170,8 @@ export interface DigifabFamily {
   deviceTelemetry?(db: Kysely<DigifabDB>, connectionId: string, deviceId: string): Promise<{ updated_at: string; telemetry: Record<string, unknown> } | null>;
   /** A machine's driver to prefer over its connection's (a Bambu printer's LAN, for files, control and the camera), or null. */
   preferredDriver?(orgId: string, connectionId: string, deviceId: string): Promise<MachineDriver | null>;
+  /** Just before a file is sent to a machine of this family: the bytes to send, and a record kept on the job (a printer's purge). Null: send the file as it is. */
+  prepareStartFile?(args: { db: Kysely<DigifabDB>; orgId: string; connectionId: string; deviceId: string; jobId: string; filename: string; bytes: Uint8Array }): Promise<{ bytes: Uint8Array; record: Record<string, unknown> } | null>;
   /** The devices on a connection whose camera is reachable over its LAN. */
   lanCameras?(orgId: string, connection: { id: string; type: string }): Promise<ReadonlySet<string>>;
   /** A device's LAN access stored with its connection (a Bambu printer's host and access code). */
@@ -364,11 +376,32 @@ export async function familyPreferredDriver(orgId: string, connectionId: string,
   return null;
 }
 
+/** The file a family would send in place of this one, with the record to keep on the job, or null to send it as it is. */
+export async function familyPrepareStartFile(args: { db: Kysely<DigifabDB>; orgId: string; connectionId: string; deviceId: string; jobId: string; filename: string; bytes: Uint8Array }): Promise<{ bytes: Uint8Array; record: Record<string, unknown> } | null> {
+  for (const f of families) {
+    const r = await f.prepareStartFile?.(args);
+    if (r) return r;
+  }
+  return null;
+}
+
 /** The devices on a connection whose camera a family reaches over its LAN. */
 export async function familyLanCameras(orgId: string, connection: { id: string; type: string }): Promise<Set<string>> {
   const out = new Set<string>();
   for (const f of families) for (const id of (await f.lanCameras?.(orgId, connection)) ?? []) out.add(id);
   return out;
+}
+
+/** Tell every family a machine joined the farm, was renamed or left it. A family's
+ *  follow-up failing never fails the link: it logs and the link stands. */
+export async function familyDeviceLinkChanged(db: Kysely<DigifabDB>, orgId: string, change: DeviceLinkChange): Promise<void> {
+  for (const f of families) {
+    try {
+      await f.deviceLinkChanged?.(db, orgId, change);
+    } catch (e) {
+      console.warn(`[digifab] ${f.part} family, device ${change.kind}: ${(e as Error).message}`);
+    }
+  }
 }
 
 /** The family that stores devices' LAN access, if one is registered. */

@@ -105,7 +105,40 @@ export interface CoreIntegrationsPaceTable {
   next_at: Generated<Date>;
 }
 
+export interface CoreIntegrationsDiscordServersTable {
+  id: Generated<string>;
+  guild_id: string;
+  name: string;
+  linked_by: string | null;
+  permissions: string | null;
+  archive_category_id: string | null;
+  last_synced_at: Date | null;
+  last_sync_error: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface CoreIntegrationsDiscordChannelsTable {
+  id: Generated<string>;
+  server_id: string;
+  discord_id: string;
+  kind: "category" | "text" | "other";
+  name: string;
+  parent_id: string | null;
+  position: Generated<number>;
+  managed: Generated<boolean>;
+  managed_by: "cobblr" | "handed" | null;
+  owner_key: string | null;
+  subject_key: string | null;
+  archived_at: Date | null;
+  gone_at: Date | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
 export interface CoreIntegrationsDB {
+  core_integrations_discord_servers: CoreIntegrationsDiscordServersTable;
+  core_integrations_discord_channels: CoreIntegrationsDiscordChannelsTable;
   core_integrations_pace: CoreIntegrationsPaceTable;
   core_integrations_connectors: CoreIntegrationsConnectorsTable;
   core_integrations_inbound_tokens: CoreIntegrationsInboundTokensTable;
@@ -138,4 +171,9 @@ export function tenantContext(req: Request) {
   const t = (req as unknown as RequestWithTenant).tenant;
   if (!t) throw new Error("core-integrations route called without tenant context");
   return { org: t.org, role: t.role };
+}
+
+/** Who is making this request, for the History line a change writes. */
+export function actorId(req: Request): string | null {
+  return (req as unknown as RequestWithTenant).session?.id ?? null;
 }

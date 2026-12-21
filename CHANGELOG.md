@@ -2,6 +2,23 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-21
+
+### Security
+- Closed several ways a signed-in member or a leftover development setting could reach more than they should: sign-in tokens, a workspace admin's password reset, the bridge connection, backup destinations, and development shortcuts on a server not marked production.
+
+### Features
+- A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
+- Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
+
+### Improvements
+- Claude connections now offer Opus 5.6, Sonnet 5.6 and Fable 5.2, with their prices in the AI log. Haiku stays on 5.5. Sonnet 4.5 and Opus 4.5 are no longer suggested, because Anthropic is retiring them.
+- A print task in a project, linked to a printer or a printer pool and to a print file, shows as that printer's planned print and in a Print next list on the farm floor with the file's time, grams and material. Drag the list into your own order, and Queue it makes a queued job without starting anything. The assistant says what to print next, orders the list and queues a print.
+
+### Fixes
+- Your assistant can tell your own photo from a web or catalog picture on a record, and an acrylic and a wooden version of the same thing no longer share a picture
+- When your assistant reads a record it now says whether the record's picture is your own photo or a catalog or web pick, and which site it came from
+
 ## 2026-12-19
 
 ### Features

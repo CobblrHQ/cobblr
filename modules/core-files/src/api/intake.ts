@@ -5,7 +5,7 @@
 
 import { readableFilename } from "./filename.js";
 import { randomUUID } from "node:crypto";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { CoreFilesDB } from "../db.js";
 import { removeStoredFile, storeUpload, type FileSourceIn, type Fingerprint, type StoredFile } from "./storage.js";
@@ -15,15 +15,19 @@ import { removeStoredFile, storeUpload, type FileSourceIn, type Fingerprint, typ
  *  The names come with the answer because a caller cannot look them up
  *  itself: a zip can make the folder in the same request, after the page
  *  last read its folder list. */
-export async function sameBytes(db: Kysely<CoreFilesDB>, fp: Fingerprint) {
-  const row = await db
+export async function sameBytes(db: Kysely<CoreFilesDB>, fp: Fingerprint, opts: { catalogOnly?: boolean } = {}) {
+  let q = db
     .selectFrom("core_files_files")
     .select(["id", "filename", "folder_id", "mime_type", "kind", "width", "height", "created_at", "size_bytes", "variants", "sha256"])
     .where("sha256", "=", fp.sha256)
     .where("size_bytes", "=", String(fp.size))
     .where("deleted_at", "is", null)
-    .orderBy("created_at", "asc")
-    .executeTakeFirst();
+    .orderBy("created_at", "asc");
+  // A picture fetched from the web or a catalog reuses only a file that is
+  // itself one: a person's own upload of the same bytes stays theirs, and a
+  // catalog pick must not become that file's id (#9971).
+  if (opts.catalogOnly) q = q.where(sql<boolean>`metadata->'photo_source'->>'kind' in ('web', 'catalog', 'ai_pick')`);
+  const row = await q.executeTakeFirst();
   return row && { ...row, folder_names: await folderNames(db, row.folder_id) };
 }
 

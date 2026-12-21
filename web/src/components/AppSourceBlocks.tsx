@@ -159,6 +159,7 @@ function PrinterCard({ slug, p, pictures, theme }: { slug: string; p: FloorPrint
       <div className="text-[11px] text-faint" style={mutedStyle(theme)}>
         {BED_WORDS[p.bed_state]}
         {p.next_job ? ` · Next: ${p.next_job.name || "a queued job"}` : ""}
+        {!p.next_job && p.planned[0] ? ` · Planned: ${p.planned[0].title}${p.planned[0].ready ? "" : " (waiting)"}` : ""}
         {p.lent_to ? ` · ${p.lent_to}` : ""}
       </div>
     </article>

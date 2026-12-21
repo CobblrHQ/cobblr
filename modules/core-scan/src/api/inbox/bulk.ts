@@ -192,7 +192,7 @@ bulkRouter.post(
       return false;
     });
 
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
     let attached = 0;
     let created = 0;

@@ -441,4 +441,11 @@ export async function joinAsMember(owner: TestSession, name: string): Promise<Te
   return { token: j.token, userId: j.user.id, orgId: owner.orgId, slug: owner.slug };
 }
 
+/** The same person holding a bridge's own key: a devices:edge token, the only credential the bridge wire
+ *  (register, poll, respond, blobs) takes. A person's sign-in is refused there. */
+export async function bridgeSession(s: TestSession, name = "Test bridge"): Promise<TestSession> {
+  const minted = await http<{ token: string }>(s, "/api/v1/me/api-tokens", { method: "POST", body: { name, scopes: ["devices:edge"] }, expectStatus: 201 });
+  return { ...s, token: minted.token };
+}
+
 export { mapLimit } from "./map-limit.js";

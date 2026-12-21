@@ -49,7 +49,6 @@ export async function routeScanToDrive(opts: {
   /** Scoping id so a hands-free scan session lands in one batch (parity with
    *  the Scan page's wedge). Forwarded to the barcode intake; ignored for QR. */
   scanBatchId?: string;
-  baseUrl?: string;
   /** The session's scan mode (D7). Defaults to `navigate`. */
   disposition?: ScanDisposition;
   deviceId?: string;
@@ -60,7 +59,7 @@ export async function routeScanToDrive(opts: {
     return withStation(opts, opts.deviceId, (engine) => engine.scan(opts.code, opts.requestId!));
   }
   if (opts.disposition === "file") throw new Error("Choose a station before filing without a screen.");
-  const baseUrl = opts.baseUrl ?? INTERNAL_API;
+  const baseUrl = INTERNAL_API;
   const disposition = opts.disposition ?? "navigate";
 
   // 1. A Cobblr QR (room / bin / item label) → navigate the driven tab there,

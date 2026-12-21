@@ -12,6 +12,8 @@ import { tenantDb, tenantContext } from "../../../db.js";
 import { asyncHandler, badBody, requireRole } from "../../../api/util.js";
 import { DEFAULT_TITLE, DEFAULT_BODY, buildParams, renderTemplate, postDiscord, fireRule, type PrintFacts, type RuleMessage, type RuleStep } from "../print-rules.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { randomUUID } from "node:crypto";
+import { TEMPLATE_KIND, asTemplate, checkTarget, ownerKeyFor, prepareTemplateRule } from "../discord-template.js";
 
 export const printRulesRouter = Router({ mergeParams: true });
 
@@ -26,17 +28,25 @@ const DISCORD_WEBHOOK = webLink().regex(/^https:\/\/discord(app)?\.com\/api\/web
 const ChannelCreate = z
   .object({
     label: z.string().min(1).max(80),
-    kind: z.enum(["discord", "discord_bot"]).default("discord"),
+    kind: z.enum(["discord", "discord_bot", "discord_template"]).default("discord"),
+    // discord_template: one channel per printer in a category of a linked server.
+    server_id: z.string().uuid().optional(),
+    category_id: z.string().max(40).optional(),
+    // discord_template aimed at ONE existing channel instead (Cobblr's id for it).
+    target_channel_id: z.string().uuid().optional(),
+    channel_pattern: z.string().min(1).max(100).regex(/\{\{\s*printer\s*\}\}/, { message: "the channel name must contain {{printer}}" }).optional(),
     webhook_url: DISCORD_WEBHOOK.optional(),
     guild_id: z.string().max(40).optional(),
     channel_id: z.string().max(40).optional(),
     brand_name: z.string().max(80).optional(),
     brand_avatar: webLink().max(500).optional(),
   })
-  .refine((d) => (d.kind === "discord_bot" ? !!(d.guild_id && d.channel_id) : !!d.webhook_url), {
-    message: "discord needs webhook_url; discord_bot needs guild_id + channel_id",
+  .refine((d) => (d.kind === "discord_template" ? !!(d.server_id && (d.category_id || d.target_channel_id)) : d.kind === "discord_bot" ? !!(d.guild_id && d.channel_id) : !!d.webhook_url), {
+    message: "discord needs webhook_url; discord_bot needs guild_id + channel_id; discord_template needs server_id + category_id (or target_channel_id)",
   });
-function channelCreds(d: z.infer<typeof ChannelCreate>): Record<string, unknown> {
+function channelCreds(d: z.infer<typeof ChannelCreate>, id: string): Record<string, unknown> {
+  if (d.kind === "discord_template" && d.target_channel_id) return { server_id: d.server_id, channel_id: d.target_channel_id, owner_key: ownerKeyFor(id), per: "channel" };
+  if (d.kind === "discord_template") return { server_id: d.server_id, category_id: d.category_id, pattern: d.channel_pattern ?? "{{printer}}", owner_key: ownerKeyFor(id), per: "printer" };
   return d.kind === "discord_bot"
     ? { guild_id: d.guild_id, channel_id: d.channel_id, brand_name: d.brand_name ?? null, brand_avatar: d.brand_avatar ?? null }
     : { webhook_url: d.webhook_url };
@@ -68,10 +78,17 @@ printRulesRouter.post(
     const p = ChannelCreate.safeParse(req.body);
     if (!p.success) return void badBody(res, p.error);
     const orgId = tenantContext(req).org.id;
-    const credentials_enc = await platform().integrations.encryptCredentials(orgId, channelCreds(p.data));
+    // A template names a category of a linked server: checked against the server
+    // itself, so a rule is never saved pointing at a category that is not there.
+    if (p.data.kind === "discord_template") {
+      const there = await checkTarget(orgId, p.data.server_id!, p.data.target_channel_id ? { channel_id: p.data.target_channel_id } : { category_id: p.data.category_id! });
+      if (!there.ok) return void res.status(409).json({ error: { code: "category_unavailable", message: there.message } });
+    }
+    const id = randomUUID();
+    const credentials_enc = await platform().integrations.encryptCredentials(orgId, channelCreds(p.data, id));
     const row = await tenantDb(req)
       .insertInto("digifab_channels")
-      .values({ label: p.data.label, kind: p.data.kind, credentials_enc })
+      .values({ id, label: p.data.label, kind: p.data.kind, credentials_enc })
       .returning(["id", "label", "kind", "enabled", "created_at"])
       .executeTakeFirstOrThrow();
     res.status(201).json(row);
@@ -124,7 +141,11 @@ printRulesRouter.post(
     if (!ch) return void res.status(404).json({ error: { code: "not_found", message: "channel not found" } });
     const creds = await platform().integrations.decryptCredentials(orgId, ch.credentials_enc);
     try {
-      if (ch.kind === "discord_bot") {
+      if (ch.kind === TEMPLATE_KIND) {
+        const t = asTemplate(creds);
+        const there = t ? await checkTarget(orgId, t.server_id, t.per === "channel" ? { channel_id: t.channel_id! } : { category_id: t.category_id }) : { ok: false as const, message: "this destination has no server or category" };
+        if (!there.ok) throw new Error(there.message);
+      } else if (ch.kind === "discord_bot") {
         // Delivered by the overlay's managed bot (paid). Throws in the free image.
         await platform().integrations.invokeConnector(
           "discord-bot",
@@ -172,6 +193,22 @@ printRulesRouter.get(
   }),
 );
 
+/** A rule that points at a channel template makes the channels of every printer
+ *  it covers, as one set. When the set would pass one of Discord's caps (500
+ *  channels in a server, 50 in a category) nothing is made and the rule is not
+ *  saved: the reason comes back, and the rule never covers some printers only. */
+async function refuseTemplateRuleThatWouldNotFit(req: import("express").Request, channelId: string, scopeType: string, scopeValue: string | null, enabled: boolean): Promise<string | null> {
+  if (!enabled) return null;
+  const orgId = tenantContext(req).org.id;
+  const db = tenantDb(req);
+  const ch = await db.selectFrom("digifab_channels").select(["kind", "credentials_enc"]).where("id", "=", channelId).executeTakeFirst();
+  if (!ch || ch.kind !== TEMPLATE_KIND) return null;
+  const t = asTemplate(await platform().integrations.decryptCredentials(orgId, ch.credentials_enc));
+  if (!t) return "this destination has no server or category";
+  const r = await prepareTemplateRule(db, orgId, t, { type: scopeType, value: scopeValue });
+  return r.ok ? null : r.message;
+}
+
 // jsonb columns must be inserted as JSON TEXT — node-postgres serializes a JS
 // array as a Postgres array literal (→ "malformed array literal"), not JSON. The
 // pump stringifies its `report` for the same reason.
@@ -186,6 +223,8 @@ printRulesRouter.post(
     if (!requireRole(req, res, "owner", "admin")) return;
     const p = RuleBody.safeParse(req.body);
     if (!p.success) return void badBody(res, p.error);
+    const refused = await refuseTemplateRuleThatWouldNotFit(req, p.data.channel_id, p.data.scope_type, p.data.scope_value ?? null, p.data.enabled);
+    if (refused) return void res.status(409).json({ error: { code: "channel_cap", message: refused } });
     const row = await tenantDb(req)
       .insertInto("digifab_print_rules")
       .values({
@@ -208,6 +247,11 @@ printRulesRouter.patch(
     if (!requireRole(req, res, "owner", "admin")) return;
     const p = RuleBody.partial().safeParse(req.body);
     if (!p.success) return void badBody(res, p.error);
+    const was = await tenantDb(req).selectFrom("digifab_print_rules").select(["channel_id", "scope_type", "scope_value", "enabled"]).where("id", "=", req.params.id!).executeTakeFirst();
+    if (was) {
+      const refused = await refuseTemplateRuleThatWouldNotFit(req, p.data.channel_id ?? was.channel_id, p.data.scope_type ?? was.scope_type, p.data.scope_value !== undefined ? p.data.scope_value : was.scope_value, p.data.enabled ?? was.enabled);
+      if (refused) return void res.status(409).json({ error: { code: "channel_cap", message: refused } });
+    }
     const set: Record<string, unknown> = { updated_at: new Date() };
     const JSONB = new Set(["events", "cadence", "message", "pre_actions", "post_actions"]);
     for (const k of ["label", "scope_type", "scope_value", "channel_id", "events", "cadence", "cap_minutes", "message", "pre_actions", "post_actions", "enabled"] as const) {

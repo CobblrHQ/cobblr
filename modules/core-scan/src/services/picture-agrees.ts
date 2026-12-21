@@ -47,9 +47,20 @@ const MATERIALS: Record<string, string> = {
   plastic: "plastic",
   stainless: "metal", steel: "metal", metal: "metal", chrome: "metal", aluminium: "metal", aluminum: "metal", brushed: "metal", copper: "metal",
   glass: "glass",
-  wood: "wood", wooden: "wood", bamboo: "wood",
+  wood: "wood", wooden: "wood", bamboo: "wood", plywood: "wood", mdf: "wood",
+  // A frame sold in two builds ("E3D BigBox (acrylic)" and "(wooden)") is two
+  // different machines, so acrylic is its own family (#9971).
+  acrylic: "acrylic", perspex: "acrylic", plexiglass: "acrylic",
   ceramic: "ceramic", porcelain: "ceramic", stoneware: "ceramic",
   leather: "leather",
+};
+
+/** The size a name or a listing states, by whole word: "XL" and "mini" are
+ *  different builds of the same product line, never each other's picture. */
+const SIZES: Record<string, string> = {
+  xs: "small", small: "small", mini: "small", compact: "small",
+  medium: "medium",
+  large: "large", xl: "large", xxl: "large", xxxl: "large",
 };
 
 /** The colour and material families a text states, by whole word. */
@@ -161,15 +172,38 @@ export function pictureVerdict(item: ItemLooks, candidate: { title?: string | nu
   } catch {
     /* a bare path or nothing: read as it is */
   }
-  const theirs = statedLooks(`${candidate.title ?? ""} ${path}`);
+  const theirText = `${candidate.title ?? ""} ${path}`;
+  const theirs = statedLooks(theirText);
   const clash = (kind: "colour" | "material", a: Set<string>, b: Set<string>): string | null =>
     a.size && b.size && ![...b].some((x) => a.has(x)) ? `says ${[...b].join("/")}, the item is ${[...a].join("/")} (${kind})` : null;
   const contradicts =
     clash("colour", mine.colours, theirs.colours) ??
     clash("material", mine.materials, theirs.materials) ??
-    modelVariantClash(item.name, `${candidate.title ?? ""} ${path}`);
+    variantClash(item.name, theirText);
   const agrees = !contradicts && ([...theirs.colours].some((c) => mine.colours.has(c)) || [...theirs.materials].some((m) => mine.materials.has(m)));
   return { agrees, contradicts };
+}
+
+/** The variant a NAME states (a frame material, a size, a model version, in
+ *  brackets or out of them) against what a picture's own words say: "says
+ *  wood, the item is acrylic (material)" when they are different variants of
+ *  one product line, null when the picture names the same variant or none.
+ *  The one question the automatic pick and the web search's judge both ask
+ *  (#9971). Pure. */
+export function variantClash(itemName: string | null | undefined, candidateText: string): string | null {
+  const family = (table: Record<string, string>, text: string): Set<string> => {
+    const out = new Set<string>();
+    for (const w of text.toLowerCase().split(/[^a-z]+/)) if (table[w]) out.add(table[w]!);
+    return out;
+  };
+  const differ = (kind: string, a: Set<string>, b: Set<string>): string | null =>
+    a.size && b.size && ![...b].some((x) => a.has(x)) ? `says ${[...b].join("/")}, the item is ${[...a].join("/")} (${kind})` : null;
+  const name = itemName ?? "";
+  return (
+    differ("material", statedLooks(name).materials, statedLooks(candidateText).materials) ??
+    differ("size", family(SIZES, name), family(SIZES, candidateText)) ??
+    modelVariantClash(name, candidateText)
+  );
 }
 
 // ── the model ────────────────────────────────────────────────────────────

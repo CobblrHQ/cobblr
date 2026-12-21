@@ -65,7 +65,7 @@ export function activeAuthEmailSender(): string | null {
  *  to offer both and answer "check your inbox" for a message never sent. */
 export function authEmailLinks(env: NodeJS.ProcessEnv = process.env): "sent" | "inline" | "none" {
   if (authEmailSender) return "sent";
-  return env.NODE_ENV !== "production" ? "inline" : "none";
+  return devMode(env) ? "inline" : "none";
 }
 export function hasAuthEmailSender(): boolean {
   return authEmailSender !== null;
@@ -96,6 +96,7 @@ export async function sendAuthEmail(msg: AuthEmailMessage): Promise<boolean> {
 // The contract's own types, not a copy: a second declaration here drifted
 // from the one modules call through (it never learned `used`).
 import type { EntitlementCtx, EntitlementGuard } from "@cobblr/platform-contract";
+import { devMode } from "./dev-mode.js";
 export type { EntitlementCtx, EntitlementGuard };
 
 let entitlementGuard: EntitlementGuard | null = null;

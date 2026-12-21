@@ -19,6 +19,8 @@ import { bambuLanCameras, readBambuLanAccess, removeBambuLanAccess, writeBambuLa
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { failureRouter } from "./api/failure.js";
 import { printRulesRouter } from "./api/print-rules.js";
+import { purgeOnChangeRouter } from "./api/purge-on-change.js";
+import { registerSetPurgeOnChangeAction } from "./api/set-purge-on-change-action.js";
 import { timelapseRouter, saveBedClearFor } from "./api/timelapse.js";
 import { timelapsesAmong } from "./timelapse/timelapse-service.js";
 import { onBedClear, decorateHistoryWith } from "../../print-seams.js";
@@ -27,6 +29,7 @@ import { registerSetPrinterTimelapseAction } from "./api/set-printer-timelapse-a
 import { registerListTimelapsesAction } from "./api/list-timelapses-action.js";
 import { registerPrintUpdateActions } from "./api/set-print-update-rule-action.js";
 import { BambuCloudDriver } from "./bambu/bambu-cloud-driver.js";
+import { prepareBambuStartFile } from "./bambu/bambu-prepare-start.js";
 import { startBambuPump } from "./bambu/bambu-pump.js";
 import { getBambuStatusMap } from "./bambu/bambu-status-store.js";
 import { bambuTelemetry } from "./bambu/bambu-telemetry.js";
@@ -53,6 +56,7 @@ import { controlResinPrinter, registerResinControlAction } from "./resin-control
 import { registerResinPostprocessAction } from "./resin-postprocess.js";
 import { resinProcess } from "./resin-process.js";
 import "./db.js";
+import { printerJoined, printerLeft, printerRenamed } from "./discord-template.js";
 import { registerSnapmakerDiscovery } from "./snapmaker.js";
 
 export const printersFamily: DigifabFamily = {
@@ -67,11 +71,19 @@ export const printersFamily: DigifabFamily = {
     { path: "/print-rules", router: printRulesRouter },
     // pictures kept while a printer with a camera prints, and the video at the end
     { path: "/timelapse", router: timelapseRouter },
+    // a printer's "Purge only when the filament changes" switch
+    { path: "/purge-on-change", router: purgeOnChangeRouter },
     // a machine's Printing profile (Services §14.3)
     { path: "/printing-profiles", router: printingProfilesRouter },
     // spools loaded on a printer, by slot
     { path: "/loaded", router: loadedRouter },
   ],
+  // A printer that joins the farm gets its update channel, a renamed one has it renamed, a removed one has it archived.
+  async deviceLinkChanged(db, orgId, change) {
+    if (change.kind === "joined") await printerJoined(db, orgId, change.link);
+    else if (change.kind === "renamed") await printerRenamed(db, orgId, change.link);
+    else await printerLeft(db, orgId, change.link);
+  },
   register() {
     registerSnapmakerDiscovery();
     registerResinControlAction();
@@ -87,6 +99,7 @@ export const printersFamily: DigifabFamily = {
     onBedClear((orgId, connectionId, deviceId, who) => saveBedClearFor(orgId, connectionId, deviceId, who));
     decorateHistoryWith("timelapse", (db, items) => timelapsesAmong(db as never, items));
     registerSetPrinterTimelapseAction();
+    registerSetPurgeOnChangeAction();
     registerListTimelapsesAction();
     registerPrintUpdateActions();
     registerAnswerCameraWatchAction();
@@ -126,6 +139,7 @@ export const printersFamily: DigifabFamily = {
   deviceTelemetry: (db, connectionId, deviceId) => bambuTelemetry(db, connectionId, deviceId),
   // A Bambu printer with LAN access: files, control and the camera go over the bridge first.
   preferredDriver: (orgId, connectionId, deviceId) => bambuLanDriverFor(orgId, connectionId, deviceId),
+  prepareStartFile: (a) => prepareBambuStartFile(a),
   lanCameras: (orgId, connection) => bambuLanCameras(orgId, connection),
   deviceLan: { read: readBambuLanAccess, write: writeBambuLanAccess, remove: removeBambuLanAccess },
   // A detector marked `owns` runs its printers' watch and camera (the single-owner rule).

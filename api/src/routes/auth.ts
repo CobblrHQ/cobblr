@@ -1255,6 +1255,7 @@ import { hashPairCode, mintPairCode, pairMintRefusal, PAIR_CODE_TTL_MS } from ".
 import { vapidKeys } from "../platform/push-keys.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { devMode } from "../platform/dev-mode.js";
 
 /** True when this instance has its Web Push key pair, false when it has none,
  *  null when the answer could not be read (said in the log, never a false). */
@@ -1387,7 +1388,7 @@ authRouter.post("/magic/request", async (req, res, next) => {
       ok: true,
       // Expose the link inline ONLY when we couldn't email it (dev / no sender),
       // so a prod instance with a sender never leaks it in the response.
-      ...(!emailed && process.env.NODE_ENV !== "production" && { dev_token: plain, dev_link: link }),
+      ...(!emailed && devMode() && { dev_token: plain, dev_link: link }),
       expires_at: new Date(Date.now() + MAGIC_TTL_MS).toISOString(),
       message:
         "If that email exists or is allowed to sign in, a magic link has been issued.",
@@ -1638,7 +1639,7 @@ authRouter.post("/password/forgot", async (req, res, next) => {
           `This link expires in 1 hour. If you didn't request it, you can safely ignore this email — your password won't change.`,
         kind: "password_reset",
       });
-      if (!emailed && process.env.NODE_ENV !== "production") devToken = plain;
+      if (!emailed && devMode()) devToken = plain;
     }
 
     res.status(202).json({
@@ -1776,7 +1777,7 @@ export async function issueAndSendVerifyEmail(
       `This link expires in 24 hours. If you didn't create ${withArticle(productName())} account, you can ignore this email.`,
     kind: "verify_email",
   });
-  return { emailed, devToken: !emailed && process.env.NODE_ENV !== "production" ? plain : undefined };
+  return { emailed, devToken: !emailed && devMode() ? plain : undefined };
 }
 
 // ───────────────── POST /auth/email-change/confirm | /revert ─────────────────

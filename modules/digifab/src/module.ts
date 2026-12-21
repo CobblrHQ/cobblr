@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.55.1",
+  version: "0.56.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -98,6 +98,18 @@ export default defineModule({
         id: "digifab:instrument-reading",displayName:"Instrument reading",displayNamePlural:"Instrument readings",icon:"activity",profile:"work-item",
         fields:[{name:"identity",type:"text",role:"title"},{name:"measured_at",type:"text"},{name:"readings",type:"object"},{name:"screenshot_file_id",type:"text"},{name:"capture_file_id",type:"text"},{name:"decoded_frames",type:"text"}],
         exposableFields:["identity","measured_at","readings","screenshot_file_id","capture_file_id","decoded_frames"],
+      },
+      {
+        // AI-CRUD: no create/update/delete: a pool is made, changed and removed with digifab:make-pool, remove-from-pool and remove-pool; it is a kind so a project task can be linked (prints-on) to a whole pool of printers.
+        id: "digifab:pool", displayName: "Printer pool", displayNamePlural: "Printer pools", icon: "printer", profile: "digital-record",
+        fields: [{ name: "name", type: "text", role: "title" }, { name: "printers", type: "number" }],
+        exposableFields: ["name", "printers"],
+      },
+      {
+        // AI-CRUD: no create/update/delete: files are added, renamed and deleted from the library (digifab:rename-print-file, digifab:delete-print-file); it is a kind so a project task can be linked (prints-file) to the file it prints.
+        id: "digifab:print-file", displayName: "Print file", displayNamePlural: "Print files", icon: "file", profile: "digital-record",
+        fields: [{ name: "name", type: "text", role: "title" }, { name: "kind", type: "text" }, { name: "estimated_sec", type: "number" }, { name: "filament_g", type: "number" }, { name: "material", type: "text" }],
+        exposableFields: ["name", "kind", "estimated_sec", "filament_g", "material"],
       },
       {
         // AI-CRUD: no create — jobs are created by the send-to-machine flow
@@ -461,6 +473,60 @@ export default defineModule({
           job: { label: "Which job (its file name or id)", type: "text", required: true },
           priority: { label: "Priority, 0 to 100 (higher goes first)", type: "number", oneOf: "change" },
           max_attempts: { label: "How many tries, 1 to 10", type: "number", oneOf: "change" },
+        },
+      },
+      {
+        group: "make",
+        // UI-SCREEN: /digifab (drag a planned print on the floor)
+        id: "digifab:order-planned-prints",
+        changes: "records",
+        // The page's own route PUT /planned/order is a member's: the order is a shared list anyone on the farm may arrange.
+        runBy: "member",
+        undoable: true,
+        examples: ["print the face plate before the spacer", "put the corner test first in what I print next"],
+        label: "Put the planned prints in order",
+        description: "Set the order of the planned prints (project tasks linked to a printer or pool), first to last, ahead of the order worked out from priority and due date. Pass the tasks by title or id in the order you want them. Nothing is sent to a machine.",
+        scope: "workspace",
+        invokeHandler: "digifab.order-planned-prints",
+        userInvokable: true,
+        argsSchema: {
+          tasks: { label: "The planned prints, by task title or id, first to last", type: "json", required: true },
+        },
+      },
+      {
+        // UI-REACH: internal, the Undo of digifab:order-planned-prints; the card's Undo runs it, no screen offers it of its own
+        group: "make",
+        id: "digifab:restore-planned-order",
+        changes: "records",
+        runBy: "member",
+        internal: true,
+        examples: ["put the planned prints back in the order they were"],
+        label: "Put the earlier print order back",
+        description: "Internal, the inverse of putting the planned prints in order: puts the earlier order back. Runs from Undo on the card; not for direct use.",
+        scope: "workspace",
+        invokeHandler: "digifab.restore-planned-order",
+        userInvokable: false,
+        argsSchema: {
+          tasks: { label: "The earlier order, by task id", type: "json" },
+        },
+      },
+      {
+        group: "make",
+        // UI-SCREEN: /digifab (Queue it on a planned print)
+        id: "digifab:queue-planned-print",
+        changes: "records",
+        // ADMIN-ONLY: the page's own route POST /planned/queue is the operator's, as a job's create is
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        examples: ["queue the corner test", "queue the face plate on Larry"],
+        label: "Queue a planned print",
+        description: "Turn a planned print (a project task linked to a printer or pool and to a print file) into a queued job for one connected printer, with the task linked so finishing the print closes it. It only queues: nothing is sent to the printer until a person starts it.",
+        scope: "workspace",
+        invokeHandler: "digifab.queue-planned-print",
+        userInvokable: true,
+        argsSchema: {
+          task: { label: "The planned print (its task title or id)", type: "text", required: true },
+          printer: { label: "Which printer, when it could go on several (its name)", type: "text" },
         },
       },
       {

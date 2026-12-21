@@ -33,7 +33,7 @@ batchesRouter.post(
       res.status(401).json({ error: { code: "unauthenticated", message: "missing bearer" } });
       return;
     }
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const candidates = await matchItem({
       orgId: ctx.org.id, userId: sessionUser(req)?.id ?? null,
       orgSlug: ctx.org.slug,
@@ -96,7 +96,7 @@ batchesRouter.post(
       res.status(409).json({ error: { code: "nothing_pending", message: "This session has no purchase waiting to be kept." } });
       return;
     }
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const headers = { Authorization: `Bearer ${bearer(req)}`, "Content-Type": "application/json" };
     const enabled = await apiFetch(`${baseUrl}/api/v1/orgs/${ctx.org.slug}/modules/purchases/enable`, { method: "POST", headers, body: "{}" });
     if (!enabled.ok && enabled.status !== 409) {
@@ -139,7 +139,7 @@ batchesRouter.get(
       return;
     }
     const ctx = tenantContext(req);
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const items = await assembleScanMenu(baseUrl, ctx.org.slug, token, ctx.org.id);
     // Stamp which entries are UNIQUE-tracked kinds (declared traits — a vehicle,
     // a machine) so the combine banner can say "the same vehicle — merge details"

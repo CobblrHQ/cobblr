@@ -164,7 +164,7 @@ quickstartRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
       res.status(401).json({ error: { code: "no_auth", message: "Bearer token required" } });
       return;
     }
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const items = await fetchPendingInbox(baseUrl, req.tenant!.org.slug, token);
     const menu = flagshipBundleMenu();
     const labelOf = new Map(menu.map((m) => [m.bundle_external_id, { label: m.label, noun: m.noun }]));
@@ -275,7 +275,7 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
     }
     const orgId = req.tenant!.org.id;
     const slug = req.tenant!.org.slug;
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     // A capture taken before a bundle was renamed still names the retired id
     // (bundle-aliases.ts); every caller installs the bundle it became.
     const bundleId = currentBundleId(parsed.data.bundle_external_id);

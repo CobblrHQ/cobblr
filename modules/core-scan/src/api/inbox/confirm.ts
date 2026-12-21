@@ -1,5 +1,6 @@
 // Confirm: filing a scan into a table, or onto a bin.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
+import { testFaultHere } from "@cobblr/platform-contract/test-faults";
 import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer";
 import { Router } from "express";
 import { finishOwnSend } from "../../services/offer-intake.js";
@@ -374,7 +375,7 @@ confirmRouter.post(
     // Every door files through here, so every door installs the same way
     // (services/file-through-confirm.ts, tableForFiling; #3604).
     const installer = new BundleInstaller({
-      baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+      baseUrl: INTERNAL_API,
       slug: ctx.org.slug,
       authHeaders: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
       canInstall: roleSatisfies((req as unknown as { tenant?: { role: string } }).tenant?.role as "owner", ["owner", "admin"]),
@@ -488,7 +489,7 @@ confirmRouter.post(
           orgId: ctx.org.id,
           orgSlug: ctx.org.slug,
           token,
-          baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+          baseUrl: INTERNAL_API,
           itemId: row.id,
           userId: sessionUser(req)?.id ?? null,
           force: true,
@@ -920,7 +921,7 @@ confirmRouter.post(
     // requireAuth + withTenant + role gating fire on the target
     // endpoint.
     const baseUrl =
-      (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      INTERNAL_API;
     // An explicit instance routes through the platform instance dispatcher
     // (/instances/:name/items), which scopes the create to that instance of
     // the owning module. The kind still drives the qty-field mapping above —
@@ -976,7 +977,7 @@ confirmRouter.post(
     // Which fields are colours is the table's to say; a table that cannot be
     // read is filed as it came.
     try {
-      const base = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const base = INTERNAL_API;
       const defsRes = await apiFetch(`${base}/api/v1/orgs/${ctx.org.slug}/field-defs?kind=${encodeURIComponent(fieldKind)}`, {
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -1038,6 +1039,7 @@ confirmRouter.post(
         },
         body: JSON.stringify(body),
       });
+    testFaultHere("core-scan.confirm-create-fails", ctx.org.id);
     let createRes = await doCreate();
     // A value the scan found for a field the kind does not have (a book's
     // read status filed as a part) goes where the confirm door already puts
@@ -1118,7 +1120,7 @@ confirmRouter.post(
       const tok = bearer(req);
       if (oid && lid && tok) {
         await claimOrderLine({
-          baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+          baseUrl: INTERNAL_API,
           slug: ctx.org.slug,
           headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
           orderId: oid,
@@ -1131,7 +1133,7 @@ confirmRouter.post(
       if (tok) {
         for (const line of await absorbedOrderLines(db, row.id)) {
           await claimOrderLine({
-            baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+            baseUrl: INTERNAL_API,
             slug: ctx.org.slug,
             headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" },
             orderId: line.orderId,
@@ -1151,7 +1153,7 @@ confirmRouter.post(
         restock: true,
         lots,
         source: { kind: "core-scan:inbox", id: row.id },
-        door: { baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API, slug: ctx.org.slug, headers: tok ? { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" } : {} },
+        door: { baseUrl: INTERNAL_API, slug: ctx.org.slug, headers: tok ? { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" } : {} },
         current: (qty as number) - lotted,
       });
       if (!arrived.ok) {
@@ -1182,7 +1184,7 @@ confirmRouter.post(
         current: 1,
         invented: true,
         rowId: row.id,
-        door: { baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API, slug: ctx.org.slug, headers: tok ? { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" } : {} },
+        door: { baseUrl: INTERNAL_API, slug: ctx.org.slug, headers: tok ? { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" } : {} },
       });
       await db
         .updateTable("core_scan_inbox_items")

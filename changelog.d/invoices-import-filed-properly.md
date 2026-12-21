@@ -3,6 +3,7 @@ type: feature
 scope: purchases
 date: 2026-12-18
 docs_target: docs/user-guide/purchases.md#3.25b Stock that reorders itself (purchases:draft-po)
+docs_published: 2026-12-21
 ---
 
 Past orders can be imported from a JSON or CSV file as one batch: already-kept orders are skipped, old ones add no stock, and a linked line names and prices the item it bought.

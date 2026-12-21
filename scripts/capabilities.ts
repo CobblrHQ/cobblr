@@ -76,6 +76,26 @@ export interface VocabularyCapability extends Base {
 export const CAPABILITIES: Capability[] = [
   {
     kind: "owns",
+    id: "dev-mode:one-switch-for-development-behaviour",
+    what: "behaviour that exists to make development easy (tokens returned in a response, signup open by default, no rate limits, full error text) is decided by devMode(), the COBBLR_DEV_TOKENS switch, and never by a NODE_ENV comparison",
+    why: "NODE_ENV defaulted to development in the base compose file, so a self-hosted server that was never marked production returned password-reset tokens to anyone who asked for them",
+    owner: "api/src/platform/dev-mode.ts",
+    scope: ["api/src/**/*.ts"],
+    detect: /NODE_ENV\s*!==?\s*["']production["']/,
+    use: "call devMode() from api/src/platform/dev-mode.ts; it is false unless COBBLR_DEV_TOKENS=true is set and the server is not production, staging, hosted or off this machine",
+  },
+  {
+    kind: "owns",
+    id: "self-calls:the-address-is-never-from-a-request",
+    what: "the api's own address, the base every in-process call to its own routes is built on, is selfOrigin() and nothing a request carries: no header, query or body value becomes a fetch base",
+    why: "a test-only header naming the base was read in about seventy production handlers, so any signed-in member could aim the server's own request, and the member's bearer token, at another address",
+    owner: "packages/platform-contract/src/self-api.ts",
+    scope: ["api/src/**/*.ts", "modules/*/src/**/*.ts"],
+    detect: /x-cobblr-base-url|\b(?:baseUrl|apiBase|selfBase)\b\s*[:=][^;\n]*\b(?:req|request)\.(?:headers|query|body)\b/i,
+    use: "build the base from selfOrigin() (or INTERNAL_API, its one spelling per module) and call apiFetch; a link a person will open is built from publicBaseUrl(), never from a header the caller sent",
+  },
+  {
+    kind: "owns",
     id: "places:written-under-the-tree-lock",
     what: "a place is inserted only through insertPlace, which takes the PlaceTx that only withPlaceLock hands out: its namesake check and its write share one transaction under the tree lock",
     why: "a layout applied twice at once (#9807) and a floor plan drafted twice at once (#9815) each checked for a namesake, then wrote holding nothing, so two presses made every rack and zone twice",

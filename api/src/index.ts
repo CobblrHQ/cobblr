@@ -46,6 +46,7 @@ import { type ActionUndoStep, setPlatform, canContain, canBeContained, likeEscap
 import { describeBlock, describeCapabilityBlock } from "./platform/approvals.js";
 import { atVersion, mergeJsonb, rowVersion } from "./platform/jsonb-merge.js";
 import { selfFetch, setSelfHandler } from "./platform/self-fetch.js";
+import { bridgeCallerRefusal } from "./platform/edge-caller.js";
 import { deleteFieldDef, effectiveFieldDefsForKind, resolveFieldDefsForKind } from "./platform/field-defs.js";
 import { choiceLearns } from "@cobblr/platform-contract/field-choices";
 import { pairingResultMetadata } from "@cobblr/platform-contract/pairing-presentation";
@@ -93,7 +94,7 @@ import { tenantSweeps, startTenantSweeps } from "./platform/tenant-sweeps.js";
 import { startPoolWatch, poolCounts } from "./db/pool-stats.js";
 import { poolHolders } from "./db/client-error-guard.js";
 import { tenantPoolStats } from "./db/tenant.js";
-import { fanOut } from "./db/fan-out.js";
+import { fanOut, inShare } from "./db/fan-out.js";
 import { startMemoryLog } from "./platform/memory-log.js";
 import { mountModules } from "./modules/mount.js";
 import { registerBuiltinResolvables } from "./platform/resolvable-providers.js";
@@ -493,7 +494,7 @@ async function boot() {
       register: registerResolvable,
       resolve: resolveValue,
     },
-    db: { meta, mergeJsonb, rowVersion, atVersion, fanOut },
+    db: { meta, mergeJsonb, rowVersion, atVersion, fanOut, share: (orgId, fn) => inShare(orgId, () => fn()) },
     selfFetch,
     entities: {
       registerResolver: entities.registerResolver,
@@ -818,6 +819,7 @@ async function boot() {
       fetch: edgeImpl.fetchViaEdge,
       serveBlob: edgeBlobs.serveBlob,
       relayTouch: edgeImpl.relayTouch,
+      bridgeCallerRefusal,
       relayPoll: edgeImpl.relayPoll,
       relayRespond: edgeImpl.relayRespond,
       relayAgents: edgeImpl.relayAgents,

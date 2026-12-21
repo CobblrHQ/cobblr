@@ -27,6 +27,7 @@ import { Combobox } from "../components/Combobox";
 import { BambuSignInAgainButton, BambuSignInAgainModal } from "../components/BambuSignInAgain";
 import { bambuSignInExpired } from "../lib/bambu-sign-in";
 import { TimelapsePanel, TIMELAPSE_QUERY } from "../features/digifab/TimelapsePanel";
+import { PurgePanel } from "../features/digifab/PurgePanel";
 import { CreateConnectionModal, FleetView, PrintDetailModal, LIBRARY_DRAG_MIME, fetchAllMachines } from "../features/digifab/fleet";
 import { useReprint } from "../features/digifab/useReprint";
 import { ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
@@ -934,6 +935,7 @@ function SetupPanels({ slug }: { slug: string }) {
     <PrintUpdatesPanel slug={slug} />
     <FailureDetectionPanel slug={slug} />
     <TimelapsePanel slug={slug} />
+    <PurgePanel slug={slug} />
   </>;
 }
 

@@ -272,9 +272,7 @@ templatesRouter.post(
     // call goes through requireAuth + withTenant + role gating
     // already on the target endpoint. URL is workspace-scoped and
     // points at this same host.
-    const baseUrl =
-      (req.headers["x-cobblr-base-url"] as string | undefined) ??
-      selfOrigin();
+    const baseUrl = selfOrigin();
     const [sourceModule, sourceType] = tmpl.target_kind.split(":");
     const instance = parsed.data.instance;
     if (instance) {

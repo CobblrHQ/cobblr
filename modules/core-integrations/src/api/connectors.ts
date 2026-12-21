@@ -13,6 +13,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { invokeSavedConnector } from "../invoke-saved.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { DISCORD_SERVER_CONNECTOR } from "@cobblr/platform-contract/discord-server-channels";
 
 export const connectorsRouter = Router({ mergeParams: true });
 
@@ -41,7 +42,8 @@ const InvokeBody = z.object({
 connectorsRouter.get(
   "/catalogue",
   asyncHandler(async (_req, res) => {
-    res.json({ items: platform().integrations.listConnectors() });
+    // discord-server is reached by modules through the platform seam, with a linked server as its target: no saved connection to add.
+    res.json({ items: platform().integrations.listConnectors().filter((c) => c.id !== DISCORD_SERVER_CONNECTOR) });
   }),
 );
 
@@ -131,7 +133,7 @@ connectorsRouter.post(
     const parsed = ConnectorCreate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
     const ctx = tenantContext(req);
-    const def = platform().integrations.getConnector(parsed.data.connector_id);
+    const def = parsed.data.connector_id === DISCORD_SERVER_CONNECTOR ? null : platform().integrations.getConnector(parsed.data.connector_id);
     if (!def) {
       res.status(400).json({
         error: {

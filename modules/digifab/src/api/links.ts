@@ -8,6 +8,7 @@ import type { DigifabDB } from "../db.js";
 import { z } from "zod";
 import { tenantContext, tenantDb } from "../db.js";
 import { reportLinkedVersions } from "../version-read.js";
+import { familyDeviceLinkChanged } from "../core/families.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
 export const linksRouter = Router({ mergeParams: true });
@@ -47,6 +48,7 @@ export type DeviceLinkInput = z.infer<typeof LinkCreate>;
 /** Say that this farm printer IS this machine record. The page's Link and
  *  digifab:link-device both end here. Re-linking a printer moves it in place. */
 export async function saveDeviceLink(db: Kysely<DigifabDB>, orgId: string, input: DeviceLinkInput) {
+  const before = await db.selectFrom("digifab_device_links").select(["machine_label", "remote_device_name", "remote_device_id"]).where("connection_id", "=", input.connection_id).where("remote_device_id", "=", input.remote_device_id).executeTakeFirst();
   const row = await db
     .insertInto("digifab_device_links")
     .values({
@@ -67,6 +69,10 @@ export async function saveDeviceLink(db: Kysely<DigifabDB>, orgId: string, input
     .executeTakeFirstOrThrow();
   // The machine learns what the device runs now, not at the next hourly read.
   await reportLinkedVersions(db, orgId, row);
+  // A printer that joins the farm gets its channel; one renamed has its channel renamed.
+  const nameOf = (l: { machine_label: string | null; remote_device_name: string | null; remote_device_id: string }) => l.machine_label || l.remote_device_name || l.remote_device_id;
+  if (!before) await familyDeviceLinkChanged(db, orgId, { kind: "joined", link: row });
+  else if (nameOf(before) !== nameOf(row)) await familyDeviceLinkChanged(db, orgId, { kind: "renamed", link: row });
   return row;
 }
 
@@ -89,6 +95,8 @@ linksRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin")) return;
+    const gone = await tenantDb(req).selectFrom("digifab_device_links").select(LINK_COLS).where("id", "=", req.params.id!).executeTakeFirst();
+    if (gone) await familyDeviceLinkChanged(tenantDb(req), tenantContext(req).org.id, { kind: "left", link: gone });
     await tenantDb(req).deleteFrom("digifab_device_links").where("id", "=", req.params.id!).execute();
     res.status(204).end();
   }),

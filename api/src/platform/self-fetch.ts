@@ -111,27 +111,36 @@ export function parseRawResponse(raw: Buffer): Response {
 }
 
 /** The path a request for this api named ("/api/v1/…", or a loopback URL to
- *  its own port), or null for any other address: a base URL a caller passed
- *  in (x-cobblr-base-url) or another server is fetched as it always was. */
+ *  its own port), or null for any other address. */
 function ownPath(input: unknown): string | null {
-  if (typeof input !== "string" && !(input instanceof URL)) return null;
-  const s = typeof input === "string" ? input : input.href;
+  if (typeof input !== "string" && !(input instanceof URL) && !(input instanceof Request)) return null;
+  const s = typeof input === "string" ? input : input instanceof Request ? input.url : input.href;
   if (s.startsWith("/")) return s;
   const u = new URL(s);
   const own = (u.hostname === "127.0.0.1" || u.hostname === "localhost") && u.port === String(process.env.API_PORT || "4000");
   return own ? u.pathname + u.search : null;
 }
 
+/** What selfFetch throws for an address that is not this api's own. */
+export class NotOwnAddress extends Error {
+  constructor() {
+    super("selfFetch only reaches this api's own address; another address goes through the egress guard");
+    this.name = "NotOwnAddress";
+  }
+}
+
 /** `fetch` against this api, handled in-process by its own app. The answer is
  *  buffered until the handler finishes, so this is for request and response
  *  routes: a server-sent-events or other never-ending stream never resolves
- *  (call those over HTTP). A full URL to any other address is an ordinary
- *  fetch, so a base URL a caller chose keeps its meaning. It rejects, naming the call, when the handler
- *  drops the response before finishing it, and when `init.signal` aborts, as
- *  fetch does. */
+ *  (call those over HTTP). It REFUSES any address that is not this api's own
+ *  (throws, never fetches it): the api's own call carries the caller's bearer
+ *  token and the instance's reach, so it can never be aimed elsewhere. A
+ *  service at another address is fetched with the egress guard's fetch. It
+ *  rejects, naming the call, when the handler drops the response before
+ *  finishing it, and when `init.signal` aborts, as fetch does. */
 export async function selfFetch(input: string | URL | Request, init: RequestInit = {}): Promise<Response> {
   const path = ownPath(input);
-  if (path === null) return fetch(input, init);
+  if (path === null) throw new NotOwnAddress();
   // loopback-ok: the fallback before the app is built, or outside the api process
   if (!handler) return fetch(`http://127.0.0.1:${process.env.API_PORT || "4000"}${path}`, init);
   const h = handler;

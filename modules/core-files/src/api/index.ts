@@ -15,9 +15,11 @@ import { registerAttachmentsOfFile } from "./attachments-of-file.js";
 import { registerFolders } from "./folders-seam.js";
 import { registerAttachFileAction } from "./attach-file-action.js";
 import { registerDetachFileAction } from "./detach-file-action.js";
+import { registerUploadPhotoAction } from "./upload-photo-action.js";
 
 registerAttachFileAction();
 registerDetachFileAction();
+registerUploadPhotoAction();
 
 registerFileResolvers();
 

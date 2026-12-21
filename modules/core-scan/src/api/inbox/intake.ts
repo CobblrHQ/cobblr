@@ -1,5 +1,6 @@
 // Scans coming in: a code, a typed note, the assistant's text and photo, an order line, paperwork.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
+import { pictureSourceOf } from "../../services/picture-source.js";
 import { pictureWasTakenBack } from "../../services/take-back-picture.js";
 import { Router } from "express";
 import { appendScanHistory } from "../../services/scan-history.js";
@@ -248,7 +249,7 @@ intakeRouter.post(
           sourceKind: "barcode",
         });
         const token = bearer(req);
-        const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+        const baseUrl = INTERNAL_API;
         if (!bumped.suggested_name && body.barcode && token) {
           // Re-scanning a still-UNIDENTIFIED item means "try again" — re-run
           // enrichment instead of leaving it frozen. enrichBarcodeItem
@@ -328,7 +329,7 @@ intakeRouter.post(
       orgSlug: ctx.org.slug,
       userId: session.id,
       token,
-      baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+      baseUrl: INTERNAL_API,
       visitorIp: req.ip ?? null,
       door: "scan",
       values: {
@@ -483,7 +484,7 @@ async function admitTypedNote(
     orgSlug: ctx.org.slug,
     userId: session.id,
     token: bearer(req),
-    baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+    baseUrl: INTERNAL_API,
     visitorIp: req.ip ?? null,
     door: o.door,
     settle: o.settle,
@@ -595,7 +596,7 @@ intakeRouter.post(
 async function addThingFor(req: Request, token: string, body: z.infer<typeof AssistantBody>, extra: { metadata?: Record<string, unknown> } = {}) {
     const ctx = tenantContext(req);
     const db = tenantDb(req);
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 
     // A product code is the row's code (the catalog chain reads it); any
@@ -882,7 +883,7 @@ intakeRouter.post(
         orgSlug: ctx.org.slug,
         userId,
         token,
-        baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+        baseUrl: INTERNAL_API,
         visitorIp: req.ip ?? null,
         door: "assistant",
         values: {
@@ -1006,6 +1007,9 @@ function whatTheIntakeFound(
     category: (top?.category as string | null | undefined) ?? null,
     fields,
     picture: (row.image_file_id as string | null) ?? (row.catalog_image_file_id as string | null) ?? (row.catalog_image_url as string | null) ?? null,
+    // Whose that picture is: the person's own upload, or a catalog/web pick
+    // and the address it came from (#9971).
+    picture_source: pictureSourceOf(row),
     place: { location_id: (row.target_location_id as string | null) ?? null, said: (row.scan_area as string | null) ?? null },
     hints,
     still_identifying: stillIdentifying,
@@ -1092,7 +1096,7 @@ intakeRouter.post(
       orgSlug: ctx.org.slug,
       userId: session.id,
       token: bearer(req),
-      baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+      baseUrl: INTERNAL_API,
       door: "receipt",
       values: {
         source_kind: "receipt",

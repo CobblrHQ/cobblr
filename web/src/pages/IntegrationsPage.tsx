@@ -36,6 +36,7 @@ import {
 } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { SyncConnectionsSection } from "./SyncConnectionsSection";
+import { DiscordServersSection } from "../components/DiscordServersSection";
 import { MigrateInSection } from "../components/MigrateInSection";
 import { FEED_SCROLL } from "../lib/feed";
 import { IntegrationCallRow } from "../components/IntegrationCallRow";
@@ -101,6 +102,8 @@ export function IntegrationsPage() {
       <EmailInSection />
 
       <SyncConnectionsSection />
+
+      <DiscordServersSection />
 
       <MigrateInSection />
 

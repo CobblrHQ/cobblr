@@ -117,7 +117,7 @@ discardRouter.post(
             .executeTakeFirst();
           if (!batch?.purchases_order_id) return;
           const oargs = {
-            baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+            baseUrl: INTERNAL_API,
             slug: ctx.org.slug,
             headers: { Authorization: `Bearer ${bearer(req)}`, "Content-Type": "application/json" },
             orderId: batch.purchases_order_id,

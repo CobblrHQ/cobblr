@@ -6,6 +6,7 @@ import { previewWire, relationshipsInUse } from "../platform/wire-preview.js";
 import { BindingCreate, BindingPatch, createWire, declaredWireEvents, deleteWire, lifecycleWireRefusal, updateWire, wiresThatNeverRun } from "../platform/wire-ops.js";
 import { isLendable, listOpenLoans } from "../platform/custody.js";
 import { sayLoan } from "@cobblr/platform-contract/loan";
+import { fileIdOfImagePath, recordPictureSource } from "@cobblr/platform-contract/record-picture-source";
 import { presentPanels } from "../platform/panel-presence.js";
 import { markRequestReadOnly } from "../lib/request-context.js";
 import { readGroupKeys } from "@cobblr/platform-contract/grouped-list";
@@ -367,7 +368,13 @@ platformOrgRouter.get(
         res.status(404).json({ error: { code: "not_found", message: "entity not found" } });
         return;
       }
-      res.json(found);
+      // Whose the picture is, for every kind at once (#9971): the assistant
+      // read a web listing picture as the person's own photo.
+      const imagePath = found.image_path ?? (found.fields as { image_path?: unknown } | undefined)?.image_path;
+      const fileId = fileIdOfImagePath(typeof imagePath === "string" ? imagePath : null);
+      const described = fileId ? ((await platform().files.describe(req.tenant!.org.id, [fileId]).catch(() => null)) ?? [])[0] : undefined;
+      const picture_source = recordPictureSource(typeof imagePath === "string" ? imagePath : null, described?.photoSource ?? null);
+      res.json(picture_source ? { ...found, picture_source } : found);
     } catch (err) {
       next(err);
     }
@@ -886,11 +893,9 @@ platformOrgRouter.post(
 );
 
 /** The origin a person's request came from, for a handler that must mint an
- *  absolute URL: the isolated-stack e2e header wins, else protocol + host,
- *  the same rule the labels module's own routes use for a QR base. */
+ *  absolute URL: protocol + host, the same rule the labels module's own routes
+ *  use for a QR base. */
 function requestOrigin(req: Request): string {
-  const header = req.headers["x-cobblr-base-url"];
-  if (typeof header === "string" && header.trim()) return header.trim().replace(/\/+$/, "");
   // HOST-OK: an action's result links go back in this caller's own answer.
   return `${req.protocol}://${req.headers.host ?? "localhost"}`;
 }

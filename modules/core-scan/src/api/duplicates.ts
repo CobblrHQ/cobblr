@@ -257,7 +257,7 @@ duplicatesRouter.post(
       res.status(401).json({ error: { code: "no_auth", message: "Bearer token required" } });
       return;
     }
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     // A record living in a skinned INSTANCE is not reachable on the bare module
     // route - that filters to the default instance and 404s. The instance slug
     // is parsed from the record's own detail route, the same way the scan

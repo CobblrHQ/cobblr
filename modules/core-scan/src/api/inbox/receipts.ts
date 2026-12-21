@@ -499,7 +499,7 @@ export async function fileReceiptRead(
 
   // One inbox row per line item (shared receipt_group_id, attached to the
   // batch), then matched against the menu — a receipt becomes N parts.
-  const receiptBaseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+  const receiptBaseUrl = INTERNAL_API;
   const receiptGroupId = randomUUID();
   // Attaching paperwork to an item that already exists: the order is still
   // recorded in full, but nothing is put in the inbox, because nothing needs
@@ -726,7 +726,7 @@ receiptsRouter.post(
     const sourceFileId = batch.source_file_id;
     const page = batch.origin === "email"
       ? await orderPageForReceipt(ctx.org.id, sourceFileId, batch.order_ref ?? null, {
-          baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+          baseUrl: INTERNAL_API,
           slug: ctx.org.slug,
           token: bearer(req) ?? "",
         })
@@ -787,7 +787,7 @@ receiptsRouter.post(
     let rows: Awaited<ReturnType<typeof materializeReceiptLines>>["rows"] = [];
     let lineRows: Array<string | null> = [];
     const groupId = randomUUID();
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     try {
       ({ rows, lineRows } = await materializeReceiptLines({
       db,
@@ -895,7 +895,7 @@ receiptsRouter.patch(
     // session left the order's own Order # blank (#5351 walk).
     if (batch.purchases_order_id) {
       const ctx = tenantContext(req);
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       try {
         await apiFetch(`${baseUrl}/api/v1/orgs/${ctx.org.slug}/modules/purchases/orders/${batch.purchases_order_id}`, {
           method: "PATCH",
@@ -978,7 +978,7 @@ receiptsRouter.patch(
     // shipment panel stayed empty (2026-08-25 audit).
     if (batch.purchases_order_id) {
       const ctx = tenantContext(req);
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       try {
         await apiFetch(`${baseUrl}/api/v1/orgs/${ctx.org.slug}/modules/purchases/orders/${batch.purchases_order_id}`, {
           method: "PATCH",

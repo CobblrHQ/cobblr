@@ -15,14 +15,15 @@
 //                   operator registers a Google Cloud OAuth app); the OAuth
 //                   connect flow lives in routes/backup.ts.
 
-// EGRESS-FILE: vendor-fixed - Google's token and Drive endpoints, written in the code
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "./product-name.js";
 import { writeFile, mkdir, readdir, stat, unlink } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
+// EGRESS: guarded-elsewhere - aws4fetch only SIGNS here; every request goes out through guardedFetch (s3Send)
 import { AwsClient } from "aws4fetch";
 import { meta } from "../db/meta.js";
 import { env } from "../env.js";
+import { guardedFetch } from "./egress.js";
 import { encryptCredentials, decryptCredentials } from "./integrations.js";
 import { buildBackupZip } from "../routes/backup.js";
 import { isRedundantScheduledRun } from "./backup-schedule.js";
@@ -163,6 +164,7 @@ export function googleDriveUsable(): boolean {
   return googleDriveConfigured() || brokerClientConfigured();
 }
 async function googleAccessToken(refreshToken: string): Promise<string> {
+  // EGRESS: vendor-fixed - Google's token endpoint, written in the code
   const res = await fetch(GOOGLE_TOKEN_URL(), {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -195,6 +197,7 @@ registerBackupDriver({
     const head = `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(metadata)}\r\n--${boundary}\r\nContent-Type: application/zip\r\n\r\n`;
     const tail = `\r\n--${boundary}--`;
     const body = Buffer.concat([Buffer.from(head, "utf8"), bytes, Buffer.from(tail, "utf8")]);
+    // EGRESS: vendor-fixed - Google Drive's upload endpoint, written in the code
     const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
       method: "POST",
       headers: { authorization: `Bearer ${accessToken}`, "content-type": `multipart/related; boundary=${boundary}` },
@@ -214,10 +217,8 @@ registerBackupDriver({
     // Drive root, so filter by the backup name shape (backup-<slug>-<stamp>.zip)
     // to avoid listing the user's whole Drive.
     const q = [folder ? `'${folder}' in parents` : null, "trashed = false"].filter(Boolean).join(" and ");
-    const url =
-      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}` +
-      `&orderBy=createdTime desc&pageSize=100&fields=${encodeURIComponent("files(id,name,size,createdTime)")}`;
-    const res = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
+    // EGRESS: vendor-fixed - Google Drive's list endpoint, written in the code
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=100&fields=${encodeURIComponent("files(id,name,size,createdTime)")}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`Drive list failed (${res.status})`);
     const j = (await res.json()) as {
       files?: Array<{ id?: string; name?: string; size?: string; createdTime?: string }>;
@@ -240,10 +241,8 @@ registerBackupDriver({
     const accessToken = await googleAccessToken(refresh);
     const folder = typeof config.folder_id === "string" && config.folder_id ? config.folder_id : null;
     const q = [folder ? `'${folder}' in parents` : null, "trashed = false"].filter(Boolean).join(" and ");
-    const url =
-      `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}` +
-      `&orderBy=createdTime desc&pageSize=1000&fields=${encodeURIComponent("files(id,name,createdTime)")}`;
-    const res = await fetch(url, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
+    // EGRESS: vendor-fixed - Google Drive's list endpoint, written in the code
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=1000&fields=${encodeURIComponent("files(id,name,createdTime)")}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
     if (!res.ok) return;
     const files = ((await res.json()) as { files?: Array<{ id?: string; name?: string }> }).files ?? [];
     const backups = files.filter((f) => /^backup-.*\.zip$/.test(f.name ?? "") && f.id);
@@ -255,6 +254,7 @@ registerBackupDriver({
     for (let i = 0; i < toDelete.length; i += CONCURRENCY) {
       await Promise.all(
         toDelete.slice(i, i + CONCURRENCY).map((old) =>
+          // EGRESS: vendor-fixed - Google Drive's file endpoint, written in the code
           fetch(`https://www.googleapis.com/drive/v3/files/${old.id}`, {
             method: "DELETE",
             headers: { authorization: `Bearer ${accessToken}` },
@@ -280,6 +280,26 @@ function s3Client(creds: Record<string, unknown>, region: string): AwsClient {
     service: "s3",
   });
 }
+/** Sign with aws4fetch and send through the egress guard: the endpoint is typed
+ *  by a workspace admin, so a hosted instance refuses an internal address (a
+ *  self-hosted one, in lan mode, may reach a bucket on its own network). */
+async function s3Send(
+  orgId: string,
+  creds: Record<string, unknown>,
+  region: string,
+  url: string,
+  init: { method?: string; body?: Buffer; headers?: Record<string, string> } = {},
+): Promise<Response> {
+  const signed = await s3Client(creds, region).sign(url, init as RequestInit);
+  const headers = Object.fromEntries(signed.headers.entries());
+  delete headers.host; // HOST-OK: the bucket host a signed S3 request must name; no link is built from it
+  return guardedFetch(orgId, signed.url, { method: signed.method, headers, ...(init.body ? { body: init.body as unknown as RequestInit["body"] } : {}), signal: AbortSignal.timeout(init.body ? 120_000 : 30_000) });
+}
+/** What a caller is told of a refused call: the status and a fixed sentence,
+ *  never what the far end said. */
+function s3Refused(what: string, res: Response): Error {
+  return new Error(`${what} (${res.status}). Check the endpoint, bucket and keys.`);
+}
 function s3Endpoint(config: Record<string, unknown>, region: string): string {
   const ep = typeof config.endpoint === "string" && config.endpoint ? config.endpoint : `https://s3.${region}.amazonaws.com`;
   return ep.replace(/\/+$/, "");
@@ -300,7 +320,7 @@ registerBackupDriver({
     { key: "access_key_id", label: "Access key ID", required: true, secret: true },
     { key: "secret_access_key", label: "Secret access key", required: true, secret: true },
   ],
-  async put({ filename, bytes, config, credentials }) {
+  async put({ orgId, filename, bytes, config, credentials }) {
     // Creds may be supplied as config fields (the generic create form) or as the
     // encrypted credentials blob — accept either, prefer the encrypted ones.
     const creds = {
@@ -311,16 +331,15 @@ registerBackupDriver({
     const bucket = String(config.bucket || "");
     if (!bucket) throw new Error("S3 destination missing a bucket");
     const key = s3Prefix(config) + filename;
-    const aws = s3Client(creds, region);
-    const res = await aws.fetch(`${s3Endpoint(config, region)}/${bucket}/${encodeURI(key)}`, {
+    const res = await s3Send(orgId, creds, region, `${s3Endpoint(config, region)}/${bucket}/${encodeURI(key)}`, {
       method: "PUT",
       body: bytes,
       headers: { "content-type": "application/zip" },
     });
-    if (!res.ok) throw new Error(`S3 upload failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw s3Refused("S3 upload failed", res);
     return { ref: `${bucket}/${key}` };
   },
-  async prune({ config, credentials, retention }) {
+  async prune({ orgId, config, credentials, retention }) {
     const creds = {
       access_key_id: credentials.access_key_id ?? config.access_key_id,
       secret_access_key: credentials.secret_access_key ?? config.secret_access_key,
@@ -329,9 +348,8 @@ registerBackupDriver({
     const bucket = String(config.bucket || "");
     const prefix = s3Prefix(config);
     if (!bucket) return;
-    const aws = s3Client(creds, region);
     const base = `${s3Endpoint(config, region)}/${bucket}`;
-    const listRes = await aws.fetch(`${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
+    const listRes = await s3Send(orgId, creds, region, `${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
     if (!listRes.ok) return;
     const xml = await listRes.text();
     // Minimal ListObjectsV2 parse — pull (Key, LastModified) per <Contents>.
@@ -344,10 +362,10 @@ registerBackupDriver({
     }
     objs.sort((a, b) => b.t - a.t);
     for (const old of objs.slice(Math.max(1, retention))) {
-      await aws.fetch(`${base}/${encodeURI(old.key)}`, { method: "DELETE" }).catch(() => {});
+      await s3Send(orgId, creds, region, `${base}/${encodeURI(old.key)}`, { method: "DELETE" }).catch(() => {});
     }
   },
-  async list({ config, credentials }) {
+  async list({ orgId, config, credentials }) {
     const creds = {
       access_key_id: credentials.access_key_id ?? config.access_key_id,
       secret_access_key: credentials.secret_access_key ?? config.secret_access_key,
@@ -356,10 +374,9 @@ registerBackupDriver({
     const bucket = String(config.bucket || "");
     const prefix = s3Prefix(config);
     if (!bucket) return [];
-    const aws = s3Client(creds, region);
     const base = `${s3Endpoint(config, region)}/${bucket}`;
-    const listRes = await aws.fetch(`${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
-    if (!listRes.ok) throw new Error(`S3 list failed (${listRes.status})`);
+    const listRes = await s3Send(orgId, creds, region, `${base}?list-type=2&prefix=${encodeURIComponent(prefix)}`);
+    if (!listRes.ok) throw s3Refused("S3 list failed", listRes);
     const xml = await listRes.text();
     const out: BackupEntry[] = [];
     for (const m of xml.matchAll(/<Contents>([\s\S]*?)<\/Contents>/g)) {

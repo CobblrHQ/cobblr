@@ -19,7 +19,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-files",
-  version: "0.9.2",
+  version: "0.10.0",
   displayName: "Files",
   description:
     "Keep photos, manuals and other files with the things they belong to.",
@@ -162,6 +162,25 @@ export default defineModule({
         userInvokable: false,
         argsSchema: {
           file: { label: "Which file (its name)", type: "text", required: true },
+        },
+      },
+      {
+        group: "organise",
+        // UI-REACH: a picture the person gave the assistant; the app uploads through the file picker (POST /files), and a form cannot carry the bytes
+        id: "core-files:upload-photo",
+        changes: "records",
+        runBy: "member",
+        examples: ["upload this photo", "save the picture I just sent", "crop this photo to its left half and keep it"],
+        label: "Upload a photo",
+        description:
+          "Uploads a picture the person gave the assistant (base64 bytes, up to 8 MB) into this workspace's Files, as an upload from the app would be, and returns its file_id for set-photo, add_thing, add-things-from-photo and attach-file. A crop keeps part of it. It changes no record.",
+        scope: "workspace",
+        invokeHandler: "core-files.upload-photo",
+        userInvokable: false,
+        argsSchema: {
+          image_base64: { label: "The picture's bytes, base64 (a JPEG, PNG, WebP or GIF)", type: "text", required: true },
+          filename: { label: "Its name", type: "text" },
+          crop: { label: "The part to keep, as shares of the picture 0 to 1: {left, top, width, height}; the left half is {left: 0, top: 0, width: 0.5, height: 1}", type: "json" },
         },
       },
     ],

@@ -156,7 +156,7 @@ shipmentEventRouter.post(
     // several (#5351: a store that ships each bundle separately sends a notice
     // per box, listing its lines). The carrier is asked once, now, so the
     // parcel starts with its real state and day and the reply can say them.
-    const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+    const baseUrl = INTERNAL_API;
     let parcel: ParcelOutcome | null = null;
     let carrier: { name: string | null; state: string | null; eta: string | null } = { name: null, state: null, eta: null };
     if (batch.purchases_order_id && tracking && ev.state !== "ordered") {
@@ -401,7 +401,7 @@ shipmentEventRouter.post(
     }
 
     if (orderId) {
-      const baseUrl = (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API;
+      const baseUrl = INTERNAL_API;
       try {
         const r = await apiFetch(`${baseUrl}/api/v1/orgs/${ctx.org.slug}/modules/purchases/orders/${orderId}/returns`, {
           method: "POST",

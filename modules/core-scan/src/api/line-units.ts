@@ -19,7 +19,7 @@ export const lineUnitsRouter = Router({ mergeParams: true });
 
 function doorOf(req: Request): LineDoor {
   const ctx = tenantContext(req);
-  return { db: tenantDb(req), orgId: ctx.org.id, orgSlug: ctx.org.slug, userId: sessionUser(req).id, token: bearer(req), baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API };
+  return { db: tenantDb(req), orgId: ctx.org.id, orgSlug: ctx.org.slug, userId: sessionUser(req).id, token: bearer(req), baseUrl: INTERNAL_API };
 }
 
 async function rowsServed(req: Request, ids: string[]) {

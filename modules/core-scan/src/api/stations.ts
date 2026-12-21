@@ -317,7 +317,7 @@ async function finishedMove(db: Db, address: string, requestId: string, waitMs =
 function doorOf(req: Request, slug: string) {
   const token = (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
   return {
-    baseUrl: (req.headers["x-cobblr-base-url"] as string | undefined) ?? INTERNAL_API,
+    baseUrl: INTERNAL_API,
     slug,
     headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
   };

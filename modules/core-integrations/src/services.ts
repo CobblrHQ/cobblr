@@ -133,7 +133,11 @@ export function connectorBuiltIns(def: OutboundConnectorDef, deps: ConnectorServ
 
 /** The one way an outbound connector registers: as a connector for wires,
  *  and as a built-in service per action for everything else. */
-export function registerOutboundConnector(def: OutboundConnectorDef): void {
+export function registerOutboundConnector(def: OutboundConnectorDef, opts: { service?: false } = {}): void {
   platform().integrations.registerConnector(def);
+  // `service: false` is for a connector a module reaches through the platform
+  // seam with no saved connection behind it (discord-server): a service would
+  // ask for a connection that cannot exist, and answer every call with "add one".
+  if (opts.service === false) return;
   for (const b of connectorBuiltIns(def)) platform().services.registerBuiltIn(b);
 }

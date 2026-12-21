@@ -41,6 +41,8 @@ export interface FloorPrinter {
   /** Whether the printer has a camera picture to read. */
   camera: boolean;
   next_job: { id: string; name: string; pooled: boolean } | null;
+  /** Print tasks in projects planned on this printer, the one to do first at the top. */
+  planned: Array<{ task_id: string; title: string; ready: boolean; waiting_on: string[] }>;
   out_of_contact: { last_contact: string | null; error: string | null } | null;
   lent_to: string | null;
   pool: string | null;
@@ -106,6 +108,7 @@ export function shapeFloor(body: unknown): FloorRead {
         bed_state: bedStateOf(d, state),
         camera: d.lan_camera === true || d.snapshot_relay === true || !!str(d.camera_url),
         next_job: str(next.id) ? { id: String(next.id), name: str(next.file_ref) ?? "", pooled: next.pooled === true } : null,
+        planned: arr(d.planned).flatMap((p) => (str(p.task_id) && str(p.title) ? [{ task_id: String(p.task_id), title: String(p.title), ready: p.ready !== false, waiting_on: Array.isArray(p.waiting_on) ? p.waiting_on.filter((w): w is string => typeof w === "string") : [] }] : [])),
         out_of_contact: d.out_of_contact ? { last_contact: str(lost.last_contact), error: str(lost.error) } : null,
         lent_to: str(d.lent),
         pool: str(d.pool_name),

@@ -11,6 +11,7 @@
 //                            body { ids?, status?, batch?, photo_mode, ttl_ms }
 
 import { Router } from "express";
+import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import type { Request } from "express";
 import { z } from "zod";
 import { platform } from "@cobblr/platform-contract";
@@ -54,12 +55,11 @@ const MAX_TTL_MS = TTL_CHOICES[2].ms; // 7d
  *  link). Typical scan photos are well under this. */
 const EMBED_MAX_BYTES = 10 * 1024 * 1024;
 
-/** The instance origin to build absolute photo URLs against: an
- *  `x-cobblr-base-url` override (isolated-stack e2e), else the request's own
- *  forwarded proto + host. Same precedence labels' QR half uses. */
+/** The instance origin to build absolute photo URLs against: the instance's
+ *  public address when it has one, else the request's own forwarded proto +
+ *  host. Same precedence labels' QR half uses. */
 function baseUrl(req: Request): string {
-  const header = req.headers["x-cobblr-base-url"];
-  if (typeof header === "string" && header) return header.replace(/\/+$/, "");
+  if (publicBaseUrl()) return publicBaseUrl();
   const proto = (req.headers["x-forwarded-proto"] as string | undefined)?.split(",")[0] ?? req.protocol;
   // HOST-OK: the export's download link is answered to the caller who asked for it.
   return `${proto}://${req.headers.host ?? "localhost"}`;

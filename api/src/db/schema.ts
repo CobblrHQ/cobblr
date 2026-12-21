@@ -1574,6 +1574,13 @@ export interface CoreLabelsQrTokensTable {
   expires_at: Date | null;
 }
 
+export interface DiscordLinkedServersTable {
+  guild_id: string;
+  org_id: string;
+  linked_by: string | null;
+  linked_at: Generated<Date>;
+}
+
 export interface IntegrationInboundTokenLookupTable {
   token: string;
   org_id: string;
@@ -2298,6 +2305,7 @@ export interface MetaDB {
   entity_kind_overrides: EntityKindOverridesTable;
   core_labels_qr_tokens: CoreLabelsQrTokensTable;
   integration_inbound_token_lookup: IntegrationInboundTokenLookupTable;
+  discord_linked_servers: DiscordLinkedServersTable;
   org_encryption_keys: OrgEncryptionKeysTable;
   workspace_capability_grants: WorkspaceCapabilityGrantsTable;
   workspace_field_scopes: WorkspaceFieldScopesTable;
