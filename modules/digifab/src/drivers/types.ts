@@ -293,6 +293,9 @@ export interface CommandResult {
   ref?: string;
   /** Optional detail (e.g. an error reason). */
   detail?: string;
+  /** The command was sent and nothing came back (a timeout, a dropped answer): it may have happened. Absent means the
+   *  printer, or Cobblr before sending, said no. */
+  noAnswer?: boolean;
 }
 
 /** A live control a printer supports, declared by its driver. The UI renders by
@@ -307,6 +310,9 @@ export interface ControlDef {
   group?: "print" | "motion" | "temperature" | "accessory";
   /** Confirm before running (e.g. stop). */
   destructive?: boolean;
+  /** Running it twice is the same as running it once (pause, a light, a heater setting). Absent means no: a relative move is
+   *  never sent a second time on a guess that the first did not arrive. */
+  repeatable?: boolean;
   /** An action that also needs a typed value: "card-file" is the name of a file on the printer's card, sent as params.file. */
   input?: "card-file";
   /** jog: which axes + the step options (mm). */

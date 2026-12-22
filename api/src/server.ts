@@ -131,6 +131,7 @@ import { dispatchInstanceItems } from "./modules/mount.js";
 import { qrScanRouter } from "./routes/qr-scan.js";
 import { integrationsInboundRouter } from "./routes/integrations-inbound.js";
 import { hooksRouter } from "./routes/hooks.js";
+import { uploadTicketsRouter } from "./routes/upload-tickets.js";
 import { desktopUpdatesRouter } from "./routes/desktop-updates.js";
 import { hostedPanelsRouter } from "./routes/hosted-panels.js";
 import { productEventsObserver } from "./platform/product-events.js";
@@ -480,6 +481,9 @@ export function createApp(): AppHandles {
   // Open core registers no handlers (404 until an overlay/module does). See
   // platform().http.registerWebhook + routes/hooks.ts.
   v1.use("/hooks", hooksRouter);
+  // A one-use address an assistant sends one file to (platform/upload-tickets.ts):
+  // unauthenticated, the secret in the URL is the credential.
+  v1.use("/upload-tickets", uploadTicketsRouter);
   // Auto-update feed for the Cobblr Edge Helper desktop app (account-level).
   v1.use("/desktop", desktopUpdatesRouter);
   // The ONE inbound-email dispatcher (POST /inbound-email). Cloudflare allows a

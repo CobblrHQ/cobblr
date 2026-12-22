@@ -18,8 +18,8 @@ registerNotificationSubject("ai_held_change", async (orgId, ids) => {
     let label: string;
     switch (row.status) {
       case "kept": label = "Kept. Nothing was deleted."; break;
-      case "waiting":
-      case "expired": label = "Expired unanswered. Nothing was deleted."; break;
+      case "expired": label = row.outcome || "Expired unanswered. Nothing was deleted."; break;
+      case "waiting": label = "Expired unanswered. Nothing was deleted."; break;
       case "failed": label = row.outcome || "The delete did not go through."; break;
       default: label = row.outcome || "Deletion is being processed.";
     }

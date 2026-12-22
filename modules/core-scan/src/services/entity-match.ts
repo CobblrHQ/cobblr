@@ -576,7 +576,7 @@ export async function findTracked(
             // name, is a different product (same-product.ts, one rule
             // with the inbox's Combine offer). Two LEGO sets were offered
             // as one by their shared "building set" (#2977).
-            .filter(({ e }) => sameProduct({ name, fields: opts.fields ?? null }, { name: e.title, fields: e.fields }).verdict !== "different")
+            .filter(({ e }) => sameProduct({ name, fields: { ...(opts.fields ?? {}), ...(opts.brand ? { manufacturer: opts.brand } : {}) } }, { name: e.title, fields: e.fields }).verdict !== "different")
             // The same version on both sides is the strongest name evidence
             // there is: it ranks above a match that only shares words.
             .map(({ e, shared }) => ({ m: toMatch(e, k, "name", expiryByKind.get(e.kind)), shared: shared + (versionsAgree(name, e.title) ? 2 : 0) }));

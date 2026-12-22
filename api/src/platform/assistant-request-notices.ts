@@ -137,7 +137,7 @@ async function sendLone(orgId: string, userId: string, w: Waiting): Promise<void
       entityId: r.id,
       message,
       priority: "high",
-      no_link_reason: "the question is answered on the card itself, and waits under Needs you on the dashboard",
+      link_url: APPROVALS_PATH,
       card: { heading: "An assistant wants to start a print", body: `${message}\n\nStart only when the bed is clear. It lapses in 30 minutes, and nothing starts unless you tap Start.` },
       actions: [
         { id: "start", label: "Start", action: START_REQUEST_START_ACTION, args: { request_id: r.id }, style: "primary" },
@@ -158,7 +158,7 @@ async function sendLone(orgId: string, userId: string, w: Waiting): Promise<void
     entityId: r.id,
     message,
     priority: "high",
-    no_link_reason: "the question is answered on the card itself, and waits on the approvals page",
+    link_url: APPROVALS_PATH,
     card: { heading: "An assistant asks to change a setting", body: `${message}\n\nNothing changes unless you approve it. The words are the assistant's report of what you said; they cannot be checked as yours.` },
     actions: [
       { id: "approve", label: "Approve", action: SETTING_REQUEST_APPROVE_ACTION, args: { request_id: r.id }, style: "primary" },

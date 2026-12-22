@@ -3,7 +3,7 @@
 // SINCE BY MARKER: it adds the setting's row when a workspace has none and
 // never changes one that exists, so no row of any age is rewritten.
 import { sql, type Kysely } from "kysely";
-import { platform } from "@cobblr/platform-contract";
+import { platform, NOTIFICATION_INBOX_PATH } from "@cobblr/platform-contract";
 import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { SalesDB } from "./db.js";
 import { holdsImpossibleLine } from "./reads-paid.js";
@@ -65,7 +65,7 @@ export async function closeDeliveredOrder(db: Kysely<SalesDB>, orgId: string, or
     await platform().notifications.dispatch({ orgId, userId, eventType: "sales.order.closed", module: "sales", entityType: "order", entityId: orderId,
       idempotencyKey: `sales-delivery-close:${orderId}:${closed.auto_closed_at!.toISOString()}:${userId}`,
       message: `${closed.order_number || "Order"} was delivered and closed. It is paid and fully fulfilled.`,
-      ...(link ? { link_url: link } : { no_link_reason: "The order has no registered page." }),
+      link_url: link ?? NOTIFICATION_INBOX_PATH,
       actions: [{ id: "undo", label: "Undo", action: "sales:undo-delivery-close", args: { order_id: orderId } }],
     });
   }

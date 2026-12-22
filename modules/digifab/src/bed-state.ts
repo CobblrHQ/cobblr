@@ -10,6 +10,7 @@
 // A digifab_device_attention row with a print-* reason IS how Needs clearing looks: this table carries its
 // detail (how the print ended, the sub-status), never a second verdict. A printer with no row is Clear.
 import type { Kysely } from "kysely";
+import { refusalOf, refusedStart, type RefusedStart } from "./start-outcome.js";
 import type { DigifabDB } from "./db.js";
 
 type Db = Kysely<DigifabDB>;
@@ -142,9 +143,9 @@ export async function claimBedForStart(db: Db, key: BedKey, start: { printRef: s
   });
 }
 
-/** The start never reached the printer (the manager refused it, it could not be reached): the bed is as it was. The one
- *  step back, and only for the very start that claimed the bed. */
-export async function withdrawStart(db: Db, key: BedKey, printRef: string): Promise<boolean> {
+/** The printer REFUSED the start (the proof is a RefusedStart; a timeout or a dropped answer is not one, the part may be on the
+ *  plate): the bed is as it was. The one step back, and only for the very start that claimed the bed. */
+export async function withdrawStart(db: Db, key: BedKey, printRef: string, _refused: RefusedStart): Promise<boolean> {
   return inTx(db, async (trx) => {
     const cur = await lockBed(trx, key);
     const d = decideBed(cur, { kind: "withdraw_start", printRef });
@@ -225,7 +226,7 @@ export interface ClearConfirmation {
 
 export type ClearResult =
   | { ok: true; applied: boolean; state: BedState; printRef: string | null; printKind: "job" | "observed" | null }
-  | { ok: false; code: "camera_unsure" | "bed_printing" | "person_required"; message: string; state: BedState };
+  | { ok: false; code: "camera_unsure" | "print_just_started" | "bed_printing" | "person_required" | "printer_still_printing" | "printer_no_answer"; message: string; state: BedState };
 
 /** The bed is Clear. A person, a person through an assistant connection, or the camera after a removal it watched; a camera
  *  that did not watch one is "camera unsure" and the bed still needs a person. Recorded parts never reach here. */
@@ -311,7 +312,7 @@ export async function setRemovalSwitch(db: Db, key: BedKey, enabled: boolean, us
   await note(db, key, { event: enabled ? "removal_switch_on" : "removal_switch_off", applied: true, from: null, to: null, actor: userId });
 }
 
-export type CardStart<T> = { ok: true; result: T } | { ok: false; code: "bed_not_clear"; message: string } | { ok: false; code: "start_failed"; result: T };
+export type CardStart<T> = { ok: true; result: T } | { ok: false; code: "bed_not_clear"; message: string } | { ok: false; code: "start_failed"; result: T } | { ok: false; code: "start_unknown"; result: T | null };
 
 /** A start of a file already on the printer's card (no Cobblr job): the print is recorded as an observed print the moment the bed
  *  is claimed, so the pump's watch of it and its end reach the same bed state as any other print. A start the printer refused
@@ -332,14 +333,29 @@ export async function startCardPrintThroughGate<T extends { ok: boolean }>(db: D
   try {
     result = await run();
   } catch (e) {
-    await withdrawStart(db, key, started.id);
+    const refused = refusalOf(e);
+    if (!refused) return { ok: false, code: "start_unknown", result: null };
+    await withdrawStart(db, key, started.id, refused);
     await db.deleteFrom("digifab_observed_prints").where("id", "=", started.id).execute();
     throw e;
   }
   if (!result.ok) {
-    await withdrawStart(db, key, started.id);
+    if ((result as { ok: boolean; noAnswer?: boolean }).noAnswer) return { ok: false, code: "start_unknown", result };
+    await withdrawStart(db, key, started.id, refusedStart("the printer refused the start"));
     await db.deleteFrom("digifab_observed_prints").where("id", "=", started.id).execute();
     return { ok: false, code: "start_failed", result };
   }
   return { ok: true, result };
+}
+
+/** Has a person cleared this bed since the last print ended on it? "Cleared at some time" is not that: a bed cleared last month says
+ *  nothing about a print that finished since. The start-from-card guard for a finished print still on the plate reads this. */
+export async function clearedSinceLastEnd(db: Db, key: BedKey): Promise<boolean> {
+  const bed = await readBed(db, key);
+  if (!bed.last_clear_at) return false;
+  const cleared = new Date(bed.last_clear_at);
+  const lastObserved = await db.selectFrom("digifab_observed_prints").select("ended_at").where("connection_id", "=", key.connectionId).where("serial", "=", key.deviceId).where("ended_at", "is not", null).orderBy("ended_at", "desc").limit(1).executeTakeFirst();
+  const lastJob = await db.selectFrom("digifab_jobs").select("updated_at").where("connection_id", "=", key.connectionId).where("target_device", "=", key.deviceId).where("status", "in", ["completed", "failed", "cancelled"]).orderBy("updated_at", "desc").limit(1).executeTakeFirst();
+  const ends = [lastObserved?.ended_at, lastJob?.updated_at].filter((d): d is Date => !!d).map((d) => new Date(d).getTime());
+  return ends.every((t) => cleared.getTime() > t);
 }

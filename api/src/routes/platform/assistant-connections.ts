@@ -3,10 +3,12 @@ import { requireAuth } from "../../auth/middleware.js";
 import { requireRole } from "../../auth/capability.js";
 import { withTenant } from "../../middleware/tenant.js";
 import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { OWNER_MAY_ALLOW, OWNER_WORDS_SWITCHES } from "@cobblr/platform-contract/assistant-start";
 import { declineStartRequest, startStartRequest, waitingStartRequests } from "../../platform/assistant-start-requests.js";
 import { answerSetStartSwitch, connectionsWithSwitch } from "../../platform/assistant-start.js";
 import { approveSettingRequest, declineSettingRequest } from "../../platform/assistant-setting-requests.js";
 import { answerApprovals, listApprovals } from "../../platform/assistant-approvals.js";
+import { confirmHeldChange, keepHeldChange, readHeldChange } from "../../platform/ai-held-changes.js";
 
 export const assistantConnectionsRouter = Router({ mergeParams: true });
 
@@ -26,20 +28,22 @@ assistantConnectionsRouter.get(
   },
 );
 
-// AI-REACH: exempt: the owner's own switch, never an assistant's. An assistant that could turn it on would unlock itself, so this answers only a person's own signed-in session (requireAPerson) and no tool sets it (assistant-start.ts).
-assistantConnectionsRouter.put(
-  "/:slug/assistant-connections/:kind/:id/may-start-prints",
-  requireAuth,
-  withTenant,
-  async (req, res, next) => {
-    try {
-      // ROLE: owner only (the switch is the owner's), in their own session, for their own connection
-      await answerSetStartSwitch(req, res);
-    } catch (err) {
-      next(err);
-    }
-  },
-);
+for (const allow of OWNER_MAY_ALLOW) {
+  // AI-REACH: exempt: the owner's own switch, never an assistant's. An assistant that could turn it on would unlock itself, so this answers only a person's own signed-in session (requireAPerson) and no tool sets it (assistant-start.ts).
+  assistantConnectionsRouter.put(
+    `/:slug/assistant-connections/:kind/:id/${OWNER_WORDS_SWITCHES[allow].route}`,
+    requireAuth,
+    withTenant,
+    async (req, res, next) => {
+      try {
+        // ROLE: owner only (the switch is the owner's), in their own session, for their own connection
+        await answerSetStartSwitch(req, res, allow);
+      } catch (err) {
+        next(err);
+      }
+    },
+  );
+}
 
 // AI-REACH: exempt: what waits for the owner's own tap. An assistant is told its request's id when it is refused and by asking again; listing and answering are the person's (assistant-start-requests.ts).
 assistantConnectionsRouter.get("/:slug/assistant-start-requests", requireAuth, withTenant, async (req, res, next) => {
@@ -102,6 +106,35 @@ for (const [verb, answer] of [["approve", approveSettingRequest], ["decline", de
       // ROLE: any member, for a request left for them, in their own session
       if (!(await requireAPerson(req, res))) return;
       const done = await answer(String(req.params.id), req.tenant!.org.id, req.session!.id);
+      res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_changed", message: done.message } });
+    } catch (err) {
+      next(err);
+    }
+  });
+}
+
+// AI-REACH: exempt: the page a held delete's notification opens. It is the owner's own question: what an assistant asked to delete, and what became of it. An assistant is told the change_id when it asks and reads the outcome by asking again (ai-held-changes.ts).
+assistantConnectionsRouter.get("/:slug/assistant-changes/:id", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    // ROLE: any member; each reads only the changes an assistant held for them
+    const change = await readHeldChange(req.tenant!.org.id, req.session!.id, String(req.params.id));
+    if (!change) {
+      res.status(404).json({ error: { code: "not_found", message: "That request is not here any more." } });
+      return;
+    }
+    res.json(change);
+  } catch (err) {
+    next(err);
+  }
+});
+
+for (const [verb, answer] of [["delete", confirmHeldChange], ["keep", keepHeldChange]] as const) {
+  // AI-REACH: exempt: the owner's own answer to a delete an assistant asked for. An assistant that could press Delete it would approve itself, so this answers only a person's own signed-in session (requireAPerson) and no tool reaches it (ai-held-changes.ts).
+  assistantConnectionsRouter.post(`/:slug/assistant-changes/:id/${verb}`, requireAuth, withTenant, async (req, res, next) => {
+    try {
+      // ROLE: any member, for a change held for them, in their own session
+      if (!(await requireAPerson(req, res))) return;
+      const done = await answer(String(req.params.id), req.session!.id);
       res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_changed", message: done.message } });
     } catch (err) {
       next(err);

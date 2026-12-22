@@ -19,7 +19,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-files",
-  version: "0.10.0",
+  version: "0.11.0",
   displayName: "Files",
   description:
     "Keep photos, manuals and other files with the things they belong to.",
@@ -170,10 +170,11 @@ export default defineModule({
         id: "core-files:upload-photo",
         changes: "records",
         runBy: "member",
+        undoable: true,
         examples: ["upload this photo", "save the picture I just sent", "crop this photo to its left half and keep it"],
         label: "Upload a photo",
         description:
-          "Uploads a picture the person gave the assistant (base64 bytes, up to 8 MB) into this workspace's Files, as an upload from the app would be, and returns its file_id for set-photo, add_thing, add-things-from-photo and attach-file. A crop keeps part of it. It changes no record.",
+          "Uploads a picture the person gave the assistant (base64 bytes, up to 8 MB) into this workspace's Files, as an upload from the app would be, and returns its file_id for set-photo, add_thing, add-things-from-photo and attach-file. A crop keeps part of it. It changes no record; Undo puts the uploaded file in Recently deleted. A big picture should not ride as base64 through your context: ask platform:make-upload-address for a one-use address and send the file there.",
         scope: "workspace",
         invokeHandler: "core-files.upload-photo",
         userInvokable: false,

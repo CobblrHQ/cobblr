@@ -68,6 +68,11 @@ export function summarizeFloor(connections: FloorSummaryConnection[]) {
     idle: all.filter((d) => klassOf(d) === "idle").length,
     offline: all.filter((d) => klassOf(d) === "offline").length,
     error: all.filter((d) => klassOf(d) === "error").length,
+    // Every class has its own number, so the parts always add up to `devices`: a printer that gives no reading (switched off, no
+    // state) was in none of them, and a farm of four of those read as nothing wrong.
+    paused: all.filter((d) => klassOf(d) === "paused").length,
+    complete: all.filter((d) => klassOf(d) === "complete").length,
+    unknown: all.filter((d) => klassOf(d) === "unknown").length,
     connections: connections.length,
     connections_down: connections.filter((c) => c.error || c.unreachable).length,
     needs_attention: all.filter((d) => d.needs_attention).length,

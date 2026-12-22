@@ -3373,6 +3373,18 @@ export function registerPlatformActionHandlers(): void {
     return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
   });
 
+  // ── A one-use address for sending a file (upload-tickets.ts). Changes nothing: nothing to put back.
+  registerUndo("platform.make-upload-address", () => null);
+  registerHandler("platform.make-upload-address", async (ctx: ActionInvokeContext) => {
+    if (!ctx.userId) return { ok: false, error: "Sign in as a person to get an upload address." };
+    const { mintUploadTicket } = await import("./upload-tickets.js");
+    const t = await mintUploadTicket({ orgId: ctx.orgId, userId: ctx.userId, filename: str((ctx.args ?? {}).filename) || undefined });
+    return { ok: true, summary: `Send one file (up to ${t.max_bytes / 1048576} MB) to this address within ${t.minutes} minutes.`, data: t };
+  });
+
+  // ── One record, deleted on the owner's words (assistant-owner-words.ts) ──
+  registerHandler("platform.delete-record-on-owners-words", async (ctx: ActionInvokeContext) => (await import("./delete-on-words.js")).deleteOneRecordOnWords(ctx) as Promise<never>);
+
   // ── A refused assistant start: the two buttons on its owner's card ──
   registerHandler("platform.start-assistant-request", async (ctx: ActionInvokeContext) => {
     const id = str((ctx.args ?? {}).request_id);

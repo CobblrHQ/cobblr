@@ -1,3 +1,4 @@
+import { beforeStartCommand } from "./before-start.js";
 import { createHash } from "node:crypto";
 import { CncApprovalSchema } from "@cobblr/platform-contract/cnc";
 import { z } from "zod";
@@ -38,7 +39,7 @@ function hasSpindleOrToolChange(bytes: Uint8Array): boolean {
   return dangerous();
 }
 
-export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array, filename: string, args: Omit<SubmitArgs, "fileId">, stationPermit?: StationPermit) {
+export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array, filename: string, args: Omit<SubmitArgs, "fileId">, stationPermit?: StationPermit, beforeSubmit?: () => Promise<void>) {
   const posted = /\.(nc|tap)$/i.test(filename) || /\.(gcode|gco|g)$/i.test(filename) && hasSpindleOrToolChange(bytes);
   if (posted && await driver.jobReviewKind?.() !== "cnc") throw new ReviewRequired("Choose a CNC station connection for this posted program. It cannot start through an unreviewed connector.");
   if (await driver.jobReviewRequired?.()) {
@@ -52,6 +53,8 @@ export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array
     await args.checkStartAllowed?.();
     return { up, sub: await driver.submitJob({ ...args, fileId: up.fileId, approval: { fileId: review.fileId, projectHash: review.projectHash } }) };
   }
-  const up = await driver.uploadFile(bytes, filename);
+  const up = await driver.uploadFile(bytes, filename).catch((e) => { throw beforeStartCommand(e); });
+  // The upload can take minutes: a Cancel pressed meanwhile must stop the print before it is told to start, not after.
+  await beforeSubmit?.();
   return { up, sub: await driver.submitJob({ ...args, fileId: up.fileId }) };
 }

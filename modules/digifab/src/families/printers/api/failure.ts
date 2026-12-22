@@ -117,7 +117,7 @@ failureRouter.get(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const row = await tenantDb(req)
       .selectFrom("digifab_failure_watch")
-      .select(["score", "samples", "last_probability", "last_source", "paused_at", "last_sample_at", "watch_at"])
+      .select(["score", "samples", "last_probability", "last_source", "paused_at", "tripped_at", "pause_failed_at", "last_sample_at", "watch_at"])
       .where("connection_id", "=", req.params.connectionId!)
       .where("device_id", "=", req.params.deviceId!)
       .executeTakeFirst();
@@ -129,6 +129,8 @@ failureRouter.get(
       last_source: row?.last_source ?? null,
       paused: !!row?.paused_at,
       paused_at: row?.paused_at ?? null,
+      alerted: !!row?.tripped_at,
+      pause_failed: !!row?.pause_failed_at && !row?.paused_at,
       last_sample_at: row?.last_sample_at ?? null,
     });
   }),

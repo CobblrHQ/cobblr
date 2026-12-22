@@ -1471,7 +1471,11 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
           )}
           {/* The AI verdict, on the image it judges — the camera wall is where
               "is that print turning into spaghetti?" gets asked. */}
-          {!d.managed_by_detector && d.failure?.paused ? (
+          {!d.managed_by_detector && d.failure?.pause_failed ? (
+            <span className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-ember-600/90 text-white px-1.5 py-0.5 text-[10px] font-medium shadow">
+              ⚠ could not pause: go to the printer
+            </span>
+          ) : !d.managed_by_detector && d.failure?.paused ? (
             <span className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-1 rounded-full bg-ember-600/90 text-white px-1.5 py-0.5 text-[10px] font-medium shadow">
               ⚠ paused by AI
             </span>
@@ -1618,7 +1622,11 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       {/* AI failure watch: red when it auto-paused, else a GRADED live score —
           visible whenever the watch is live (the old ≥0.2 floor hid the AI on
           every healthy print, so nobody knew it was working). */}
-      {!d.managed_by_detector && d.failure?.paused ? (
+      {!d.managed_by_detector && d.failure?.pause_failed ? (
+        <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-ember-600 dark:text-ember-500 font-medium" title="AI flagged a likely print failure but the pause did not reach the printer - go to the printer">
+          ⚠ AI: likely failure - could not pause, go to the printer
+        </div>
+      ) : !d.managed_by_detector && d.failure?.paused ? (
         <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-ember-600 dark:text-ember-500 font-medium" title="AI flagged a likely print failure and paused it - check the print">
           ⚠ AI: likely failure - paused
         </div>

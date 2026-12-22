@@ -23,10 +23,17 @@ import { productName } from "./product-name.js";
 import { HELD_CHANGE_TTL_MS } from "./ai-held-change-policy.js";
 import { GATE_PROBE_HEADER, openGateProbe } from "../lib/gate-probe.js";
 import { kindOfDeletePath } from "./kind-delete.js";
+import { itemNounFor } from "@cobblr/platform-contract/plural";
+import { APPROVALS_PATH } from "@cobblr/platform-contract/assistant-settings";
+import { announceNotificationChange } from "./notification-stream.js";
 
 export const CONFIRM_HELD_CHANGE_ACTION = "platform:confirm-held-change";
 export const KEEP_HELD_CHANGE_ACTION = "platform:keep-held-change";
 const EVENT = "platform.assistant.change_held";
+
+/** The page that holds one held change's question, and says what became of it
+ *  once it is answered, withdrawn or lapsed (#9995). A tap on the push opens it. */
+export const heldChangePath = (id: string) => `${APPROVALS_PATH}/changes/${id}`;
 
 /** The path under /api/v1/orgs/<slug>, or null for anything else. */
 export function workspacePath(originalUrl: string, slug: string): string | null {
@@ -43,7 +50,10 @@ export async function describeDelete(orgId: string, rel: string): Promise<string
     if (hit) {
       const k = hit.kind as typeof hit.kind & { display_name?: string | null };
       const rec = await platform().entities.lookup(orgId, k.id, hit.id).catch(() => null);
-      const noun = (k.display_name ?? k.id).toLowerCase();
+      // A named collection's display name is the COLLECTION ("3d printers"),
+      // not what one thing in it is called (#9995): ask its own item noun.
+      const declared = k.instance_name ? ((await platform().instances.configOf(orgId, k.instance_name).catch(() => null))?.item_noun as string | undefined) : undefined;
+      const noun = k.instance_name ? itemNounFor({ itemNoun: declared, entityKind: k.id }).toLowerCase() : (k.display_name ?? k.id).toLowerCase();
       return rec?.title ? `the ${noun} “${rec.title}”` : `a ${noun}`;
     }
   } catch {
@@ -67,6 +77,32 @@ export async function holdForAPerson(req: Request, res: Response): Promise<void>
     return;
   }
   const summary = await describeDelete(tenant.org.id, rel);
+  // Asking twice for the same record keeps ONE card: the open one is reused,
+  // and the assistant is told it is still waiting (#9996).
+  // A request older than its day is over, and the table holds one waiting
+  // request per person and path (ai_held_changes_one_waiting).
+  await meta
+    .updateTable("ai_held_changes")
+    .set({ status: "expired", decided_at: new Date() })
+    .where("org_id", "=", tenant.org.id).where("user_id", "=", userId).where("method", "=", req.method).where("path", "=", rel)
+    .where("status", "=", "waiting").where("created_at", "<=", new Date(Date.now() - HELD_CHANGE_TTL_MS))
+    .execute();
+  const open = await openChangeFor(tenant.org.id, userId, req.method, rel);
+  if (open) {
+    const card = open.notification_id ? await meta.selectFrom("notifications").select(["id", "read_at"]).where("id", "=", open.notification_id).executeTakeFirst() : null;
+    if (card && !card.read_at) {
+      res.status(202).json({
+        held: true,
+        change_id: open.id,
+        already_waiting: true,
+        message: `Still waiting for you: deleting ${open.summary} needs your yes in ${productName()}. The card is already in your notifications; do not ask again.`,
+      });
+      return;
+    }
+    await sendCard(tenant.org.id, userId, open.id, open.summary);
+    res.status(202).json({ held: true, change_id: open.id, already_waiting: true, message: `Still waiting for you: deleting ${open.summary} needs your yes in ${productName()}. The card is in your notifications.` });
+    return;
+  }
   const row = await meta
     .insertInto("ai_held_changes")
     .values({
@@ -81,37 +117,68 @@ export async function holdForAPerson(req: Request, res: Response): Promise<void>
       decided_at: null,
     })
     .returning(["id"])
-    .executeTakeFirstOrThrow();
-  try {
-    const sent = await dispatch({
-      orgId: tenant.org.id,
-      userId,
-      eventType: EVENT,
-      entityType: "ai_held_change",
-      entityId: row.id,
-      message: `An assistant asked to delete ${summary}. Delete it?`,
-      priority: "high",
-      no_link_reason: "the question is answered on the card itself",
-      card: {
-        heading: "An assistant wants to delete something",
-        body: `It asked to delete ${summary}. Nothing is deleted unless you say so here.`,
-      },
-      actions: [
-        { id: "delete", label: "Delete it", action: CONFIRM_HELD_CHANGE_ACTION, args: { change_id: row.id }, style: "danger" },
-        { id: "keep", label: "Keep it", action: KEEP_HELD_CHANGE_ACTION, args: { change_id: row.id }, style: "secondary" },
-      ],
+    .executeTakeFirstOrThrow()
+    .catch(async (err: { code?: string }) => {
+      // Two asks at once: the table lets one through (ai_held_changes_one_waiting).
+      if (err?.code !== "23505") throw err;
+      return null;
     });
-    if (sent.notificationId) {
-      await meta.updateTable("ai_held_changes").set({ notification_id: sent.notificationId }).where("id", "=", row.id).execute();
-    }
-  } catch (err) {
-    console.warn(`[held-change] could not send the card for ${row.id}: ${(err as Error).message}`);
+  if (!row) {
+    const winner = await openChangeFor(tenant.org.id, userId, req.method, rel);
+    res.status(202).json({ held: true, change_id: winner?.id ?? null, already_waiting: true, message: `Still waiting for you: deleting ${summary} needs your yes in ${productName()}. The card is in your notifications; do not ask again.` });
+    return;
   }
+  await sendCard(tenant.org.id, userId, row.id, summary);
   res.status(202).json({
     held: true,
     change_id: row.id,
     message: `Waiting for you: deleting ${summary} needs your yes in ${productName()}. The card is in your notifications.`,
   });
+}
+
+/** The waiting, unexpired change this person already has for this request. */
+async function openChangeFor(orgId: string, userId: string, method: string, path: string) {
+  return meta
+    .selectFrom("ai_held_changes")
+    .select(["id", "summary", "notification_id"])
+    .where("org_id", "=", orgId)
+    .where("user_id", "=", userId)
+    .where("method", "=", method)
+    .where("path", "=", path)
+    .where("status", "=", "waiting")
+    .where("created_at", ">", new Date(Date.now() - HELD_CHANGE_TTL_MS))
+    .orderBy("created_at", "asc")
+    .executeTakeFirst();
+}
+
+/** The card that asks: its tap opens the change's own page, so a push opened
+ *  from the lock screen lands on the question, never the dashboard. */
+async function sendCard(orgId: string, userId: string, changeId: string, summary: string): Promise<void> {
+  try {
+    const sent = await dispatch({
+      orgId,
+      userId,
+      eventType: EVENT,
+      entityType: "ai_held_change",
+      entityId: changeId,
+      message: `An assistant asked to delete ${summary}. Delete it?`,
+      priority: "high",
+      link_url: heldChangePath(changeId),
+      card: {
+        heading: "An assistant wants to delete something",
+        body: `It asked to delete ${summary}. Nothing is deleted unless you say so here.`,
+      },
+      actions: [
+        { id: "delete", label: "Delete it", action: CONFIRM_HELD_CHANGE_ACTION, args: { change_id: changeId }, style: "danger" },
+        { id: "keep", label: "Keep it", action: KEEP_HELD_CHANGE_ACTION, args: { change_id: changeId }, style: "secondary" },
+      ],
+    });
+    if (sent.notificationId) {
+      await meta.updateTable("ai_held_changes").set({ notification_id: sent.notificationId }).where("id", "=", changeId).execute();
+    }
+  } catch (err) {
+    console.warn(`[held-change] could not send the card for ${changeId}: ${(err as Error).message}`);
+  }
 }
 
 /** The route's own answer when it refused (or had nothing to do) before its
@@ -136,9 +203,54 @@ async function askTheGate(slug: string, userId: string, method: string, rel: str
 
 export type HeldOutcome = { ok: true; message: string } | { ok: false; message: string };
 
-async function settleCard(notificationId: string | null): Promise<void> {
+async function settleCard(notificationId: string | null, userId?: string): Promise<void> {
   if (!notificationId) return;
   await meta.updateTable("notifications").set({ read_at: new Date() }).where("id", "=", notificationId).where("read_at", "is", null).execute().catch(() => {});
+  if (userId) announceNotificationChange(userId, { kind: "changed", id: notificationId });
+}
+
+/** Answering settles EVERY card for that record, not only the one pressed: a
+ *  second ask made before this rule left a second waiting change and a second
+ *  card, and the older one kept asking "Delete it?" about a record that was
+ *  gone (#9996). Each is closed with the answer's own words and its card read. */
+async function settleSiblings(row: { id: string; org_id: string; user_id: string; method: string; path: string }, outcome: string): Promise<void> {
+  const others = await meta
+    .updateTable("ai_held_changes")
+    .set({ status: "expired", outcome, decided_at: new Date() })
+    .where("org_id", "=", row.org_id)
+    .where("user_id", "=", row.user_id)
+    .where("method", "=", row.method)
+    .where("path", "=", row.path)
+    .where("status", "=", "waiting")
+    .where("id", "!=", row.id)
+    .returning(["notification_id"])
+    .execute();
+  for (const o of others) await settleCard(o.notification_id, row.user_id);
+}
+
+/** What one held change is now, for the page its notification opens. Only its
+ *  own person reads it. */
+export async function readHeldChange(orgId: string, userId: string, changeId: string) {
+  if (!/^[0-9a-f-]{36}$/i.test(changeId)) return null;
+  const row = await meta.selectFrom("ai_held_changes").select(["id", "summary", "status", "outcome", "decided_at", "created_at", "door"]).where("id", "=", changeId).where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
+  if (!row) return null;
+  const expiresAt = new Date(row.created_at).getTime() + HELD_CHANGE_TTL_MS;
+  const lapsed = row.status === "waiting" && Date.now() > expiresAt;
+  return {
+    id: row.id,
+    summary: row.summary,
+    status: lapsed ? ("expired" as const) : row.status,
+    says: lapsed
+      ? "This request lapsed unanswered, so nothing was deleted. Ask the assistant again if you still want it."
+      : row.status === "waiting"
+        ? `An assistant asked to delete ${row.summary}. Nothing is deleted unless you say so here.`
+        : row.status === "kept"
+          ? `You kept ${row.summary}. Nothing was deleted.`
+          : row.outcome ?? (row.status === "done" ? `Deleted ${row.summary}.` : "That request is over."),
+    asked_at: new Date(row.created_at).toISOString(),
+    decided_at: row.decided_at ? new Date(row.decided_at).toISOString() : null,
+    expires_at: new Date(expiresAt).toISOString(),
+  };
 }
 
 /** Claim a waiting change for its own person, once. Null when it is not
@@ -220,7 +332,8 @@ export async function confirmHeldChange(changeId: string, userId: string): Promi
     outcome = `The delete did not go through: ${(err as Error).message}`;
   }
   await meta.updateTable("ai_held_changes").set({ status: ok ? "done" : "failed", outcome }).where("id", "=", changeId).execute();
-  await settleCard(row.notification_id);
+  await settleCard(row.notification_id, userId);
+  if (ok) await settleSiblings(row, outcome);
   return ok ? { ok: true, message: outcome } : { ok: false, message: outcome };
 }
 
@@ -229,6 +342,7 @@ export async function keepHeldChange(changeId: string, userId: string): Promise<
   const c = await claim(changeId, userId, "kept");
   if ("refusal" in c) return { ok: false, message: c.refusal! };
   await meta.updateTable("ai_held_changes").set({ outcome: "kept" }).where("id", "=", changeId).execute();
-  await settleCard(c.row.notification_id);
+  await settleCard(c.row.notification_id, userId);
+  await settleSiblings(c.row, `Kept ${c.row.summary}. Nothing was deleted.`);
   return { ok: true, message: `Kept ${c.row.summary}. Nothing was deleted.` };
 }

@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.56.0",
+  version: "0.58.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -66,6 +66,9 @@ export default defineModule({
       // returns a job a stopped send left half way.
       const { registerFarmWatchdog } = await import("./farm-watchdog.js");
       registerFarmWatchdog();
+      // A print started outside Cobblr, on any brand, is recorded and ended from the printer's own reading (outside-watch.ts).
+      const { registerOutsideWatch } = await import("./outside-watch.js");
+      registerOutsideWatch();
       // A good build output is stamped credited only on builds' word, and asked again until it is.
       const { registerOutputCredit } = await import("./output-credit.js");
       registerOutputCredit();
@@ -549,6 +552,24 @@ export default defineModule({
       {
         group: "make",
         // UI-SCREEN: /digifab
+        id: "digifab:answer-start",
+        changes: "records",
+        // ADMIN-ONLY: the page's own route POST /jobs/:id/start-answer is owner or admin
+        runBy: "admin",
+        examples: ["the Mk4 is printing the spacer after all", "the spacer never started on the Mk4"],
+        label: "Say how an unanswered start turned out",
+        description: "Cobblr sent a print, heard nothing back and is holding the printer's bed as printing. Say what you saw at the printer: it is printing, or it did not start (which frees the bed). Records what you saw; sends nothing to a machine.",
+        scope: "workspace",
+        invokeHandler: "digifab.answer-start", effect: "writes",
+        userInvokable: true,
+        argsSchema: {
+          job: { label: "Which job (its file name or id)", type: "text", required: true },
+          answer: { label: "What you saw: printing, or not_started", type: "text", required: true },
+        },
+      },
+      {
+        group: "make",
+        // UI-SCREEN: /digifab
         id: "digifab:delete-job",
         changes: "records",
         // ADMIN-ONLY: the page's own route DELETE /jobs/:id is owner or admin
@@ -809,6 +830,27 @@ export default defineModule({
           port: { label: "Port, when it is not the usual one", type: "text" },
           bridge: { label: "Which bridge reaches it (its name), when the workspace has more than one", type: "text" },
           machine: { label: "The machine record it is (its name or id), to link it", type: "text" },
+        },
+      },
+      {
+        // UI-SCREEN: /configuration/digifab
+        group: "more",
+        id: "digifab:update-connection",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route PATCH /connections/:id is owner or admin (connections.ts)
+        runBy: "admin",
+        undoable: true,
+        examples: ["Move Delta - Silver's connection to 192.168.2.90", "Rename the Larry connection"],
+        label: "Change a machine connection",
+        description: "Changes a printer connection's name (label), address (host) or port, as the app's Edit does, keeping its link to the machine record and its history. It takes no password, key or access code: a connection that stores one needs it typed again in the app for a new address, so a secret never goes to another machine, and is refused here with the link to that page. Test the connection afterwards. Undo puts the earlier name, address and port back.",
+        scope: "workspace",
+        invokeHandler: "digifab.update-connection",
+        userInvokable: true,
+        argsSchema: {
+          connection: { label: "Which connection (its name or id)", type: "text", required: true },
+          label: { label: "A new name", type: "text" },
+          host: { label: "The printer's new IP address or hostname", type: "text" },
+          port: { label: "A new port", type: "text" },
         },
       },
       {

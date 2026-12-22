@@ -11,6 +11,7 @@
 //     does not keep an answered question as a to-do), and a later raise of the
 //     same kind for the same job is a new question and sends again.
 
+import { INBOX_PATH } from "./asking-notice-link.js";
 import { meta } from "../db/meta.js";
 import { dispatch } from "./notifications.js";
 
@@ -74,7 +75,7 @@ export async function raiseJobCard(card: JobCard): Promise<string[]> {
         eventType: card.eventType,
         message: card.message,
         priority: card.priority ?? "high",
-        ...(card.link ? { link_url: card.link } : { no_link_reason: "the question is answered on the card itself" }),
+        link_url: card.link ?? INBOX_PATH,
         entityType: "service_job",
         entityId: card.jobId,
         card: { heading: card.heading, body: card.body, ...(card.context ? { context: card.context } : {}) },

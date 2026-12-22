@@ -5,8 +5,8 @@ import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Check, KeyRound, Link2, Plug, Printer } from "lucide-react";
-import { START_SWITCH_LABEL, START_SWITCH_LIMIT } from "@cobblr/platform-contract/assistant-start";
+import { Check, KeyRound, Link2, Plug, Printer, Trash2 } from "lucide-react";
+import { OWNER_WORDS_SWITCHES, START_SWITCH_LIMIT } from "@cobblr/platform-contract/assistant-start";
 import { StatusRow, useLater, useToast, usePageTitle } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
@@ -144,17 +144,25 @@ export function ConnectAssistantPage() {
   );
 }
 
-/** The owner's switch, one per assistant connection: may it start a print when
- *  they tell it to. Off for every connection until they turn it on. */
+/** What each switch lets an assistant do on the owner's words. One row of
+ *  switches per connection; every one is off until the owner turns it on. */
+const WORDS_SWITCHES = [
+  { which: "may-start-prints", field: "may_start_prints", label: OWNER_WORDS_SWITCHES["start-a-print"].label, icon: Printer, says: "start a file already on a Bambu printer's card, but only with the words you gave it, and every refusal still holds: a held, busy or locked printer, or one that just finished with the bed not said to be empty" },
+  { which: "may-delete-records", field: "may_delete_records", label: OWNER_WORDS_SWITCHES["delete-a-record"].label, icon: Trash2, says: "delete one record you named, only with the words you gave it. It goes to Recently deleted, you are told with an Undo, and a whole table, a member, a workspace or files in bulk still wait for your tap" },
+  { which: "may-answer-camera-watch", field: "may_answer_camera_watch", label: OWNER_WORDS_SWITCHES["answer-camera-watch"].label, icon: Printer, says: "answer whether every printer's camera is watched for failures, with the words you gave it" },
+] as const;
+
+/** The owner's switches, per assistant connection: may it act when they tell
+ *  it to. Off for every connection until they turn each on. */
 function MayStartPrints({ slug }: { slug: string }) {
   const qc = useQueryClient();
   const toast = useToast();
   const key = ["assistant-connections", slug];
   const list = useQuery({ queryKey: key, queryFn: () => api.assistantConnections(slug) });
   const set = useMutation({
-    mutationFn: (v: { kind: "token" | "grant"; id: string; enabled: boolean }) => api.setAssistantMayStart(slug, v.kind, v.id, v.enabled),
+    mutationFn: (v: { kind: "token" | "grant"; id: string; enabled: boolean; which: (typeof WORDS_SWITCHES)[number]["which"] }) => api.setAssistantMayStart(slug, v.kind, v.id, v.enabled, v.which),
     onSuccess: (_r, v) => {
-      toast.success(v.enabled ? "Turned on. That assistant may now start a print when you tell it to." : "Turned off. It can no longer start a print.");
+      toast.success(v.enabled ? "Turned on. That assistant may now do it when you tell it to." : "Turned off. It can no longer do it.");
       void qc.invalidateQueries({ queryKey: key });
     },
     onError: (e) => toast.error(`Couldn't change it: ${errorSentence(e)}`),
@@ -163,10 +171,10 @@ function MayStartPrints({ slug }: { slug: string }) {
   return (
     <section className={SECTION + " space-y-2"} data-testid="may-start-prints">
       <div className="flex items-center gap-2 text-sm font-medium text-content dark:text-slate-100">
-        <Printer size={15} className="text-cobble-500" /> {START_SWITCH_LABEL}
+        <Printer size={15} className="text-cobble-500" /> What an assistant may do when you tell it to
       </div>
       <p className="text-xs text-muted dark:text-slate-400">
-        Per assistant. Off until you turn it on. When it is on, that assistant can start a file already on a Bambu printer's card, but only with the words you gave it, and every refusal still holds: a held, busy or locked printer, or one that just finished with the bed not said to be empty. It starts nothing else.
+        Per assistant and per thing. Off until you turn it on. With a switch on, that assistant may {WORDS_SWITCHES.map((w) => w.says).join("; or ")}. It does nothing else.
       </p>
       <p className="text-xs text-amber-800 dark:text-amber-300" data-testid="may-start-limit">{START_SWITCH_LIMIT}</p>
       {items.length === 0 ? (
@@ -174,24 +182,27 @@ function MayStartPrints({ slug }: { slug: string }) {
       ) : (
         <ul className="divide-y divide-line dark:divide-slate-700">
           {items.map((c) => (
-            <li key={`${c.kind}:${c.id}`} className="flex items-center gap-3 py-2">
-              <div className="min-w-0 flex-1">
+            <li key={`${c.kind}:${c.id}`} className="space-y-1 py-2">
+              <div className="min-w-0">
                 <div className="text-sm text-content dark:text-mortar-100">{c.name}</div>
                 <div className="text-[11px] text-muted dark:text-slate-400">
                   {c.how === "connector" ? "Connected app" : "API token"} · {c.last_used_at ? `last used ${new Date(c.last_used_at).toLocaleDateString()}` : "not used yet"}
                 </div>
               </div>
-              <label className="flex shrink-0 items-center gap-2 text-xs text-muted dark:text-slate-300">
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label={`${START_SWITCH_LABEL}: ${c.name}`}
-                  checked={c.may_start_prints}
-                  disabled={set.isPending}
-                  onChange={(e) => set.mutate({ kind: c.kind, id: c.id, enabled: e.target.checked })}
-                />
-                {c.may_start_prints ? "On" : "Off"}
-              </label>
+              {WORDS_SWITCHES.map((w) => (
+                <label key={w.which} className="flex items-center gap-2 text-xs text-muted dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`${w.label}: ${c.name}`}
+                    checked={c[w.field]}
+                    disabled={set.isPending}
+                    onChange={(e) => set.mutate({ kind: c.kind, id: c.id, enabled: e.target.checked, which: w.which })}
+                  />
+                  <span className="min-w-0 flex-1">{w.label}</span>
+                  {c[w.field] ? "On" : "Off"}
+                </label>
+              ))}
             </li>
           ))}
         </ul>

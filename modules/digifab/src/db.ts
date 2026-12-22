@@ -104,6 +104,8 @@ export interface DigifabJobsTable {
   /** A send in progress holds this; a second send of the job is refused. */
   send_token: string | null;
   send_claimed_at: Date | null;
+  /** A start was sent and nothing came back: the printer may be printing. Its bed stays Printing until a person says which. */
+  start_unknown_at: Date | null;
   /** The last reprint of this job and who asked: a second one from the same
    *  person within seconds is asked about, not printed. */
   last_reprint_at: Date | null;
@@ -542,6 +544,10 @@ export interface DigifabFailureWatchTable {
   last_probability: number | null;
   last_source: string | null;
   paused_at: Date | null;
+  /** When the score crossed the threshold for this print: the alert went out then, whatever auto-pause is set to. */
+  tripped_at: Date | null;
+  /** A pause that did not reach the printer; it is tried again on the next picture. */
+  pause_failed_at: Date | null;
   watch_at: Date | null;
   last_sample_at: Date | null;
   updated_at: Generated<Date>;
@@ -632,6 +638,8 @@ export interface DigifabObservedPrintsTable {
   started_at: Date | null;
   /** Null while still printing; set when the print finishes. */
   ended_at: Date | null;
+  /** When the outside-print watcher first read this printer as not printing; cleared by any other reading (0117). */
+  idle_seen_at: Date | null;
   created_at: Generated<Date>;
 }
 

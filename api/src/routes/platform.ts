@@ -54,9 +54,10 @@ import { AiCapabilities, type AiCapability } from "@cobblr/platform-contract";
 import { clearComputedDefsCache } from "../platform/computed-fields.js";
 import { issueUndos, judgeUndo, returnIssuedUndo, spendIssuedUndo } from "../platform/issued-undos.js";
 import { fromAPage } from "../platform/stale-edit.js";
-import { START_CALL_HOW, START_REQUIRED_FIELDS } from "@cobblr/platform-contract/assistant-start";
+import { START_CALL_HOW, START_REQUIRED_FIELDS, WORDS_CALL_HOW, WORDS_REQUIRED_FIELDS } from "@cobblr/platform-contract/assistant-start";
 import { leaveStartRequest, refusalWithRequest } from "../platform/assistant-start-requests.js";
 import { runOneStart, startContextOf, type StartContext } from "../platform/assistant-start.js";
+import { runOneWords, wordsContextOf, type WordsContext } from "../platform/assistant-owner-words.js";
 import { actionSafety } from "../platform/ai-action-door.js";
 import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefusal, type InvokeAsker } from "../platform/may-invoke.js";
 import { UNDO_ONLY_NEEDS_ITS_UNDO, undoOnlyVerdict } from "../platform/undo-only.js";
@@ -1012,6 +1013,17 @@ platformOrgRouter.post(
         res.status(start.refusal.status).json({ error: { code: start.refusal.code, message: start.refusal.message } });
         return;
       }
+      // The other two things an owner may let an assistant do on their words
+      // (assistant-owner-words.ts): delete ONE record, answer the camera-watch
+      // question. Same door, same switch rule, one row per authorization.
+      const words: WordsContext = await wordsContextOf(asker, await actionSafety(parsed.data.actionId), {
+        authorization: parsed.data.authorization ?? null,
+        args: (parsed.data.args ?? null) as Record<string, unknown> | null,
+      });
+      if (words.applies && "refusal" in words) {
+        res.status(words.refusal.status).json({ error: { code: words.refusal.code, message: words.refusal.message } });
+        return;
+      }
 
       // A workspace-scoped action runs on the workspace, not a record — it
       // takes no entityKind/entityId and skips entity resolution. Read the
@@ -1149,6 +1161,14 @@ platformOrgRouter.post(
       try {
         if (start.applies && "request" in start) {
           const ran = await runOneStart({ request: start.request, connection: start.connection }, invokeIt);
+          if (!ran.go) {
+            if ("replay" in ran) res.json({ ok: true, result: ran.replay, replayed: true });
+            else res.status(ran.refusal.status).json({ error: { code: ran.refusal.code, message: ran.refusal.message } });
+            return;
+          }
+          result = ran.result;
+        } else if (words.applies && "request" in words) {
+          const ran = await runOneWords(words.request, invokeIt);
           if (!ran.go) {
             if ("replay" in ran) res.json({ ok: true, result: ran.replay, replayed: true });
             else res.status(ran.refusal.status).json({ error: { code: ran.refusal.code, message: ran.refusal.message } });
@@ -2615,7 +2635,7 @@ platformOrgRouter.get(
             // The owner switched this connection on for it: runnable here, on
             // the owner's quoted words, and these are the fields the call needs.
             ...(asker.aiDoor && a.owner_may_allow && !listedFor.get(a.id)
-              ? { starts_on_owners_words: { needs: [...START_REQUIRED_FIELDS], how: START_CALL_HOW } }
+              ? { starts_on_owners_words: a.owner_may_allow === "start-a-print" ? { needs: [...START_REQUIRED_FIELDS], how: START_CALL_HOW } : { needs: [...WORDS_REQUIRED_FIELDS], how: WORDS_CALL_HOW } }
               : {}),
             internal: a.internal === true,
             // The BUTTON flag: false means no button on the record's page,

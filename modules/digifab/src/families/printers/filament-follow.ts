@@ -10,7 +10,7 @@
 // followTrays is the rule, over ports (what was read last, what is loaded, how
 // to move a spool, how to ask); followPrinterFilament binds it to the tenant.
 
-import { platform } from "@cobblr/platform-contract";
+import { platform, NOTIFICATION_INBOX_PATH } from "@cobblr/platform-contract";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { readTrays, nearColor, type TrayReading } from "./bambu/tray-reading.js";
@@ -215,7 +215,7 @@ export async function askOwner(orgId: string, machineId: string, q: Question): P
   await Promise.all(members.map((userId) => platform().notifications.dispatch({
     orgId, userId, eventType: "digifab.filament.choose", message, module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
     idempotencyKey: `${key}:${userId}`,
-    ...(link ? { link_url: link } : { no_link_reason: "the printer has no page" }),
+    link_url: link ?? NOTIFICATION_INBOX_PATH,
     ...(shown.length ? {
       actions: shown.map((c, i) => ({
         id: `load-${i}`,

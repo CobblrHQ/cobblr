@@ -111,3 +111,25 @@ export function NotOnTheFloor({ slug }: { slug: string }) {
     </section>
   );
 }
+
+/** Linked printers whose record keeps one address while their connection goes to
+ *  another: one of the two is stale, and the farm says which two disagree. */
+export function AtAnotherAddress({ slug }: { slug: string }) {
+  const floor = useQuery({ queryKey: floorQueryKey(slug), queryFn: () => api.getFabricationFloor(slug), enabled: !!slug, refetchInterval: 15_000 });
+  const items = floor.data?.address_drift ?? [];
+  if (!items.length) return null;
+  return (
+    <section aria-label="At another address" data-testid="address-drift" className="rounded-lg border border-line dark:border-slate-700 p-3 space-y-2">
+      <h3 className="text-[10px] uppercase tracking-widest text-accent">At another address</h3>
+      <p className="text-xs text-muted dark:text-slate-400">The record and the connection of these printers name different addresses. Change the connection (Edit on its card) or the record, whichever is old.</p>
+      <ul className="divide-y divide-line dark:divide-slate-800">
+        {items.map((d) => (
+          <li key={d.machine_id} className="py-1.5">
+            <div className="text-sm font-medium text-content dark:text-mortar-100 truncate">{d.name}</div>
+            <div className="text-xs text-muted dark:text-slate-400">Its record says {d.record_address}; {d.connection_label} goes to {d.connection_address}.</div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}

@@ -24,12 +24,15 @@ import { meta } from "../db/meta.js";
 import { dispatch } from "./notifications.js";
 import * as activity from "./activity.js";
 import {
+  OWNER_WORDS_SWITCHES,
+  type OwnerWordsColumn,
+  isOwnerMayAllow,
+  type OwnerMayAllow,
   START_SAME_WORDS_WINDOW_MS,
   START_SWITCH_WHERE,
   missingStartFields,
   missingStartSentence,
   normaliseWords,
-  type OwnerMayAllow,
 } from "@cobblr/platform-contract/assistant-start";
 import { ownersSwitchMayOpenFor } from "@cobblr/platform-contract/ai-door";
 
@@ -58,14 +61,19 @@ export async function connectionOfToken(apiTokenId: string | null | undefined): 
 /** Whether the owner has switched starting a print on for this connection in
  *  this workspace. Read from the database on every call, never cached. */
 export async function startSwitchIsOn(orgId: string, conn: Connection): Promise<boolean> {
+  return switchIsOn(orgId, conn, "start-a-print");
+}
+
+/** The same read for any of the owner's switches (one column each). */
+export async function switchIsOn(orgId: string, conn: Connection, allow: OwnerMayAllow): Promise<boolean> {
   const row = await meta
     .selectFrom("assistant_start_switches")
-    .select("may_start_prints")
+    .selectAll()
     .where("org_id", "=", orgId)
     .where("connection_kind", "=", conn.kind)
     .where("connection_id", "=", conn.id)
     .executeTakeFirst();
-  return row?.may_start_prints === true;
+  return row?.[OWNER_WORDS_SWITCHES[allow].column] === true;
 }
 
 /** What the door asks: may THIS call, from this session, skip the confirm for
@@ -77,11 +85,15 @@ export async function ownerHasOpenedIt(
   asker: { orgId: string; role: string; aiDoor?: string | null; apiTokenId?: string | null },
   action: { effect: string | null; ownerMayAllow: string | null },
 ): Promise<boolean> {
-  const declared: OwnerMayAllow = "start-a-print";
-  if (action.ownerMayAllow !== declared || !isPhysicalEffect(action.effect)) return false;
+  const allow = action.ownerMayAllow;
+  if (!isOwnerMayAllow(allow)) return false;
+  // A machine action opens only for the start-a-print switch, and that switch
+  // opens nothing that is not physical: the other two switches never reach a
+  // machine, whatever a manifest says.
+  if ((allow === "start-a-print") !== isPhysicalEffect(action.effect)) return false;
   if (!ownersSwitchMayOpenFor(asker.aiDoor) || asker.role !== "owner" || !asker.apiTokenId) return false;
   const conn = await connectionOfToken(asker.apiTokenId);
-  return !!conn && (await startSwitchIsOn(asker.orgId, conn));
+  return !!conn && (await switchIsOn(asker.orgId, conn, allow));
 }
 
 // ── where the owner can turn it on, said only if it is true ──────────────
@@ -126,6 +138,8 @@ export interface SwitchRow {
   access: string | null;
   last_used_at: string | null;
   may_start_prints: boolean;
+  may_delete_records: boolean;
+  may_answer_camera_watch: boolean;
 }
 
 /** The person's own connections that can reach this workspace, with the
@@ -151,25 +165,22 @@ export async function connectionsWithSwitch(orgId: string, userId: string): Prom
     .where("g.revoked_at", "is", null)
     .orderBy("g.created_at", "desc")
     .execute();
-  const on = new Set(
-    (
-      await meta
-        .selectFrom("assistant_start_switches")
-        .select(["connection_kind", "connection_id"])
-        .where("org_id", "=", orgId)
-        .where("may_start_prints", "=", true)
-        .execute()
-    ).map((r) => `${r.connection_kind}:${r.connection_id}`),
-  );
+  const rows = await meta.selectFrom("assistant_start_switches").selectAll().where("org_id", "=", orgId).execute();
+  const flag = (kind: string, id: string) => rows.find((r) => r.connection_kind === kind && r.connection_id === id);
+  const flags = (kind: string, id: string) => ({
+    may_start_prints: flag(kind, id)?.may_start_prints === true,
+    may_delete_records: flag(kind, id)?.may_delete_records === true,
+    may_answer_camera_watch: flag(kind, id)?.may_answer_camera_watch === true,
+  });
   const now = Date.now();
   const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
   return [
     ...tokens
       .filter((t) => (!t.scopes || t.scopes.length === 0) && t.access !== "look" && (!t.expires_at || new Date(t.expires_at).getTime() > now))
-      .map((t): SwitchRow => ({ kind: "token", id: t.id, name: t.name, how: "api-token", access: t.access, last_used_at: iso(t.last_used_at), may_start_prints: on.has(`token:${t.id}`) })),
+      .map((t): SwitchRow => ({ kind: "token", id: t.id, name: t.name, how: "api-token", access: t.access, last_used_at: iso(t.last_used_at), ...flags("token", t.id) })),
     ...grants
       .filter((g) => g.access !== "look")
-      .map((g): SwitchRow => ({ kind: "grant", id: g.id, name: g.client_name || "An AI assistant", how: "connector", access: g.access, last_used_at: iso(g.last_used_at), may_start_prints: on.has(`grant:${g.id}`) })),
+      .map((g): SwitchRow => ({ kind: "grant", id: g.id, name: g.client_name || "An AI assistant", how: "connector", access: g.access, last_used_at: iso(g.last_used_at), ...flags("grant", g.id) })),
   ];
 }
 
@@ -178,7 +189,9 @@ export type SetSwitchResult = { ok: true; may_start_prints: boolean; name: strin
 /** Turn the switch on or off for one of THIS person's own connections. The
  *  route has already refused anyone who is not the workspace owner, in their
  *  own signed-in session. */
-export async function setStartSwitch(orgId: string, userId: string, conn: Connection, on: boolean): Promise<SetSwitchResult> {
+export async function setStartSwitch(orgId: string, userId: string, conn: Connection, on: boolean, allow: OwnerMayAllow = "start-a-print"): Promise<SetSwitchResult> {
+  const column = OWNER_WORDS_SWITCHES[allow].column;
+  const flag = { [column]: on } as Partial<Record<OwnerWordsColumn, boolean>>;
   let name: string;
   if (conn.kind === "token") {
     const t = await meta.selectFrom("api_tokens").select(["name", "user_id", "org_id", "parent_token_id", "revoked_at", "grant_id"]).where("id", "=", conn.id).executeTakeFirst();
@@ -198,8 +211,8 @@ export async function setStartSwitch(orgId: string, userId: string, conn: Connec
   }
   await meta
     .insertInto("assistant_start_switches")
-    .values({ org_id: orgId, connection_kind: conn.kind, connection_id: conn.id, may_start_prints: on, set_by: userId })
-    .onConflict((b) => b.columns(["org_id", "connection_kind", "connection_id"]).doUpdateSet({ may_start_prints: on, set_by: userId, set_at: sql`now()` }))
+    .values({ org_id: orgId, connection_kind: conn.kind, connection_id: conn.id, ...flag, set_by: userId })
+    .onConflict((b) => b.columns(["org_id", "connection_kind", "connection_id"]).doUpdateSet({ ...flag, set_by: userId, set_at: sql`now()` }))
     .execute();
   await activity
     .log({
@@ -207,7 +220,7 @@ export async function setStartSwitch(orgId: string, userId: string, conn: Connec
       userId,
       action: on ? "assistant_start_switched_on" : "assistant_start_switched_off",
       ref: { module: null, entityType: "assistant_connection", entityId: conn.id },
-      diff: { connection: name, kind: conn.kind, may_start_prints: on },
+      diff: { connection: name, kind: conn.kind, switch: allow, ...flag },
     })
     .catch((err) => console.warn(`[assistant-start] could not log the switch: ${(err as Error).message}`));
   return { ok: true, may_start_prints: on, name };
@@ -454,7 +467,7 @@ export async function startContextOf(
   safety: { id: string; effect: string | null; ownerMayAllow: string | null } | null,
   body: { authorization?: { words?: unknown; request_id?: unknown } | null; args?: Record<string, unknown> | null },
 ): Promise<StartContext> {
-  if (!asker.aiDoor || !safety?.ownerMayAllow) return { applies: false };
+  if (!asker.aiDoor || safety?.ownerMayAllow !== "start-a-print") return { applies: false };
   if (!(await ownerHasOpenedIt(asker, safety))) {
     return { applies: true, refusal: { status: 403, code: "needs_a_person", message: `This connection may not start a print. ${await startSwitchHint(asker)}` } };
   }
@@ -561,10 +574,10 @@ interface SwitchRes {
  *  so requireAPerson refuses every assistant door first (an API token, a
  *  connector, the MCP endpoint, a call the api makes to itself on an
  *  assistant's behalf), before anything is read or written. */
-export async function answerSetStartSwitch(req: SwitchReq, res: SwitchRes): Promise<void> {
+export async function answerSetStartSwitch(req: SwitchReq, res: SwitchRes, allow: OwnerMayAllow = "start-a-print"): Promise<void> {
   if (!(await requireAPerson(req, res))) return;
   if (req.tenant?.role !== "owner" || !req.session) {
-    res.status(403).json({ error: { code: "forbidden", message: "Only the workspace owner can let an assistant start a print." } });
+    res.status(403).json({ error: { code: "forbidden", message: "Only the workspace owner can let an assistant act on their words." } });
     return;
   }
   const enabled = (req.body as { enabled?: unknown } | null)?.enabled;
@@ -573,10 +586,10 @@ export async function answerSetStartSwitch(req: SwitchReq, res: SwitchRes): Prom
     res.status(400).json({ error: { code: "invalid_body", message: "Say which of your connections, and { enabled: true | false }." } });
     return;
   }
-  const done = await setStartSwitch(req.tenant.org.id, req.session.id, { kind, id }, enabled);
+  const done = await setStartSwitch(req.tenant.org.id, req.session.id, { kind, id }, enabled, allow);
   if (!done.ok) {
     res.status(done.status).json({ error: { code: done.code, message: done.message } });
     return;
   }
-  res.json({ ok: true, may_start_prints: done.may_start_prints });
+  res.json({ ok: true, enabled: done.may_start_prints, may_start_prints: done.may_start_prints });
 }

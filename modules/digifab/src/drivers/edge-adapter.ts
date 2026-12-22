@@ -48,6 +48,9 @@ import type {
 import { CORE_STATION_KINDS } from "./types.js";
 import { machineFetch } from "./machine-fetch.js";
 import { edgeInstanceOf } from "@cobblr/platform-contract/edge-bridge-client";
+import { answerOfStartError } from "../start-outcome.js";
+import { classify } from "../state.js";
+import { uploadTimeoutMs } from "./timeouts.js";
 
 /** A relay transport — when present, the driver routes its edge-adapter calls
  *  through it (the cloud→edge tunnel) instead of dialing the bridge directly.
@@ -133,6 +136,18 @@ function coerceJob(raw: unknown): DeviceJob | null {
   return Object.keys(out).length ? out : null;
 }
 
+/** What a bridge's answer says about the PRINTER (#9877). The bridge answers for every machine it
+ *  fronts, so "the bridge answered" is not "the printer answered": a device whose state the bridge
+ *  could not read (null or unknown) is a printer that did not respond, switched off or elsewhere. */
+export function bridgeVerdict(devices: ReadonlyArray<{ state?: unknown }>, host: string): ConnectionResult {
+  const where = host ? ` at ${host}` : "";
+  if (devices.length === 0) return { ok: false, detail: `the bridge answered, but it lists no printer${where}`, capabilities: { routing: false } };
+  // A bridge lists the printers it is set up for, switched off or not: "offline" is a printer that did not answer.
+  const unread = devices.every((d) => d.state == null || d.state === "" || d.state === "unknown" || classify(String(d.state)) === "offline");
+  if (unread) return { ok: false, detail: `the bridge answered, but the printer${where} did not: it could not read its state`, capabilities: { routing: false } };
+  return { ok: true, capabilities: { routing: false } };
+}
+
 export class EdgeAdapterDriver implements MachineDriver {
   readonly benchInstrument?:boolean;
   readonly laserBackend: MachineDriver["laserBackend"];
@@ -154,8 +169,12 @@ export class EdgeAdapterDriver implements MachineDriver {
    *  must say WHICH instance — we prefix the edge-adapter path with it. Empty for
    *  a bare `cobblr-edge://` (single-instance bridge picks its only one). */
   private tunnelPrefix: string;
+  /** The printer's own address from the connection's settings, for saying which one did not answer. */
+  private readonly printerHost: string;
   constructor(cfg: ManagerConfig, relay?: EdgeRelay | null) {
     const edge = cfg.extra?.creds?.edge as Record<string, unknown> | undefined;
+    const config = (edge?.config ?? {}) as Record<string, unknown>;
+    this.printerHost = [edge?.host, edge?.address, config.host, config.address, config.url, config.baseUrl].find((v): v is string => typeof v === "string" && v.length > 0) ?? "";
     this.benchInstrument = edge?.driver ? ["scpi","riden","esphome-bench","sigrok"].includes(String(edge.driver)) : undefined;
     this.laserBackend = edge?.driver === "gcode-laser" ? "gcode" : edge?.driver === "ruida" ? "ruida" : edge?.driver === "galvo" ? "galvo" : undefined;
     this.knownCutterReview = edge?.driver === "cutter";
@@ -265,7 +284,7 @@ export class EdgeAdapterDriver implements MachineDriver {
       }
       return r?.ok ? { ok: true, ref: r.ref ?? id } : { ok: false, detail: r?.detail ?? "control not accepted" };
     } catch (e) {
-      return { ok: false, detail: (e as Error).message };
+      return { ok: false, detail: (e as Error).message, ...(answerOfStartError(e) === "unknown" ? { noAnswer: true } : {}) };
     }
   }
 
@@ -276,7 +295,7 @@ export class EdgeAdapterDriver implements MachineDriver {
       const r = (await this.req("POST", "/print", { body: { name } })) as { ok?: boolean; ref?: string; detail?: string };
       return r?.ok ? { ok: true, ref: r.ref } : { ok: false, detail: r?.detail ?? "print not accepted" };
     } catch (e) {
-      return { ok: false, detail: (e as Error).message };
+      return { ok: false, detail: (e as Error).message, ...(answerOfStartError(e) === "unknown" ? { noAnswer: true } : {}) };
     }
   }
 
@@ -373,8 +392,8 @@ export class EdgeAdapterDriver implements MachineDriver {
 
   async testConnection(): Promise<ConnectionResult> {
     try {
-      await this.req("GET", "/devices");
-      return { ok: true, capabilities: { routing: false } };
+      const listed = (await this.req("GET", "/devices")) as unknown;
+      return bridgeVerdict(Array.isArray(listed) ? (listed as Array<{ state?: unknown }>) : [], this.printerHost);
     } catch (e) {
       return { ok: false, detail: (e as Error).message, capabilities: { routing: false } };
     }
@@ -461,6 +480,7 @@ export class EdgeAdapterDriver implements MachineDriver {
           path: this.tunnelPrefix + path,
           body: { filename },
           file: { path: spool, sha256: createHash("sha256").update(file).digest("hex"), size: file.length },
+          timeoutMs: uploadTimeoutMs(file.length),
         });
         if (r.status >= 400) {
           const said = sentenceIn(r.body);
@@ -473,7 +493,7 @@ export class EdgeAdapterDriver implements MachineDriver {
         await unlink(spool).catch(() => {});
       }
     }
-    return this.req("POST", path, { file: { bytes: file, filename } });
+    return this.req("POST", path, { file: { bytes: file, filename }, timeoutMs: uploadTimeoutMs(file.length) });
   }
 
   async resolvePlacement(): Promise<PlacementResolution> {

@@ -5,7 +5,8 @@
 import type { Kysely } from "kysely";
 import { platform, SYSTEM_VIEWER, type EntityViewer } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
-import { notOnTheFloor, type MachineRecord, type NotOnFloorPrinter } from "./farm-connect.js";
+import { addressDrifts, notOnTheFloor, type AddressDrift, type MachineRecord, type NotOnFloorPrinter } from "./farm-connect.js";
+import { readEdgeConfig } from "./bridge-identity.js";
 
 // SYSTEM-READ: the add and link actions decide which record a name or serial means from every machine, whatever fields their caller may read; the floor passes its viewer, so what it shows stays projected.
 export async function machineRecords(orgId: string, viewer: EntityViewer = SYSTEM_VIEWER): Promise<MachineRecord[]> {
@@ -38,4 +39,18 @@ export async function findMachine(orgId: string, ref: string): Promise<{ ok: tru
   if (hit.length > 1) return { ok: false, message: `More than one machine is called "${ref}". Use its id: ${hit.map((r) => `${r.name} ${r.id}`).join("; ")}.` };
   const near = all.filter((r) => r.name.toLowerCase().includes(want)).slice(0, 5);
   return { ok: false, message: near.length ? `No machine called "${ref}". Did you mean ${near.map((r) => r.name).join(", ")}?` : `No machine called "${ref}".` };
+}
+
+/** Linked printers whose record names one address and whose connection goes to another (#9997). */
+export async function printersAtAnotherAddress(db: Kysely<DigifabDB>, orgId: string, viewer: EntityViewer): Promise<AddressDrift[]> {
+  const [records, links] = await Promise.all([machineRecords(orgId, viewer), db.selectFrom("digifab_device_links").select(["connection_id", "machine_id"]).execute()]);
+  const store = platform().devices.connections();
+  const hosts = new Map<string, { label: string; host: string }>();
+  for (const id of new Set(links.map((l) => l.connection_id))) {
+    const pub = await store.get(orgId, id).catch(() => null);
+    if (!pub || pub.type !== "edge_adapter") continue;
+    const edge = await readEdgeConfig(orgId, id).catch(() => ({} as Record<string, unknown>));
+    if (typeof edge.host === "string" && edge.host) hosts.set(id, { label: pub.label, host: edge.host });
+  }
+  return addressDrifts(links, hosts, records);
 }

@@ -45,6 +45,16 @@ function pictureFor(ctx: ActionInvokeContext, record: { image_path?: string; tit
   return { path: record.image_path, alt: record.title };
 }
 
+/** Where the message takes the reader: the record's own page, else the address
+ *  the platform gives a record of that kind (a task has none of its own detail
+ *  page, but it has an address). Only a message about no record, or one that is
+ *  gone, has nowhere to go (#9995: overdue-task messages opened the dashboard). */
+async function linkOf(ctx: ActionInvokeContext, entity: ActionInvokeContext["entity"] | null, detailUrl: string | undefined): Promise<{ link_url: string } | { no_link_reason: string }> {
+  if (detailUrl) return { link_url: detailUrl };
+  const address = entity ? await platform().entities.recordAddressForEntity(ctx.orgId, entity.kind, entity.id).catch(() => undefined) : undefined;
+  return address ? { link_url: address } : { no_link_reason: "a message about no record, or one that is gone" };
+}
+
 async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeContext["entity"] | null): Promise<unknown> {
   const args = ctx.args ?? {};
   const to = typeof args.to === "string" ? args.to.trim() : "";
@@ -67,7 +77,7 @@ async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeCont
         module: "core-notifications",
         ...(picture ? { picture } : {}),
         ...(entity ? { entityType: entity.kind, entityId: entity.id } : {}),
-        ...(record?.detailUrl ? { link_url: record.detailUrl } : { no_link_reason: "a message about no record, or one that is gone" }),
+        ...(await linkOf(ctx, entity, record?.detailUrl)),
       });
     }
     return { ok: true, summary: `Told ${toIds.length === 1 ? "one person" : `${toIds.length} people`}: ${said.slice(0, 120)}`, activity_label: "Messaged someone" };
@@ -98,7 +108,7 @@ async function messageSomeone(ctx: ActionInvokeContext, entity: ActionInvokeCont
     module: "core-notifications",
     ...(picture ? { picture } : {}),
     ...(entity ? { entityType: entity.kind, entityId: entity.id } : {}),
-    ...(record?.detailUrl ? { link_url: record.detailUrl } : { no_link_reason: "a message about no record, or one that is gone" }),
+    ...(await linkOf(ctx, entity, record?.detailUrl)),
   });
   return { ok: true, summary: `Told ${name}: ${said.slice(0, 120)}`, activity_label: "Messaged someone" };
 }

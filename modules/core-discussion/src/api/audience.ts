@@ -17,7 +17,7 @@
 // This module does not batch anything itself: a second batching implementation
 // would be a second set of rules to keep in step with the first.
 
-import { platform } from "@cobblr/platform-contract";
+import { platform, NOTIFICATION_INBOX_PATH } from "@cobblr/platform-contract";
 import { keepMembers } from "@cobblr/platform-contract/membership";
 import { userMentions } from "../mentions.js";
 import { plainBody, excerpt } from "../plain-body.js";
@@ -201,9 +201,8 @@ export async function notifyAboutComment(
         userId,
         eventType: "core-discussion.comment.posted",
         message,
-        ...(args.link
-          ? { link_url: args.link }
-          : { no_link_reason: "the commented-on record has no detail page" }),
+        // A record with no detail page still opens the inbox that holds the reply card.
+        link_url: args.link ?? NOTIFICATION_INBOX_PATH,
         // ALL THREE come from the source triple, because together they ARE the
         // entity ref: the interactions endpoint rebuilds
         // `${module_name}:${entity_type}` and posts a Discord reply back into

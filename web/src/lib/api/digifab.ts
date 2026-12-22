@@ -78,7 +78,7 @@ export interface DigifabTimelapseSettings {
 export interface DigifabFailureStatus {
   watching: boolean; score: number; samples: number;
   last_probability: number | null; last_source: "edge" | "llm" | "detector" | null;
-  paused: boolean; paused_at: string | null; last_sample_at: string | null;
+  paused: boolean; paused_at: string | null; alerted?: boolean; pause_failed?: boolean; last_sample_at: string | null;
 }
 export interface DigifabFailureCheck {
   available: boolean; reason?: string;
@@ -305,7 +305,7 @@ export interface DigifabFleetDevice {
    *  or reported for it, or the manager's own camera. */
   camera_source?: "bridge" | "address" | "manager" | null;
   /** AI failure-watch: live rolling score while printing + whether it auto-paused. */
-  failure?: { score: number; watching: boolean; paused: boolean } | null;
+  failure?: { score: number; watching: boolean; paused: boolean; pause_failed?: boolean } | null;
   /** What the printer's driver reported about its camera: found, none, or found only through the bridge. */
   camera_finding?: DigifabCameraFinding;
   /** Whether this printer's camera is watched for failures, and by which detector. */
@@ -394,6 +394,9 @@ export interface DigifabFleet {
     idle: number;
     offline: number;
     error: number;
+    paused?: number;
+    complete?: number;
+    unknown?: number;
     connections: number;
     connections_down: number;
     needs_attention: number;
@@ -499,6 +502,8 @@ export interface MachineStationView {
 export interface DigifabJob {
   sending?: boolean;
   needs_bed_verdict?: boolean;
+  /** A start was sent and nothing came back: the printer may be printing. A person says which. */
+  start_unknown?: boolean;
   material_pending?: boolean;
   embroidery_run?: boolean;
   id: string;
@@ -705,6 +710,8 @@ export interface FabricationFloor {
  laser_materials: Array<{ material: string; thickness_mm: number }>;
  laser_devices: Array<{ connection_id: string; device_id: string }>;
  not_on_floor?: NotOnFloorPrinter[];
+ /** A linked printer whose record names one address and whose connection goes to another. */
+ address_drift?: Array<{ machine_id: string; name: string; record_address: string; connection_id: string; connection_label: string; connection_address: string; path: string }>;
  camera_watch?: DigifabCameraWatchStanding;
 }
 
@@ -954,7 +961,7 @@ export const digifabApi = {
   updateDigifabConnection: (
     slug: string,
     id: string,
-    body: { label?: string; base_url?: string; enabled?: boolean; api_key?: string | null; username?: string | null; password?: string | null; config?: Record<string, unknown> },
+    body: { label?: string; base_url?: string; enabled?: boolean; api_key?: string | null; username?: string | null; password?: string | null; config?: Record<string, unknown>; host?: string; port?: string; secret_again?: string },
   ) => request<DigifabConnection>("PATCH", `/orgs/${slug}/modules/digifab/connections/${id}`, body),
   deleteDigifabConnection: (slug: string, id: string) =>
     request<void>("DELETE", `/orgs/${slug}/modules/digifab/connections/${id}`),
@@ -1096,6 +1103,8 @@ export const digifabApi = {
   },
   getDigifabJob: (slug: string, id: string) =>
     request<DigifabJob>("GET", `/orgs/${slug}/modules/digifab/jobs/${id}`),
+  answerDigifabStart: (slug: string, id: string, answer: "printing" | "not_started") =>
+    request<{ status: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/start-answer`, { answer }),
   cancelDigifabJob: (slug: string, id: string) =>
     request<CancelResult>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/cancel`, {}),
   // Explicit path back from a failed/cancelled job — re-queues + re-sends.

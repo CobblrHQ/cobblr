@@ -54,10 +54,31 @@ export function registerUploadPhotoAction(): void {
   platform().actions.registerHandler("core-files.upload-photo", async (ctx) => {
     const a = (ctx.args ?? {}) as Record<string, unknown>;
     const raw = typeof a.image_base64 === "string" ? a.image_base64 : "";
-    if (!raw.trim()) return { ok: false, error: "Send the picture as image_base64 (its bytes, base64)." };
-    let bytes = decodeBase64(raw);
+    if (!raw.trim()) return { ok: false, error: "Send the picture as image_base64 (its bytes, base64), or ask for an upload address (core-files:make-upload-address) and send the file there." };
+    const bytes = decodeBase64(raw);
     if (!bytes) return { ok: false, error: "image_base64 is not base64. Send the picture's bytes, base64 encoded." };
-    if (bytes.length > MAX_PHOTO_BYTES) return { ok: false, error: `That picture is ${Math.ceil(bytes.length / 1048576)} MB; the most that can be sent this way is ${MAX_PHOTO_BYTES / 1048576} MB. Send it smaller.` };
+    return storePhoto({ orgId: ctx.orgId, userId: ctx.userId }, bytes, a, MAX_PHOTO_BYTES);
+  });
+  // The uploaded file goes to Recently deleted when the upload is undone.
+  platform().actions.registerUndo("core-files.upload-photo", (result) => {
+    const d = result as { ok?: unknown; data?: { file_id?: unknown } } | null;
+    if (d?.ok !== true || typeof d.data?.file_id !== "string") return null;
+    return { tool: "delete", entity_kind: "core-files:file", entity_id: d.data.file_id };
+  });
+}
+
+/** Store one picture the way an upload from the app is stored: sniffed, optionally cropped,
+ *  checked against the plan and the room, kept as a file. Shared by the action (bytes in the
+ *  call) and the single-use upload address (bytes sent to it). */
+export async function storePhoto(
+  ctx: { orgId: string; userId: string | null },
+  input: Uint8Array,
+  a: Record<string, unknown>,
+  maxBytes: number,
+): Promise<{ ok: boolean; error?: string; summary?: string; data?: Record<string, unknown> }> {
+  {
+    let bytes = input;
+    if (bytes.length > maxBytes) return { ok: false, error: `That picture is ${Math.ceil(bytes.length / 1048576)} MB; the most that can be sent this way is ${maxBytes / 1048576} MB. Send it smaller.` };
     let mime = sniffType(bytes.subarray(0, 64));
     if (!mime || !PHOTO_TYPES.has(mime)) return { ok: false, error: "That is not a JPEG, PNG, WebP or GIF picture. Convert it first." };
 
@@ -100,7 +121,7 @@ export function registerUploadPhotoAction(): void {
     const named = typeof a.filename === "string" ? a.filename.trim().replace(/[\\/]/g, "_").slice(0, 120) : "";
     const filename = named ? (/\.[A-Za-z0-9]{2,5}$/.test(named) ? named : `${named}.${ext}`) : `photo.${ext}`;
     try {
-      const { row, stored } = await intakeFile(db, ctx.orgId, ctx.userId ?? null, { source: bytes, filename, mime: mime!, folderId: null });
+      const { row, stored } = await intakeFile(db, ctx.orgId, ctx.userId, { source: bytes, filename, mime: mime!, folderId: null });
       if (stored.kind !== "image") return { ok: false, error: "That picture could not be read as an image." };
       await notePhotoSource(db, row.id, { kind: "upload", at: new Date().toISOString() });
       return { ok: true, summary: `Uploaded ${row.filename}.`, data: { file_id: row.id, filename: row.filename, width: row.width, height: row.height, cropped: !!want } };
@@ -109,5 +130,5 @@ export function registerUploadPhotoAction(): void {
       console.error("[core-files] storing an uploaded photo failed:", err);
       return { ok: false, error: "The picture could not be stored. Try again." };
     }
-  });
+  }
 }

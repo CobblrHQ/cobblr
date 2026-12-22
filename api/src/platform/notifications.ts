@@ -38,6 +38,7 @@ import type { DeliveryOutcomes } from "@cobblr/platform-contract/delivery-outcom
 import { arrivedEverywhere, type AttentionDeclaration, type AttentionSubject, type NotificationDestination } from "@cobblr/platform-contract";
 import { groupByClaimKey, narrowToWhatIsNew, subjectsUnder } from "./attention-subject.js";
 import { randomUUID } from "node:crypto";
+import { linkForAskingNotice } from "./asking-notice-link.js";
 import { defaultEnabled, tierOf, type PrefChannel } from "./notification-catalog.js";
 import { storedPictureId } from "./notification-picture.js";
 import { fallbackChannels } from "./dispatch-fallback.js";
@@ -153,6 +154,10 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     // to say about, and saying it anyway is how the same fact arrives twice.
     throw new Error(`a scheduled notification (${p.eventType}) names no subject`);
   }
+  // A notice with buttons asks a question, and a tap on it opens the place
+  // that answers it, never the dashboard (#9995, asking-notice-link.ts).
+  const questionLink = linkForAskingNotice(p);
+  if (questionLink) p = { ...p, link_url: questionLink, no_link_reason: undefined } as DispatchParams;
   // What this person was already told today is not said again, by whoever is
   // asking: a subject is claimed once, before the notice is written, so two
   // producers at once cannot both win. All claimed -> nothing to say; some

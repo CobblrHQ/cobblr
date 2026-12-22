@@ -10,8 +10,10 @@ import type { DigifabDB } from "../db.js";
 import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
 import { buildDriver } from "./connections.js";
 import { machineHoldRefusal } from "../core/holds.js";
-import { readBed, startCardPrintThroughGate } from "../bed-state.js";
+import { clearedSinceLastEnd, startCardPrintThroughGate } from "../bed-state.js";
+import { CHECK_PRINTER_NOTE } from "../start-outcome.js";
 import { personMarksBedClear } from "../bed-person.js";
+import { freshReadingOf } from "./bed-actions.js";
 import { devicesOf } from "./link-device-action.js";
 
 type Dev = Pick<RemoteDevice, "id" | "name">;
@@ -53,11 +55,12 @@ export function registerPrintFromCardAction(): void {
     const key = { connectionId: connection.id, deviceId: picked.device.id };
     // bed_clear is a person saying the bed is clear: it moves the bed to Clear (a person, via the assistant), then the start gate decides.
     if (ctx.args?.bed_clear === true) {
-      const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant });
+      const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant, fresh: freshReadingOf(db, ctx.orgId, key) });
       if (!said.ok) return { ok: false, error: said.message };
     }
-    const bedClear = ctx.args?.bed_clear === true || (await readBed(db, key)).last_clear_at !== null;
+    const bedClear = ctx.args?.bed_clear === true || await clearedSinceLastEnd(db, key);
     const sent = await startCardPrintThroughGate(db, key, file, () => driver.printFile!(picked.device.id, file, { bedClear }), ctx.userId);
+    if (!sent.ok && sent.code === "start_unknown") return { ok: false, error: `${CHECK_PRINTER_NOTE} The bed stays marked as printing until you say which.` };
     if (!sent.ok) return { ok: false, error: sent.code === "bed_not_clear" ? sent.message : sent.result.detail ?? "The start was not sent." };
     return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
   });

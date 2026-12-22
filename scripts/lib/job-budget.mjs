@@ -318,7 +318,9 @@ export function width(kind, o = {}) {
   if (Number.isInteger(pinned) && pinned > 0) return pinned;
   const cap = Number(env[CAP[kind]]);
   const max = Math.min(o.max ?? 8, Number.isInteger(cap) && cap > 0 ? cap : Infinity);
-  const cores = slotCores(Math.floor(o.cores ?? availableParallelism()), env);
+  // A headless lane (LANE_ROOT) shares the box with a dozen others: two test workers, whatever the cores say.
+  const lane = env.LANE_ROOT && (kind === "vitest" || kind === "unit") ? 2 : Infinity;
+  const cores = Math.min(lane, slotCores(Math.floor(o.cores ?? availableParallelism()), env));
   const room = o.memMib === undefined ? memoryRoom() : { mib: o.memMib, capped: o.capped ?? false };
   const mem = room.mib;
   const byMem = mem == null ? max : Math.floor((mem * shareOf(env, room.capped)) / unitMib(kind));

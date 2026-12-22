@@ -502,10 +502,12 @@ export const integrationsApi = {
         access: string | null;
         last_used_at: string | null;
         may_start_prints: boolean;
+        may_delete_records: boolean;
+        may_answer_camera_watch: boolean;
       }>;
     }>("GET", `/orgs/${slug}/assistant-connections`),
-  setAssistantMayStart: (slug: string, kind: "token" | "grant", id: string, enabled: boolean) =>
-    request<{ ok: true; may_start_prints: boolean }>("PUT", `/orgs/${slug}/assistant-connections/${kind}/${id}/may-start-prints`, { enabled }), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+  setAssistantMayStart: (slug: string, kind: "token" | "grant", id: string, enabled: boolean, which: "may-start-prints" | "may-delete-records" | "may-answer-camera-watch" = "may-start-prints") =>
+    request<{ ok: true; enabled: boolean }>("PUT", `/orgs/${slug}/assistant-connections/${kind}/${id}/${which}`, { enabled }), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
   /** Tap Start or Don't start on a print an assistant was refused starting (assistant-start-requests.ts). */
   answerAssistantStart: (slug: string, id: string, answer: "start" | "decline") =>
@@ -518,6 +520,14 @@ export const integrationsApi = {
   /** Approve or decline several at once (or all), each as the person, each result reported. */
   answerAssistantApprovals: (slug: string, body: { decision: "approve" | "decline"; all?: boolean; items?: Array<{ kind: "setting" | "start"; id: string }> }) =>
     request<{ results: Array<{ kind: "setting" | "start"; id: string; ok: boolean; message: string }> }>("POST", `/orgs/${slug}/assistant-approvals/answer`, body), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** One delete an assistant asked for: what it asked, and what became of it (ai-held-changes.ts). */
+  getAssistantChange: (slug: string, id: string) =>
+    request<{ id: string; summary: string; status: "waiting" | "done" | "kept" | "expired" | "failed"; says: string; asked_at: string; decided_at: string | null; expires_at: string }>("GET", `/orgs/${slug}/assistant-changes/${id}`), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** Say Delete it or Keep it to a delete an assistant asked for. */
+  answerAssistantChange: (slug: string, id: string, answer: "delete" | "keep") =>
+    request<{ ok: true; message: string }>("POST", `/orgs/${slug}/assistant-changes/${id}/${answer}`, {}), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
   /** Approve or decline one setting an assistant asked to change. */
   answerAssistantSetting: (slug: string, id: string, answer: "approve" | "decline") =>

@@ -10,10 +10,14 @@ import { readBed, setRemovalSwitch, type BedKey } from "../bed-state.js";
 import { bedPayload } from "../bed-read.js";
 import { partOutcomesOf, recordPartOutcomes, type PartInput, type PartOutcome } from "../part-outcomes.js";
 import { buildDriverById } from "../jobs-core.js";
+import { liveStateOf } from "../start-answer.js";
+
+/** The printer's own state read now, for a person's word that a bed that still reads Printing is clear. */
+export const freshReadingOf = (db: Kysely<DigifabDB>, orgId: string, key: BedKey) => () => liveStateOf(db, orgId, key.connectionId, key.deviceId);
 
 type Db = Kysely<DigifabDB>;
 type Result = { ok: true; summary: string; data?: unknown } | { ok: false; error: string; code?: string };
-export interface Who { userId: string | null; byAssistant?: boolean; via?: string | null }
+export interface Who { userId: string | null; byAssistant?: boolean; via?: string | null; fresh?: () => Promise<string | null> }
 
 const OUTCOMES: readonly string[] = ["removed", "still_there", "unknown"];
 

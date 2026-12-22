@@ -40,6 +40,7 @@ const APP = "web/src/App.tsx";
 
 /** Pages reached from outside the app, so no in-app link is expected. */
 const EXEMPT: Record<string, string> = {
+  "/approvals/changes/:id": "the page a held delete's push or notification opens (api/src/platform/ai-held-changes.ts heldChangePath); it is reached from the notification, never from a menu",
   "/auth/callback": "the identity provider redirects here after sign-in",
   "/sign-in/oidc": "the instance's own sign-in provider sends the browser back here (api/src/routes/oidc.ts)",
   "/join/:token": "an invite link in an email",

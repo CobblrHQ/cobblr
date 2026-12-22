@@ -288,6 +288,28 @@ export function materialsDisagree(a: ProductSide, b: ProductSide): boolean {
   return ma.size > 0 && mb.size > 0 && ![...ma].some((m) => mb.has(m));
 }
 
+/** Words that do not say WHO makes a thing: the trade's own nouns and the
+ *  legal endings, so "Polar Filament" and "Polar" are one maker. */
+const NOT_A_MAKER_WORD = new Set(["filament", "filaments", "the", "co", "inc", "ltd", "llc", "corp", "gmbh", "company", "3d", "printing", "printers", "lab", "labs"]);
+
+/** The maker a side names, in its manufacturer, brand or maker field (at the
+ *  top, or in its metadata), as words. Empty when it names none. */
+export function makerWordsOf(side: { fields?: Record<string, unknown> | null }): Set<string> {
+  const f = side.fields ?? {};
+  const meta = f.metadata && typeof f.metadata === "object" ? (f.metadata as Record<string, unknown>) : {};
+  const said = [f.manufacturer, f.brand, f.maker, meta.manufacturer, meta.brand, meta.maker].filter((v): v is string => typeof v === "string");
+  return new Set(said.join(" ").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !NOT_A_MAKER_WORD.has(w)));
+}
+
+/** Two sides that both name a maker and share no word of it (#9875): an Inland
+ *  spool is not the Polar Filament entry that shares its colour and material,
+ *  however many words the names share. A side that names no maker says nothing. */
+export function makersDisagree(a: ProductSide, b: ProductSide): boolean {
+  const ma = makerWordsOf(a);
+  const mb = makerWordsOf(b);
+  return ma.size > 0 && mb.size > 0 && ![...ma].some((w) => mb.has(w));
+}
+
 /** The number a person gave one unit of a thing: "A1 Combo #2", "Printer
  *  no. 3", "Bench unit 4". Null when the name numbers no unit. */
 export function unitNumberOf(s: string | null | undefined): string | null {
@@ -313,7 +335,7 @@ export type SameProductVerdict =
   /** An identifier field agrees: one product, whatever the names say. */
   | { verdict: "same"; by: "identifier" }
   /** An identifier field disagrees, or the names' model numbers do. */
-  | { verdict: "different"; by: "identifier" | "model-number" | "version" | "variant" | "material" | "unit-number" }
+  | { verdict: "different"; by: "identifier" | "model-number" | "version" | "variant" | "material" | "maker" | "unit-number" }
   /** Nothing decisive: the caller's name rule decides. */
   | { verdict: "unknown" };
 
@@ -330,6 +352,7 @@ export function sameProduct(a: ProductSide, b: ProductSide, roles?: Record<strin
   if (versionsDisagree(a.name, b.name)) return { verdict: "different", by: "version" };
   if (variantsDisagree(a.name, b.name)) return { verdict: "different", by: "variant" };
   if (materialsDisagree(a, b)) return { verdict: "different", by: "material" };
+  if (makersDisagree(a, b)) return { verdict: "different", by: "maker" };
   if (unitNumbersDisagree(a.name, b.name)) return { verdict: "different", by: "unit-number" };
   return { verdict: "unknown" };
 }

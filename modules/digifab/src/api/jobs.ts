@@ -25,6 +25,7 @@ import { requireLaserBedReady, stationTokenHash } from "../laser-station.js";
 import { matchingLibraryMaterial } from "../laser-material.js";
 import type { CommandResult, JobApproval, MachineDriver } from "../drivers/types.js";
 import { plainDriverError } from "../job-truth.js";
+import { liveStateOf, settleUnknownStart } from "../start-answer.js";
 
 /** Stop through the family whose control drives this resin printer; a printer no family drives is not stopped as a generic machine. */
 async function resinStop(db: Kysely<DigifabDB>, orgId: string, driver: MachineDriver, deviceId: string, connectionId: string): Promise<CommandResult> {
@@ -126,7 +127,8 @@ jobsRouter.get(
         eb.and([eb("status", "=", "completed"), eb("outcome_at", "is", null)]),
         eb.exists(eb.selectFrom("digifab_device_attention").select("job_id").whereRef("job_id", "=", "digifab_jobs.id")),
       ]).as("needs_bed_verdict"))
-      .select((eb) => eb("send_token", "is not", null).as("sending"));
+      .select((eb) => eb("send_token", "is not", null).as("sending"))
+      .select((eb) => eb("start_unknown_at", "is not", null).as("start_unknown"));
     if (status) q = q.where("status", "=", status);
     const c = decodeKeysetCursor(cursor);
     if (c) {
@@ -161,7 +163,7 @@ jobsRouter.get(
         outcome: null, outcome_good_qty: null, outcome_scrap_qty: null, outcome_at: null, outcome_source: null,
         build_output_deferred: false, build_output_at: null,
         created_at: o.started_at ?? o.created_at, updated_at: o.started_at ?? o.created_at,
-        last_polled_at: null, metadata: {}, external: true, needs_bed_verdict: false, sending: false,
+        last_polled_at: null, metadata: {}, external: true, needs_bed_verdict: false, sending: false, start_unknown: false,
       })) as typeof base;
       items = [...ext, ...base];
     }
@@ -356,6 +358,7 @@ jobsRouter.post(
     const r = await sendAndWatch(tenantDb(req), ctx.org.id, req.params.id!, body.data.approval);
     if (!r.ok) {
       if (r.code === "send_failed") return void res.status(502).json({ error: { code: r.code, message: r.message } });
+      if (r.code === "start_unknown") return void res.status(202).json({ status: "sent", start_unknown: true, error: { code: r.code, message: r.message } });
       return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
     }
     res.json({ status: r.status, remote_job_id: r.remoteJobId, placement: r.placement, uploaded_bytes: r.uploadedBytes });
@@ -421,6 +424,7 @@ jobsRouter.post(
     if (!parsed.success) return void badBody(res, parsed.error);
     const ctx = tenantContext(req);
     const r = await assignJob(tenantDb(req), ctx.org.id, req.params.id!, parsed.data.device_id);
+    if (!r.ok && r.code === "start_unknown") return void res.status(202).json({ start_unknown: true, error: { code: r.code, message: r.message } });
     if (!r.ok) {
       const status = r.code === "not_found" ? 404 : 409;
       const message =
@@ -609,6 +613,23 @@ jobsRouter.post(
   }),
 );
 
+// ── "check the printer": a start was sent and nothing came back. A person looks and says which it was. ──
+// The page's two buttons and digifab:answer-start are this one call. It records what the person saw; it sends nothing to a machine.
+// AI-ACTION: digifab:answer-start
+jobsRouter.post(
+  "/:id/start-answer",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:answer-start"))) return;
+    const body = z.object({ answer: z.enum(["printing", "not_started"]) }).safeParse(req.body);
+    if (!body.success) return badBody(res, body.error);
+    const db = tenantDb(req);
+    const orgId = tenantContext(req).org.id;
+    const r = await settleUnknownStart(db, req.params.id!, body.data.answer, (j) => liveStateOf(db, orgId, j.connection_id, j.target_device));
+    if (!r.ok) return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
+    res.json({ status: r.status });
+  }),
+);
+
 // ── manual poll (a "refresh status" button; the worker does this too) ──
 // Mutates job state (status/progress/attention), so it takes the same roles as
 // the other job mutations — it was unauthenticated-role before the audit.
@@ -637,7 +658,7 @@ const reply = (status: number, body: Record<string, unknown>): JobReply => ({ st
  *  (#5091). It stops the machine where the job runs, and is real only when the
  *  machine says it stopped. */
 export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, jobId: string): Promise<JobReply> {
-    const job = await db.selectFrom("digifab_jobs").select(["id", "status", "connection_id", "remote_job_id", "target_device", "send_token", "embroidery_run"]).where("id", "=", jobId).executeTakeFirst();
+    const job = await db.selectFrom("digifab_jobs").select(["id", "status", "connection_id", "remote_job_id", "target_device", "send_token", "embroidery_run", "start_unknown_at"]).where("id", "=", jobId).executeTakeFirst();
     if (!job) return reply(404, { error: { code: "not_found", message: "no such job" } });
     if (job.embroidery_run) return reply(409, { error: { code: "embroidery_station_required", message: "Stop the physical embroidery machine using its own controls, then record the interruption and measured thread use at its embroidery station." } });
     if (TERMINAL.has(job.status)) return reply(409, { error: { code: "already_terminal", message: `job is ${job.status}` } });
@@ -670,9 +691,17 @@ export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, 
     // Not on a printer yet (queued, or sent with no id to track): there is
     // nothing physical to stop, so the cancel is Cobblr's alone.
     if (!job.connection_id || !job.remote_job_id) {
+      // A start nobody answered: the printer may be running this job with no id for Cobblr to cancel it by. Ask the machine to stop
+      // and say plainly whether it did; the bed goes to Needs clearing either way, never to Clear.
+      let stopped: boolean | null = null;
+      if (job.start_unknown_at && job.connection_id && job.target_device) {
+        const d = await buildDriverById(db, orgId, job.connection_id).catch(() => null);
+        stopped = d?.runControl ? await d.runControl(job.target_device, "stop", {}).then((r) => r.ok, () => false) : false;
+      }
       await markJobTerminal(db, job, "cancelled");
       await reverseBuildIfCommitted(db, orgId, job.id, "print cancelled");
-      return reply(200, { status: "cancelled", remote_cancelled: false });
+      if (stopped === null) return reply(200, { status: "cancelled", remote_cancelled: false });
+      return reply(200, { status: "cancelled", remote_cancelled: stopped, ...(stopped ? {} : { message: "Cobblr could not confirm the printer stopped. It may still be printing: stop it at the printer." }) });
     }
 
     // On a printer: the cancel is real only when the printer says it stopped.

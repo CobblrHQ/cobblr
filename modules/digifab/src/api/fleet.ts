@@ -1,12 +1,14 @@
 import { poolGroupCondition } from "../pool-groups.js";
 import { personMarksBedClear } from "../bed-person.js";
-import { readBed, startCardPrintThroughGate } from "../bed-state.js";
+import { clearedSinceLastEnd, startCardPrintThroughGate } from "../bed-state.js";
+import { CHECK_PRINTER_NOTE } from "../start-outcome.js";
 import { floorBeds } from "../bed-read.js";
 import { bedHistory } from "../bed-state.js";
-import { markBedClear, readBedFor, recordPartsFor, runClearThisBed, setBedRemoval } from "./bed-actions.js";
+import { freshReadingOf, markBedClear, readBedFor, recordPartsFor, runClearThisBed, setBedRemoval } from "./bed-actions.js";
 import { machineHoldRefusal } from "../core/holds.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
+import { checkedParams, controlRefusal, movesOrHeats, recordStopOnJob } from "../control-guard.js";
 import { DriverSaid, plainDriverError } from "../job-truth.js";
 import { CAMERA_UNREACHABLE } from "./driver-said.js";
 import { runBench } from "../bench.js";
@@ -184,7 +186,7 @@ fleetRouter.get(
     // AI failure-watch state per device (one query for the whole floor).
     const failureRows = await db
       .selectFrom("digifab_failure_watch")
-      .select(["connection_id", "device_id", "score", "paused_at", "watch_at"])
+      .select(["connection_id", "device_id", "score", "paused_at", "pause_failed_at", "watch_at"])
       .execute();
     // Printers an external detector owns — Cobblr stands down its camera pull for
     // them (the detector handles detection); one query for the whole floor.
@@ -315,7 +317,7 @@ fleetRouter.get(
                 ? { reason: att.reason, since: att.created_at, plate_qty: att.job_id ? (plateQty.get(att.job_id) ?? null) : null }
                 : null,
               // AI failure watch: live score while printing + whether it auto-paused.
-              failure: fw && (fw.watch_at || fw.paused_at) ? { score: Number(fw.score), watching: !!fw.watch_at, paused: !!fw.paused_at } : null,
+              failure: fw && (fw.watch_at || fw.paused_at) ? { score: Number(fw.score), watching: !!fw.watch_at, paused: !!fw.paused_at, pause_failed: !!fw.pause_failed_at && !fw.paused_at } : null,
               active_job: job
                 ? { id: job.id, file_ref: job.file_ref, metadata: job.metadata, status: job.status, progress: job.progress, priority: job.priority, attempts: job.attempts, max_attempts: job.max_attempts, eta_sec: job.eta_sec }
                 : null,
@@ -503,7 +505,8 @@ fleetRouter.post(
   asyncHandler(async (req, res) => {
     if (!(await requireCapability(req, res, "digifab:mark-bed-clear"))) return;
     const pictures = Array.isArray(req.body?.pictures) ? (req.body.pictures as unknown[]).filter((p): p is string => typeof p === "string").slice(0, 10) : undefined;
-    const r = await markBedClear(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }, { userId: sessionUser(req)?.id ?? null }, pictures);
+    const bedKey = { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! };
+    const r = await markBedClear(tenantDb(req), bedKey, { userId: sessionUser(req)?.id ?? null, fresh: freshReadingOf(tenantDb(req), tenantContext(req).org.id, bedKey) }, pictures);
     if (!r.ok) return void res.status(409).json({ error: { code: r.code ?? "bed_clear_refused", message: r.error } });
     res.json({ ok: true, summary: r.summary, bed: await readBedFor(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! }) });
   }),
@@ -842,20 +845,31 @@ fleetRouter.post(
     if (driver && own) {
       const result = await own.run(tenantDb(req), orgId, driver, req.params.deviceId!, parsed.data.id, parsed.data.params ?? {}, req.params.connectionId!);
       if (!result.ok) return void res.status(502).json({ error: { code: "control_failed", message: result.detail } });
+      await recordStopOnJob(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id });
       return void res.json(result);
     }
     if (!driver?.runControl) return void res.status(501).json({ error: { code: "unsupported", message: "this printer can't be controlled here" } });
+    let controlParams = parsed.data.params ?? {};
+    const def = (await Promise.resolve(driver.listControls?.(req.params.deviceId!)).catch(() => undefined))?.find((c) => c.id === parsed.data.id);
+    if (movesOrHeats(parsed.data.id, def)) {
+      const checked = checkedParams(parsed.data.id, controlParams, def);
+      if (!checked.ok) return void res.status(400).json({ error: { code: "bad_control_value", message: checked.message } });
+      controlParams = checked.params;
+      const refused = await controlRefusal(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id, driver });
+      if (refused) return void res.status(409).json({ error: { code: "printer_not_idle", message: refused } });
+    }
     const r = await runControlWithCloudFallback({
       primary: driver,
       lanPrimary: !!lan,
       buildCloud: () => buildDriverById(tenantDb(req), orgId, req.params.connectionId!),
       deviceId: req.params.deviceId!,
       id: parsed.data.id,
-      params: parsed.data.params ?? {},
+      params: controlParams,
       onFallback: (detail) =>
         console.warn(`[digifab] control "${parsed.data.id}" — LAN/bridge failed (${detail ?? "?"}); sent via cloud instead`),
     });
     if (!r.ok) return void res.status(502).json({ error: { code: "control_failed", message: r.detail ?? "command not accepted by the printer" } });
+    await recordStopOnJob(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id });
     res.json({ ok: true, ref: r.ref });
   }),
 );
@@ -880,12 +894,13 @@ fleetRouter.post(
     const db = tenantDb(req);
     // bed_clear is a person saying the bed is clear. It moves the bed to Clear; the start gate then decides.
     if (parsed.data.bed_clear === true) {
-      const said = await personMarksBedClear(db, key, { userId: sessionUser(req)?.id ?? null });
+      const said = await personMarksBedClear(db, key, { userId: sessionUser(req)?.id ?? null, fresh: freshReadingOf(db, tenantContext(req).org.id, key) });
       if (!said.ok) return void res.status(409).json({ error: { code: said.code, message: said.message } });
     }
-    const bedClear = parsed.data.bed_clear === true || (await readBed(db, key)).last_clear_at !== null;
+    const bedClear = parsed.data.bed_clear === true || await clearedSinceLastEnd(db, key);
     const r = await startCardPrintThroughGate(db, key, parsed.data.name, () => driver.printFile!(req.params.deviceId!, parsed.data.name, { bedClear }), sessionUser(req)?.id ?? null);
     if (!r.ok && r.code === "bed_not_clear") return void res.status(409).json({ error: { code: "bed_not_clear", message: r.message } });
+    if (!r.ok && r.code === "start_unknown") return void res.status(202).json({ start_unknown: true, error: { code: "start_unknown", message: CHECK_PRINTER_NOTE } });
     if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.result.detail ?? "the printer didn't accept the print" } });
     res.json({ ok: true, ref: r.result.ref });
   }),

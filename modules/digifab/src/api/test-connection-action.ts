@@ -24,7 +24,7 @@ export function registerTestConnectionAction(): void {
     // The manager's answer is the result: one that refused is a finding, not a failed action.
     return {
       ok: true,
-      summary: r.ok ? `${label} answered: the stored credentials work.` : `${label} did not answer: ${r.detail ?? "no reason given"}.`,
+      summary: r.ok ? `${label} answered: the stored credentials work.` : /^the bridge answered/.test(r.detail ?? "") ? `${label}: ${r.detail}.` : `${label} did not answer: ${r.detail ?? "no reason given"}.`,
       data: { connection: out.id, works: r.ok, ...(r.detail ? { said: r.detail } : {}) },
     };
   });

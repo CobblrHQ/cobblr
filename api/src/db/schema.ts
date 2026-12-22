@@ -393,11 +393,27 @@ export interface AssistantStartSwitchesTable {
   connection_kind: "token" | "grant";
   connection_id: string;
   may_start_prints: Generated<boolean>;
+  /** The owner lets this connection delete ONE record on their quoted words (#9996). */
+  may_delete_records: Generated<boolean>;
+  /** The owner lets this connection answer the camera-watch question on their words (#9891). */
+  may_answer_camera_watch: Generated<boolean>;
   set_by: string | null;
   set_at: Generated<Date>;
 }
 
 /** One owner go-ahead and the one start it may spend. */
+export interface UploadTicketsTable {
+  id: Generated<string>;
+  org_id: string;
+  user_id: string | null;
+  token_hash: string;
+  filename: Generated<string>;
+  max_bytes: number;
+  expires_at: Date;
+  used_at: Date | null;
+  created_at: Generated<Date>;
+}
+
 export interface AssistantStartClaimsTable {
   id: Generated<string>;
   org_id: string;
@@ -2201,6 +2217,7 @@ export interface MetaDB {
   oauth_clients: OauthClientsTable;
   assistant_start_switches: AssistantStartSwitchesTable;
   assistant_start_claims: AssistantStartClaimsTable;
+  upload_tickets: UploadTicketsTable;
   assistant_start_requests: AssistantStartRequestsTable;
   assistant_setting_requests: AssistantSettingRequestsTable;
   oauth_grants: OauthGrantsTable;

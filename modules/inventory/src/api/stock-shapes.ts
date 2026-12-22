@@ -140,6 +140,16 @@ async function maintenance(ctx: ActionInvokeContext, view: StockView) {
   }
 }
 
+/** The steps that put one recorded use back. Pure: the run's result in, the recount out. */
+export function consumeStockUndo(result: unknown, ctx: { entity?: { id: string } }) {
+  const r = result as { changed?: unknown; duplicate?: unknown; before?: StockView; data?: StockView } | null;
+  const before = r?.before, after = r?.data, id = ctx.entity?.id;
+  if (!r || r.duplicate || r.changed === false || !before || !after || !id) return null;
+  // A sheet's cut, and a tool's accumulated wear (the recount refuses to lower it), are not put back by a recount.
+  if (before.shape === "sheet" || after.shape === "sheet" || before.shape === "wearing-tool" || after.shape === "wearing-tool") return null;
+  return { action_id: "inventory:configure-stock", args: { fields: { config: before.config, revision: after.revision, remaining: before.remaining } }, entity_kind: "inventory:part", entity_id: id };
+}
+
 export function registerShapedStockActions() {
   // A read leaves no changes to undo, and may run without a confirm card.
   platform().actions.registerUndo("inventory.list-stock", () => null);
@@ -234,6 +244,13 @@ export function registerShapedStockActions() {
     if (!out.duplicate && out.view.shape !== "sheet" && out.view.shape !== "wearing-tool") await stockMoved(db, ctx.orgId, { partId: id, delta: out.view.remaining - out.before.remaining, newQty: out.view.remaining, minQty: out.view.low_threshold, ledger: false });
     return { ok: true, changed: !out.duplicate, before: out.before, data: out.view, duplicate: out.duplicate, warning: await maintenance(ctx, out.view) };
   });
+
+  // The use is put back through the stock's own recount (inventory:configure-stock),
+  // against the revision this run left, so a later change by anyone refuses the
+  // Undo instead of being overwritten. No second stock path: the recount is the
+  // one that already writes the ledger. A sheet's cut, a tool's wear and a repeat
+  // of a source leave nothing to put back this way.
+  platform().actions.registerUndo("inventory.consume-stock", consumeStockUndo);
 
   platform().actions.registerHandler("inventory.load-stock", async ctx => {
     let p: z.infer<typeof LoadStock>;

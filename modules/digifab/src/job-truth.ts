@@ -75,7 +75,9 @@ export function interpretReport(i: JobTruthInput): JobTruth {
     return { status: "cancelled", note: i.cancelRequested ? "Cancelled from Cobblr, and the printer stopped." : "Cancelled at the printer." };
   }
 
-  if (i.reported === "failed") return { status: "failed", note: null };
+  // A printer that reports a stopped print as FAILED (a Bambu's Stop does) is reporting the stop the person asked for, not a
+  // failure: counted as one it would be queued again with attempts left.
+  if (i.reported === "failed") return i.cancelRequested ? { status: "cancelled", note: "Cancelled from Cobblr, and the printer stopped." } : { status: "failed", note: null };
 
   if (i.reported === "printing" || i.reported === "paused") {
     return { status: i.reported, note: i.cancelRequested ? "Cancel requested; waiting for the printer to stop." : null };

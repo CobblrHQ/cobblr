@@ -9,7 +9,7 @@ import { TelemetrySchema } from "./model.js";
 export const ControlSchema = z.object({ station_token: z.string().min(32).max(128), operation: z.enum(["start", "stop"]) });
 export async function controlFiring(db: Kysely<DigifabDB>, orgId: string, id: string, input: z.infer<typeof ControlSchema>) {
  const firing = await db.selectFrom("digifab_firings").selectAll().where("id", "=", id).executeTakeFirst();
- if (!firing?.connection_id || !firing.device_id || firing.ended_at) throw new KilnRefusal("Choose an unfinished firing with a connected kiln.");
+ if (!firing?.connection_id || !firing.device_id || (firing.ended_at && input.operation !== "stop")) throw new KilnRefusal("Choose an unfinished firing with a connected kiln.");
  const permit = await authorizeKiln(db, firing.connection_id, firing.device_id, input.station_token);
  const driver = await buildDriverById(db, orgId, firing.connection_id);
  if (!(driver instanceof EdgeAdapterDriver)) throw new KilnRefusal("The kiln must be connected through your shop's bridge.");
@@ -35,7 +35,9 @@ export async function controlFiring(db: Kysely<DigifabDB>, orgId: string, id: st
  };
  const result = await kilnAtStation(driver, permit, input.operation, { name: firing.name, schedule: firing.recipe.schedule.map(s => [s.ramp_c_per_hour, s.target_c, s.hold_minutes]) }, input.operation === "start" ? checkStartAllowed : undefined);
  if (!result.ok && input.operation === "start") {
-  if (withdrawnAfterStart) await db.updateTable("digifab_firings").set({ status: "stopped", ended_at: new Date() }).where("id", "=", id).where("status", "=", "starting").execute();
+  // The firing is closed as stopped only when the kiln confirmed Stop. Otherwise it may be burning: it stays open, running, watched.
+  if (withdrawnAfterStart && (result as { stopUnconfirmed?: boolean }).stopUnconfirmed) await db.updateTable("digifab_firings").set({ status: "running" }).where("id", "=", id).where("status", "=", "starting").execute();
+  else if (withdrawnAfterStart) await db.updateTable("digifab_firings").set({ status: "stopped", ended_at: new Date() }).where("id", "=", id).where("status", "=", "starting").execute();
   else await db.updateTable("digifab_firings").set({ status: "planned", started_at: null }).where("id", "=", id).where("status", "=", "starting").execute();
  }
  if (!result.ok) throw new KilnRefusal(result.detail ?? "The controller did not accept the command. Check it at the kiln before trying again.");

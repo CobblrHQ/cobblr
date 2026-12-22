@@ -1,5 +1,6 @@
 import { lentPrinterRefusal } from "./lent-machines.js";
 import { bedReports, claimBedForStart, recordPrintEnded, withdrawStart } from "./bed-state.js";
+import { CHECK_PRINTER_NOTE, refusalOf, refusedStart } from "./start-outcome.js";
 import { autoClearWhereEnabled } from "./bed-clear-procedure.js";
 import {verifyLargePrint} from "./large-format/service.js";
 import { authorizeCutterStart, requireCutterStation } from "./cutter-station.js";
@@ -158,7 +159,7 @@ export async function markJobTerminal(
     const r = await trx
       .updateTable("digifab_jobs")
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .set({ status, updated_at: new Date(), ...extra } as any)
+      .set({ status, updated_at: new Date(), start_unknown_at: null, ...extra } as any)
       .where("id", "=", prev.id)
       .where("status", "not in", [...TERMINAL])
       .executeTakeFirst();
@@ -294,6 +295,11 @@ export async function runControlWithCloudFallback(opts: {
   if (r.ok || !opts.lanPrimary) return r;
   const cloud = await opts.buildCloud();
   if (!cloud?.runControl || cloud === opts.primary) return r;
+  // A command the printer may already have run is sent again only if running it twice is harmless (a relative move is not).
+  if (r.noAnswer) {
+    const def = (await Promise.resolve(cloud.listControls?.(opts.deviceId)).catch(() => undefined))?.find((c) => c.id === opts.id);
+    if (def?.repeatable !== true) return { ...r, detail: `${r.detail ?? "No answer."} The command may have run: check the printer before sending it again.` };
+  }
   const cr = await cloud.runControl(opts.deviceId, opts.id, opts.params);
   if (!cr.ok) return r; // cloud can't help either — keep the LAN driver's detail
   opts.onFallback?.(r.detail);
@@ -470,15 +476,21 @@ export async function pollJob(
     if (att < max) {
       const note = `auto-retry ${att}/${max} waiting for bed clear: ${error ?? "failed"}`.slice(0, 300);
       const base = { status: "queued", attempts: att, remote_job_id: null, remote_file_id: null, progress: 0, error: note, poll_errors: 0, unreachable_since: null, last_polled_at: new Date(), updated_at: new Date() };
+      // The requeue names the attempt it read (status, attempts, the printer's job id): of two polls that both saw this failure only the
+      // first moves the job, so it is not reset twice and sent to a second printer.
+      const requeue = db.updateTable("digifab_jobs")
+        .set(job.target_pool ? { ...base, connection_id: null, target_device: null } : base)
+        .where("id", "=", jobId).where("status", "=", job.status).where("attempts", "=", job.attempts ?? 0)
+        .where("remote_job_id", job.remote_job_id == null ? "is" : "=", job.remote_job_id);
+      const moved = Number((await requeue.executeTakeFirst()).numUpdatedRows ?? 0) > 0;
+      if (!moved) {
+        const now = await db.selectFrom("digifab_jobs").select("status").where("id", "=", jobId).executeTakeFirst();
+        return { status: now?.status ?? "queued", terminal: true, intervalMs };
+      }
       if (job.connection_id && job.target_device) {
         await recordPrintEnded(db, { connectionId: job.connection_id, deviceId: job.target_device }, { printRef: jobId, printKind: "job", startedAt: job.sent_at ?? job.created_at ?? null, how: "failed" });
       }
-      if (job.target_pool) {
-        await db.updateTable("digifab_jobs").set({ ...base, connection_id: null, target_device: null }).where("id", "=", jobId).execute();
-        await kickAssign(orgId);
-      } else {
-        await db.updateTable("digifab_jobs").set(base).where("id", "=", jobId).execute();
-      }
+      if (job.target_pool) await kickAssign(orgId);
       // NOT terminal, but the send path owns any new poll chain — returning
       // terminal:true here stops THIS chain so a resend can't end up with two
       // self-re-enqueuing pollers on one job (they double manager load and race
@@ -515,6 +527,8 @@ export async function pollJob(
       .set({ status, ...fields, updated_at: new Date() })
       .where("id", "=", jobId)
       .where("status", "not in", [...TERMINAL])
+      // A late reading of a print the job has since left (requeued for another attempt, its printer id cleared) is not this job's.
+      .where("remote_job_id", job.remote_job_id == null ? "is" : "=", job.remote_job_id)
       .executeTakeFirst();
     if(Number(updated.numUpdatedRows??0)===0){
       const current=await db.selectFrom("digifab_jobs").select("status").where("id","=",jobId).executeTakeFirst();
@@ -814,7 +828,7 @@ export type SendJobResult =
   | { ok: false; code: "not_found" | "already_sent" | "already_sending" | "already_terminal" | "no_connection" | "unknown_device" | "file_missing" | "review_required" | "batch_approval_required" }
   /** The manager refused or could not be reached: the job is failed with this
    *  sentence on it, and the sentence is what the person sees. */
-  | { ok: false; code: "send_failed" | "material_not_ready"; message: string; shouldPoll?: boolean }
+  | { ok: false; code: "send_failed" | "material_not_ready" | "start_unknown"; message: string; shouldPoll?: boolean }
   /** The printer is lent out (record-loans.md): nothing was sent, the job is
    *  untouched, and the sentence says to whom. */
   | { ok: false; code: "printer_lent" | "machine_held"; message: string }
@@ -1092,7 +1106,15 @@ async function sendClaimed(
       if (!gate.ok) return { ok: false, code: "bed_not_clear", message: gate.message };
       gatedDevice = deviceId;
     }
-    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed }, stationPermit));
+    // Between the upload and the start every plain send asks again whether this send still owns the job: a Cancel pressed while
+    // the file was going across ends the job, and the printer is never told to start it. A cancel from before this send is the
+    // earlier attempt's: Retry leaves its mark on the row, and it must not stop the print a person has just asked for again.
+    const stillMine = async () => {
+      const cur = await db.selectFrom("digifab_jobs").select(["cancel_requested_at", "status", "send_token", "send_claimed_at"]).where("id", "=", jobId).executeTakeFirst();
+      const cancelledNow = !!cur?.cancel_requested_at && (!cur.send_claimed_at || cur.cancel_requested_at >= cur.send_claimed_at);
+      if (!cur || cur.send_token !== token || cancelledNow || TERMINAL.has(cur.status)) throw new ReviewRequired("This job was cancelled while its file was being sent, so it was not started.");
+    };
+    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed }, stationPermit, stillMine));
   } catch (e) {
     if(e instanceof InterruptedStart){
       await db.updateTable("digifab_jobs").set({remote_file_id:approval?.fileId??null,remote_job_id:e.remoteJobId,status:"sent",sent_at:new Date(),cancel_requested_at:new Date(),send_token:null,send_claimed_at:null,error:e.message,updated_at:new Date()}).where("id","=",jobId).execute();
@@ -1107,13 +1129,20 @@ async function sendClaimed(
       } else await familyProcess?.release(db, jobId);
     }
     if (e instanceof ReviewRequired && !largeMayHaveStarted) {
-      if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId);
+      if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId, refusedStart(e.message));
       return { ok: false, code: "send_failed", message: e.message };
     }
     const message = plainDriverError(e, await managerName(orgId, connectionId), doing).slice(0, 300);
+    const refused = refusalOf(e);
+    if (!refused && gatedDevice) {
+      // The start was sent and nothing came back: the part may be on the plate. The bed stays Printing and the job waits
+      // for a person (or the printer's own report) to say which it was.
+      await db.updateTable("digifab_jobs").set({ status: "sent", sent_at: new Date(), start_unknown_at: new Date(), send_token: null, send_claimed_at: null, error: `${message} ${CHECK_PRINTER_NOTE}`.slice(0, 500), updated_at: new Date() }).where("id", "=", jobId).execute();
+      return { ok: false, code: "start_unknown", message: `${message} ${CHECK_PRINTER_NOTE}` };
+    }
     await markJobTerminal(db, job, "failed", { error: message });
-    // A send that never became a print leaves the bed as it was (a half-landed upload already moved it to Needs clearing).
-    if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId);
+    // A send the printer refused leaves the bed as it was (a half-landed upload already moved it to Needs clearing).
+    if (gatedDevice && refused) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId, refused);
     return { ok: false, code: "send_failed", message };
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";
@@ -1152,7 +1181,18 @@ async function sendClaimed(
       if (remoteJobId) await enqueuePoll(orgId, jobId);
       return {ok:false,code:"send_failed",message:"Stop was requested. Waiting for the printer to confirm it stopped."};
     }
-  } else await db.updateTable("digifab_jobs").set(sentFields).where("id", "=", jobId).execute();
+  } else {
+    // Only the send that still owns the job writes "sent": a Cancel that landed while the printer was answering ended it, and that
+    // end is not undone by a late answer.
+    const wrote = await db.updateTable("digifab_jobs").set(sentFields).where("id", "=", jobId).where("send_token", "=", token).where("status", "not in", [...TERMINAL]).executeTakeFirst();
+    if (Number(wrote.numUpdatedRows ?? 0) === 0) {
+      let told = false;
+      if (remoteJobId && sendDriver.cancelJob) told = await sendDriver.cancelJob(remoteJobId).then(() => true, () => false);
+      const message = told ? "This job was cancelled while it was being sent. The printer had already accepted it, so Cobblr told the printer to stop it." : "This job was cancelled while it was being sent, but the printer had already accepted it. Stop it at the printer.";
+      await db.updateTable("digifab_jobs").set({ error: message, updated_at: new Date() }).where("id", "=", jobId).execute();
+      return { ok: false, code: "send_failed", message };
+    }
+  }
   if (cutter) await db.updateTable("digifab_cutter_plans").set({ started_at: new Date() }).where("job_id", "=", jobId).execute();
   void platform().events.emit("digifab.job.sent", { orgId, jobId, status });
   await commitBuildIfLinked(db, orgId, jobId, job, status);
@@ -1202,7 +1242,7 @@ async function checkJobMaterial(
 export type AssignJobResult =
   | { ok: true; status: string; remoteJobId: string | null; placement: SubmitResult; shouldPoll: boolean }
   | { ok: false; code: "not_found" | "batch_approval_required" | "not_awaiting" | "no_connection" | "no_file" | "unknown_device" | "already_sending" }
-  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held" | "bed_not_clear"; message: string };
+  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held" | "bed_not_clear" | "start_unknown"; message: string };
 
 /** F-14 — re-pick a printer for a job stuck in `awaiting-assignment` (its target
  *  matched 0 or many printers). The file is ALREADY on the farm (remote_file_id),
@@ -1266,8 +1306,14 @@ export async function assignJob(
     }
     sub = await driver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token });
   } catch (e) {
+    const refused = refusalOf(e);
+    if (gated && !refused) {
+      const message = `${plainDriverError(e, await managerName(orgId, job.connection_id), "starting the print").slice(0, 300)} ${CHECK_PRINTER_NOTE}`;
+      await db.updateTable("digifab_jobs").set({ start_unknown_at: new Date(), send_token: null, send_claimed_at: null, error: message.slice(0, 500), updated_at: new Date() }).where("id", "=", jobId).execute();
+      return { ok: false, code: "start_unknown", message };
+    }
     await releaseSend(db, jobId, token);
-    if (gated) await withdrawStart(db, { connectionId: job.connection_id, deviceId }, jobId);
+    if (gated && refused) await withdrawStart(db, { connectionId: job.connection_id, deviceId }, jobId, refused);
     throw e;
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";

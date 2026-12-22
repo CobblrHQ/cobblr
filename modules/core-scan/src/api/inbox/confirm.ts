@@ -1,5 +1,6 @@
 // Confirm: filing a scan into a table, or onto a bin.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
+import { moveCustomValuesOffColumns } from "../../services/custom-beside-column.js";
 import { testFaultHere } from "@cobblr/platform-contract/test-faults";
 import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer";
 import { Router } from "express";
@@ -845,6 +846,14 @@ confirmRouter.post(
         body[k] = v;
         delete bag[k];
       }
+      // A custom field that shares its name with one of the kind's own columns
+      // (a spool's State beside inventory's) is the custom field's, wherever the
+      // value came from: the candidate's fields ride as top-level extras, and
+      // there the module's own column would check "open" against active, draft
+      // and needs_review and refuse the filing (#9875). It goes in metadata,
+      // read against its own choices. Decided here, for every module, by the
+      // kind's own field list, never by renaming the field.
+      moveCustomValuesOffColumns({ extras: restExtras, body, bag, custom });
       // A value on its column is not kept a second time in metadata (#9872).
       for (const k of metadataEchoesOfColumns(body, bag, targetColumns.filter((c) => !custom.has(c.name)))) delete bag[k];
     }

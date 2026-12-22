@@ -6,9 +6,12 @@ User-facing changes, newest first. Dates are release dates.
 
 ### Security
 - Closed several ways a signed-in member or a leftover development setting could reach more than they should: sign-in tokens, a workspace admin's password reset, the bridge connection, backup destinations, and development shortcuts on a server not marked production.
+- Your assistant can delete one record when you say so, with its own switch beside the print one, off until you turn it on.
 
 ### Features
+- Your assistant can upload a photo and undo it, record stock use and undo it, hand a file over a one-use address without it passing through the chat, and every action it cannot run now carries a written reason.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
+- Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
 - Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
 
 ### Improvements
@@ -16,7 +19,10 @@ User-facing changes, newest first. Dates are release dates.
 - A print task in a project, linked to a printer or a printer pool and to a print file, shows as that printer's planned print and in a Print next list on the farm floor with the file's time, grams and material. Drag the list into your own order, and Queue it makes a queued job without starting anything. The assistant says what to print next, orders the list and queues a print.
 
 ### Fixes
+- A printer that does not answer is no longer treated as free. A print that was sent with no reply keeps its bed marked as printing until you choose "It is printing" or "It did not start".
+- Tapping a notification that asks you a question now opens that question, with Delete it and Keep it on the page, and a question already answered or withdrawn opens a page saying what happened. Asking twice for the same record keeps one card, and answering settles every card for it.
 - Your assistant can tell your own photo from a web or catalog picture on a record, and an acrylic and a wooden version of the same thing no longer share a picture
+- An assistant can file an opened spool: a list's own State field is checked against its own choices, a list can be named the way its page names it ("Spools"), and a spool is never mistaken for another maker's filament type.
 - When your assistant reads a record it now says whether the record's picture is your own photo or a catalog or web pick, and which site it came from
 
 ## 2026-12-19

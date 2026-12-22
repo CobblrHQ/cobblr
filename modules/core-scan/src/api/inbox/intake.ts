@@ -33,6 +33,7 @@ import { mergeMeta } from "../../services/metadata.js";
 import { type TrackedMatchStamp } from "../../services/tracked-stamp.js";
 import { destinationTables, filingDestination } from "../../services/destination.js";
 import { assembleScanMenu, type ScanMenuEntry } from "../../services/matchmaker.js";
+import { listNamesSeen, menuKey } from "../../services/list-names.js";
 import { splitParentsOf } from "../../services/split-groups.js";
 import { cropRegion, cropRefusalWords, detectSplitItems } from "../../services/image-ops.js";
 import { allBoxed, countMismatchSentence, placeListed, type ListedPiece } from "../../services/listed-pieces.js";
@@ -698,7 +699,11 @@ async function addThingFor(req: Request, token: string, body: z.infer<typeof Ass
     let goesToRefused: string | null = null;
     if (body.goes_to) {
       const said = body.goes_to.toLowerCase();
-      const entry = menu.find((e) => e.kind.toLowerCase() === said || (e.instance ?? "").toLowerCase() === said || e.label.toLowerCase() === said || e.noun.toLowerCase() === said);
+      // A list is named by what people see for it: its label, its noun, its
+      // key, or the name the kind goes by on its page ("Spools" for the list
+      // called Filament, #9875).
+      const seen = await listNamesSeen(ctx.org.id, menu);
+      const entry = menu.find((e) => e.kind.toLowerCase() === said || (e.instance ?? "").toLowerCase() === said || e.label.toLowerCase() === said || e.noun.toLowerCase() === said || (seen.get(menuKey(e)) ?? []).includes(said));
       // A place said where a list goes ("in Blue drawer" as goes_to) is the
       // place the thing is kept in, never a list it is filed into: the list
       // is left to routing, and the place is kept when none was set (#7914).

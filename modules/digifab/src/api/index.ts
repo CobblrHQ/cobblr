@@ -43,6 +43,7 @@ import { extractPlateMetadata } from "../library/extract-metadata.js";
 
 import { registerPrioritizeJobAction } from "./prioritize-job-action.js";
 import { registerRefreshJobAction } from "./refresh-job-action.js";
+import { registerAnswerStartAction } from "./answer-start-action.js";
 import { registerDeleteJobAction } from "./delete-job-action.js";
 import { registerRenamePrintFileAction } from "./rename-print-file-action.js";
 import { registerDeletePrintFileAction } from "./delete-print-file-action.js";
@@ -54,6 +55,7 @@ registerRenamePrintFileAction();
 registerDeleteJobAction();
 
 registerRefreshJobAction();
+registerAnswerStartAction();
 
 registerPrioritizeJobAction();
 import { registerMakePoolAction } from "./make-pool-action.js";
@@ -95,6 +97,7 @@ registerAlarmAckAction();
 import { registerSetMachineHourRateAction } from "./set-machine-hour-rate-action.js";
 import { registerSignInToBambuAgainAction } from "./sign-in-to-bambu-again-action.js";
 import { registerAddConnectionAction } from "./add-connection-action.js";
+import { registerUpdateConnectionAction } from "./update-connection-action.js";
 import { registerRemoveAddedConnectionAction } from "./remove-added-connection-action.js";
 import { registerUnlinkDeviceAction } from "./unlink-device-action.js";
 import { registerRefreshConnectionDevicesAction } from "./refresh-connection-devices-action.js";
@@ -112,6 +115,7 @@ registerLinkDeviceAction();
 registerRefreshConnectionDevicesAction();
 
 registerAddConnectionAction();
+registerUpdateConnectionAction();
 registerRemoveAddedConnectionAction();
 registerUnlinkDeviceAction();
 

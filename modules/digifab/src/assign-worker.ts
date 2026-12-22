@@ -15,6 +15,8 @@ import { buildDriverById, occupiesDevice, sendJob, markJobTerminal, NOT_OCCUPYIN
 import { mintRunJobs, runStatuses } from "./runs-core.js";
 import { enqueuePoll } from "./poll-worker.js";
 import { classify } from "./state.js";
+import { machineHoldRefusal } from "./core/holds.js";
+import { planForRefusal } from "./pool-send-plan.js";
 import { noteFarmActive } from "./farm-active.js";
 import { familyManagedDevices, familyMaterialRefusal, familyPrinting } from "./core/families.js";
 import { lentDeviceRefs } from "./lent-machines.js";
@@ -152,6 +154,7 @@ export async function assignPoolJobs(db: Kysely<DigifabDB>, orgId: string): Prom
     for (const m of members) {
       const key = `${m.connection_id}:${m.remote_device_id}`;
       if (busy.has(key) || attention.has(key) || owned.has(key) || lent.has(key)) continue; // F-1: skip occupied/uncleared; single-owner: skip detector-owned
+      if (await machineHoldRefusal(db, m.connection_id, m.remote_device_id)) continue; // a cell's job holds this machine
       const dev = (await devicesFor(m.connection_id)).find((d) => d.id === m.remote_device_id);
       if (!dev || !dev.enabled || classify(dev.state ?? "") !== "idle") continue;
 
@@ -230,8 +233,15 @@ export async function assignPoolJobs(db: Kysely<DigifabDB>, orgId: string): Prom
           await db.updateTable("digifab_jobs").set({ status: "queued", connection_id: null, target_device: null, error: r.message, updated_at: new Date() }).where("id", "=", job.id).where("status", "=", "assigning").execute();
           materialBlock = r.message;
           continue;
+        } else if (r.code === "start_unknown") {
+          // Sent, no answer: the printer may be printing it. The job stays on this printer and its bed stays Printing until a person says which.
+          busy.add(key);
         } else if (r.code === "bed_not_clear") {
           // The start gate (bed-state.ts) found this bed occupied or waiting to be cleared: the job goes back to the queue for the next member.
+          await db.updateTable("digifab_jobs").set({ status: "queued", connection_id: null, target_device: null, updated_at: new Date() }).where("id", "=", job.id).where("status", "=", "assigning").execute();
+          continue;
+        } else if (planForRefusal(r.code) === "try_next") {
+          // Nothing reached the printer and the job is good (a printer held by a cell, lent, claimed by another send): back to the pool.
           await db.updateTable("digifab_jobs").set({ status: "queued", connection_id: null, target_device: null, updated_at: new Date() }).where("id", "=", job.id).where("status", "=", "assigning").execute();
           continue;
         } else {

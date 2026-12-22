@@ -19,7 +19,7 @@ export async function authorizeKiln(db: Kysely<DigifabDB>, connectionId: string,
  *  it, and one revoked while it answered gets Stop. A Start with no check is
  *  refused; Stop is never held back. The bridge's generic command refuses
  *  kiln_start and kiln_stop, so this is the only way to them. */
-export async function kilnAtStation(driver: Pick<EdgeAdapterDriver, "familyRequest">, permit: KilnPermit, operation: "start" | "stop", params: Record<string, unknown>, checkStartAllowed?: () => Promise<void>): Promise<CommandResult> {
+export async function kilnAtStation(driver: Pick<EdgeAdapterDriver, "familyRequest">, permit: KilnPermit, operation: "start" | "stop", params: Record<string, unknown>, checkStartAllowed?: () => Promise<void>): Promise<CommandResult & { stopUnconfirmed?: boolean }> {
  if (!hasKilnPermit(permit)) return { ok: false, detail: "Authorize at the kiln's station." };
  const send = (op: "start" | "stop") => driver.familyRequest("POST", "/command", { body: { command: `kiln_${op}`, params: { ...(op === "start" ? params : {}), device_id: permit.deviceId } } }) as Promise<CommandResult>;
  if (operation === "stop") return await send("stop");
@@ -29,8 +29,10 @@ export async function kilnAtStation(driver: Pick<EdgeAdapterDriver, "familyReque
  try {
   await checkStartAllowed();
  } catch {
-  await send("stop").catch(() => {});
-  return { ok: false, detail: "The station lost Start while the kiln answered, so Stop was sent. Check the kiln before starting it again." };
+  const stopped = await send("stop").then((r) => r?.ok !== false, () => false);
+  return stopped
+   ? { ok: false, detail: "The station lost Start while the kiln answered, so Stop was sent. Check the kiln before starting it again." }
+   : { ok: false, stopUnconfirmed: true, detail: "The station lost Start while the kiln answered, and Stop was not confirmed: go to the kiln and check it is off." };
  }
  return result;
 }

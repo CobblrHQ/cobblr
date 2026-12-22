@@ -27,14 +27,14 @@ import { sendCloudCommand, type CloudCommand } from "./bambu-cloud-commands.js";
  *  Control may still reject them (a printer-side decision); declaring them lets
  *  the UI offer them — a `send` succeeds, "obeyed" is up to the printer. */
 const BAMBU_CONTROLS: ControlDef[] = [
-  { id: "pause", label: "Pause", kind: "action", group: "print" },
-  { id: "resume", label: "Resume", kind: "action", group: "print" },
-  { id: "stop", label: "Stop", kind: "action", group: "print", destructive: true },
-  { id: "light", label: "Chamber light", kind: "toggle", group: "accessory" },
-  { id: "home", label: "Home all", kind: "action", group: "motion" },
+  { id: "pause", repeatable: true, label: "Pause", kind: "action", group: "print" },
+  { id: "resume", repeatable: true, label: "Resume", kind: "action", group: "print" },
+  { id: "stop", repeatable: true, label: "Stop", kind: "action", group: "print", destructive: true },
+  { id: "light", repeatable: true, label: "Chamber light", kind: "toggle", group: "accessory" },
+  { id: "home", repeatable: true, label: "Home all", kind: "action", group: "motion" },
   { id: "jog", label: "Move", kind: "jog", group: "motion", axes: ["x", "y", "z"], steps: [1, 10, 50] },
-  { id: "nozzle_temp", label: "Nozzle", kind: "number", group: "temperature", unit: "°C", min: 0, max: 300 },
-  { id: "bed_temp", label: "Bed", kind: "number", group: "temperature", unit: "°C", min: 0, max: 120 },
+  { id: "nozzle_temp", repeatable: true, label: "Nozzle", kind: "number", group: "temperature", unit: "°C", min: 0, max: 300 },
+  { id: "bed_temp", repeatable: true, label: "Bed", kind: "number", group: "temperature", unit: "°C", min: 0, max: 120 },
 ];
 
 const NO_CLOUD_UPLOAD =

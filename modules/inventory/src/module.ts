@@ -14,7 +14,7 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.23.8",
+  version: "0.23.9",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
@@ -737,11 +737,16 @@ export default defineModule({
         argsSchema: { fields: { label: "Stock shape and recount", type: "json", required: true } },
       },
       {
-        group: "stock", id: "inventory:consume-stock", changes: "records", grantedAs: "inventory:update-part", label: "Record stock use",
+        group: "stock",
+        id: "inventory:consume-stock",
+        changes: "records", grantedAs: "inventory:update-part", label: "Record stock use",
         examples: ["the job used two metres of vinyl", "that scrap used thirty ml of resin"],
         description: "Record stock used by a job, including scrap. Pass fields with a unique source per job and stock draw, verdict good or scrap, amount and unit. Roll waste is added once; override waste in the stock unit if measured. Spools convert g and m only with grams_per_m. Sheet use takes rectangles in mm, kerf_mm and spacing_mm, and the sheet revision it was planned against. Repeating a source never consumes twice; a shortage refuses the write.",
-        appliesTo: { kinds: ["inventory:part"] }, invokeHandler: "inventory.consume-stock", userInvokable: false,
-        argsSchema: { fields: { label: "Job stock use", type: "json", required: true } },
+        appliesTo: { kinds: ["inventory:part"] },
+        invokeHandler: "inventory.consume-stock",
+        undoable: true,
+        userInvokable: false,
+        argsSchema: { fields: { label: "Job stock use", type: "json", required: true }, partId: { label: "The stock part, when not run from its own page", type: "text" } },
       },
       {
         group: "stock", id: "inventory:load-stock", changes: "records", grantedAs: "inventory:update-part", label: "Confirm loaded stock",

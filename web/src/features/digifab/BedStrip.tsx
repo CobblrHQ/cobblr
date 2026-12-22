@@ -48,6 +48,12 @@ export function BedStrip({ slug, connId, d, canSwitch }: { slug: string; connId:
           <button type="button" onClick={() => parts.mutate("still_there")} disabled={parts.isPending} className="flex-1 text-[11px] rounded border border-line dark:border-slate-600 hover:bg-subtle py-0.5">Part still there</button>
         </div>
       )}
+      {bed.state === "printing" && ["idle", "complete", "error"].includes(d.klass) && (
+        <div className="mt-1" data-testid="stale-print-clear">
+          <button type="button" onClick={() => mark.mutate()} disabled={mark.isPending} className="w-full text-[11px] rounded bg-moss-600 hover:bg-moss-700 disabled:opacity-50 text-white py-0.5">The print has ended: mark bed clear</button>
+          <div>{productName()} still holds this bed as printing. It asks the printer first and clears it only if the printer says it is finished.</div>
+        </div>
+      )}
       {canSwitch && (
         <label className="mt-1 flex items-center gap-1.5 cursor-pointer">
           <input type="checkbox" checked={bed.removal_enabled} disabled={toggle.isPending} onChange={(e) => toggle.mutate(e.target.checked)} />

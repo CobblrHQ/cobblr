@@ -4,7 +4,7 @@
 // retry/backoff for free. Modeled on digifab's poll-worker: registerWorker at boot,
 // platform().tenants.getDb(orgId) for tenant access.
 
-import { platform } from "@cobblr/platform-contract";
+import { EdgeTimeout, platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { CorePrintDB } from "./db.js";
 import { dispatchToPrinter, loadPrinterRow } from "./dispatch.js";
@@ -20,6 +20,14 @@ export interface DispatchPayload {
   contentType?: string;
   jobName?: string;
   copies?: number;
+}
+
+/** A submit that got no answer (a timeout, a dropped connection): the labels may already be out, so running the job again prints
+ *  every copy again, up to three times. Only a failure that clearly never reached the printer is worth a retry. */
+export function printMayHaveHappened(e: unknown): boolean {
+  if (e instanceof EdgeTimeout) return true;
+  const text = `${e instanceof Error ? e.message : String(e ?? "")} ${e instanceof Error && e.cause instanceof Error ? e.cause.message : ""}`;
+  return /abort|timeout|timed out|ECONNRESET|socket hang up/i.test(text) || (e as { name?: string })?.name === "TimeoutError";
 }
 
 let registered = false;
@@ -49,7 +57,12 @@ export function registerDispatchWorker(): void {
     // Throw on a dispatch failure so the queue retries with backoff (default 3
     // attempts); dispatchToPrinter has already emitted core-print.job.failed for
     // observers. After the last attempt the job sits 'failed' (logged by core-queue).
-    await dispatchToPrinter(job.orgId, row, doc, { copies: p.copies, jobName: p.jobName });
+    try {
+      await dispatchToPrinter(job.orgId, row, doc, { copies: p.copies, jobName: p.jobName });
+    } catch (e) {
+      if (!printMayHaveHappened(e)) throw e;
+      console.error(`[core-print:dispatch] job ${job.id}: the printer did not answer; the labels may have printed, so it is not run again: ${(e as Error).message}`);
+    }
   });
 }
 

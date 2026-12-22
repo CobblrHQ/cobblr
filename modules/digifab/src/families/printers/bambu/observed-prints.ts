@@ -2,8 +2,8 @@
 // print AND goes through the same bed states as a print Cobblr started, so its bed needs clearing before the next print (bed-state.ts).
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
-import { observedPrintStarted, recordPrintEnded } from "../../../bed-state.js";
-import { autoClearWhereEnabled } from "../../../bed-clear-procedure.js";
+import { observedPrintStarted } from "../../../bed-state.js";
+import { noteObservedEnd } from "../../../observed-end.js";
 
 export interface ObservedTransition {
   /** The state this printer was last seen in (undefined: first report since the process started). */
@@ -62,6 +62,9 @@ export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: str
         .execute()
         .catch((e) => console.warn(`[digifab] observed-print close failed (${serial}):`, (e as Error).message));
     } else {
+      // The outside-print watcher (outside-watch.ts) may have closed this print a moment ago from the printer's own reading.
+      const justEnded = await db.selectFrom("digifab_observed_prints").select("id").where("connection_id", "=", connId).where("serial", "=", serial).where("ended_at", ">", new Date(Date.now() - 5 * 60_000)).executeTakeFirst();
+      if (justEnded) return null;
       endedId = (await db
         .insertInto("digifab_observed_prints")
         .values({ connection_id: connId, serial, file_ref: t.start?.file ?? file, status: newState, started_at: t.start?.at ?? null, ended_at: new Date() })
@@ -92,17 +95,3 @@ export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: str
   }
   return null;
 }
-
-/** A print Cobblr did not start has ended: its bed needs clearing, the same as after a Cobblr job (bed-state.ts). Never throws. */
-async function noteObservedEnd(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, observedId: string | undefined, startedAt: Date | null, how: "finished" | "failed"): Promise<void> {
-  if (!observedId) return;
-  const key = { connectionId: connId, deviceId: serial };
-  try {
-    const row = await db.selectFrom("digifab_observed_prints").select(["started_at", "created_at"]).where("id", "=", observedId).executeTakeFirst();
-    await recordPrintEnded(db, key, { printRef: observedId, printKind: "observed", startedAt: startedAt ?? row?.started_at ?? row?.created_at ?? null, how });
-    await autoClearWhereEnabled(db, key, async () => (await import("../../../jobs-core.js")).buildDriverById(db, orgId, connId));
-  } catch (e) {
-    console.warn(`[digifab] bed state (${serial}):`, (e as Error).message);
-  }
-}
-

@@ -19,7 +19,7 @@ import type { PurchasesDB } from "./db.js";
 
 import { arrivalDigest, arrivalLine } from "./arrival-card.js";
 import { sql, type Kysely } from "kysely";
-import { platform, parcelAudience } from "@cobblr/platform-contract";
+import { platform, parcelAudience, NOTIFICATION_INBOX_PATH } from "@cobblr/platform-contract";
 import { arrivedEverywhere } from "@cobblr/platform-contract";
 
 const TICK_MS = 60 * 60 * 1000; // hourly; the decision below is what makes it daily-ish
@@ -554,9 +554,7 @@ async function visitWorkspace(
               // Without this the notification asks a question and gives no
               // way to answer it: dispatch does NOT derive a link from
               // entityType/entityId, it passes link_url straight through.
-              ...(recordLink
-                ? { link_url: recordLink }
-                : { no_link_reason: "the order has no detail page" }),
+              link_url: recordLink ?? NOTIFICATION_INBOX_PATH,
               // The DM renders this as one rich card with the button in it,
               // instead of a sentence trailing a bare URL.
               card: {
@@ -740,7 +738,7 @@ async function visitShipments(
           subjects: [{ kind: "purchases:shipment", id: parcel.id, question: `parcel-${parcel.shipment_state}`, line: message }],
           entityType: "purchases:order",
           entityId: parcel.order_id,
-          ...(recordLink ? { link_url: recordLink } : { no_link_reason: "the order has no detail page" }),
+          link_url: recordLink ?? NOTIFICATION_INBOX_PATH,
           card: {
             heading: parcel.shipment_state === "delivered" ? "A parcel was delivered" : "A parcel is out for delivery",
             body: message,

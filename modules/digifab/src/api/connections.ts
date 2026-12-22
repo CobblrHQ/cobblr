@@ -12,7 +12,8 @@
 import { familyDeviceLinkChanged } from "../core/families.js";
 import { BenchConnectionConfig } from "../bench-config.js";
 import { familyConnectionCreated } from "../core/families.js";
-import { readBridgeConfig, publicBridgeConfig } from "../bridge-identity.js";
+import { readBridgeConfig, readEdgeConfig, publicBridgeConfig } from "../bridge-identity.js";
+import { holdsSecret, secretKeysOf, secretAgainSentence } from "../farm-connect.js";
 import { Router } from "express";
 import { z } from "zod";
 import { platform } from "@cobblr/platform-contract";
@@ -50,6 +51,11 @@ const ConnectionUpdate = z.object({
   password: z.string().max(500).nullable().optional(),
   enabled: z.boolean().optional(),
   config: BenchConnectionConfig.optional(),
+  // A bridge machine's address and port: the printer's own, kept in its edge settings.
+  host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9._:-]+$/).optional(), // none-refused-ok: an address is never blank
+  port: z.string().trim().regex(/^\d{1,5}$/).optional(), // none-refused-ok: a port is a number
+  // The stored password, key or code typed again for a new address.
+  secret_again: z.string().max(500).optional(), // none-refused-ok: blank means not typed
 });
 
 /** Raw create-creds blob from the provided fields (omit empties). */
@@ -138,6 +144,16 @@ export async function createMachineConnection(
   return { ok: true, row };
 }
 
+/** Write a bridge connection's new name and/or edge settings (address, port). The one place
+ *  the app's Edit and digifab:update-connection both end, so what each may change is said once. */
+export async function saveConnectionEdge(orgId: string, id: string, patch: { label?: string; edge?: Record<string, unknown> }): Promise<void> {
+  const row = await store().update(orgId, id, {
+    ...(patch.label !== undefined ? { label: patch.label } : {}),
+    ...(patch.edge ? { creds: { edge: patch.edge }, config: publicBridgeConfig(patch.edge) } : {}),
+  });
+  if (row) void platform().events.emit("digifab.connection.updated", { orgId, rowId: row.id });
+}
+
 connectionsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
@@ -182,7 +198,8 @@ connectionsRouter.get(
 );
 
 // AI-REACH: exempt — replaces a manager's credentials or the address they are
-// sent to; the assistant never handles or redirects a secret
+// sent to; the assistant never handles or redirects a secret. Its name, address
+// and port are the assistant's digifab:update-connection, which refuses a secret.
 connectionsRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
@@ -205,6 +222,24 @@ connectionsRouter.patch(
     // was a silent no-op (the driver-build path only reads creds.edge).
     const isEdge = existing.type === "edge_adapter";
     if (isEdge && parsed.data.config) creds.edge = parsed.data.config;
+    // A new address or port for a bridge machine: its stored password, key or
+    // code was typed for the address it had, so it must be typed again for the
+    // new one (secret_again); a secret never goes to another machine. The
+    // assistant's digifab:update-connection never takes one, so it refuses these.
+    if (isEdge && !parsed.data.config && (parsed.data.host !== undefined || parsed.data.port !== undefined)) {
+      const now = await readEdgeConfig(ctx.org.id, existing.id);
+      const host = parsed.data.host ?? (typeof now.host === "string" ? now.host : "");
+      const port = parsed.data.port ?? (now.port == null ? "" : String(now.port));
+      const moved = host.toLowerCase() !== String(now.host ?? "").toLowerCase() || port !== (now.port == null ? "" : String(now.port));
+      const edge: Record<string, unknown> = { ...now, host, ...(port ? { port } : {}) };
+      if (moved && holdsSecret(now)) {
+        const keys = secretKeysOf(now);
+        const again = parsed.data.secret_again?.trim();
+        if (!again || keys.length !== 1) return void res.status(409).json({ error: { code: "secret_needed_again", message: secretAgainSentence(existing.label) } });
+        for (const k of keys) edge[k] = k === keys[0] ? again : undefined;
+      }
+      creds.edge = edge;
+    }
     const row = await store().update(ctx.org.id, req.params.id!, {
       label: parsed.data.label,
       base_url: parsed.data.base_url,

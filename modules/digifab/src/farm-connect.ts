@@ -349,3 +349,113 @@ export async function refreshFarmConnection(deps: RefreshDeps, ref: string): Pro
     data: { connection: named.id, answered: true, devices },
   };
 }
+
+// ── changing a connection's address, port or name (#9997) ────────────────────
+
+/** The settings a bridge connection keeps that are not secrets: what Change
+ *  may write and what Undo puts back. Anything else stored beside them (a key,
+ *  a password, an access code) is a secret. */
+export const PLAIN_BRIDGE_KEYS = ["driver", "bridge", "host", "port", "profile"] as const;
+
+/** Does this stored bridge config hold a secret? */
+export const holdsSecret = (edge: Record<string, unknown>): boolean => Object.keys(edge).some((k) => !(PLAIN_BRIDGE_KEYS as readonly string[]).includes(k) && edge[k] != null && edge[k] !== "");
+
+/** The stored settings that are secrets. */
+export const secretKeysOf = (edge: Record<string, unknown>): string[] => Object.keys(edge).filter((k) => !(PLAIN_BRIDGE_KEYS as readonly string[]).includes(k) && edge[k] != null && edge[k] !== "");
+
+/** A connection as Change sees it. */
+export interface ChangeableConnection { id: string; label: string; type: string; edge: Record<string, unknown> }
+
+export interface ChangeDeps {
+  /** The connection this names (id or name), or null. */
+  find(ref: string): Promise<ChangeableConnection | null>;
+  /** The other connections' names, so two never share one. */
+  labels(): Promise<{ id: string; label: string }[]>;
+  save(id: string, patch: { label?: string; edge?: Record<string, unknown> }): Promise<void>;
+}
+
+const cleanHost = (v: string) => v.trim().replace(/^[a-z]+:\/\//i, "").replace(/\/.*$/, "");
+
+/** The message that sends a person to the app, where the secret is typed. */
+export const secretAgainSentence = (label: string) =>
+  `${label} keeps a password, key or code for the address it has now. A new address needs it typed in again in the app, so a secret never goes to another machine: open /configuration/digifab, Edit ${label}.`;
+
+/** Change a bridge connection's name, address or port. Never takes or sends a
+ *  secret: a connection that holds one is changed in the app, where it is typed
+ *  again. Returns what it was, so Undo puts exactly that back. */
+export async function changeFarmConnection(deps: ChangeDeps, args: Record<string, unknown>): Promise<AddResult> {
+  const str = (k: string) => (typeof args[k] === "string" ? (args[k] as string).trim() : typeof args[k] === "number" ? String(args[k]) : "");
+  const has = (k: string) => args[k] !== undefined && args[k] !== null && args[k] !== "";
+  const secretArg = Object.keys(args).find((k) => SECRETY.test(k) && k !== "connection" && args[k] != null && args[k] !== "");
+  if (secretArg) return { ok: false, error: "A password, key or code is typed in the app, never to the assistant. Open /configuration/digifab and Edit the connection there." };
+  if (!str("connection")) return { ok: false, error: "Say which connection (connection: its name or id)." };
+  const conn = await deps.find(str("connection"));
+  if (!conn) return { ok: false, error: `No connection called "${str("connection")}".` };
+  if (conn.type !== "edge_adapter") return { ok: false, error: `${conn.label} is not a machine reached through a bridge, so it is changed in the app.` };
+  const label = has("label") ? str("label") : "";
+  const host = has("host") ? cleanHost(str("host")) : "";
+  const port = has("port") ? str("port") : "";
+  if (!label && !host && !port) return { ok: false, error: "Say what to change: label, host or port." };
+  if (has("host") && !host) return { ok: false, error: "Give the printer's IP address or hostname (host)." };
+  if (/\s/.test(host) || (host && !/^[A-Za-z0-9._:-]+$/.test(host))) return { ok: false, error: `"${host}" is not an address. Give an IP address or a hostname.` };
+  if (port && !(/^\d{1,5}$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) return { ok: false, error: `The port is a number from 1 to 65535, not "${port}".` };
+  if (label && (await deps.labels()).some((c) => c.id !== conn.id && c.label.toLowerCase() === label.toLowerCase())) return { ok: false, error: `Another connection is already called "${label}".` };
+
+  const was = { label: conn.label, host: typeof conn.edge.host === "string" ? conn.edge.host : "", port: conn.edge.port == null ? "" : String(conn.edge.port) };
+  const moves = (host !== "" && host.toLowerCase() !== was.host.toLowerCase()) || (port !== "" && port !== was.port);
+  if (moves && holdsSecret(conn.edge)) return { ok: false, error: secretAgainSentence(conn.label), data: { path: "/configuration/digifab", needs: "the stored password, key or code typed again in the app" } };
+
+  const edge = { ...conn.edge, ...(host ? { host } : {}), ...(port ? { port } : {}) };
+  const nothing = (!label || label === was.label) && !moves;
+  if (nothing) return { ok: true, summary: `${conn.label} is already like that.`, data: { connection: conn.id, changed: false, was } };
+  await deps.save(conn.id, { ...(label && label !== was.label ? { label } : {}), ...(moves ? { edge } : {}) });
+  const parts = [
+    label && label !== was.label ? `renamed it ${label}` : "",
+    moves ? `moved it to ${host || was.host}${(port || was.port) ? `:${port || was.port}` : ""}` : "",
+  ].filter(Boolean);
+  return {
+    ok: true,
+    summary: `${conn.label}: ${parts.join(" and ")}. Test the connection to check it answers there.`,
+    data: { connection: conn.id, changed: true, was, now: { label: label || was.label, host: host || was.host, port: port || was.port }, path: "/configuration/digifab" },
+  };
+}
+
+// ── a record that names a different address than its connection ─────────────
+
+export interface AddressDrift {
+  machine_id: string;
+  name: string;
+  /** The address the machine record keeps (local_ip). */
+  record_address: string;
+  connection_id: string;
+  connection_label: string;
+  /** The address the connection goes to. */
+  connection_address: string;
+  /** The page that changes the connection. */
+  path: string;
+}
+
+const sameHost = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Linked printers whose record keeps one address and whose connection goes to
+ *  another: one of them is stale, and the floor says which two disagree. A
+ *  record with no address, or a connection with none, says nothing. */
+export function addressDrifts(
+  links: ReadonlyArray<{ connection_id: string; machine_id: string }>,
+  connections: ReadonlyMap<string, { label: string; host: string }>,
+  records: ReadonlyArray<MachineRecord>,
+): AddressDrift[] {
+  const byId = new Map(records.map((r) => [r.id, r]));
+  const out: AddressDrift[] = [];
+  const seen = new Set<string>();
+  for (const l of links) {
+    const r = byId.get(l.machine_id);
+    const c = connections.get(l.connection_id);
+    if (!r || !c || r.retired || seen.has(r.id)) continue;
+    const recordAddress = hostOf(r);
+    if (!recordAddress || !c.host || sameHost(recordAddress, c.host)) continue;
+    seen.add(r.id);
+    out.push({ machine_id: r.id, name: r.name, record_address: recordAddress, connection_id: l.connection_id, connection_label: c.label, connection_address: c.host, path: "/configuration/digifab" });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}

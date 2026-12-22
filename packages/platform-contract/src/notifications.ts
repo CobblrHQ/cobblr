@@ -1,3 +1,7 @@
+/** Where a notice that asks a question, and has no page of its own, opens: the
+ *  inbox that holds its card (#9995). Never "no link" for a notice with buttons. */
+export const NOTIFICATION_INBOX_PATH = "/me/notifications";
+
 /** core-queue v0.1: persistent background work for modules.
  *  enqueue() defers a unit of work; registerWorker(name, fn) sets
  *  the handler that the api process's worker loop will invoke when

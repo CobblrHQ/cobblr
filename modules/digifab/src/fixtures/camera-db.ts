@@ -28,6 +28,7 @@ export async function cameraTestDb() {
   `);
   for (const m of ["0020_print_rules.sql", "0021_print_rule_hooks.sql", "0034_print_rule_fired_events.sql"]) await pg.exec(migration(m));
   await pg.exec(migration("0031_failure_detection.sql"));
+  await pg.exec(migration("0116_failure_watch_tripped.sql"));
   await pg.exec(migration("0101_printer_cameras.sql"));
   return { db, pg, close: async () => { await db.destroy(); await pg.close(); } };
 }

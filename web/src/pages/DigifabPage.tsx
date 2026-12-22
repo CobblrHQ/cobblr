@@ -30,7 +30,7 @@ import { TimelapsePanel, TIMELAPSE_QUERY } from "../features/digifab/TimelapsePa
 import { PurgePanel } from "../features/digifab/PurgePanel";
 import { CreateConnectionModal, FleetView, PrintDetailModal, LIBRARY_DRAG_MIME, fetchAllMachines } from "../features/digifab/fleet";
 import { useReprint } from "../features/digifab/useReprint";
-import { ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
+import { AtAnotherAddress, ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { centsFromAmount, formatMoney } from "@cobblr/platform-contract/money";
 import { HourRateEditor } from "../features/digifab/HourRate";
@@ -246,6 +246,7 @@ export function DigifabPage({
               (#7794): drawn together once the floor has stopped asking. */}
           <OnceQuiet className="space-y-4">
             {digifabEnabled === true && <NotOnTheFloor slug={activeSlug} />}
+            {digifabEnabled === true && <AtAnotherAddress slug={activeSlug} />}
             {(list.isLoading || items.length > 0) && <FleetView slug={activeSlug} />}
             {items.length > 0 && <ProductionRunsSection slug={activeSlug} />}
             {items.length > 0 && <PrintQueueSection connections={items} />}
@@ -1509,6 +1510,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
     send: useCan("digifab:send"),
     operate: useCan("digifab:operate"),
     poll: useCan("digifab:refresh-job"),
+    answerStart: useCan("digifab:answer-start"),
     remove: useCan("digifab:delete-job"),
   };
   const [sel, setSel] = useState<Set<string>>(new Set()); // F-10: bulk selection
@@ -1578,6 +1580,11 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       toast[o.tone](o.text);
       invalidate();
     },
+    onError: (e) => toast.error(errorSentence(e)),
+  });
+  const answerStart = useMutation({
+    mutationFn: (v: { id: string; answer: "printing" | "not_started" }) => api.answerDigifabStart(activeSlug, v.id, v.answer),
+    onSuccess: () => invalidate(),
     onError: (e) => toast.error(errorSentence(e)),
   });
   const del = useMutation({
@@ -1840,6 +1847,13 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
                 </button>
               )}
               {may.operate && canAssign(jb) && <ReassignControl job={jb} slug={activeSlug} onDone={invalidate} />}
+              {may.answerStart && jb.start_unknown && (
+                <span className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-xs text-amber-700 dark:text-amber-300" title={`${productName()} sent this print and heard nothing back. Look at the printer.`}>
+                  Check the printer
+                  <button onClick={() => answerStart.mutate({ id: jb.id, answer: "printing" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It is printing</button>
+                  <button onClick={() => answerStart.mutate({ id: jb.id, answer: "not_started" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It did not start</button>
+                </span>
+              )}
               {canCancel(jb) && (
                 <button aria-label="Cancel" onClick={() => askCancel(jb)} disabled={cancel.isPending} title="Cancel" className="text-faint hover:text-ember-500 transition p-1.5 disabled:opacity-50">
                   <Ban size={14} />
@@ -2039,13 +2053,22 @@ function ConnectionEditModal({ connection, onClose, onSaved }: { connection: Dig
   const [enabled, setEnabled] = useState(connection.enabled);
   const [apiKey, setApiKey] = useState(""); // blank = leave unchanged
   const isMock = connection.type === "mock";
+  // A bridge machine's address lives in its settings, not in base_url (which is only the bridge's name for it).
+  const isBridge = connection.type === "edge_adapter";
+  const edge = (connection.config ?? {}) as { host?: string | null; port?: string | null; holds_secret?: boolean };
+  const [host, setHost] = useState(edge.host ?? "");
+  const [port, setPort] = useState(edge.port ?? "");
+  const [secretAgain, setSecretAgain] = useState("");
+  const addressMoved = isBridge && (host.trim() !== (edge.host ?? "") || port.trim() !== (edge.port ?? ""));
+  const needsSecret = addressMoved && !!edge.holds_secret;
   const save = useMutation({
     mutationFn: () =>
       // GATED-BY: ConnectionEditModal: DigifabPage sets editConn only from the Edit button drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
       api.updateDigifabConnection(activeSlug, connection.id, {
         label: label.trim(),
-        base_url: serverAddressToSave(baseUrl),
+        ...(isBridge ? {} : { base_url: serverAddressToSave(baseUrl) }),
         enabled,
+        ...(isBridge && addressMoved ? { host: host.trim(), ...(port.trim() ? { port: port.trim() } : {}), ...(needsSecret ? { secret_again: secretAgain.trim() } : {}) } : {}),
         ...(apiKey.trim() ? { api_key: apiKey.trim() } : {}),
       }),
     onSuccess: () => { toast.success("Connection updated"); onSaved(); },
@@ -2060,11 +2083,34 @@ function ConnectionEditModal({ connection, onClose, onSaved }: { connection: Dig
           <span className={lbl}>Label</span>
           <input value={label} onChange={(e) => setLabel(e.target.value)} className={field} autoFocus />
         </label>
-        <label className="block">
-          <span className={lbl}>Base URL</span>
-          <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://printer.local" className={field} />
-        </label>
-        {!isMock && (
+        {isBridge ? (
+          <>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block col-span-2">
+                <span className={lbl}>Printer address</span>
+                {/* raw-password-ok: a bridge host is a bare name or IP kept as typed beside its own port field; AddressInput would rewrite it to http://… */}
+                <input value={host} onChange={(e) => setHost(e.target.value)} placeholder="192.168.1.50" className={field} data-testid="connection-host" />
+              </label>
+              <label className="block">
+                <span className={lbl}>Port</span>
+                <input value={port} onChange={(e) => setPort(e.target.value)} inputMode="numeric" className={field} data-testid="connection-port" />
+              </label>
+            </div>
+            {needsSecret && (
+              <label className="block" data-testid="connection-secret-again">
+                <span className={lbl}>Type its password, key or code again</span>
+                <SecretInput secret what="password, key or code" value={secretAgain} onChange={(e) => setSecretAgain(e.target.value)} placeholder="needed for the new address" className={field} />
+                <span className="block mt-1 text-xs text-faint dark:text-slate-500">The one stored was typed for the old address, so it is not sent to the new one.</span>
+              </label>
+            )}
+          </>
+        ) : (
+          <label className="block">
+            <span className={lbl}>Base URL</span>
+            <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://printer.local" className={field} />
+          </label>
+        )}
+        {!isMock && !isBridge && (
           <label className="block">
             <span className={lbl}>Rotate API key (optional)</span>
             <SecretInput secret what="API key" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="leave blank to keep the current key" className={field} />
@@ -2076,7 +2122,7 @@ function ConnectionEditModal({ connection, onClose, onSaved }: { connection: Dig
         </label>
         <div className="flex justify-end gap-2 pt-2">
           <button type="button" onClick={onClose} className="px-3 py-1.5 text-sm rounded text-content hover:bg-subtle dark:hover:bg-slate-800">Cancel</button>
-          <button type="submit" disabled={save.isPending || !label.trim() || !baseUrl.trim()} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
+          <button type="submit" disabled={save.isPending || !label.trim() || (isBridge ? !host.trim() || (needsSecret && !secretAgain.trim()) : !baseUrl.trim())} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white">
             {save.isPending ? "Saving…" : "Save"}
           </button>
         </div>

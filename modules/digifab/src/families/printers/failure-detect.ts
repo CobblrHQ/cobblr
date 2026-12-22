@@ -271,12 +271,15 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
   if (!cfg.enabled) return;
   const prev = await db.selectFrom("digifab_failure_watch").selectAll().where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
 
-  // A new print resets the score and the paused flag.
+  // A new print resets the score and the flags.
   const sameJob = prev?.job_key === picture.printKey;
   let score = sameJob ? Number(prev!.score) : 0;
   let samples = sameJob ? Number(prev!.samples) : 0;
   let pausedAt = sameJob ? prev!.paused_at : null;
-  if (pausedAt) return;
+  let trippedAt = sameJob ? prev!.tripped_at ?? null : null;
+  let pauseFailedAt = sameJob ? prev!.pause_failed_at ?? null : null;
+  // Nothing left to do once the alert is out and the pause (if it is wanted) arrived.
+  if (trippedAt && (pausedAt || !cfg.auto_pause)) return;
 
   const res = await actions.detect(db, picture, cfg);
   const now = new Date();
@@ -285,38 +288,59 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
     samples += 1;
   }
 
-  // Trip once per print: pause + attention + notify.
-  if (res && cfg.auto_pause && crossed(score, cfg.threshold)) {
-    pausedAt = now;
+  // The alert depends on the score alone: auto-pause decides only whether a pause is also sent.
+  const justTripped = !trippedAt && !!res && crossed(score, cfg.threshold);
+  if (justTripped) trippedAt = now;
+  // A pause that did not arrive is asked again on the next picture; the job is "paused" only when the printer was paused.
+  let pausedNow = false;
+  if (trippedAt && cfg.auto_pause && !pausedAt) {
     try {
       await actions.pause(db, picture);
+      pausedAt = now;
+      pauseFailedAt = null;
+      pausedNow = true;
     } catch {
-      /* couldn't reach the printer: still flag it so a human looks */
+      pauseFailedAt = now;
     }
+  }
+  if (justTripped || pausedNow) {
     const job = picture.cobblrJobId ? await db.selectFrom("digifab_jobs").select(["id", "file_ref"]).where("id", "=", picture.cobblrJobId).executeTakeFirst() : null;
-    if (job) await db.updateTable("digifab_jobs").set({ status: "paused", updated_at: now }).where("id", "=", job.id).execute();
-    await db
-      .insertInto("digifab_device_attention")
-      .values({ connection_id: connId, remote_device_id: deviceId, job_id: job?.id ?? null, reason: "failure-suspected", note: `AI failure score ${score.toFixed(2)}` })
-      .onConflict((oc) => oc.columns(["connection_id", "remote_device_id"]).doNothing())
-      .execute();
-    void platform().events.emit("digifab.print.failure_suspected", {
-      orgId,
-      connectionId: connId,
-      deviceId,
-      jobId: job?.id ?? null,
-      fileRef: job?.file_ref ?? picture.print.file,
-      score,
-      source: res.source,
-    });
+    if (job && pausedAt) await db.updateTable("digifab_jobs").set({ status: "paused", updated_at: now }).where("id", "=", job.id).execute();
+    if (justTripped) {
+      const note = failureNote(score, cfg.auto_pause, !!pausedAt);
+      await db
+        .insertInto("digifab_device_attention")
+        .values({ connection_id: connId, remote_device_id: deviceId, job_id: job?.id ?? null, reason: "failure-suspected", note })
+        .onConflict((oc) => oc.columns(["connection_id", "remote_device_id"]).doNothing())
+        .execute();
+      void platform().events.emit("digifab.print.failure_suspected", {
+        orgId,
+        connectionId: connId,
+        deviceId,
+        jobId: job?.id ?? null,
+        fileRef: job?.file_ref ?? picture.print.file,
+        score,
+        source: res!.source,
+        paused: !!pausedAt,
+        pauseFailed: cfg.auto_pause && !pausedAt,
+        note,
+      });
+    }
   }
 
-  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? null, last_source: res?.source ?? null, paused_at: pausedAt, last_sample_at: now, watch_at: now, updated_at: now };
+  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? null, last_source: res?.source ?? null, paused_at: pausedAt, tripped_at: trippedAt, pause_failed_at: pauseFailedAt, last_sample_at: now, watch_at: now, updated_at: now };
   await db
     .insertInto("digifab_failure_watch")
     .values({ connection_id: connId, device_id: deviceId, ...row })
     .onConflict((oc) => oc.columns(["connection_id", "device_id"]).doUpdateSet(row))
     .execute();
+}
+
+/** The sentence on the alert: what the score was, and what Cobblr did or could not do about it. */
+export function failureNote(score: number, autoPause: boolean, paused: boolean): string {
+  const s = `AI failure score ${score.toFixed(2)}.`;
+  if (paused) return `${s} Cobblr paused the print.`;
+  return autoPause ? `${s} Cobblr could not pause it: go to the printer.` : `${s} Auto-pause is off, so Cobblr did not pause it.`;
 }
 
 /** The failure watch as a reader of the camera feed. */
@@ -334,8 +358,8 @@ export function failureReader(actions: FailureActions = productionActions): Came
       if (!watched.watching || owned) return null;
       // Once it has tripped on this print there is nothing more to look for.
       const feed = await db.selectFrom("digifab_camera_feed").select("print_key").where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
-      const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
-      if (w?.paused_at && feed?.print_key && w.job_key === feed.print_key) return null;
+      const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at", "tripped_at"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+      if (w?.tripped_at && (w.paused_at || !cfg.auto_pause) && feed?.print_key && w.job_key === feed.print_key) return null;
       return cfg.sample_interval_sec;
     },
     accept: (db, picture) => watchPicture(db, picture, actions),

@@ -32,6 +32,9 @@ import { CEILING_MS, quietFor, judgeRun, ioPressure, IO_CONTENDED_AT, cpuPressur
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { EMBEDDED_PAYLOADS, PAYLOAD_READERS } from "./lib/embedded-payloads.mjs";
 import { tmpdir } from "node:os";
+import { postShadow, takeShadowPost } from "./lib/shadow-status.mjs";
+
+const shadowPost = takeShadowPost(); // before any child starts: a lint that runs this runner posts nothing
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -330,6 +333,7 @@ async function main() {
           for (const m of misses) console.error(`[verdicts]     ${m.name} (its pass came from run ${m.from || "?"})`);
           await recordShadow("lint", misses);
         } else console.log(`[verdicts] shadow check: all ${reusable.size} lint(s) the cache would have reused passed here`);
+        await postShadow(shadowPost, "lint", misses.map((m) => m.name));
       }
     }
     for (const r of results) {

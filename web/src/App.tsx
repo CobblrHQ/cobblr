@@ -16,6 +16,7 @@ import { OPEN_RECORD_ROUTE } from "@cobblr/platform-contract/instance-detail";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { lazyShellHost } from "./lib/lazyShellHost";
 const VaultPage = lazy(() => import("./pages/VaultPage").then((m) => ({ default: m.VaultPage })));
+const AssistantChangePage = lazy(() => import("./pages/AssistantChangePage").then((m) => ({ default: m.AssistantChangePage })));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
 const LentOutPage = lazy(() => import("./pages/LentOutPage").then((m) => ({ default: m.LentOutPage })));
 const RecentlyDeletedPage = lazy(() => import("./pages/RecentlyDeletedPage").then((m) => ({ default: m.RecentlyDeletedPage })));
@@ -981,6 +982,7 @@ function ActiveOrgScopedRoutes() {
             <Route path="/fields" element={<FieldsAndFormsPage />} />
             <Route path="/activity" element={<ActivityPage />} />
             <Route path="/approvals" element={<ApprovalsPage />} />
+            <Route path="/approvals/changes/:id" element={<AssistantChangePage />} />
             <Route path="/stocktakes/:id" element={<StocktakePage />} />
           </Route>
           {/* Browse surfaces — data you look at, so they wear normal workspace

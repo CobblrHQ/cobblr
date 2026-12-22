@@ -37,6 +37,7 @@ const KNOWN_CONTROLS: Record<string, ControlDef> = {
 import type { DriverManifest } from "./manifest.js";
 import { machineFetch } from "./machine-fetch.js";
 import { frameFromAddress } from "../camera-frame.js";
+import { REQUEST_TIMEOUT_MS, uploadTimeoutMs } from "./timeouts.js";
 
 const VERSION_KEYS = ["firmware", "software", "controller", "model"] as const;
 
@@ -123,17 +124,17 @@ export class DeclarativeDriver implements MachineDriver {
     return expr;
   }
 
-  protected async req(method: string, path: string, init: RequestInit = {}): Promise<Response> {
+  protected async req(method: string, path: string, init: RequestInit = {}, timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<Response> {
     return machineFetch(path, {
       ...init,
       method,
       headers: { ...(init.headers as Record<string, string>), ...this.authHeaders() },
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(timeoutMs),
     });
   }
 
-  private async json(method: string, path: string, init?: RequestInit): Promise<unknown> {
-    const res = await this.req(method, path, init);
+  private async json(method: string, path: string, init?: RequestInit, timeoutMs?: number): Promise<unknown> {
+    const res = await this.req(method, path, init, timeoutMs);
     if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
     return res.status === 204 ? null : res.json().catch(() => null);
   }
@@ -303,11 +304,11 @@ export class DeclarativeDriver implements MachineDriver {
       data = await this.json(m.method, url, {
         headers: { "content-type": m.contentType ?? "application/octet-stream" },
         body: file,
-      });
+      }, uploadTimeoutMs(file.length));
     } else {
       const form = new FormData();
       form.append(m.fileField, new Blob([file]), filename);
-      data = await this.json(m.method, url, { body: form });
+      data = await this.json(m.method, url, { body: form }, uploadTimeoutMs(file.length));
     }
     return { fileId: this.extract(m.result.fileId, data, { filename }) || filename, filename };
   }
