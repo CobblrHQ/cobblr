@@ -36,6 +36,7 @@
 // are built.
 import type { Insertable, Kysely, Transaction } from "kysely";
 import type { MetaDB, UsersTable } from "../db/schema.js";
+import { noteAnAccountExists } from "../auth/signup-gate.js";
 import { notifyPlatformAdmins } from "./notifications.js";
 
 /** The doors an account comes in through. Each is a fact the operator can
@@ -129,6 +130,7 @@ export function announceSandboxKept(p: { email: string; slug: string; days: numb
  *  that creates the membership in the same transaction keeps doing so. */
 export async function createAccount(db: Kysely<MetaDB> | Transaction<MetaDB>, values: UserInsert, door: AccountDoor, opts: { announceLater?: boolean } = {}): Promise<string> {
   const row = await db.insertInto("users").values(values).returning("id").executeTakeFirstOrThrow();
+  noteAnAccountExists();
   // Inside a transaction that may still roll back, the caller announces once it commits.
   if (ANNOUNCED_AT_BIRTH.has(door.via) && !opts.announceLater) announceAccountCreated({ email: values.email, displayName: values.display_name, door });
   return row.id;

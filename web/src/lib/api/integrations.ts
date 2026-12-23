@@ -884,4 +884,6 @@ export interface AssistantApproval {
   asked_at: string;
   expires_at: string;
   note: string | null;
+  /** A print held only for the bed: its press is the person's word the bed is clear, so it is never answered in a batch. */
+  bed?: true;
 }

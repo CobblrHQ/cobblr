@@ -158,7 +158,7 @@ async function clearExpired(ctx: ActionInvokeContext): Promise<Record<string, un
   for (const p of cleared) {
     const b = before.get(p.id);
     const a = await partSnapshot(ctx.orgId, p.id);
-    const state = b && a ? partUndoState(p.id, b, a) : null;
+    const state = b && a ? partUndoState(p.id, b, a, { delta: -p.units, lot_changes: p.lots.map((l) => ({ received_on: l.received_on, expires_on: l.expires_on, ...(l.lot ? { lot: l.lot } : {}), qty: -l.qty })) }) : null;
     if (state) undoStates.push(state);
   }
   return {

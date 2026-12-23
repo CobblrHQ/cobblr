@@ -16,6 +16,9 @@
 //     printer said "printer" (#8651);
 //   • a picture comparing several, or of a part made for the thing ("Hotend
 //     kit for Prusa MK4/XL"), is not a picture of it;
+//   • every word that tells the model from its siblings ("Pro", "Mini",
+//     "Metal", a number in the model) has to be in it: a Simple Metal was
+//     shown for a Simple Pro (#10058);
 //   • the brand's words count for nothing either way.
 // Not sure means no: a record with no picture is better than one with a wrong
 // picture, which reads as the platform saying something false about it.
@@ -23,7 +26,7 @@
 // pictures that pass.
 
 import type { DdgImageResult } from "./ddg-images.js";
-import { isColorWord } from "./ddg-images.js";
+import { isColorWord, withoutUnitNumber } from "./ddg-images.js";
 import { variantClash } from "./picture-agrees.js";
 
 export interface ThingToPicture {
@@ -44,6 +47,12 @@ const MEASURE = /^\d+([.,]\d+)?(mm|cm|m|in|inch|ft|g|kg|mg|ml|l|oz|lb|lbs|w|v|ma
 /** A picture of several things set side by side. */
 const COMPARISON = /\b(vs|versus|compared|comparison)\b/;
 const GRAPHIC = /\b(banners?|headers?|logos?|infographics?|brochures?|flyers?|collages?|clip ?art|illustrations?|vectors?|icons?|wallpapers?|templates?|diagrams?|charts?|screenshots?|services|solutions|manufacturing|fabrication|capabilities|company|industries|ai[- ]generated|renders?|mock-?ups?)\b/;
+
+/** Words that tell one model of a line from the next. */
+const VARIANT_WORDS = new Set(["pro", "plus", "mini", "max", "metal", "ultra", "lite", "xl"]);
+/** A number after one of these, or before a unit, is a count or a size. */
+const NOT_BEFORE_A_MODEL = new Set(["no", "number", "unit", "pack", "of", "set", "lot", "qty", "size", "weight", "gauge", "grade", "the", "and", "x"]);
+const UNIT_WORD = /^(mm|cm|m|in|inch|inches|ft|g|kg|mg|ml|l|oz|lb|lbs|w|v|a|mah|ah|wh|hp|gb|tb|pc|pcs|pack|ct|count|piece|pieces|sheets?|rolls?|yd|yards?|gal|qt|pt|x)$/;
 
 const tokens = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 
@@ -74,7 +83,7 @@ export function whatItIs(item: ThingToPicture): { head: string | null; models: s
   const brand = new Set(tokens(item.brand ?? ""));
   const words = tokens(item.name).filter((w) => !brand.has(w) && !FILLER.has(w) && !isColorWord(w) && !MEASURE.test(w));
   const models = words.filter((w) => /\d/.test(w) && /[a-z]/.test(w) && !DESCRIPTORS.has(w));
-  const nouns = words.filter((w) => !/\d/.test(w) && w.length >= 3);
+  const nouns = words.filter((w) => !/\d/.test(w) && w.length >= 3 && !VARIANT_WORDS.has(w));
   return { head: nouns[nouns.length - 1] ?? null, models };
 }
 
@@ -110,6 +119,44 @@ function sameWord(want: string, have: string): boolean {
   return want.length >= 6 && editDistanceAtMostOne(want, have);
 }
 
+/** The words that tell this model from its siblings, as the name writes them. */
+export function modelWords(item: ThingToPicture): string[] {
+  const brand = new Set(tokens(item.brand ?? ""));
+  const written = withoutUnitNumber(item.name).match(/#?[A-Za-z0-9]+(?:[.,]\d+)*/g) ?? [];
+  const lower = written.map((w) => w.toLowerCase());
+  return written.filter((_, i) => {
+    const w = lower[i]!;
+    if (w.startsWith("#") || brand.has(w)) return false;
+    if (VARIANT_WORDS.has(w)) return true;
+    if (/^\d{1,5}$/.test(w)) {
+      const before = lower[i - 1];
+      return !!before && /^[a-z]+$/.test(before) && !NOT_BEFORE_A_MODEL.has(before) && !UNIT_WORD.test(lower[i + 1] ?? "");
+    }
+    return /\d/.test(w) && /[a-z]/.test(w) && !DESCRIPTORS.has(w) && !MEASURE.test(w);
+  });
+}
+
+/** Which of them the picture does not say: none for a picture that may be set
+ *  by itself. "MK 4" and "Ender3" say the same as "MK4" and "Ender 3". */
+export function missingModelWords(r: DdgImageResult, item: ThingToPicture): string[] {
+  const words = pictureWords(r);
+  const said = new Set(words);
+  words.forEach((w, i) => said.add(w + (words[i + 1] ?? "")));
+  const named = tokens(item.name);
+  return modelWords(item).filter((written) => {
+    const m = written.toLowerCase();
+    if (said.has(m)) return false;
+    if (/\d/.test(m) && /[a-z]/.test(m) && words.join(" ").includes(m)) return false;
+    return !words.some((w) => w.endsWith(m) && named.includes(w.slice(0, -m.length)));
+  });
+}
+
+/** The variant words alone ("Pro", "Metal"), for a scanned item: its name
+ *  carries colourway and pack codes no listing repeats. */
+export function missingVariantWords(r: DdgImageResult, item: ThingToPicture): string[] {
+  return missingModelWords(r, item).filter((w) => VARIANT_WORDS.has(w.toLowerCase()));
+}
+
 /** "… for Prusa MK4": the words after a "for" name the record, so the picture
  *  is of something made to go with it. */
 function madeFor(title: string[], item: ThingToPicture, head: string | null, models: string[]): boolean {
@@ -137,10 +184,13 @@ export function showsTheThing(r: DdgImageResult, item: ThingToPicture): PictureV
   const otherVariant = variantClash(item.name, words.join(" "));
   if (otherVariant) return { ok: false, reason: `the other variant: ${otherVariant}` };
   const joined = words.join(" ");
-  if (models.length) return models.some((m) => joined.includes(m)) ? { ok: true } : { ok: false, reason: `never says ${models[0]}` };
-  if (head && words.some((w) => sameWord(head, w))) return { ok: true };
-  if (!head && !models.length) return { ok: false, reason: "the name says only who made it, not what it is" };
-  return { ok: false, reason: `never says ${head ?? models[0]}` };
+  if (models.length && !models.some((m) => joined.includes(m))) return { ok: false, reason: `never says ${models[0]}` };
+  const missing = missingModelWords(r, item);
+  if (missing.length) return { ok: false, reason: `never says ${missing.join(", ")}` };
+  if (models.length || (head && words.some((w) => sameWord(head, w)))) return { ok: true };
+  if (head) return { ok: false, reason: `never says ${head}` };
+  if (modelWords(item).length) return { ok: true };
+  return { ok: false, reason: "the name says only who made it, not what it is" };
 }
 
 /** The picture to suggest for a record: the best-ranked one that shows it, or

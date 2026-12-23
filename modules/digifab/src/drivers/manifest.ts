@@ -31,6 +31,9 @@ export const DriverManifest = z.object({
   id: z.string().min(1).max(64).regex(/^[a-z0-9_-]+$/),
   name: z.string().min(1).max(120),
   version: z.string().max(32).optional(),
+  /** "rrf": a path that asks `rr_status` is answered from RepRapFirmware's
+   *  object model when the board has one (rrf-object-model.ts). */
+  objectModel: z.literal("rrf").optional(),
   /** Header auth: send `header: <prefix?><connection field `from`>`. The
    *  optional `prefix` is prepended to the stored value — e.g. "Bearer " so a
    *  Home Assistant long-lived token goes out as `Authorization: Bearer <tok>`

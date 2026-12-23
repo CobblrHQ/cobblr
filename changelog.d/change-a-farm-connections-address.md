@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-21
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-23
 ---
 Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
 

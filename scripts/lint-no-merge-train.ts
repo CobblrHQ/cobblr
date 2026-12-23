@@ -16,7 +16,8 @@
 //
 // THE BOUNDARY. Recorded forge data (scripts/ci/fixtures/) keeps the pull request titles it recorded,
 // "train: #5690" among them: a fixture is what the forge returned, never edited to suit a rule. This
-// file and its own duration record name the patterns, so they are skipped too. The word "train" alone is not matched: "missed train
+// file and its own duration record name the patterns, so they are skipped too, as is the unit times snapshot
+// (scripts/unit-durations.json), which lists this lint's test by its file name. The word "train" alone is not matched: "missed train
 // after train" is English, and docs/ may tell the history.
 //
 // PROVED RED on main before the retirement (scripts/lint-no-merge-train.test.ts runs it on a tree
@@ -28,7 +29,7 @@ import { join, relative } from "node:path";
 
 const ROOT = process.env.COBBLR_LINT_ROOT ?? ".";
 const ROOTS = ["scripts", ".forgejo"];
-const SKIP = [/^scripts\/ci\/fixtures\//, /^scripts\/lint-no-merge-train(\.test)?\.ts$/, /^scripts\/lint-durations\/no-merge-train\.json$/];
+const SKIP = [/^scripts\/ci\/fixtures\//, /^scripts\/lint-no-merge-train(\.test)?\.ts$/, /^scripts\/lint-durations\/no-merge-train\.json$/, /^scripts\/unit-durations\.json$/];
 
 export const TRAIN = /merge[- ]?train|train:(queued|first)\b|wake-train|refs\/heads\/train\/|['"]train\/\*\*['"]|merge-train-state|TRAIN_PUSH_ENV|MERGE_TRAIN_|watch-dispatch\.mjs\s+train\b/i;
 

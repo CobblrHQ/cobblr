@@ -77,15 +77,24 @@ queueRouter.get(
     const base = await qrBaseFor(req);
     const kinds = await platform().entities.listKindsForOrg(ctx.org.id).catch(() => []);
     const labelByKind = new Map(kinds.map((k) => [k.id, k.display_name_plural ?? k.display_name]));
+    // One batched read for the whole queue: a record read by itself costs its
+    // module's side lookups each time, so ten rows were ten of them. What the
+    // batch could not name (an instance's record) is probed one by one as before.
+    const named = new Map(
+      (await platform().entities.lookupMany(ctx.org.id, rows.map((r) => ({ kind: `${r.module_name}:${r.entity_type}`, id: r.entity_id })), { system: true }).catch(() => []))
+        .map((e) => [`${e.kind}:${e.id}`, e.title] as const),
+    );
     const items = await Promise.all(
       rows.map(async (r) => {
         const baseKind = `${r.module_name}:${r.entity_type}`;
-        let stock_title: string | null = null;
+        let stock_title: string | null = named.get(`${baseKind}:${r.entity_id}`) || null;
         let kind_label: string | null = null;
-        try {
-          stock_title = await platform().entities.titleForEntity(ctx.org.id, baseKind, r.entity_id);
-        } catch {
-          stock_title = null;
+        if (!stock_title) {
+          try {
+            stock_title = await platform().entities.titleForEntity(ctx.org.id, baseKind, r.entity_id);
+          } catch {
+            stock_title = null;
+          }
         }
         try {
           const rk = await platform().entities.resolvedKindForEntity(ctx.org.id, baseKind, r.entity_id);

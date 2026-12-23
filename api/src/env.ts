@@ -173,6 +173,12 @@ const Schema = z.object({
     .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
     .transform((v) => v === "true"),
 
+  // Modules this server never loads, by name, comma separated. Empty for a
+  // self-host install. A trial server (COBBLR_TIER=trial) also keeps
+  // digifab out on its own (keptOutByServer in modules/loader.ts),
+  // because strangers there could point it at machines.
+  COBBLR_DISABLE_MODULES: z.string().optional(),
+
   // ── try / trial tier ─────────────────────────────────────────────────────
   // COBBLR_TIER=trial turns this instance into the locked-down "try" tier
   // (try.cobblr.xyz): a restricted default-module set (no AI/authoring/devices/

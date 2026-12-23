@@ -14,7 +14,8 @@ import { pickPhotoOf } from "./shows-the-thing.js";
 import { guardedImageFetch } from "./enrich.js";
 import { curatedImageUrl } from "./curated-images.js";
 import { browserImageHeaders } from "./image-fetch-headers.js";
-import { deriveImageQuery } from "./ddg-images.js";
+import { deriveImageQuery, withoutUnitNumber } from "./ddg-images.js";
+import { scanTargetOf } from "./scan-target.js";
 import { fileIdOfImagePath } from "./record-photo-searches.js";
 import type { PhotoSource } from "@cobblr/platform-contract/photo-source";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
@@ -113,6 +114,7 @@ export async function enrichEntityImage(opts: {
   entityKind: string;
   entityId: string;
   query: string;
+  unitless?: string | null;
   /** For an INSTANCE entity (e.g. a machine in the "3d-printers" instance) the
    *  CRUD route is /instances/<instance>/items/<id>, not the base module route —
    *  the base PATCH filters by instance and would 404. */
@@ -133,7 +135,7 @@ export async function enrichEntityImage(opts: {
     if (!imageUrl) {
       imageUrl = await curatedImageUrl(opts.query);
       if (!imageUrl) {
-        const results = (await pictureOptions({ query: opts.query })).items;
+        const results = (await pictureOptions({ query: opts.query, unitless: opts.unitless })).items;
         imageUrl = pickPhotoOf(results, { name: opts.name ?? opts.query, brand: opts.brand ?? null })?.url ?? null;
       }
     }
@@ -264,11 +266,11 @@ export async function derivedQueryFor(
   kind: string,
   id: string,
   override?: string | null,
-): Promise<{ query: string | null; brand: string | null; name: string | null; resolved: boolean }> {
+): Promise<{ query: string | null; unitless: string | null; brand: string | null; name: string | null; resolved: boolean }> {
   const e = await platform().entities.lookup(orgId, kind, id).catch(() => null);
   // `resolved` separates "this kind has no single-entity resolver" (a wiring
   // gap) from "resolved fine but there's nothing to search for" (a data gap).
-  if (!e) return { query: (override ?? "").trim() || null, brand: null, name: null, resolved: false };
+  if (!e) return { query: (override ?? "").trim() || null, unitless: null, brand: null, name: null, resolved: false };
   const fields = (e.fields ?? {}) as Record<string, unknown>;
   // The custom-field bag lives under `metadata` for the physical kinds; merge
   // it so a declared author/director/colour sharpens the phrase just like a
@@ -279,10 +281,24 @@ export async function derivedQueryFor(
   const laser = "bed_size_laser" in merged || "tube_type" in merged;
   const model = typeof merged.family === "string" ? merged.family.trim() : "";
   const hardwareName = laser ? model && brand?.trim() ? `${model} laser cutter` : null : e.title;
-  return {
-    query: deriveImageQuery({ name: hardwareName, brand, fields: merged, override: override ?? null, collection: e.instance ?? null }),
-    brand,
-    name: e.title,
-    resolved: true,
-  };
+  const phrase = (name: string | null) =>
+    deriveImageQuery({ name, brand, fields: merged, override: override ?? null, collection: e.instance ?? null });
+  // A machine's or a tool's "#2" says which of the owner's own it is, and is
+  // left out. Any other thing's is kept, and dropped only if nothing answers.
+  const searchedName = hardwareName && (await isMachineOrTool(orgId, kind, `${e.instance ?? ""} ${typeof merged.category === "string" ? merged.category : ""}`))
+    ? withoutUnitNumber(hardwareName)
+    : hardwareName;
+  const query = phrase(searchedName);
+  const bare = searchedName && !override?.trim() ? phrase(withoutUnitNumber(searchedName)) : null;
+  return { query, unitless: bare === query ? null : bare, brand, name: e.title, resolved: true };
+}
+
+async function isMachineOrTool(orgId: string, kind: string, filedAs: string): Promise<boolean> {
+  if (/(^|[\s_-])(tools?|machines?|equipment)($|[\s_-])/i.test(filedAs)) return true;
+  try {
+    // The kind's own module says what one of its records is called.
+    return (await scanTargetOf(orgId, kind))?.scannable.noun === "machine";
+  } catch {
+    return false;
+  }
 }

@@ -1,7 +1,7 @@
 # Standalone self-host stack (image-based)
 
 The two-file install: this `docker-compose.yml` + a `.env` (copy
-`.env.example`). No clone, no build — images come from GHCR, multi-arch
+`.env.example`). No clone, no build, images come from GHCR, multi-arch
 (amd64 + arm64, so a Raspberry Pi runs the same file).
 
 This is the recommended way to run Cobblr. If you would rather build the images
@@ -20,9 +20,11 @@ docker compose up -d
 ```
 
 First boot migrates the database and creates the admin invite flow; open your
-site address and follow the signup. HTTPS ships in the box: the `caddy`
+site address and follow the signup. The template ships
+`PUBLIC_SIGNUP_ENABLED=first`, so signup closes by itself once the first
+account exists; set it to `true` to keep signup open on purpose. HTTPS ships in the box: the `caddy`
 profile (`COMPOSE_PROFILES=caddy`, the default) runs the bundled TLS proxy
-with four modes — `cloudflare` | `internal` | `tsnet` | `duckdns` (legacy)
+with four modes, `cloudflare` | `internal` | `tsnet` | `duckdns` (legacy)
 (`COBBLR_TLS_MODE`). Set `COMPOSE_PROFILES=` empty to run bare behind your own
 proxy or `tailscale serve/funnel`. The web container binds to loopback always.
 
@@ -82,7 +84,7 @@ Exit code 0 is clean, 1 is drift, 2 means it could not check (which it also
 reports when it compared nothing, rather than calling that a pass).
 
 That is the whole update story, **including across PostgreSQL major
-versions** — the db image upgrades its own data directory in place, leaving
+versions**, the db image upgrades its own data directory in place, leaving
 the old cluster beside it as the rollback. Pick your lane with
 `COBBLR_VERSION` in `.env`: `stable` (default via `latest`) | `nightly` |
 a pinned `2026.8.0` | a frozen `nightly-YYYY-MM-DD` snapshot.
@@ -93,7 +95,7 @@ understand. Keep backups if you ride nightly; rolling back means restoring one.
 
 ## Backup
 
-Everything lives in bind mounts under `${COBBLR_DATA_ROOT:-./data}/` — the
+Everything lives in bind mounts under `${COBBLR_DATA_ROOT:-./data}/`, the
 database, uploaded files, runtime-installed modules, TLS certs. Set
 `COBBLR_DATA_ROOT` in `.env` to relocate every mount at once (a NAS, a data
 disk). Deliberately no named volumes.
@@ -151,15 +153,15 @@ These messages are harmless; any other `ERROR` means the restore is incomplete.
 Uploaded files (photos, attachments) live in `data/files`, not in the dump, so
 copy that folder from the old install or its backup too.
 
-**These dumps live on the same disk as the database.** Copy them somewhere else
-— that is the part this stack cannot do for you.
+**These dumps live on the same disk as the database.** Copy them somewhere else.
+That is the part this stack cannot do for you.
 
 ## Troubleshooting
 
-- **`db` restarts on first boot** — check `docker compose logs db`; a
+- **`db` restarts on first boot**, check `docker compose logs db`; a
   `[db-auto-upgrade]` line means it found an older cluster and is upgrading it
   in place (minutes, once).
-- **Camera/scanner refuses** — the app requires HTTPS for camera access; see
+- **Camera/scanner refuses**, the app requires HTTPS for camera access; see
   the TLS modes above (the `internal` mode works fully offline).
 - **Where did my uploads go after an update?** They didn't: files persist
   under `./data/files` because `COBBLR_FILES_ROOT` points there.
@@ -169,7 +171,7 @@ copy that folder from the old install or its backup too.
   `docker compose cp api:/app/_files ./data/files-recovered` and
   `docker compose cp api:/var/cobblr/sandboxed-modules ./data/modules-recovered`,
   then merge into `./data/files` / `./data/modules`.
-- **What version am I running?** `curl -s localhost:8088/api/v1/healthz` —
+- **What version am I running?** `curl -s localhost:8088/api/v1/healthz`: 
   `version` is your `COBBLR_VERSION` lane, `build_sha` the exact build.
 
 Full guide (TLS walkthroughs, privacy/outbound table, per-provider scan

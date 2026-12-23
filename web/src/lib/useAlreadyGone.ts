@@ -29,8 +29,13 @@ export function useAlreadyGone(slug: string) {
         duration: 10000,
         // UNDO: the unconfirm route refuses once the record it filed changed since (#9420)
         onAction: async () => {
-          for (const id of done) await api.unconfirmScanItem(slug, id).catch(() => undefined);
+          let refused: string | null = null;
+          let notBack = 0;
+          for (const id of done) {
+            try { await api.unconfirmScanItem(slug, id); } catch (e) { notBack += 1; refused ??= errorSentence(e); }
+          }
           refresh();
+          if (notBack) toast.error(`${countOf(notBack, "item")} could not be put back: ${refused}`);
         },
       });
     } catch (e) {

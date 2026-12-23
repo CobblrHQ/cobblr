@@ -679,9 +679,16 @@ export function InboxCard({
         destination: c ? { module: c.module, instance: c.instance ?? null, kind: c.kind ?? null, label: c.label } : null,
       });
     },
-    onMutate: (k) => setDestKey(k),
+    onMutate: (k) => {
+      const previous = destKey;
+      setDestKey(k);
+      return { previous };
+    },
     onSuccess: () => void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }),
-    onError: (e) => toast.error(errorSentence(e)),
+    onError: (e, _k, context) => {
+      if (context) setDestKey(context.previous);
+      toast.error(errorSentence(e));
+    },
   });
 
   // A ROUTE CAN GO STALE WHILE IT SITS IN THE INBOX.
@@ -5349,16 +5356,22 @@ function ConfirmForm({
   // Kept on the row as the person types, like the table's own fields, so
   // File all and a reload file what they chose, not the model's read.
   const sentCategory = useRef(entryCand?.category ?? "");
+  // A change still waiting out its 700 ms when the card closes is sent then, not lost.
+  const pendingCategory = useRef<(() => void) | null>(null);
+  useEffect(() => () => pendingCategory.current?.(), []);
   useEffect(() => {
+    pendingCategory.current = null;
     if (!byNameAxis || item.status !== "pending") return;
     const next = categoryChoice.trim();
     if (next === sentCategory.current.trim()) return;
-    const t = setTimeout(() => {
-      sentCategory.current = next;
-      api.updateScanItem(activeSlug, item.id, { category: next || null, fields_kind: entry.kind }).catch(() => {
-        // Best effort: the form still holds it, and Confirm sends it.
-      });
-    }, 700);
+    const send = () => {
+      pendingCategory.current = null;
+      api.updateScanItem(activeSlug, item.id, { category: next || null, fields_kind: entry.kind }).then(() => {
+        sentCategory.current = next;
+      }).catch((e) => toast.error(errorSentence(e)));
+    };
+    pendingCategory.current = send;
+    const t = setTimeout(send, 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [categoryChoice, byNameAxis, entry.kind, item.id, item.status]);
@@ -5550,7 +5563,10 @@ function ConfirmForm({
     </span>
   ) : null;
 
+  const pendingFields = useRef<(() => void) | null>(null);
+  useEffect(() => () => pendingFields.current?.(), []);
   useEffect(() => {
+    pendingFields.current = null;
     if (item.status !== "pending") return;
     const tableKeys = new Set((entry.fields ?? []).map((f) => f.name));
     const changed: Record<string, string | number | boolean | null> = {};
@@ -5561,12 +5577,15 @@ function ConfirmForm({
       else if (v == null || v === "") changed[k] = null;
     }
     if (Object.keys(changed).length === 0) return;
-    const t = setTimeout(() => {
-      for (const k of Object.keys(changed)) sentFields.current[k] = customValues[k];
-      api.updateScanItem(activeSlug, item.id, { fields: changed, fields_kind: entry.kind }).catch(() => {
-        // Best effort: the form still holds the value, and Confirm sends it.
-      });
-    }, 700);
+    const sent = { ...customValues };
+    const send = () => {
+      pendingFields.current = null;
+      api.updateScanItem(activeSlug, item.id, { fields: changed, fields_kind: entry.kind }).then(() => {
+        for (const k of Object.keys(changed)) sentFields.current[k] = sent[k];
+      }).catch((e) => toast.error(errorSentence(e)));
+    };
+    pendingFields.current = send;
+    const t = setTimeout(send, 700);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customValues, entry, item.id, item.status]);
@@ -5966,7 +5985,7 @@ function ConfirmForm({
       id={formId}
       onSubmit={(e) => {
         e.preventDefault();
-        if (locationSaving || (!name.trim() && !item.suggested_name)) return;
+        if (locationSaving || confirmMut.isPending || (!name.trim() && !item.suggested_name)) return;
         confirmMut.mutate();
       }}
       // With the fields and the commit pair portalled up into the card, what

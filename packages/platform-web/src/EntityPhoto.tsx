@@ -72,6 +72,8 @@ export interface EntityPhotoProps {
   /** Told when the picture fails to load, after the frame has fallen back to
    *  its placeholder: a caller with a second source tries it. */
   onBroken?: () => void;
+  /** The picture could not be fetched at all, so there is nothing to draw. */
+  onUnavailable?: () => void;
   "data-testid"?: string;
 }
 
@@ -92,11 +94,12 @@ export function EntityPhoto({
   children,
   title,
   onBroken,
+  onUnavailable,
   "data-testid": testId,
 }: EntityPhotoProps) {
   const choice = pickThumb({ hasImage: !!src, values, defs: fieldDefs, color });
   const wantSwatch = choice.kind === "swatch";
-  const resolved = useImageSrc(wantSwatch ? null : src);
+  const resolved = useImageSrc(wantSwatch ? null : src, onUnavailable);
   // A broken path degrades to the placeholder, never the browser's broken-image icon.
   const [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [resolved]);

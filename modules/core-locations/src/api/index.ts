@@ -10,7 +10,6 @@ import { registerLocationsResolvers } from "./resolvers.js";
 import { registerLocationsWriter } from "./sync-writer.js";
 import { registerLocationsHandlers } from "./handlers.js";
 import { registerPlaceParent } from "./place-parent.js";
-import { registerPlacesOffTheTreeHeal } from "../heal-places-off-the-tree.js";
 import { registerUnreadablePlacesHeal } from "../heal-unreadable-places.js";
 import { registerPlansWrittenAsTextHeal } from "../heal-plans-written-as-text.js";
 import { registerDuplicateNamesHeal } from "../heal-duplicate-names.js";
@@ -48,8 +47,6 @@ registerPlanDraftHandlers();
 registerFloorplanFileHandlers();
 // Side-effect: a place's parent place, for "where is this" across placements.
 registerPlaceParent();
-// Side-effect: a place a crossed move left in a loop goes back to the top.
-registerPlacesOffTheTreeHeal();
 registerUnreadablePlacesHeal();
 registerPlansWrittenAsTextHeal();
 registerDuplicateNamesHeal();

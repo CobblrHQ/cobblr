@@ -89,6 +89,7 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
   });
 
   const items = list.data?.items ?? [];
+  const keptOut = list.data?.kept_out_by_server ?? [];
   const enabledNames = new Set(items.filter((m) => m.enabled).map((m) => m.name));
 
   // Build the parent → children map. A "parent" here is a module
@@ -227,6 +228,12 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
             >
               {showAll ? `back to ${scopeToParent}` : "show all modules"}
             </button>
+          </div>
+        )}
+
+        {keptOut.length > 0 && (
+          <div className="rounded-md border border-amber-300 px-3 py-2 text-xs text-muted dark:border-amber-500/40 dark:text-slate-400" role="note">
+            Left out by this server's settings: {keptOut.map((k) => k.displayName).join(", ")}. {keptOut[0]!.reason}
           </div>
         )}
 

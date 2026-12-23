@@ -211,6 +211,7 @@ export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scop
       try {
         await platform().events.emit("purchases.order_item.received", { ...row.payload, orgId }, {
           id, completed,
+          required: ["inventory:adjust-stock"],
           acknowledge: async key => {
             completed.push(key);
             await db.updateTable("purchases_receive_outbox").set({ completed_recipients: sql`${JSON.stringify(completed)}::jsonb` }).where("id", "=", id).execute();

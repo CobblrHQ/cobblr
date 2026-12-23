@@ -35,6 +35,7 @@ const KNOWN_CONTROLS: Record<string, ControlDef> = {
   light_off: { id: "light_off", label: "Light off", kind: "action", group: "accessory" },
 };
 import type { DriverManifest } from "./manifest.js";
+import { statusFromModel } from "./rrf-object-model.js";
 import { machineFetch } from "./machine-fetch.js";
 import { frameFromAddress } from "../camera-frame.js";
 import { REQUEST_TIMEOUT_MS, uploadTimeoutMs } from "./timeouts.js";
@@ -133,7 +134,16 @@ export class DeclarativeDriver implements MachineDriver {
     });
   }
 
+  /** The same report from the board's object model, or null when this read is
+   *  not an `rr_status` one or the board has no model (2.x). */
+  private async fromObjectModel(method: string, path: string): Promise<Record<string, unknown> | null> {
+    if (this.manifest.objectModel !== "rrf" || method !== "GET" || !path.startsWith(`${this.base}/rr_status?`)) return null;
+    return statusFromModel((q) => this.req("GET", this.base + q));
+  }
+
   private async json(method: string, path: string, init?: RequestInit, timeoutMs?: number): Promise<unknown> {
+    const model = await this.fromObjectModel(method, path);
+    if (model) return model;
     const res = await this.req(method, path, init, timeoutMs);
     if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
     return res.status === 204 ? null : res.json().catch(() => null);
@@ -142,7 +152,9 @@ export class DeclarativeDriver implements MachineDriver {
   // ── MachineDriver ───────────────────────────────────────────────────────
   async testConnection(): Promise<ConnectionResult> {
     try {
-      const res = await this.req(this.manifest.test.method, this.path(this.manifest.test.path));
+      const url = this.path(this.manifest.test.path);
+      if (await this.fromObjectModel(this.manifest.test.method, url)) return { ok: true, capabilities: { routing: !!this.manifest.routing } };
+      const res = await this.req(this.manifest.test.method, url);
       return { ok: res.ok, detail: res.ok ? undefined : `status ${res.status}`, capabilities: { routing: !!this.manifest.routing } };
     } catch (e) {
       return { ok: false, detail: (e as Error).message, capabilities: { routing: false } };

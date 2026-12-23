@@ -383,6 +383,8 @@ export function PartsListPage() {
   // Established tables (>25 rows) and saved views keep the full/declared grid.
   const [showAllCols, setShowAllCols] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  // On a phone the data tools, the view switch and Lent out sit behind the one menu: eight controls filled half the first screen before the first item (#10047).
+  const phone = useIsPhone();
   const sparse = !viewFields && partItems.length > 0 && partItems.length <= 25 && !showAllCols;
   const filledCols = sparse
     ? customCols.filter((c) =>
@@ -690,12 +692,12 @@ export function PartsListPage() {
         )}
         <div className="ml-auto" />
         {(byPlace || partItems.some((p) => p.holdings)) && <ByPlaceToggle byPlace={byPlace} onChange={setByPlace} />}
-        <ViewModeToggle mode={viewMode} onChange={setViewMode} />
+        {!phone && <ViewModeToggle mode={viewMode} onChange={setViewMode} />}
         {/* On a skinned table (an app's Yarn, a pantry) the data tools sit
             behind one button: five bordered buttons stacked above the first
             row on a phone before any yarn was visible (2026-09-02). The base
             inventory list keeps them inline; it is a workbench, not an app. */}
-        {instance ? (
+        {instance || phone ? (
           <div className="relative">
             <button
               type="button"
@@ -713,6 +715,12 @@ export function PartsListPage() {
                 className="absolute right-0 z-20 mt-1 flex min-w-[200px] flex-col gap-1 rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-1 shadow-lg"
                 onClick={() => setToolsOpen(false)}
               >
+            {phone && <ViewModeToggle mode={viewMode} onChange={setViewMode} />}
+            {phone && (
+              <Link to="/lent-out" className="rounded-md border border-line dark:border-slate-700 text-content dark:text-mortar-200 text-sm font-medium px-3 py-2 flex items-center gap-1.5">
+                Lent out
+              </Link>
+            )}
             <button
               type="button"
               onClick={() => setUnplacedStocktake(true)}
@@ -809,7 +817,7 @@ export function PartsListPage() {
         )}
           </>
         )}
-        <Link to="/lent-out" className="min-h-11 rounded-md border border-line px-3 py-2 text-sm text-muted hover:text-accent">Lent out</Link>
+        {!phone && <Link to="/lent-out" className="min-h-11 rounded-md border border-line px-3 py-2 text-sm text-muted hover:text-accent">Lent out</Link>}
         {/* Scan into THIS instance — lands the scanned item in the yarn table
             (core-scan is always on). The /scan page reads the target params. */}
         {instance && (
@@ -1560,6 +1568,7 @@ function PartsTable({
         {items.map((p) => (
           <div
             key={p.id}
+            data-testid="stock-card"
             onClick={rowOpen(() => navigate(`${basePath}/parts/${p.id}`))}
             className="group/row rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-3 cursor-pointer hover:border-cobble-300 dark:hover:border-cobble-700 transition"
           >
@@ -1578,6 +1587,7 @@ function PartsTable({
                 values={p.metadata as Record<string, unknown> | null}
               />
               <div className="flex-1 min-w-[min(12rem,100%)]">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="stock-card-name">
                 <EditableCell
                   def={nativeDef("name", "Name", "text", true)}
                   value={p.name}
@@ -1594,12 +1604,25 @@ function PartsTable({
                     {p.title ?? p.name}
                   </Link>
                 </EditableCell>
+                {/* "low" belongs to the name: on its own line it cost a line of the screen (#10047). */}
+                {!p.rollup && p.low_stock && (
+                  <>
+                    <span className="inline-flex items-center gap-1 text-[10px] text-ember-500 border border-ember-200 dark:border-ember-800 rounded px-1.5 py-0.5">
+                      <AlertTriangle size={10} /> low
+                    </span>
+                    <AddToListButton kind={entityKind} id={p.id} />
+                  </>
+                )}
+                </div>
                 <LentChip metadata={p.metadata} wrap />
                 {p.manufacturer && !hide("manufacturer") && (
                   <span className="ml-2 text-[11px] text-faint dark:text-slate-500">
                     {p.manufacturer}
                   </span>
                 )}
+              </div>
+              {/* The figures take the card's full width, under the picture, so a quantity with its stepper and its minimum share one line (#10047). */}
+              <div className="basis-full w-full min-w-0">
                 {/* Same edits as the desktop table — a phone is where "just
                     change the number" matters most, so the card isn't a
                     read-only summary you have to open the record to act on. */}
@@ -1627,15 +1650,15 @@ function PartsTable({
                       {openUnitsLabel(p.open_units, fmt) ? ` + ${openUnitsLabel(p.open_units, fmt)}` : ""}
                     </span>
                   )}
-                  {showQty && !isAssorted(p) && !p.rollup && !listStockReading(p.stock) && (
+                  {showQty && !isAssorted(p) && !p.rollup && !listStockReading(p.stock) && fmt(availableOnHand(p)) !== fmt(Number(p.qty)) && (
                     <span title="Derived from what is on hand (open units included) minus what's allocated">
                       avail {fmt(availableOnHand(p))}
                     </span>
                   )}
-                  {showMin && !p.rollup && (
+                  {showMin && !p.rollup && p.min_qty != null && (
                     <span className="inline-flex items-center gap-1">
                       min
-                      <span className="w-14">
+                      <span className="w-14 [&_button]:inline-flex [&_button]:items-center [&_[role=button]]:flex [&_[role=button]]:items-center [&_input]:text-center">
                         <EditableCell
                           def={nativeDef("min_qty", fp.label("min_qty", PART_FIELD_LABELS.min_qty), "number")}
                           value={p.min_qty}
@@ -1644,7 +1667,7 @@ function PartsTable({
                       </span>
                     </span>
                   )}
-                  {showCategory && (
+                  {showCategory && (p.category_id != null || !!p.category_name) && (
                     <span className="min-w-[5rem]">
                       <EditableCell
                         def={nativeDef("category_id", fp.label("category", "Category"), "text")}
@@ -1655,7 +1678,7 @@ function PartsTable({
                       />
                     </span>
                   )}
-                  {showLocation && !p.rollup && (
+                  {showLocation && !p.rollup && (p.location_id != null || !!p.location_name) && (
                     <span className="inline-flex items-center gap-1 min-w-[5rem]">
                       @
                       {p.location_id == null && p.location_name ? (
@@ -1681,14 +1704,6 @@ function PartsTable({
                 )}
                 <div className="mt-1 flex flex-wrap gap-1">
                   <InstalledChip p={p} />
-                  {!p.rollup && p.low_stock && (
-                    <>
-                      <span className="inline-flex items-center gap-1 text-[10px] text-ember-500 border border-ember-200 dark:border-ember-800 rounded px-1.5 py-0.5">
-                        <AlertTriangle size={10} /> low
-                      </span>
-                      <AddToListButton kind={entityKind} id={p.id} />
-                    </>
-                  )}
                   {warrantyChip(p.warranty_days_until, p.lifetime_warranty)}
                   {p.insured && (
                     <span className="inline-flex items-center gap-1 text-[10px] text-accent border border-cobble-200 dark:border-cobble-800 rounded px-1.5 py-0.5">
@@ -2023,6 +2038,20 @@ function useByPlace(kind: string): [boolean, (v: boolean) => void] {
 
 /** "By item" (a card per thing, its places nested) or "By place" (a line per
  *  place). Shown once something is kept in more than one place. */
+function useIsPhone(): boolean {
+  const query = "(max-width: 639px)";
+  const [phone, setPhone] = useState(() => typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(query).matches);
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const m = window.matchMedia(query);
+    const on = () => setPhone(m.matches);
+    on();
+    m.addEventListener("change", on);
+    return () => m.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
 function ByPlaceToggle({ byPlace, onChange }: { byPlace: boolean; onChange: (v: boolean) => void }) {
   const btn = (active: boolean) =>
     "px-2 py-1 text-[11px] transition " +

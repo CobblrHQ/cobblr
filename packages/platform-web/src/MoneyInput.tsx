@@ -11,7 +11,6 @@ import {
   currencySymbol,
   moneyForStorage,
   moneyInputText,
-  parseMoneyAmount,
   type MoneyStorage,
 } from "@cobblr/platform-contract/money";
 
@@ -56,7 +55,7 @@ export function MoneyInput({
 
   const read = (text: string): { ok: true; stored: number | null } | { ok: false } => {
     if (!text.trim()) return { ok: true, stored: null };
-    const stored = storage === "amount" ? parseMoneyAmount(text) : moneyForStorage(text, storage);
+    const stored = moneyForStorage(text, storage);
     return stored === null ? { ok: false } : { ok: true, stored };
   };
   const commit = () => {
@@ -67,7 +66,7 @@ export function MoneyInput({
     }
     setBad(false);
     setDraft(moneyInputText(r.stored, storage, undefined, selectedCurrency));
-    const before = shown.trim() ? storage === "amount" ? parseMoneyAmount(shown) : moneyForStorage(shown, storage) : null;
+    const before = shown.trim() ? moneyForStorage(shown, storage) : null;
     // Text that is no amount also reads as null, and emptying that box is still a change.
     if (r.stored === before && (before !== null || !shown.trim())) return;
     onCommit(r.stored);

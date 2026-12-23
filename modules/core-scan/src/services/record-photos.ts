@@ -332,14 +332,14 @@ export async function findPictureFor(
   id: string,
   seams: FindSeams = { describe: derivedQueryFor, search: pictureOptions, curated: curatedImageUrl },
 ): Promise<{ url: string; query: string } | null | "refused"> {
-  const { query, name, brand } = await seams.describe(orgId, kind, id);
+  const { query, unitless, name, brand } = await seams.describe(orgId, kind, id);
   if (!query) return null;
   const curated = await seams.curated?.(query);
   if (curated) return { url: curated, query };
-  const { items, throttled } = await seams.search({ query, brand, limit: 8 });
+  const { items, throttled, searched } = await seams.search({ query, unitless, brand, limit: 8 });
   if (!items.length && throttled) return "refused";
   const url = pickPhotoOf(items, { name: name ?? query, brand })?.url ?? null;
-  return url ? { url, query } : null;
+  return url ? { url, query: searched ?? query } : null;
 }
 
 const REAL: SuggestDeps = {

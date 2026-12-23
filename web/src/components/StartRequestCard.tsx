@@ -41,10 +41,10 @@ export function StartRequestCard({ slug, entries }: { slug: string; entries: Ent
             <div className="font-medium break-words">{e.title}</div>
             {e.when && <div className="text-xs text-faint dark:text-slate-400">{e.when}</div>}
             {e.body && <p className="text-xs whitespace-pre-wrap break-words text-content dark:text-mortar-100">{e.body}</p>}
-            {!e.action?.setting_request && <p className="text-xs text-faint dark:text-slate-400">Start only when the bed is clear. It lapses in 30 minutes.</p>}
+            {!e.action?.setting_request && <p className="text-xs text-faint dark:text-slate-400">{e.action?.bed ? "Look at the bed first: your press is your word that it is clear. It lapses in a day." : "Start only when the bed is clear. It lapses in 30 minutes."}</p>}
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy === e.id} onClick={() => void answer(e, "start")} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">{e.action?.setting_request ? "Approve" : "Start"}</button>
-              <button type="button" disabled={busy === e.id} onClick={() => void answer(e, "decline")} className="min-h-11 rounded-lg border border-line dark:border-slate-600 px-4 text-sm">{e.action?.setting_request ? "Decline" : "Don't start"}</button>
+              <button type="button" disabled={busy === e.id} onClick={() => void answer(e, "start")} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">{e.action?.setting_request ? "Approve" : e.action?.bed ? "Bed is clear, start it" : "Start"}</button>
+              <button type="button" disabled={busy === e.id} onClick={() => void answer(e, "decline")} className="min-h-11 rounded-lg border border-line dark:border-slate-600 px-4 text-sm">{e.action?.setting_request ? "Decline" : e.action?.bed ? "Not now" : "Don't start"}</button>
             </div>
           </li>
         ))}

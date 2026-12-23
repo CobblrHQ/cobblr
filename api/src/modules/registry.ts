@@ -13,6 +13,17 @@ export interface RegisteredModule {
   rootPath: string;
 }
 
+/** Modules the server's own settings kept out at boot (experimental ones when
+ *  COBBLR_DISABLE_EXPERIMENTAL_MODULES is set), so the module picker can say
+ *  why one is missing instead of showing nothing. */
+const keptOut: Array<{ name: string; displayName: string; reason: string }> = [];
+export function noteKeptOut(entry: { name: string; displayName: string; reason: string }): void {
+  keptOut.push(entry);
+}
+export function listKeptOut(): ReadonlyArray<{ name: string; displayName: string; reason: string }> {
+  return keptOut;
+}
+
 const registry = new Map<string, RegisteredModule>();
 const aliases = new Map<string, string>();
 

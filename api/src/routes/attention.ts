@@ -17,7 +17,7 @@ import { listApprovals } from "../platform/assistant-approvals.js";
 import { listTidySuggestions } from "../platform/tidy-suggestions.js";
 import type { TidyCandidate } from "@cobblr/platform-contract";
 import { Router } from "express";
-import { readAttentionCollection } from "./attention-reads.js";
+import { readAs, readAttentionCollection } from "./attention-reads.js";
 import { requireAuth } from "../auth/middleware.js";
 import { signSession } from "../auth/jwt.js";
 import { withTenant } from "../middleware/tenant.js";
@@ -34,11 +34,9 @@ import { membersBorrowCard } from "../platform/members-borrow-card.js";
 import { readFirstCard } from "../platform/read-first-card.js";
 import { meta } from "../db/meta.js";
 import { daysUntil } from "@cobblr/platform-contract/day";
-import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
 
 export const attentionRouter = Router({ mergeParams: true });
 
-const INTERNAL_API = selfOrigin();
 const DUE_RE = /(renew|expir|due|refill|return|service|maintain|deadline)/i;
 const WINDOW_DAYS = 30;
 const INSTANCE_CAP = 15;
@@ -112,22 +110,6 @@ interface AttentionRow {
   all_ids?: string[];
 }
 
-/** One source the feed is made of, read over the api as the caller. Under View
- *  as the caller is the operator and the member is named by X-Impersonation, so
- *  it is forwarded: without it every read is the operator's, who is no member of
- *  the workspace, each is refused, and the feed reads as nothing (#9274). */
-async function readAs<T>(path: string, token: string, viewing: string | undefined): Promise<T | null> {
-  try {
-    const res = await apiFetch(`${INTERNAL_API}/api/v1${path}`, {
-      headers: { Authorization: `Bearer ${token}`, ...(viewing ? { "X-Impersonation": viewing } : {}) },
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
-  }
-}
-
 attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
   try {
     const slug = String(req.params.slug);
@@ -138,38 +120,47 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
     // request only; what leaves is the feed, which they may read in any case.
     const token = req.session?.app_scope ? await signSession(req.session.id) : (req.headers.authorization ?? "").replace(/^Bearer\s+/i, "");
     const viewing = req.header("X-Impersonation");
-    const j = <T,>(path: string, bearer: string) => readAs<T>(path, bearer, viewing);
+    // The parts of the feed that could not be read, and the collections read
+    // only in part: said in the answer, never left to look like "nothing".
+    const unavailable = new Set<string>();
+    const partial = new Set<string>();
+    const j = <T,>(path: string, bearer: string, part?: string) => readAs<T>(path, bearer, viewing, part ? () => { unavailable.add(part); } : undefined);
+    const soft = <T,>(part: string, read: Promise<T[]>): Promise<T[]> => read.catch(() => { unavailable.add(part); return [] as T[]; });
     const rows: AttentionRow[] = [];
     const sources = {
       inbox: j<{ items: Array<{ id: string }> }>(
         `/orgs/${slug}/modules/core-scan/inbox?status=pending`,
         token,
+        "the capture inbox",
       ),
-      waiting: listShareEdits(req.tenant!.org.id, { open: true }, 500).catch(() => []),
-      added: listAdditions(req.tenant!.org.id).catch(() => []),
+      waiting: soft("suggested edits", listShareEdits(req.tenant!.org.id, { open: true }, 500)),
+      added: soft("additions to a share", listAdditions(req.tenant!.org.id)),
       wantPhoto: j<{
         items: Array<{ id: string; suggested_name: string | null }>;
         total?: number;
-      }>(`/orgs/${slug}/modules/core-scan/inbox?triage=photo_wanted&limit=8`, token),
+      }>(`/orgs/${slug}/modules/core-scan/inbox?triage=photo_wanted&limit=8`, token, "captures waiting for a photo"),
       instances: j<{
         items: Array<{ module_name: string; instance_name: string; display_name: string; is_default: boolean }>;
-      }>(`/orgs/${slug}/instances`, token),
+      }>(`/orgs/${slug}/instances`, token, "your collections"),
       tasks: j<{ items: Array<{ id: string; title: string; status: string; due_date: string | null }> }>(
         `/orgs/${slug}/modules/projects/tasks?limit=${ITEM_CAP}`,
         token,
+        "tasks",
       ),
-      loans: listOpenLoans(req.tenant!.org.id).catch(() => []),
-      starts: req.session ? listApprovals(req.tenant!.org.id, req.session.id).catch(() => []) : Promise.resolve([]),
+      loans: soft("loans", listOpenLoans(req.tenant!.org.id)),
+      starts: req.session ? soft("requests from your assistants", listApprovals(req.tenant!.org.id, req.session.id)) : Promise.resolve([]),
       maint: j<{
         items: Array<{ id: string; name: string; entity_module: string; entity_type: string; entity_id: string; entity_title?: string | null; scheduled_at: string | null; schedule_id?: string | null }>;
-      }>(`/orgs/${slug}/modules/core-maintenance/entries?kind=scheduled&due_within_days=${WINDOW_DAYS}&limit=${ITEM_CAP}`, token),
+      }>(`/orgs/${slug}/modules/core-maintenance/entries?kind=scheduled&due_within_days=${WINDOW_DAYS}&limit=${ITEM_CAP}`, token, "maintenance"),
       fleet: j<{ connections: Array<{ connection_id: string; devices: Array<{ id: string; name: string; needs_attention: { reason: string } | null }> }> }>(
         `/orgs/${slug}/modules/digifab/fleet`,
         token,
+        "the printer fleet",
       ),
       failed: j<{ items: Array<{ file_ref: string; updated_at: string }> }>(
         `/orgs/${slug}/modules/digifab/jobs?status=failed&limit=25`,
         token,
+        "failed prints",
       ),
     };
     {
@@ -207,7 +198,7 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
         entries: waitingStarts.map((r) => ({
           id: r.id,
           title: r.title,
-          action: { [r.kind === "setting" ? "setting_request" : "start_request"]: r.id },
+          action: { [r.kind === "setting" ? "setting_request" : "start_request"]: r.id, ...(r.bed ? { bed: "1" } : {}) },
           when: `asked by ${r.assistant}`,
           ...(r.words || r.note ? { body: [r.words ? `The assistant says you said: “${r.words}”` : "", r.note ?? ""].filter(Boolean).join("\n") } : {}),
         })),
@@ -273,7 +264,9 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
     }
 
     const instances = await sources.instances;
-    const domain = instancesToAsk(instances?.items ?? [], hasPrimaryRouter).slice(0, INSTANCE_CAP);
+    const askable = instancesToAsk(instances?.items ?? [], hasPrimaryRouter);
+    const domain = askable.slice(0, INSTANCE_CAP);
+    for (const left of askable.slice(INSTANCE_CAP)) partial.add(left.display_name);
 
     const now = Date.now();
     // By DAY, the way the schedule beside this feed reads a date, and on the
@@ -284,9 +277,10 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
 
     await Promise.all(
       domain.map(async (inst) => {
-        const collectionRead = await readAttentionCollection(req.tenant!.org.id, slug, inst, ITEM_CAP, (path) => j(path, token));
+        const collectionRead = await readAttentionCollection(req.tenant!.org.id, slug, inst, ITEM_CAP, (path) => j(path, token, inst.display_name));
         if (!collectionRead) return;
         const { recordKind, rowsOf, defs } = collectionRead;
+        if (collectionRead.partial) partial.add(inst.display_name);
         const route = inst.is_default ? `/${inst.module_name}` : `/instances/${inst.instance_name}`;
         const recordOf = (id: string, name: string) => ({ kind: recordKind, id, name });
 
@@ -652,7 +646,7 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
     // pending scans → upcoming.
     const rank = { start_requests: -1, tidy: 5, members_borrow: 4, read_first: 3, overdue: 0, due_today: 1, low_stock: 2, unreadable_date: 3, suggested_edits: 4, photo_wanted: 5, pending_scans: 6, upcoming: 7 } as const;
     rows.sort((a, b) => rank[a.kind] - rank[b.kind] || b.count - a.count);
-    res.json({ items: rows });
+    res.json({ items: rows, unavailable: [...unavailable], partial: [...partial] });
   } catch (err) {
     next(err);
   }

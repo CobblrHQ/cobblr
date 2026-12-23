@@ -107,10 +107,12 @@ function Composer({ kind, id, recordTitle }: { kind: string; id: string; recordT
       return api.updateActionLabel(existing.id, { buttons: [...existing.buttons, button] });
     },
     onSuccess: async (label) => {
-      await api.printActionLabel(label.id).catch(() => undefined);
+      let notQueued: string | null = null;
+      await api.printActionLabel(label.id).catch((e) => { notQueued = errorSentence(e, "The print queue refused it."); });
       void qc.invalidateQueries({ queryKey: ["action-labels", orgSlug] });
       void qc.invalidateQueries({ queryKey: ["labels-queue"] });
-      toast.success(`“${label.title}” is in the print queue.`);
+      if (notQueued) toast.error(`“${label.title}” was made but is not in the print queue: ${notQueued}`);
+      else toast.success(`“${label.title}” is in the print queue.`);
       navigate("/labels/action", { replace: true });
     },
     onError: (e) => toast.error(errorSentence(e, "Couldn't make the label.")),

@@ -2257,8 +2257,12 @@ export function ScanCameraPage() {
         if (intent) {
           earlyIntentRef.current = null;
           if (intent === "discard") {
-            await api.discardScanItem(activeSlug, it.id).catch(() => {});
-            showFilingNote("Discarded.");
+            try {
+              await api.discardScanItem(activeSlug, it.id);
+              showFilingNote("Discarded.");
+            } catch (e) {
+              noteError(e); // still in the inbox: say so, never "Discarded."
+            }
             void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
           } else {
             armFor(it, intent === "photo" ? (it.source_kind === "photo" ? "append" : "catalog") : "retake");

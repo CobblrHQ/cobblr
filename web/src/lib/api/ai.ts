@@ -213,6 +213,8 @@ export interface AiProvider {
   config: Record<string, unknown>;
   enabled: boolean;
   monthly_budget_cents: number | null;
+  /** What this connection has cost since the first of the month. */
+  spent_this_month_cents?: number;
   /** Null for a row never checked. */
   verification?: ConnectionVerification | null;
   created_at: string;

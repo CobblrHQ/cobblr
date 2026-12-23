@@ -7,10 +7,24 @@ import { devMode } from "../platform/dev-mode.js";
 // Precedence:
 //   1. Explicit PUBLIC_SIGNUP_ENABLED true/1/yes → open.
 //   2. Explicit false/0/no → closed.
-//   3. Unset → closed, unless the dev switch (COBBLR_DEV_TOKENS) is on (failure-safe).
+//   3. "first" → open until the first account exists, then closed: the
+//      self-host templates ship it, so an instance nobody closed by hand does
+//      not stay open to the whole internet after its owner signed up.
+//   4. Unset → closed, unless the dev switch (COBBLR_DEV_TOKENS) is on (failure-safe).
+
+let anAccountExists = false;
+/** Called when an account row is made and at boot when one is found: ends the window "first" leaves open. */
+export function noteAnAccountExists(): void {
+  anAccountExists = true;
+}
+/** Test seam: forget that an account exists. */
+export function resetAccountSeen(): void {
+  anAccountExists = false;
+}
 
 export function publicSignupEnabled(): boolean {
   const raw = process.env.PUBLIC_SIGNUP_ENABLED?.toLowerCase();
+  if (raw === "first") return !anAccountExists;
   if (raw === "true" || raw === "1" || raw === "yes") return true;
   if (raw === "false" || raw === "0" || raw === "no") return false;
   return devMode();

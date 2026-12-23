@@ -64,7 +64,7 @@ export function formatMoney(c: Cents, opts: { currency?: string | null; locale?:
 
 /** Money as it is typed: "4300", "4,300", "$4,300.00", "12.5", "€ 12,50".
  *  Null for text that is not an amount. A comma followed by exactly three
- *  digits groups thousands; followed by one or two, it is the decimal point. */
+ *  digits groups thousands, unless the group starts with 0 (0,125 is 0.125); followed by one or two, it is the decimal point. */
 export function parseMoney(input: unknown): Cents | null {
   if (input && typeof input === "object") {
     const value = readMoney(input);
@@ -81,7 +81,7 @@ export function parseMoneyAmount(input: unknown): number | null {
   if (!s) return null;
   const negative = /^-|^\(.*\)$/.test(s);
   s = s.replace(/^-|[()]/g, "");
-  if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) s = s.replace(/,/g, "");
   else if (/^\d{1,3}(\.\d{3})+,\d{1,3}$/.test(s)) s = s.replace(/\./g, "").replace(",", ".");
   else if (/^\d+,\d{1,3}$/.test(s)) s = s.replace(",", ".");
   if (!/^(\d+(\.\d*)?|\.\d+)$/.test(s)) return null;
@@ -192,6 +192,13 @@ export function formatUnitPrice(value: unknown, opts: { currency?: string | null
 /** A typed amount as the value its field stores: cents for a cents column,
  *  the amount for everything else. Null for text that is not an amount. */
 export function moneyForStorage(input: unknown, storage: MoneyStorage): number | null {
+  // An amount column keeps exactly what was typed: a unit price under a cent
+  // ($0.0042) or a third decimal (1.234 KWD) is not rounded to cents. Rounding
+  // belongs to a total shown, never to the price that is stored.
+  if (storage === "amount") {
+    if (input && typeof input === "object") return readMoney(input)?.amount ?? null;
+    return parseMoneyAmount(input);
+  }
   const c = parseMoney(input);
   if (c === null) return null;
   return storage === "cents" ? c : amountOf(c);

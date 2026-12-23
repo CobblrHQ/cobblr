@@ -3,6 +3,7 @@ type: feature
 scope: files
 date: 2026-12-21
 docs_target: docs/user-guide/files.md#3.4 Files (foundational)
+docs_published: 2026-12-23
 ---
 
 Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.

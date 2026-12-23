@@ -5,7 +5,7 @@
 // EntityThumb and EntityTile both use this so the photo handling
 // stays consistent across list and gallery views.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { drawablePicture } from "@cobblr/platform-contract/safe-href";
 import { reportBrokenPicture } from "./brokenPictures";
 
@@ -151,12 +151,16 @@ export function reloadPicture(src: string): boolean {
  *  `data:` value, plain http from elsewhere, or another site's address with no
  *  scheme shows the record's initial instead, so a row saved before the rule
  *  is never loaded (#4115). */
-export function useImageSrc(given?: string | null): string | null {
+export function useImageSrc(given?: string | null, onUnavailable?: () => void): string | null {
   const src = drawablePicture(given, typeof window !== "undefined" ? window.location.origin : undefined);
-  return useResolvedSrc(src);
+  return useResolvedSrc(src, onUnavailable);
 }
 
-function useResolvedSrc(src: string | null): string | null {
+function useResolvedSrc(src: string | null, onUnavailable?: () => void): string | null {
+  // The caller is told when a fetched picture will not come, which a null
+  // alone cannot say: it is also what "still loading" looks like.
+  const unavailable = useRef(onUnavailable);
+  unavailable.current = onUnavailable;
   const [resolved, setResolved] = useState<string | null>(() => {
     if (!src) return null;
     if (!needsAuth(src)) return src;
@@ -174,15 +178,15 @@ function useResolvedSrc(src: string | null): string | null {
     let cancelled = false;
     const h = hold(src);
     const listen = (url: string | null) => {
-      if (!cancelled) setResolved(url);
+      if (cancelled) return;
+      setResolved(url);
+      if (!url) unavailable.current?.();
     };
     h.listeners.add(listen);
     if (h.url) setResolved(h.url);
     else {
       setResolved(null);
-      void h.pending?.then((url) => {
-        if (!cancelled) setResolved(url);
-      });
+      void h.pending?.then(listen);
     }
     return () => {
       cancelled = true;

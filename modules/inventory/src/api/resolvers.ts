@@ -20,6 +20,8 @@ import { annotateInstalled } from "./installed.js";
 import { capacitySourceField } from "../consumption-unit.js";
 import { UNIT_OF_KEY, openUnitsFor, openUnitsSummary, onHandCount, isLowStock } from "../on-hand.js";
 import { availableOnHand } from "../stock-derived.js";
+import { holdTarget, type StockHold } from "@cobblr/platform-contract/stock-free";
+import { HOLDING_OF } from "@cobblr/platform-contract/holdings";
 
 let registered = false;
 
@@ -106,13 +108,14 @@ export function registerInventoryResolvers(): void {
       (async () => (await groupListRows(db, groupedQ, await withOpenRemainders(orgId, query, instance))) ?? await sortedQ.limit(limit).offset(offset).execute())(),
       hideUnavailable ? Promise.resolve(null) : q.clearSelect().select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirst(),
     ]);
-    const [names, places, left, held, opened, inst] = await Promise.all([
+    const [names, places, left, held, opened, inst, figures] = await Promise.all([
       categoryNames(db, rows),
       locationNames(orgId, rows),
       remainingFor(orgId, db, rows),
       reservedFor(db, rows),
       openUnitsFor(db, rows.map((r) => r.id)),
       annotateInstalled(orgId, rows.map((r) => ({ id: r.id, qty: Number(r.qty), approximate_qty: r.approximate_qty == null ? null : Number(r.approximate_qty) }))),
+      stockFiguresFor(orgId, db, rows),
     ]);
     const areas = await sheetViews(db, rows);
     const stocks = await stockViews(db, rows);
@@ -122,7 +125,7 @@ export function registerInventoryResolvers(): void {
         const base = withReserved(toResolvedPart(r, names.get(r.category_id ?? "") ?? null, places.get(r.id) ?? null, left.get(r.id) ?? null), r, held, opened);
         const sheet = areas.get(r.id);
         const stock = stocks.get(r.id);
-        const e = { ...base, fields: { ...base.fields, stock, stock_used: stock?.used ?? 0, ...(sheet ? { sheet_geometry: sheet } : {}) } };
+        const e = { ...base, fields: { ...base.fields, ...figures.get(r.id), stock, stock_used: stock?.used ?? 0, ...(sheet ? { sheet_geometry: sheet } : {}) } };
         const i = instOf.get(r.id);
         return i ? { ...e, fields: { ...e.fields, installed_qty: i.installed_qty, spare_qty: i.spare_qty, installed_in: i.installed_in } } : e;
       })
@@ -173,7 +176,7 @@ export function registerInventoryResolvers(): void {
 async function resolvePartRows(orgId: string, db: Kysely<InventoryDB>, rows: Array<Selectable<InventoryDB["inventory_parts"]>>): Promise<Map<string, ResolvedEntity>> {
   const out = new Map<string, ResolvedEntity>();
   if (!rows.length) return out;
-  const [categories, places, remaining, readiness, sheets, stocks, held, opened] = await Promise.all([
+  const [categories, places, remaining, readiness, sheets, stocks, held, opened, figures] = await Promise.all([
     categoryNames(db, rows),
     locationNames(orgId, rows),
     remainingFor(orgId, db, rows),
@@ -182,6 +185,7 @@ async function resolvePartRows(orgId: string, db: Kysely<InventoryDB>, rows: Arr
     stockViews(db, rows),
     reservedFor(db, rows),
     openUnitsFor(db, rows.map((r) => r.id)),
+    stockFiguresFor(orgId, db, rows),
   ]);
   for (const row of rows) {
     const resolved = withReserved(toResolvedPart(row, categories.get(row.category_id ?? "") ?? null, places.get(row.id) ?? null, remaining.get(row.id) ?? null), row, held, opened);
@@ -189,7 +193,7 @@ async function resolvePartRows(orgId: string, db: Kysely<InventoryDB>, rows: Arr
     if (ready) resolved.fields.storage_readiness = ready;
     const sheet = sheets.get(row.id);
     const stock = stocks.get(row.id);
-    out.set(row.id, { ...resolved, fields: { ...resolved.fields, stock, stock_used: stock?.used ?? 0, ...(sheet ? { sheet_geometry: sheet } : {}) } });
+    out.set(row.id, { ...resolved, fields: { ...resolved.fields, ...figures.get(row.id), stock, stock_used: stock?.used ?? 0, ...(sheet ? { sheet_geometry: sheet } : {}) } });
   }
   return out;
 }
@@ -226,6 +230,45 @@ async function reservedFor(db: Kysely<InventoryDB>, rows: readonly { id: string 
     .groupBy("part_id")
     .execute();
   return new Map(sums.map((x) => [x.part_id, Number(x.held)]));
+}
+
+/** What every other module needs to answer "how many are free for this"
+ *  (stock-free.ts): what is held, by what it is held for, and what the thing
+ *  holds across every place it is kept (a card at the closet with 0 and 40 on
+ *  an ambulance is 40, not 0). Two statements for the page, the second only
+ *  when a row is a card with places. */
+async function stockFiguresFor(
+  orgId: string,
+  db: Kysely<InventoryDB>,
+  rows: ReadonlyArray<{ id: string; qty: string; instance: string }>,
+): Promise<Map<string, { holds: StockHold[]; stock_total: number }>> {
+  const out = new Map<string, { holds: StockHold[]; stock_total: number }>();
+  if (rows.length === 0) return out;
+  const ids = rows.map((r) => r.id);
+  const held = await db
+    .selectFrom("inventory_allocations")
+    .select(["part_id", "target_module", "target_entity_type", "target_entity_id", sql<string>`sum(qty)`.as("qty")])
+    .where("status", "=", "reserved")
+    .where("part_id", "in", ids)
+    .groupBy(["part_id", "target_module", "target_entity_type", "target_entity_id"])
+    .execute();
+  const holdsOf = new Map<string, StockHold[]>();
+  for (const h of held) holdsOf.set(h.part_id, [...(holdsOf.get(h.part_id) ?? []), { qty: Number(h.qty), target: holdTarget(h.target_module, h.target_entity_type, h.target_entity_id) }]);
+  const places = new Map<string, number>();
+  const byKind = new Map<string, string[]>();
+  for (const r of rows) {
+    const kind = r.instance === "inventory" || !r.instance ? "inventory:part" : `${r.instance}:item`;
+    byKind.set(kind, [...(byKind.get(kind) ?? []), r.id]);
+  }
+  for (const [kind, cardIds] of byKind) {
+    const pairs = await platform().pairings.findByTargets({ orgId, sourceKind: kind, targetKind: kind, targetIds: cardIds, relationshipKind: HOLDING_OF });
+    if (!pairs.length) continue;
+    const qtys = await db.selectFrom("inventory_parts").select(["id", "qty"]).where("id", "in", pairs.map((p) => p.sourceId)).execute();
+    const qtyOf = new Map(qtys.map((q) => [q.id, Number(q.qty)]));
+    for (const p of pairs) places.set(p.targetId, (places.get(p.targetId) ?? 0) + (qtyOf.get(p.sourceId) ?? 0));
+  }
+  for (const r of rows) out.set(r.id, { holds: holdsOf.get(r.id) ?? [], stock_total: Math.round((Number(r.qty) + (places.get(r.id) ?? 0)) * 1e9) / 1e9 });
+  return out;
 }
 
 /** A part's record carries its instance and the stock figures the parts list

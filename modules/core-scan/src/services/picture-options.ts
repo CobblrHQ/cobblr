@@ -20,8 +20,10 @@
 //      came back empty ("Lidl Chicken Breast" is empty, "Chicken Breast" is
 //      not; the shop still ranks);
 //   4. the library, for packaged goods too, when the engine refused;
-//   5. `throttled: true` when the engine refused, so the caller says "busy"
-//      and never "no picture of this product".
+//   5. `throttled: true` when anything did not answer, so the caller says
+//      "busy" and never "no picture of this product".
+// An answered but empty engine is asked again without the unit number, then
+// for the plain thing, and then the library is (#10058).
 
 import {
   searchImages as engineSearch,
@@ -44,6 +46,9 @@ export interface PictureOptionsAsk {
   /** The engine's phrase without the shop, for the second ask. Defaults to
    *  the query with the brand words removed. */
   plainQuery?: string | null;
+  /** The derived phrase without the "#2" that says which of several it is,
+   *  asked when the first came back empty. Never set for a typed phrase. */
+  unitless?: string | null;
   /** Ranks. Removed from the library ask and the second engine ask. */
   brand?: string | null;
   color?: string | null;
@@ -54,6 +59,8 @@ export interface PictureOptionsAsk {
 
 export interface PictureOptions {
   items: DdgImageResult[];
+  /** The phrase the pictures answer: what a search box shows. */
+  searched: string;
   /** The engine refused or could not be reached. Distinct from an empty
    *  answer: it says nothing about the product. */
   throttled: boolean;
@@ -146,9 +153,11 @@ export function overlaid(sources: PictureSources): PictureSources {
 
 export async function pictureOptions(ask: PictureOptionsAsk, sources: PictureSources = liveSources()): Promise<PictureOptions> {
   const { query, brand = null, color = null, fresh = false, limit = 12 } = ask;
-  const name = ask.name?.trim() || withoutWords(query, brand);
-  const plainQuery = ask.plainQuery?.trim() || withoutWords(query, brand);
+  const unitless = ask.unitless?.trim() || query;
+  const name = ask.name?.trim() || withoutWords(unitless, brand);
+  const plainQuery = ask.plainQuery?.trim() || withoutWords(unitless, brand);
   let throttled = false;
+  let libraryFailed = false;
   // A stock agency's preview is watermarked by design and is never offered
   // (stock-preview.ts, #3804). Dropped as it arrives, so the next result ranks
   // up, and an answer that was nothing but previews reads as empty, which
@@ -158,11 +167,19 @@ export async function pictureOptions(ask: PictureOptionsAsk, sources: PictureSou
       .engine(phrase, 24)
       .then(withoutStockPreviews)
       .catch((err: unknown) => {
-        if (err instanceof DdgThrottledError) throttled = true;
-        else console.warn(`[core-scan] picture search failed for ${JSON.stringify(phrase)}: ${(err as Error).message}`);
+        // Refused, unreachable or broken: none of them is an answer.
+        throttled = true;
+        if (!(err instanceof DdgThrottledError)) console.warn(`[core-scan] picture search failed for ${JSON.stringify(phrase)}: ${(err as Error).message}`);
         return [] as DdgImageResult[];
       });
-  const library = () => sources.library(name, 12).then(withoutStockPreviews).catch(() => [] as DdgImageResult[]);
+  const library = () =>
+    sources
+      .library(name, 12)
+      .then(withoutStockPreviews)
+      .catch(() => {
+        libraryFailed = true;
+        return [] as DdgImageResult[];
+      });
 
   let fromLibrary: DdgImageResult[] = [];
   let fromEngine: DdgImageResult[] = [];
@@ -172,12 +189,16 @@ export async function pictureOptions(ask: PictureOptionsAsk, sources: PictureSou
   }
   // A fresh thing the library answered for does not ask the engine at all:
   // the engine's best answer for it is a tin, and every ask costs standing.
+  let searched = query;
   if (fromLibrary.length === 0) {
-    fromEngine = await engine(query);
-    if (fromEngine.length === 0 && !throttled && plainQuery !== query) fromEngine = await engine(plainQuery);
-    if (fromEngine.length === 0 && throttled && !fresh) {
+    for (const phrase of new Set([query, unitless, plainQuery])) {
+      fromEngine = await engine(phrase);
+      if (fromEngine.length) searched = phrase;
+      if (fromEngine.length || throttled) break;
+    }
+    if (fromEngine.length === 0 && !fresh) {
       fromLibrary = await library();
-      if (fromLibrary.length) console.log(`[core-scan] engine refused; ${fromLibrary.length} library pictures for ${JSON.stringify(name)}`);
+      if (fromLibrary.length) console.log(`[core-scan] engine ${throttled ? "refused" : "empty"}; ${fromLibrary.length} library pictures for ${JSON.stringify(name)}`);
     }
   }
   const items = mergeOptionPools(
@@ -186,7 +207,7 @@ export async function pictureOptions(ask: PictureOptionsAsk, sources: PictureSou
     limit,
   );
   const from = fromEngine.length && fromLibrary.length ? "both" : fromEngine.length ? "engine" : fromLibrary.length ? "library" : "none";
-  return { items, throttled, from };
+  return { items, searched, throttled: throttled || (libraryFailed && items.length === 0), from };
 }
 
 function withoutStockPreviews(results: DdgImageResult[]): DdgImageResult[] {

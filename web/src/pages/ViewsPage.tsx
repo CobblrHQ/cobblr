@@ -33,7 +33,7 @@ import { useAreaResolver } from "../lib/useAreaResolver";
 import { useViewData, type ViewData } from "../lib/useViewData";
 import { BoardDnd, dayCoordinates, useBoardCard, useBoardColumn } from "../components/views/BoardDrag";
 import { GanttBar } from "../components/views/GanttBar";
-import { draggedBar, onDay } from "../lib/view-dates";
+import { draggedBar, momentOf, onDay } from "../lib/view-dates";
 import { isSettableField, useViewRecordEdit } from "../lib/recordWriter";
 import { ViewMore } from "../components/ViewMore";
 import {
@@ -628,9 +628,9 @@ function TrendRenderer({ items, cfg }: { items: ViewRow[]; cfg: ViewConfig }) {
 
   const pts = items
     .map((r) => {
-      const t = new Date(String(fieldVal(r.fields, xField) ?? "")).getTime();
+      const t = momentOf(fieldVal(r.fields, xField));
       const v = Number(fieldVal(r.fields, yField));
-      return Number.isFinite(t) && Number.isFinite(v) ? { t, v } : null;
+      return t !== null && Number.isFinite(v) ? { t, v } : null;
     })
     .filter((p): p is { t: number; v: number } => p !== null)
     .sort((a, b) => a.t - b.t);

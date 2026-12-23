@@ -390,7 +390,11 @@ function ProviderRow({
             )}
             {provider.monthly_budget_cents !== null && (
               <span className="ml-2">
-                budget: {formatStoredMoney(provider.monthly_budget_cents, "cents")} / month
+                {provider.spent_this_month_cents !== undefined ? `${formatStoredMoney(provider.spent_this_month_cents, "cents")} of ` : "budget: "}
+                {formatStoredMoney(provider.monthly_budget_cents, "cents")} / month
+                {provider.spent_this_month_cents !== undefined && provider.spent_this_month_cents >= provider.monthly_budget_cents && (
+                  <span className="ml-1 text-amber-600 dark:text-amber-400">reached: paused until the 1st</span>
+                )}
               </span>
             )}
           </div>

@@ -131,7 +131,12 @@ providersRouter.get(
       ])
       .orderBy("created_at", "desc")
       .execute();
-    res.json({ items: rows });
+    // What each connection has cost this month, beside its budget: the same
+    // sum the router reads before it sends a paid call (api ai-budget.ts).
+    const monthStart = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
+    const spent = await sql<{ provider_id: string; spent: string }>`select provider_id, coalesce(sum(cost_cents), 0)::text as spent from core_ai_calls where cached = false and invoked_at >= ${monthStart} group by provider_id`.execute(db);
+    const spentBy = new Map(spent.rows.map((r) => [r.provider_id, Number(r.spent)]));
+    res.json({ items: rows.map((r) => ({ ...r, spent_this_month_cents: spentBy.get(r.provider_id) ?? 0 })) });
   }),
 );
 

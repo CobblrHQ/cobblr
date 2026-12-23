@@ -121,7 +121,7 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
             context: r.context,
             occurred_at: new Date(r.occurred_at),
           }));
-          const state = cadenceState(events);
+          const state = cadenceState(events, new Date());
 
           // Retired records generate no work. Cadence cannot look at
           // inventory_parts.archived without breaking isolation, so it asks the

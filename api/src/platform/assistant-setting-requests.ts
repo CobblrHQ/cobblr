@@ -33,6 +33,8 @@ import { meta } from "../db/meta.js";
 import * as activity from "./activity.js";
 import { settleCard, tellTheOwner } from "./assistant-request-notices.js";
 import { connectionName, connectionOfToken, setStartSwitch, startSwitchHint, startSwitchIsOn, type Connection } from "./assistant-start.js";
+import { alreadyDecided } from "./request-closing.js";
+import { registerSettingAskCloser } from "./assistant-start-request-subject.js";
 import { KIND_CHANNEL_WORDS, choiceSentence, isKindChannel, isKnownKindPattern, kindPatternLabel, listKindChoices, setKindChoice, KIND_CHANNELS, type KindChannel } from "./notification-kind-channels.js";
 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -296,14 +298,36 @@ async function load(id: string, orgId: string, userId: string): Promise<{ row: S
 }
 
 function alreadyAnswered(row: SettingRequestRow): string {
+  const at = row.decided_at;
   switch (row.status) {
-    case "approved": return "That was already approved.";
-    case "declined": return "You already declined that.";
-    case "expired": return "That request ran out of time. Ask the assistant again if you still want it.";
-    case "failed": return row.outcome || "That was approved but the change could not be made.";
+    case "approved": return alreadyDecided(row.outcome && row.outcome !== "approving" ? row.outcome : "you approved it", at);
+    case "declined": return alreadyDecided("you declined it", at);
+    case "expired": return alreadyDecided(row.outcome || "That request ran out of time. Ask the assistant again if you still want it", at ?? row.expires_at);
+    case "failed": return alreadyDecided(row.outcome || "That was approved but the change could not be made", at);
     default: return "That was already answered.";
   }
 }
+
+/** A waiting ask whose setting is already as it asked (changed another way, or
+ *  by a copy of the same ask) closes, so its card stops offering it. Returns
+ *  whether it closed. */
+export async function closeIfAlreadyOn(row: SettingRequestRow, deps: SettingDeps = realSettingDeps): Promise<boolean> {
+  if (row.status !== "waiting") return false;
+  const def = (deps.defs ?? SETTINGS)[row.setting];
+  if (!def) return false;
+  const on = await def.isOn(row.org_id, { kind: row.connection_kind, id: row.connection_id }, { userId: row.user_id, args: row.args }).catch(() => false);
+  if (!on) return false;
+  const label = isAssistantSettingId(row.setting) ? ASSISTANT_SETTINGS[row.setting].alreadyOn : null;
+  const won = await meta
+    .updateTable("assistant_setting_requests")
+    .set({ status: "expired", outcome: label ?? "That setting was already as it asked, changed another way. Nothing more to do.", decided_at: new Date() })
+    .where("id", "=", row.id).where("status", "=", "waiting")
+    .returning(["notification_id"])
+    .executeTakeFirst();
+  if (won) await settleCard(won.notification_id, row.org_id, row.user_id);
+  return !!won;
+}
+registerSettingAskCloser((row) => closeIfAlreadyOn(row as unknown as SettingRequestRow));
 
 export async function declineSettingRequest(id: string, orgId: string, userId: string, deps: SettingDeps = realSettingDeps): Promise<Answer> {
   if (!(await deps.person())) return { ok: false, message: NOT_A_PERSON };
@@ -333,6 +357,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
   if (got.row.status !== "waiting") return { ok: false, message: alreadyAnswered(got.row) };
   const def = (deps.defs ?? SETTINGS)[got.row.setting];
   if (!def) return { ok: false, message: "That setting is not one an assistant may ask for any more." };
+  if (await closeIfAlreadyOn(got.row, deps)) return { ok: false, message: alreadyDecided("that setting is already as it asked, changed another way, so nothing was changed", new Date()) };
   if (!roleMeets(await deps.roleOf(orgId, userId), def.approver)) return { ok: false, message: def.approver === "owner" ? "Only the workspace owner can allow this." : "Only a member of this workspace can allow this." };
 
   const claimed = await meta

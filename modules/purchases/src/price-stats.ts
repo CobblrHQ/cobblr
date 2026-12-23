@@ -16,6 +16,12 @@
  *  "1 purchase · ×2" (#6065). */
 export const PURCHASED_STATUSES = ["ordered", "in-transit", "arrived"] as const;
 
+/** The one answer to "did this order cost money": spend figures, vendor totals
+ *  and the part's price history all ask this, so they cannot disagree. */
+export function countsAsBought(status: string): boolean {
+  return (PURCHASED_STATUSES as readonly string[]).includes(status);
+}
+
 /** One purchase of one thing: a line item, flattened with its order's date. */
 export interface PricePoint {
   id: string;

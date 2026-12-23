@@ -244,6 +244,10 @@ async function fireBindings(
   // instance wire, or two bundles that both restock on check-off) run it
   // once. See wire-firing-key.ts for the incident.
   const ledger = new FiringLedger();
+  // A durable delivery's required recipients go first, so one that cannot
+  // finish never keeps the stock write from running.
+  const required = delivery?.required ?? [];
+  if (required.length) bindings = [...bindings].sort((a, c) => Number(required.includes(c.action_id)) - Number(required.includes(a.action_id)));
 
   // Look up the source entity once if the payload carries an id.
   // Most events do: { orgId, partId, ... } / { orgId, taskId, ... }.
@@ -272,7 +276,15 @@ async function fireBindings(
       // The records the wire is about (#6070, wire-records.ts): judged on the
       // SOURCE record, once, before any target runs. A wire narrowed to
       // records whose source cannot be judged stays quiet.
-      const { filter: narrowing } = parseWireFilter(b.filter);
+      const { filter: narrowing, error: unreadable } = parseWireFilter(b.filter);
+      // A condition this version cannot read is not "no condition": the wire
+      // would act on every change while the page says "only when ...". It
+      // stays quiet and says why on the wires page.
+      if (unreadable) {
+        console.warn(`[wires] binding ${b.id} carries a condition that cannot be read; not firing: ${unreadable}`);
+        await logWireFailure(orgId, b.id, b.action_id, eventName, "Its condition cannot be read, so it did not run. Open the automation and set the condition again.");
+        continue;
+      }
       if (narrowing?.in) {
         const source = sourceId ? await lookup(orgId, b.source_kind, sourceId) : null;
         const isIn = await inWireRecords(orgId, narrowing.in, { kind: b.source_kind, id: sourceId, fields: source?.fields ?? {} }).catch((err: unknown) => {
@@ -293,151 +305,189 @@ async function fireBindings(
 
       // Fire the action once per discovered target. Each invocation is
       // independent; one failing doesn't skip the others.
+      let failure: Error | null = null;
       for (const t of targets) {
-        let rendered: string | undefined;
-        // Template variables come from the TARGET entity, not the
-        // source — that's what the action operates on. Plus a namespaced
-        // event.* block so templates can reference event-payload fields
-        // ({{event.delta}}, {{event.reason}}, {{event.actor.display_name}}).
-        // target "none" fires with an empty id — never probe a resolver
-        // with "" (uuid columns throw 22P02 on it).
-        const ent = t.id ? await lookup(orgId, t.kind, t.id) : null;
-        const entityFields = ent?.fields ?? {};
-        // Build the template-data view. Payload fields flatten onto
-        // `event.*` so the spec's `{{event.delta}}` example works
-        // directly; the system-added keys (name, actor, timestamp,
-        // trigger_type) come last so they win on any collision with
-        // a payload key of the same name.
-        const templateData: Record<string, unknown> = {
-          ...(ent ? await namePeopleForTemplate(orgId, t.kind, templateDataOf(entityFields)) : templateDataOf(entityFields)),
-          _title: ent?.title ?? "",
-          event: {
-            ...eventData,
-            name: eventName,
-            actor,
-            timestamp: firedAt,
-            trigger_type: "event" as const,
-          },
-        };
-        // Wire CONDITION (B7): a structured predicate over the same data
-        // the template sees. All conditions must hold or this target is
-        // skipped — silently, like an event that matched no wire (a
-        // condition doing its job isn't a failure). A malformed stored
-        // filter (pre-validation rows, hand-written SQL) fails SAFE to
-        // "no filter" with a console warning rather than killing firings.
-        const { filter, error: filterErr } = parseWireFilter(b.filter);
-        if (filterErr) {
-          console.warn(`[wires] binding ${b.id} carries a malformed filter (ignored): ${filterErr}`);
-        }
-        if (!passesWireFilter(filter, templateData)) continue;
-        if (b.template) {
-          rendered = render(b.template, templateData);
-        }
-        // Render string args against the same data, so a structured arg like
-        // {{event.delta}} (set in the wire composer) resolves. Non-strings pass
-        // through; a token-free string is returned unchanged — so wires with
-        // static args are unaffected (backward-compatible).
-        const renderedArgs =
-          b.args && typeof b.args === "object"
-            ? Object.fromEntries(
-                Object.entries(b.args as Record<string, unknown>).map(([k, v]) => [
-                  k,
-                  typeof v === "string" ? render(v, templateData) : v,
-                ]),
-              )
-            : undefined;
-
-        // The target's kind is the binding's own; a "self" target on an
-        // instance wire is the instance kind. Key the record by its BASE
-        // kind so the twin on the module's kind is recognised as the same.
-        const targetBaseKind = t.kind === b.source_kind ? baseKind : await baseKindOf(orgId, t.kind);
-        const firing = { action_id: b.action_id, target_kind: targetBaseKind, target_id: t.id, args: renderedArgs, template: rendered };
-        if (!ledger.claim(firing)) continue;
-        const deliveryKey = `wire:${firingKey({ ...firing, args: b.args, template: b.template })}`;
-        if (delivery?.completed.includes(deliveryKey)) continue;
-        // Everything the action writes is marked as this automation's work, so
-        // a record it creates reads "via automation <label>" rather than as a
-        // hand edit, or as "someone" when a background event fired it (#3833).
-        const viaLabel = await actionLabelOf(b.action_id).catch(() => null);
-        const hiddenFields = await fieldsHiddenFromAuthor(orgId, t.kind, b.created_by ?? null).catch(() => ["image_path"]);
-        const result = await runVia({ kind: "automation", label: viaLabel }, () => invoke(b.action_id, {
-          orgId,
-          userId: actor.user_id,
-          entity: { kind: t.kind, id: t.id, fields: entityFields },
-          wire: { id: b.id, ...(hiddenFields.length ? { hiddenFields } : {}) },
-          event: {
-            name: eventName,
-            payload: eventData,
-            actor,
-            timestamp: firedAt,
-            trigger_type: "event",
-          },
-          rendered,
-          args: renderedArgs,
-        }));
-        if (delivery) {
-          const outcome = result as { ok?: boolean; skipped?: boolean; deliverySatisfied?: boolean; error?: unknown; final?: boolean } | null;
-          const satisfied = outcome?.skipped === true && outcome.deliverySatisfied === true;
-          if (!satisfied && (outcome?.ok === false || outcome?.error)) {
-            const message = String(outcome?.error || "Automation did not complete");
-            if (outcome?.final !== true || !delivery.refused) throw new Error(message);
-            await delivery.refused(deliveryKey, message);
-          }
-          await delivery.acknowledge(deliveryKey);
-        }
-        // Log a successful firing so the /wires "recent firings" panel
-        // can show what's running, not just what's failing. The user
-        // can filter by action=wire_fired on /activity. The row carries
-        // WORDS beside the ids: the action's own sentence for what it did
-        // (`said`, the result's summary) and its declared label, so a feed
-        // reads "Identified a photo of Black PLA" rather than an event id
-        // and a reactor name (#3299). A declined action (nothing to do) is
-        // said as such, so a feed can leave it out.
         try {
-          const acted = actionActed(result);
-          const r = (result ?? {}) as { summary?: unknown; error?: unknown; skipped?: unknown; subject?: unknown; activity_label?: unknown };
-          const said = acted && typeof r.summary === "string" && r.summary.trim() && !r.summary.trim().startsWith("{") ? r.summary.trim().slice(0, 200) : null;
-          await logActivity({
-            orgId,
-            userId: null,
-            action: "wire_fired",
-            ref: { module: null, entityType: "binding", entityId: b.id },
-            diff: {
-              event: eventName,
-              action: b.action_id,
-              action_label: typeof r.activity_label === "string" ? r.activity_label : viaLabel,
-              ...(r.subject && typeof r.subject === "object" ? { subject: r.subject } : {}),
-              ...(said ? { said } : {}),
-              ...(!acted ? { declined: true, ...(typeof r.error === "string" ? { reason: r.error.slice(0, 200) } : {}) } : {}),
-              source_kind: b.source_kind,
-              source_id: sourceId,
-              target_kind: t.kind,
-              target_id: t.id,
+          let rendered: string | undefined;
+          // Template variables come from the TARGET entity, not the
+          // source — that's what the action operates on. Plus a namespaced
+          // event.* block so templates can reference event-payload fields
+          // ({{event.delta}}, {{event.reason}}, {{event.actor.display_name}}).
+          // target "none" fires with an empty id — never probe a resolver
+          // with "" (uuid columns throw 22P02 on it).
+          const ent = t.id ? await lookup(orgId, t.kind, t.id) : null;
+          const entityFields = ent?.fields ?? {};
+          // Build the template-data view. Payload fields flatten onto
+          // `event.*` so the spec's `{{event.delta}}` example works
+          // directly; the system-added keys (name, actor, timestamp,
+          // trigger_type) come last so they win on any collision with
+          // a payload key of the same name.
+          const templateData: Record<string, unknown> = {
+            ...(ent ? await namePeopleForTemplate(orgId, t.kind, templateDataOf(entityFields)) : templateDataOf(entityFields)),
+            _title: ent?.title ?? "",
+            event: {
+              ...eventData,
+              name: eventName,
+              actor,
+              timestamp: firedAt,
+              trigger_type: "event" as const,
             },
-          });
-        } catch {
-          /* swallow — happy-path logging is best-effort */
+          };
+          // Wire CONDITION (B7): a structured predicate over the same data
+          // the template sees. All conditions must hold or this target is
+          // skipped, silently, like an event that matched no wire (a condition
+          // doing its job isn't a failure). A condition that cannot be read
+          // never gets this far (see above).
+          const { filter } = parseWireFilter(b.filter);
+          if (!passesWireFilter(filter, templateData)) continue;
+          if (b.template) {
+            rendered = render(b.template, templateData);
+          }
+          // Render string args against the same data, so a structured arg like
+          // {{event.delta}} (set in the wire composer) resolves. Non-strings pass
+          // through; a token-free string is returned unchanged — so wires with
+          // static args are unaffected (backward-compatible).
+          const renderedArgs =
+            b.args && typeof b.args === "object"
+              ? Object.fromEntries(
+                  Object.entries(b.args as Record<string, unknown>).map(([k, v]) => [
+                    k,
+                    typeof v === "string" ? render(v, templateData) : v,
+                  ]),
+                )
+              : undefined;
+
+          // The target's kind is the binding's own; a "self" target on an
+          // instance wire is the instance kind. Key the record by its BASE
+          // kind so the twin on the module's kind is recognised as the same.
+          const targetBaseKind = t.kind === b.source_kind ? baseKind : await baseKindOf(orgId, t.kind);
+          const firing = { action_id: b.action_id, target_kind: targetBaseKind, target_id: t.id, args: renderedArgs, template: rendered };
+          if (!ledger.claim(firing)) continue;
+          const deliveryKey = `wire:${firingKey({ ...firing, args: b.args, template: b.template })}`;
+          if (delivery?.completed.includes(deliveryKey)) continue;
+          // Everything the action writes is marked as this automation's work, so
+          // a record it creates reads "via automation <label>" rather than as a
+          // hand edit, or as "someone" when a background event fired it (#3833).
+          const viaLabel = await actionLabelOf(b.action_id).catch(() => null);
+          const hiddenFields = await fieldsHiddenFromAuthor(orgId, t.kind, b.created_by ?? null).catch(() => ["image_path"]);
+          const result = await runVia({ kind: "automation", label: viaLabel }, () => invoke(b.action_id, {
+            orgId,
+            userId: actor.user_id,
+            entity: { kind: t.kind, id: t.id, fields: entityFields },
+            wire: { id: b.id, ...(hiddenFields.length ? { hiddenFields } : {}) },
+            event: {
+              name: eventName,
+              payload: eventData,
+              actor,
+              timestamp: firedAt,
+              trigger_type: "event",
+            },
+            rendered,
+            args: renderedArgs,
+          }));
+          if (delivery) {
+            const outcome = result as { ok?: boolean; skipped?: boolean; deliverySatisfied?: boolean; error?: unknown; final?: boolean } | null;
+            const satisfied = outcome?.skipped === true && (outcome.deliverySatisfied === true || !required.includes(b.action_id));
+            if (!satisfied && (outcome?.ok === false || outcome?.error)) {
+              const message = String(outcome?.error || "Automation did not complete");
+              if (outcome?.final !== true || !delivery.refused) throw new Error(message);
+              await delivery.refused(deliveryKey, message);
+            }
+            await delivery.acknowledge(deliveryKey);
+          }
+          // Log a successful firing so the /wires "recent firings" panel
+          // can show what's running, not just what's failing. The user
+          // can filter by action=wire_fired on /activity. The row carries
+          // WORDS beside the ids: the action's own sentence for what it did
+          // (`said`, the result's summary) and its declared label, so a feed
+          // reads "Identified a photo of Black PLA" rather than an event id
+          // and a reactor name (#3299). A declined action (nothing to do) is
+          // said as such, so a feed can leave it out.
+          try {
+            const acted = actionActed(result);
+            const r = (result ?? {}) as { summary?: unknown; error?: unknown; skipped?: unknown; subject?: unknown; activity_label?: unknown };
+            // Three answers, three rows: it acted, it declined (nothing to do:
+            // quiet), or it refused (the call could not be served: a failure
+            // a person must see).
+            if (!acted && r.skipped !== true) {
+              await logWireFailure(orgId, b.id, b.action_id, eventName, typeof r.error === "string" && r.error.trim() ? r.error.trim() : "The action did not complete.", t, viaLabel);
+              continue;
+            }
+            const said = acted && typeof r.summary === "string" && r.summary.trim() && !r.summary.trim().startsWith("{") ? r.summary.trim().slice(0, 200) : null;
+            await logActivity({
+              orgId,
+              userId: null,
+              action: "wire_fired",
+              ref: { module: null, entityType: "binding", entityId: b.id },
+              diff: {
+                event: eventName,
+                action: b.action_id,
+                action_label: typeof r.activity_label === "string" ? r.activity_label : viaLabel,
+                ...(r.subject && typeof r.subject === "object" ? { subject: r.subject } : {}),
+                ...(said ? { said } : {}),
+                ...(!acted ? { declined: true, ...(typeof r.error === "string" ? { reason: r.error.slice(0, 200) } : {}) } : {}),
+                source_kind: b.source_kind,
+                source_id: sourceId,
+                target_kind: t.kind,
+                target_id: t.id,
+              },
+            });
+          } catch {
+            /* swallow — happy-path logging is best-effort */
+          }
+        } catch (err) {
+          failure ??= err as Error;
+          const message = (err as Error).message;
+          console.error(`[wires] binding ${b.id} failed on ${t.kind} ${t.id}:`, message);
+          await logWireFailure(orgId, b.id, b.action_id, eventName, message, t);
         }
+      }
+      if (failure) {
+        (failure as { wireLogged?: boolean }).wireLogged = true;
+        if (delivery) throw failure;
       }
     } catch (err) {
       const message = (err as Error).message;
-      console.error(`[wires] binding ${b.id} failed:`, message);
-      // Wire failure is logged but never re-thrown — events stay
-      // best-effort. The activity log surfaces it so the user can
-      // see what went wrong.
-      try {
-        await logActivity({
-          orgId,
-          userId: null,
-          action: "wire_failed",
-          ref: { module: null, entityType: "binding", entityId: b.id },
-          diff: { event: eventName, action: b.action_id, action_label: await actionLabelOf(b.action_id).catch(() => null), error: message },
-        });
-      } catch {
-        /* swallow — already in error path */
+      // A target's own failure was logged where it happened.
+      if (!(err as { wireLogged?: boolean }).wireLogged) {
+        console.error(`[wires] binding ${b.id} failed:`, message);
+        // Wire failure is logged but never re-thrown for a plain event:
+        // events stay best-effort. The activity log surfaces it so the user
+        // can see what went wrong.
+        await logWireFailure(orgId, b.id, b.action_id, eventName, message);
       }
       if (delivery) throw err;
     }
+  }
+}
+
+/** One wire_failed row: the automation, why, and the record it was acting on.
+ *  Best-effort: it is already the error path. */
+async function logWireFailure(
+  orgId: string,
+  bindingId: string,
+  actionId: string,
+  eventName: string,
+  error: string,
+  target?: { kind: string; id: string },
+  label?: string | null,
+): Promise<void> {
+  try {
+    await logActivity({
+      orgId,
+      userId: null,
+      action: "wire_failed",
+      ref: { module: null, entityType: "binding", entityId: bindingId },
+      diff: {
+        event: eventName,
+        action: actionId,
+        action_label: label ?? (await actionLabelOf(actionId).catch(() => null)),
+        error,
+        ...(target ? { target_kind: target.kind, target_id: target.id } : {}),
+      },
+    });
+  } catch {
+    /* swallow: already in the error path */
   }
 }
 

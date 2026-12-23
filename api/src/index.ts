@@ -169,7 +169,7 @@ import { runBootPhase } from "./platform/boot-passes.js";
 import { runSweepsAfterListen, sweepsAfterListen } from "./platform/boot-sweep-marks.js";
 import { logAnnounceRouting } from "./platform/announce.js";
 import { postCardlessFeedback } from "./routes/feedback-card-post.js";
-import { logSignupGates } from "./platform/signup-gates.js";
+import { logSignupGates, settleFirstAccountSignup } from "./platform/signup-gates.js";
 import { startTrialReaper } from "./platform/reap-trials.js";
 import { startDeletionReaper } from "./platform/reap-deletions.js";
 import { startOperatorLogRetention } from "./platform/operator-log-retention.js";
@@ -1488,9 +1488,11 @@ async function boot() {
         // could react to a thing being put somewhere - the single most ordinary
         // physical fact the platform records. Emitted AFTER the write and the
         // legacy sync, so a subscriber that reads the record back sees the new
-        // home rather than the old one.
+        // home rather than the old one. Awaited: the caller answers a person who
+        // refetches at once, and the storage-fit warning and the lights are
+        // what the subscribers do (the bus's own rule, events.ts).
         try {
-          events.emit("core-placement.placed", {
+          await events.emit("core-placement.placed", {
             orgId,
             containeeKind: containee.kind,
             containeeId: containee.id,
@@ -2113,6 +2115,7 @@ async function boot() {
   // Items filed while Discord was off (or whose post failed) get their cards
   // now that it is on. Not awaited: a slow webhook never holds up boot.
   void postCardlessFeedback().catch((err: unknown) => console.error("[feedback] late cards:", err));
+  await settleFirstAccountSignup();
   logSignupGates();
 
   console.log(`[bootphase] === pre-createApp total: ${Date.now() - bootT0}ms ===`);

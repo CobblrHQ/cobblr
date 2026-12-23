@@ -93,7 +93,7 @@ router.get("/state/:kind/:id", async (req: Request, res: Response, next) => {
       .entities.baseKindOf(ctx.org.id, req.params.kind!)
       .catch(() => req.params.kind!);
     const events = await loadEvents(tenantDb(req), kind, req.params.id!);
-    const state = cadenceState(events);
+    const state = cadenceState(events, new Date());
     res.json({
       ...state,
       reorder_suggested: reorderSuggested(state, {

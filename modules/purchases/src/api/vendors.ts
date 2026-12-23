@@ -1,5 +1,6 @@
 import { receiptPending } from "../receipt-pending.js";
 import { orderFigures, combineOrderTotals } from "../order-money.js";
+import { countsAsBought } from "../price-stats.js";
 // /vendors — purchasing-depth: vendors as a managed entity (was free text on
 // each order). CRUD + a per-vendor order-count + total-spend rollup, and the
 // "orders from this vendor" list. Orders link via orders.vendor_id; the legacy
@@ -59,12 +60,10 @@ vendorsRouter.get(
     const orders = items.length ? await orderFigures(orgId, db, await db.selectFrom("purchases_orders").selectAll().select(receiptPending().as("stock_pending")).where("instance", "=", instanceOf(req)).where("vendor_id", "in", items.map((v) => v.id)).execute()) : [];
     const currency = await platform().money.currency(orgId);
     res.json({
-      items: items.map((v) => ({
-        ...v,
-        order_count: Number(v.order_count ?? 0),
-        total_spend: combineOrderTotals(orders.filter((o) => o.vendor_id === v.id).map((o) => o.money_total), currency).amount,
-        currency, money_total: combineOrderTotals(orders.filter((o) => o.vendor_id === v.id).map((o) => o.money_total), currency),
-      })),
+      items: items.map((v) => {
+        const spend = combineOrderTotals(orders.filter((o) => o.vendor_id === v.id && countsAsBought(o.status)).map((o) => o.money_total), currency);
+        return { ...v, order_count: Number(v.order_count ?? 0), total_spend: spend.amount, currency, money_total: spend };
+      }),
     });
   }),
 );
@@ -94,7 +93,7 @@ vendorsRouter.get(
       .execute();
     const priced = await orderFigures(tenantContext(req).org.id, db, orders);
     const currency = await platform().money.currency(tenantContext(req).org.id);
-    const sum = combineOrderTotals(priced.map((o) => o.money_total), currency);
+    const sum = combineOrderTotals(priced.filter((o) => countsAsBought(o.status)).map((o) => o.money_total), currency);
     res.json({ ...vendor, orders: priced, order_count: priced.length, total_spend: sum.amount, currency, money_total: sum });
   }),
 );

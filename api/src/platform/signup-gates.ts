@@ -18,7 +18,7 @@
 // missing gate is a hole rather than a preference.
 
 import { env } from "../env.js";
-import { publicSignupEnabled } from "../auth/signup-gate.js";
+import { noteAnAccountExists, publicSignupEnabled } from "../auth/signup-gate.js";
 
 const onOff = (on: boolean) => (on ? "ON" : "off");
 
@@ -75,4 +75,12 @@ export function logSignupGates(): void {
     return;
   }
   console.log(line);
+}
+
+/** At boot, when signup is "first": an instance that already has an account starts closed. */
+export async function settleFirstAccountSignup(): Promise<void> {
+  if (process.env.PUBLIC_SIGNUP_ENABLED?.toLowerCase() !== "first") return;
+  const { meta } = await import("../db/meta.js");
+  const any = await meta.selectFrom("users").select("id").limit(1).executeTakeFirst();
+  if (any) noteAnAccountExists();
 }

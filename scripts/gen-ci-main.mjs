@@ -297,6 +297,7 @@ export function jobLines(body, name) {
   if (at < 0) throw new Error(`ci.yml has no ${name} job`);
   let end = body.findIndex((l, i) => i > at && /^ {2}[a-z][a-z0-9-]*:\s*$/.test(l));
   if (end < 0) end = body.length;
+  while (end > at && /^ {2}#/.test(body[end - 1])) end--;
   return body.slice(at, end);
 }
 
@@ -442,8 +443,8 @@ export const RECHECK_FIRST = {
 // recheck/<pr>-<head>-rules, it ran all of ci-recheck.yml: its test job queued for one of the few test slots, set
 // up, and skipped its suite (ci-affected.sh), a verdict nobody read (2026-10-19: three at once, #7007, #7457 and
 // #7459). A workflow of its own has no test job, so none is ever queued; the lanes above ignore -rules branches.
-/** PURE. ci.yml's typecheck job alone, as a workflow's jobs block. */
-const typecheckOnly = (body) => ["jobs:", ...trimEnd(jobLines(body, "typecheck"))];
+/** PURE. ci.yml's typecheck (its parts and their gate) alone, as a workflow's jobs block. */
+const typecheckOnly = (body) => ["jobs:", ...trimEnd(TYPECHECK_JOBS.flatMap((name) => [...trimEnd(jobLines(body, name)), ""]))];
 export const RECHECK_RULES = {
   lane: RECHECK.lane,
   branches: "['recheck/**-rules']",
@@ -490,7 +491,21 @@ function liveGated(body) {
     // Every job of ci.yml waits on the live job and runs only when it says go. ci.yml's own `if:`
     // (a pull request's ci:ready gate) never applies to a push to fast/<pr>, so it is replaced.
     if (inJob && /^    runs-on: /.test(line)) {
+      // The typecheck gate has a `needs:` and an `if:` of its own below: the live job joins them there.
+      if (inJob === "typecheck") {
+        out.push(line);
+        continue;
+      }
       out.push(line, "    needs: [live]", "    if: needs.live.outputs.go == 'true'");
+      continue;
+    }
+    if (inJob && inJob !== "typecheck" && /^    needs: /.test(line)) throw new Error(`ci.yml's ${inJob} needs a job the fast lane does not merge with live`);
+    if (inJob === "typecheck" && line.startsWith("    needs: [")) {
+      out.push(line.replace("needs: [", "needs: [live, "));
+      continue;
+    }
+    if (inJob === "typecheck" && line === "    if: always()") {
+      out.push("    if: always() && needs.live.outputs.go == 'true'");
       continue;
     }
     // After the job's checkout, a background watch that stops the job if its pull request merges or closes while it
@@ -564,6 +579,32 @@ export function withoutSuiteWanted(body) {
   return kept;
 }
 
+/** ci.yml's typecheck parts and their gate, which every lane carries (the router before them, it does not). */
+/** The labels whose write starts the typecheck, as each part and the gate say it in ci.yml. The lanes drop it. */
+const TYPECHECK_LABELS = "(github.event.action != 'labeled' && github.event.action != 'label_updated') || github.event.label.name == 'ci:ready' || github.event.label.name == 'ci:admitted'";
+
+export const TYPECHECK_JOBS = ["lints", "tsgo", "units-1", "units-2", "typecheck"];
+
+/** PURE. ci.yml's jobs without `typecheck-wanted`, the parts' need of it and the gate's reading of it: it answers
+ *  only a pull request's events, and a lane a push or a recheck starts always runs every part. Throws when ci.yml no
+ *  longer has that shape. */
+export function withoutTypecheckWanted(body) {
+  const at = body.findIndex((l) => l === "  typecheck-wanted:");
+  if (at < 0) throw new Error("ci.yml has no typecheck-wanted job");
+  let end = body.findIndex((l, i) => i > at && /^ {2}[a-z][a-z0-9-]*:\s*$/.test(l));
+  if (end < 0) end = body.length;
+  while (end > at && /^ {2}#/.test(body[end - 1])) end--;
+  let from = at;
+  while (from > 0 && /^ {2}#/.test(body[from - 1])) from--;
+  const kept = [];
+  for (const l of [...body.slice(0, from), ...body.slice(end)]) {
+    if (l === "    needs: typecheck-wanted" || l === `    if: ${TYPECHECK_LABELS}`) continue;
+    kept.push(l.replace("needs: [typecheck-wanted, ", "needs: [").replace(`if: always() && needs.typecheck-wanted.result != 'skipped' && (${TYPECHECK_LABELS})`, "if: always()"));
+  }
+  if (kept.some((l) => /typecheck-wanted/.test(l) && !/^\s*#/.test(l))) throw new Error("a ci.yml job still names typecheck-wanted after withoutTypecheckWanted");
+  return kept;
+}
+
 /** ci-main.yml's (or, with FAST, ci-fast.yml's) text, from ci.yml's. Throws when ci.yml no longer has the shape this relies on. */
 export function generate(ci, kind = MAIN) {
   const LANE = kind.lane;
@@ -585,7 +626,7 @@ export function generate(ci, kind = MAIN) {
   const pi = lines.findIndex((l, n) => n > pr && n < conc && /^ {4}paths-ignore:\s*$/.test(l));
   if (pi >= 0) for (let i = pi + 1; i < conc && /^ {6}- /.test(lines[i]); i++) paths.push(lines[i]);
 
-  const body = withoutAdmission(withoutSuiteWanted(lines.slice(jobs))).map((l) => {
+  const body = withoutAdmission(withoutTypecheckWanted(withoutSuiteWanted(lines.slice(jobs)))).map((l) => {
     const m = /^( {4}runs-on: )(\S+)\s*$/.exec(l);
     if (!m) return l;
     const to = LANE[m[2]];

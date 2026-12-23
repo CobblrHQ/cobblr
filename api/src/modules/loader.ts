@@ -15,7 +15,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import type { ModuleManifest } from "@cobblr/platform-contract";
-import { register, size } from "./registry.js";
+import { noteKeptOut, register, size } from "./registry.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -35,6 +35,19 @@ export function shouldSkipAtLoad(
 ): boolean {
   if (maturity === "hidden") return true;
   return disableExperimental && maturity === "experimental";
+}
+
+/** Does this server's own setting keep the module out: named in
+ *  COBBLR_DISABLE_MODULES, or a module that says it is not for a server open to
+ *  strangers (`notOnPublicTrial`) on a trial server. The no-account sandbox runs
+ *  on a trial server; its own switch only mounts its routes, and the test server
+ *  has it on with every module. Pure so it is unit-testable. */
+export function keptOutByServer(
+  manifest: Pick<ModuleManifest, "name" | "notOnPublicTrial">,
+  opts: { list?: string; trial: boolean },
+): boolean {
+  if ((opts.list ?? "").split(",").some((n) => n.trim() === manifest.name)) return true;
+  return opts.trial && manifest.notOnPublicTrial === true;
 }
 
 export async function loadAllModules(): Promise<{ count: number; names: string[] }> {
@@ -60,6 +73,7 @@ export async function loadAllModules(): Promise<{ count: number; names: string[]
   // this file's pure helpers, and the bare test env has no DATABASE_URL.
   const { env } = await import("../env.js");
   const disableExperimental = env.COBBLR_DISABLE_EXPERIMENTAL_MODULES;
+  const serverKeepsOut = { list: env.COBBLR_DISABLE_MODULES, trial: env.COBBLR_TIER === "trial" };
 
   // Pass 1: read all manifests without registering. Lets us
   // dependency-order them before they take effect.
@@ -72,9 +86,25 @@ export async function loadAllModules(): Promise<{ count: number; names: string[]
 
     const manifest = await tryLoadModule(moduleRoot, entry);
     if (manifest) {
+      if (keptOutByServer(manifest, serverKeepsOut)) {
+        console.log(`[modules] skipping module '${manifest.name}' (COBBLR_DISABLE_MODULES, or a trial server)`);
+        noteKeptOut({
+          name: manifest.name,
+          displayName: manifest.displayName,
+          reason: "This server's settings keep this module out (COBBLR_DISABLE_MODULES, or a trial server). Whoever runs the server decides.",
+        });
+        continue;
+      }
       if (shouldSkipAtLoad(manifest.maturity, disableExperimental)) {
         const why = manifest.maturity === "hidden" ? "hidden" : "experimental (COBBLR_DISABLE_EXPERIMENTAL_MODULES)";
         console.log(`[modules] skipping ${why} module '${manifest.name}'`);
+        if (manifest.maturity === "experimental") {
+          noteKeptOut({
+            name: manifest.name,
+            displayName: manifest.displayName,
+            reason: "This server's settings keep experimental modules out (COBBLR_DISABLE_EXPERIMENTAL_MODULES). Whoever runs the server can turn that off.",
+          });
+        }
         continue;
       }
       pending.push({ manifest, rootPath: moduleRoot });

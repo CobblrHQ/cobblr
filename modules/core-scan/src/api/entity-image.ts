@@ -17,7 +17,7 @@ import { pictureOptions } from "../services/picture-options.js";
 import { needsImage } from "../services/needs-image.js";
 import { selectTopCandidates } from "../services/ddg-images.js";
 import { isRankFailure, rankFailureSentence, rankPhotoWithAi } from "../services/rank-photo.js";
-import { showingFirst, showsTheThing } from "../services/shows-the-thing.js";
+import { missingModelWords, showingFirst, showsTheThing } from "../services/shows-the-thing.js";
 import { IMAGE_BUDGET } from "../services/auto-rank.js";
 import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { webLink } from "@cobblr/platform-contract/web-link";
@@ -104,17 +104,27 @@ entityImageRouter.get(
       const imagePath = (e?.image_path ?? (e?.fields as { image_path?: unknown } | undefined)?.image_path ?? null) as string | null;
       return { ai_url: remembered?.ai_url ?? null, ai_reason: remembered?.ai_reason ?? null, in_use_url: urlInUse(remembered, imagePath) };
     };
+    // Each tile says which of the model's words its picture does not.
+    const marked = <T extends Parameters<typeof missingModelWords>[0]>(items: T[], subject: Parameters<typeof missingModelWords>[1]) =>
+      items.map((r) => {
+        const missing = missingModelWords(r, subject);
+        return missing.length ? { ...r, missing } : r;
+      });
     if (remembered && remembered.items.length > 0 && !q?.trim() && !fresh) {
-      res.json({ items: remembered.items, query: remembered.query, remembered: true, ...(await marks()) });
+      const d = await derivedQueryFor(tenantContext(req).org.id, entity_kind!, entity_id!);
+      const items = d.name ? marked(remembered.items, { name: d.name, brand: d.brand }) : remembered.items;
+      res.json({ items, query: remembered.query, remembered: true, ...(await marks()) });
       return;
     }
 
     let query: string | null = null;
     let rankBrand: string | null = brand ?? null;
     let subject: { name: string; brand: string | null } | null = null;
+    let unitless: string | null = null;
     if (entity_kind && entity_id) {
       const derived = await derivedQueryFor(tenantContext(req).org.id, entity_kind, entity_id, q ?? null);
       query = derived.query;
+      unitless = derived.unitless;
       rankBrand = rankBrand ?? derived.brand;
       // A typed phrase is what the person is looking for; otherwise the record.
       const name = q?.trim() || derived.name;
@@ -130,10 +140,10 @@ entityImageRouter.get(
     // The one pool every strip shows (services/picture-options.ts): engine +
     // library, the shop-less retry, and the engine's refusal REPORTED rather
     // than folded into "nothing found".
-    const { items, throttled } = await pictureOptions({ query, brand: rankBrand });
+    const { items, throttled, searched } = await pictureOptions({ query, unitless, brand: rankBrand });
     const shown = subject ? showingFirst(items, subject) : items;
-    if (entity_kind && entity_id && shown.length > 0) await rememberSearch(tenantDb(req), entity_kind, entity_id, query, shown);
-    res.json({ items: shown, query, throttled, ...(await marks()) });
+    if (entity_kind && entity_id && shown.length > 0) await rememberSearch(tenantDb(req), entity_kind, entity_id, searched, shown);
+    res.json({ items: subject ? marked(shown, subject) : shown, query: searched, throttled, ...(await marks()) });
   }),
 );
 
@@ -196,6 +206,7 @@ entityImageRouter.post(
     // phrase from the entity — the SAME derivation the options strip uses, so
     // "Auto" and "search the web" can't disagree about what this thing is.
     let query = parsed.data.query ?? "";
+    let unitless: string | null = null;
     // What a found picture is judged against: the record itself, or, for a
     // phrase the person typed, exactly what they typed.
     let subject: { name: string | null; brand: string | null } = { name: query || null, brand: null };
@@ -212,6 +223,7 @@ entityImageRouter.post(
         return;
       }
       query = derived.query;
+      unitless = derived.unitless;
       subject = { name: derived.name, brand: derived.brand };
     }
     // Await the search + download + set so the caller gets the resolved
@@ -224,6 +236,7 @@ entityImageRouter.post(
       entityKind: parsed.data.entity_kind,
       entityId: parsed.data.entity_id,
       query,
+      unitless,
       instance: parsed.data.instance ?? null,
       name: subject.name,
       brand: subject.brand,
@@ -400,6 +413,7 @@ entityImageRouter.post(
         entityKind: entity_kind,
         entityId: t.id,
         query: derived.query,
+        unitless: derived.unitless,
         instance: instance ?? null,
         name: derived.name,
         brand: derived.brand,

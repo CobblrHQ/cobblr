@@ -1,7 +1,7 @@
 // digifab — Digital Fabrication. Connect to the software that runs your
 // machines (FDM Monster, OctoPrint, …), send a file to be made, and track
 // the job to completion. Server-to-server over the machine manager's REST
-// API — it sends files, it never drives hardware (coordinate-not-control).
+// API. It sends files and a few guarded controls (stop, pause, home, heat); it holds no device handle (coordinate-not-control).
 // The driver layer (MachineDriver interface + fdm-monster + mock) is in
 // ./drivers; this is the connection registry + its HTTP surface.
 
@@ -11,16 +11,19 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.58.0",
+  version: "0.59.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
   icon: "printer",
   band: "stock",
-  // Experimental: the machine-manager drivers are still narrow + moving, so it
-  // carries an Experimental badge and is skipped on public / trial deploys that
-  // set COBBLR_DISABLE_EXPERIMENTAL_MODULES (see the module loader).
-  maturity: "experimental",
+  // Beta: the printer side is what people install Cobblr for, so it loads on
+  // every install, even where COBBLR_DISABLE_EXPERIMENTAL_MODULES is set. The
+  // families still moving (arms, kilns, embroidery, production) say
+  // "experimental" on their own part.
+  maturity: "beta",
+  // Strangers on a trial server could point it at machines.
+  notOnPublicTrial: true,
   // An operator, not a trackable kind: digifab acts ON machines (sends
   // files to their managers) and on the files it sends (Print this on a
   // model file's page). Keeps it out of the funnel's "track a kind of

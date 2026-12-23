@@ -22,12 +22,13 @@ import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { platform } from "@cobblr/platform-contract";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { isPhysicalEffect } from "@cobblr/platform-contract/service-consent";
-import { START_REQUEST_ID_MAX, START_REQUEST_NEEDS_WORDS, START_REQUEST_TTL_MS, START_WORDS_MAX, startRequestWaitingUntil } from "@cobblr/platform-contract/assistant-start";
+import { BED_REQUEST_TTL_MS, bedRequestWaitingSentence, START_REQUEST_ID_MAX, START_REQUEST_NEEDS_WORDS, START_REQUEST_TTL_MS, START_WORDS_MAX, startRequestWaitingUntil } from "@cobblr/platform-contract/assistant-start";
 import { meta } from "../db/meta.js";
 import { START_REQUESTED_EVENT, settleCard as settleNotice, tellTheOwner } from "./assistant-request-notices.js";
 import * as activity from "./activity.js";
 import { connectionName, connectionOfToken, type Connection } from "./assistant-start.js";
 import { permissionRefusal } from "./may-invoke.js";
+import { alreadyDecided } from "./request-closing.js";
 
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
 
@@ -47,6 +48,7 @@ export interface StartRequestRow {
   outcome: string | null;
   notification_id: string | null;
   asker_request_id: string | null;
+  kind: "start" | "bed";
   created_at: Date;
   expires_at: Date;
   decided_at: Date | null;
@@ -79,7 +81,8 @@ export const realDeps: StartRequestDeps = {
     return text((refused.body.error as { message?: unknown }).message) || "You may not start a print here.";
   },
   run: async (row, userId) => {
-    const args = (row.args ?? {}) as Record<string, unknown>;
+    // A press on a bed card IS the person saying the bed is clear: the action records their clear (as them) and starts this file.
+    const args = { ...((row.args ?? {}) as Record<string, unknown>), ...(row.kind === "bed" ? { bed_clear: true } : {}) };
     return platform().actions.invoke(row.action_id, {
       orgId: row.org_id,
       userId,
@@ -145,7 +148,10 @@ export async function leaveStartRequest(
       .where("status", "=", "waiting")
       .where("expires_at", ">", now)
       .where("action_id", "=", safety.id)
-      .where((eb) => (askerRequestId ? eb.or([eb("printer", "=", printer), eb("asker_request_id", "=", askerRequestId)]) : eb("printer", "=", printer)))
+      .where((eb) => {
+        const same = eb.and([eb("printer", "=", printer), eb("file", "=", file)]);
+        return askerRequestId ? eb.or([same, eb("asker_request_id", "=", askerRequestId)]) : same;
+      })
       .$call((q) => (conn ? q.where("connection_id", "=", conn.id) : q.where("connection_id", "is", null)))
       .orderBy("created_at", "asc")
       .executeTakeFirst();
@@ -174,6 +180,7 @@ export async function leaveStartRequest(
       })
       .returning("id")
       .executeTakeFirstOrThrow();
+    await closeStartCards({ orgId: asker.orgId, userId: asker.userId, actionId: safety.id, printer, exceptId: row.id }, `Replaced by a newer request: ${file} on ${printer}. Nothing was started.`);
     await tellTheOwner(asker.orgId, asker.userId, now);
     return { id: row.id, stillWaiting: false, expiresAt: expiresAt.toISOString() };
   } catch (err) {
@@ -181,6 +188,68 @@ export async function leaveStartRequest(
     return null;
   }
 }
+
+/** A start an assistant made with the owner's words was refused only because
+ *  of the bed. Hold it as ONE request with one card, "<printer>: <file> is
+ *  ready to print. Is the bed clear?"; a press by the person records their
+ *  clear and starts exactly that file, once (#10009). One waiting per printer
+ *  and file: the same ask again finds the card already sent, and a newer ask
+ *  for the printer replaces an older card. Null when it could not be held:
+ *  the refusal then stands as it was. */
+export async function leaveBedRequest(
+  run: { orgId: string; userId: string; connection: Connection; words: string; requestId: string; file: string; printer: string; device: string; connectionArg: string | null },
+  deps: StartRequestDeps = realDeps,
+): Promise<LeftRequest | null> {
+  try {
+    const now = deps.now();
+    const expiresAt = new Date(now.getTime() + BED_REQUEST_TTL_MS);
+    await meta
+      .updateTable("assistant_start_requests")
+      .set({ status: "expired", outcome: "This request lapsed after a day, so nothing was started.", decided_at: now })
+      .where("org_id", "=", run.orgId).where("user_id", "=", run.userId).where("status", "=", "waiting").where("expires_at", "<=", now)
+      .execute();
+    const open = await meta
+      .selectFrom("assistant_start_requests")
+      .select(["id", "expires_at"])
+      .where("org_id", "=", run.orgId).where("user_id", "=", run.userId).where("status", "=", "waiting").where("kind", "=", "bed")
+      .where("action_id", "=", "digifab:print-from-card").where("printer", "=", run.printer).where("file", "=", run.file)
+      .where("connection_id", "=", run.connection.id)
+      .executeTakeFirst();
+    if (open) return { id: open.id, stillWaiting: true, expiresAt: new Date(open.expires_at).toISOString() };
+    const call = { device: run.device, file: run.file, ...(run.connectionArg ? { connection: run.connectionArg } : {}) };
+    const row = await meta
+      .insertInto("assistant_start_requests")
+      .values({
+        org_id: run.orgId,
+        user_id: run.userId,
+        connection_kind: run.connection.kind,
+        connection_id: run.connection.id,
+        connection_name: await connectionName(run.connection).catch(() => "An AI assistant"),
+        action_id: "digifab:print-from-card",
+        args: JSON.stringify(call),
+        printer: run.printer,
+        file: run.file,
+        words: run.words.slice(0, START_WORDS_MAX),
+        asker_request_id: run.requestId.slice(0, START_REQUEST_ID_MAX) || null,
+        kind: "bed",
+        outcome: null,
+        notification_id: null,
+        expires_at: expiresAt,
+        decided_at: null,
+      })
+      .returning("id")
+      .executeTakeFirstOrThrow();
+    await closeStartCards({ orgId: run.orgId, userId: run.userId, actionId: "digifab:print-from-card", printer: run.printer, exceptId: row.id }, `Replaced by a newer request: ${run.file} on ${run.printer}. Nothing was started.`);
+    await tellTheOwner(run.orgId, run.userId, now);
+    return { id: row.id, stillWaiting: false, expiresAt: expiresAt.toISOString() };
+  } catch (err) {
+    console.warn(`[assistant-start-requests] could not hold a start for the bed: ${(err as Error).message}`);
+    return null;
+  }
+}
+
+/** What an assistant whose start was held for the bed is told. */
+export const bedHeldSentence = (left: LeftRequest) => bedRequestWaitingSentence(left.id, left.stillWaiting);
 
 /** The sentence a refused assistant is given beside its refusal. */
 export function refusalWithRequest(refusal: string, left: LeftRequest | NeedsWords): string {
@@ -196,6 +265,8 @@ export type Answer = { ok: true; message: string } | { ok: false; message: strin
 const NOT_A_PERSON = "Only you can answer this, in the app. An assistant cannot start its own request.";
 const WAIT_NOTE = "Nothing was started. Ask the assistant again if you still want it.";
 
+const lapsedSentence = (row: StartRequestRow) => `That request lapsed after ${row.kind === "bed" ? "a day" : "30 minutes"}, so nothing was started. Ask the assistant again if you still want it.`;
+
 async function load(id: string, userId: string): Promise<{ row: StartRequestRow } | { refusal: string }> {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { refusal: "That request is not here any more." };
   const row = (await meta.selectFrom("assistant_start_requests").selectAll().where("id", "=", id).executeTakeFirst()) as StartRequestRow | undefined;
@@ -207,18 +278,47 @@ async function load(id: string, userId: string): Promise<{ row: StartRequestRow 
 /** Lapse a request whose time is up, once, and say so. */
 async function lapseIfOld(row: StartRequestRow, now: Date): Promise<boolean> {
   if (row.status !== "waiting" || now.getTime() <= new Date(row.expires_at).getTime()) return false;
-  await meta.updateTable("assistant_start_requests").set({ status: "expired", decided_at: now }).where("id", "=", row.id).where("status", "=", "waiting").execute();
+  const outcome = `This request lapsed after ${row.kind === "bed" ? "a day" : "30 minutes"}, so nothing was started.`;
+  await meta.updateTable("assistant_start_requests").set({ status: "expired", outcome, decided_at: now }).where("id", "=", row.id).where("status", "=", "waiting").execute();
   await settleCard(row);
   return true;
 }
 
 function alreadyAnswered(row: StartRequestRow): string {
+  const at = row.decided_at;
   switch (row.status) {
-    case "started": return "That was already started.";
-    case "failed": return "That start was already tried and it is not known whether it was sent. Look at the printer.";
-    case "declined": return "You already said not to start it.";
-    case "expired": return `That request ran out of time. ${WAIT_NOTE}`;
+    case "started": return alreadyDecided(`${row.file} was started on ${row.printer}`, at);
+    case "failed": return alreadyDecided("That start was tried and it is not known whether it was sent. Look at the printer", at);
+    case "declined": return alreadyDecided("you said not to start it", at);
+    case "expired": return alreadyDecided(row.outcome || `That request ran out of time. ${WAIT_NOTE}`, at ?? row.expires_at);
     default: return "That was already answered.";
+  }
+}
+
+/** Every other waiting copy of the same question (same person, action, printer;
+ *  with `file` the same file too) closes with the answer's own words, and its
+ *  card is read, so the app and Discord stop offering it (#10008). */
+export async function closeStartCards(
+  about: { orgId: string; userId: string; actionId: string; printer: string; file?: string; exceptId: string },
+  outcome: string,
+): Promise<void> {
+  const closed = await meta
+    .updateTable("assistant_start_requests")
+    .set({ status: "expired", outcome, decided_at: new Date() })
+    .where("org_id", "=", about.orgId)
+    .where("user_id", "=", about.userId)
+    .where("action_id", "=", about.actionId)
+    .where("printer", "=", about.printer)
+    .$call((q) => (about.file ? q.where("file", "=", about.file) : q))
+    .where("status", "=", "waiting")
+    .where("id", "!=", about.exceptId)
+    .returning(["notification_id"])
+    .execute();
+  const seen = new Set<string>();
+  for (const c of closed) {
+    if (!c.notification_id || seen.has(c.notification_id)) continue;
+    seen.add(c.notification_id);
+    await settleNotice(c.notification_id, about.orgId, about.userId);
   }
 }
 
@@ -228,7 +328,7 @@ export async function declineStartRequest(id: string, userId: string, deps: Star
   const got = await load(id, userId);
   if ("refusal" in got) return { ok: false, message: got.refusal };
   const now = deps.now();
-  if (await lapseIfOld(got.row, now)) return { ok: false, message: `That request ran out of time. ${WAIT_NOTE}` };
+  if (await lapseIfOld(got.row, now)) return { ok: false, message: lapsedSentence(got.row) };
   const won = await meta
     .updateTable("assistant_start_requests")
     .set({ status: "declined", decided_at: now, outcome: "declined" })
@@ -238,6 +338,7 @@ export async function declineStartRequest(id: string, userId: string, deps: Star
     .executeTakeFirst();
   if (!won) return { ok: false, message: alreadyAnswered((await load(id, userId).then((g) => ("row" in g ? g.row : got.row)))) };
   await settleCard(won as unknown as StartRequestRow);
+  await closeStartCards({ orgId: won.org_id, userId, actionId: won.action_id, printer: won.printer, file: won.file, exceptId: id }, `You said not to start ${won.file} on ${won.printer}. Nothing was started.`);
   await log(won as unknown as StartRequestRow, userId, "declined");
   return { ok: true, message: `Not started. ${won.file} stays off ${won.printer}.` };
 }
@@ -248,7 +349,7 @@ export async function startStartRequest(id: string, userId: string, deps: StartR
   const got = await load(id, userId);
   if ("refusal" in got) return { ok: false, message: got.refusal };
   const now = deps.now();
-  if (await lapseIfOld(got.row, now)) return { ok: false, message: `That request ran out of time, so nothing was started. ${WAIT_NOTE}` };
+  if (await lapseIfOld(got.row, now)) return { ok: false, message: lapsedSentence(got.row) };
   if (got.row.status !== "waiting") return { ok: false, message: alreadyAnswered(got.row) };
   const why = await deps.mayRun(got.row, userId);
   if (why) return { ok: false, message: why };
@@ -286,6 +387,7 @@ export async function startStartRequest(id: string, userId: string, deps: StartR
   const summary = text((answer as { summary?: unknown }).summary) || `Start sent for ${row.file}.`;
   await meta.updateTable("assistant_start_requests").set({ outcome: summary.slice(0, 500) }).where("id", "=", id).execute();
   await settleCard(row);
+  await closeStartCards({ orgId: row.org_id, userId, actionId: row.action_id, printer: row.printer, file: row.file, exceptId: id }, `${row.file} was already started on ${row.printer} from another copy of this request.`);
   await log(row, userId, "started");
   return { ok: true, message: summary };
 }

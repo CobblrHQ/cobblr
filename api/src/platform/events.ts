@@ -12,12 +12,16 @@
 import type { EventDelivery } from "@cobblr/platform-contract";
 import { fireEvent } from "./wires.js";
 import { runOutsideRequestScope } from "../lib/request-context.js";
+import { getEntry } from "../modules/registry.js";
 
 export type EventHandler<T = unknown> = (payload: T) => void | Promise<void>;
 
 interface Subscription {
   handler: EventHandler;
-  module: string; // for diagnostics
+  /** The module the handler belongs to. When it names a registered module the
+   *  handler runs only in workspaces that have that module on, like the
+   *  module's routes and actions; any other label is for diagnostics only. */
+  module: string;
 }
 
 const subs = new Map<string, Subscription[]>();
@@ -30,6 +34,20 @@ const subs = new Map<string, Subscription[]>();
 let subscriberDelay: { event: string; orgId: string; ms: number } | null = null;
 export function setSubscriberDelayForTests(d: { event: string; orgId: string; ms: number } | null): void {
   subscriberDelay = d && d.ms > 0 ? d : null;
+}
+
+/** Does this subscriber run for this event's workspace? A handler of a module
+ *  that is off there (or was never on) touches tables that are not there, or
+ *  work nobody asked for: a recovered-stock cleanup in a workspace that switched
+ *  Lists off, a package received in one that never had Purchases. Core
+ *  capabilities (`core-*`) are always on; a label that is not a registered
+ *  module name ("platform", "projects.pattern-needs.read") is never gated. */
+async function mayRun(s: Subscription, payload: unknown): Promise<boolean> {
+  if (s.module.startsWith("core-") || !getEntry(s.module)) return true;
+  const orgId = (payload as { orgId?: unknown } | null)?.orgId;
+  if (typeof orgId !== "string") return true;
+  const { moduleEnabledForOrg } = await import("./entities.js");
+  return moduleEnabledForOrg(orgId, s.module);
 }
 
 /** Subscribe a module's handler to an event name. */
@@ -88,6 +106,10 @@ export async function emit<T>(eventName: string, payload: T, delivery?: EventDel
       const key = `subscriber:${s.module}:${index}`;
       if (delivery?.completed.includes(key)) continue;
       try {
+        if (!(await mayRun(s, payload))) {
+          await delivery?.acknowledge(key);
+          continue;
+        }
         await s.handler(payload);
         await delivery?.acknowledge(key);
       } catch (err) {

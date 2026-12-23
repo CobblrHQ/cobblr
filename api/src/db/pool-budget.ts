@@ -5,10 +5,14 @@
 // budget bounds connections, not branches: every checkout a branch makes,
 // however deep, takes a permit first and gives it back on release.
 //
-// A permit that does not come within `patienceMs` is taken anyway and
-// counted: a branch that holds a transaction while it borrows a second
-// connection would otherwise wait on a permit only its own siblings can give
-// back, and they may be waiting on it.
+// A permit that does not come is taken anyway and counted, once the budget
+// has handed out nothing for `patienceMs`: a branch that holds a transaction
+// while it borrows a second connection would otherwise wait on a permit only
+// its own siblings can give back, and they may be waiting on it. A budget
+// whose permits keep coming back, each after slow work, is not stuck: on a
+// starved box six branches queued on one permit waited past a fixed wait and
+// took three connections of a pool of three, and the request the budget
+// exists to leave room for waited behind them (#9918).
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { Pool, PoolClient } from "pg";
 import { currentRequestScope } from "../lib/request-context.js";
@@ -18,6 +22,8 @@ export class PoolBudget {
   private readonly queue: Array<() => void> = [];
   /** Checkouts that waited out their patience and went ahead past the budget. */
   overdrawn = 0;
+  /** Permits given back so far: a waiter that sees it move knows the budget is slow, not stuck. */
+  private returned = 0;
 
   constructor(readonly pool: Pool, readonly size: number, private readonly patienceMs: number) {
     this.free = size;
@@ -29,16 +35,26 @@ export class PoolBudget {
       return this.giveBack();
     }
     const handed = await new Promise<boolean>((resolve) => {
+      let timer: ReturnType<typeof setTimeout>;
       const go = () => {
         clearTimeout(timer);
         resolve(true);
       };
-      const timer = setTimeout(() => {
-        const i = this.queue.indexOf(go);
-        if (i >= 0) this.queue.splice(i, 1);
-        resolve(false);
-      }, this.patienceMs);
-      timer.unref?.();
+      let seen = this.returned;
+      const wait = () => {
+        timer = setTimeout(() => {
+          if (this.returned !== seen) {
+            seen = this.returned;
+            wait();
+            return;
+          }
+          const i = this.queue.indexOf(go);
+          if (i >= 0) this.queue.splice(i, 1);
+          resolve(false);
+        }, this.patienceMs);
+        timer.unref?.();
+      };
+      wait();
       this.queue.push(go);
     });
     if (!handed) {
@@ -54,6 +70,7 @@ export class PoolBudget {
     return () => {
       if (given) return;
       given = true;
+      this.returned++;
       const next = this.queue.shift();
       if (next) next();
       else this.free++;

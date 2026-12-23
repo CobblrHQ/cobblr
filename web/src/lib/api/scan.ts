@@ -128,6 +128,8 @@ export interface ImageOption {
   thumb: string;
   title: string;
   source: string;
+  /** Words of the model's name this picture does not say ("Pro"). */
+  missing?: string[];
 }
 
 export interface ScanCandidate {

@@ -112,3 +112,25 @@ export function paragraphsAlreadyIn(fileText, docsBody) {
 export function listHeadings(text) {
   return headingLines(text).map((h) => h.text);
 }
+
+/** A staged blurb is one short note for one feature, written under docs/. */
+export const MAX_DOCS_BLURB_LINES = 15;
+export const MAX_DOCS_BLURB_BYTES = 4000;
+
+/** Why a staged `## docs` body and its docs_target must not be published, or
+ *  null. A 79 KB blurb carrying a whole guide chapter and aimed at the root
+ *  self-hosting manual was spliced in by the flush and wrecked that manual;
+ *  the size and the place are checked where the entry is written and again
+ *  where the flush publishes it. */
+export function docsBlurbProblem(file, docsBody) {
+  if (file && !file.startsWith("docs/")) {
+    return `docs_target names ${file}; a blurb is published only into a page under docs/ (the root manuals are written by hand)`;
+  }
+  const body = String(docsBody ?? "").trim();
+  const lines = body ? body.split("\n").length : 0;
+  const bytes = Buffer.byteLength(body);
+  if (lines > MAX_DOCS_BLURB_LINES || bytes > MAX_DOCS_BLURB_BYTES) {
+    return `its ## docs is ${lines} lines and ${bytes} bytes; keep it to ${MAX_DOCS_BLURB_LINES} lines and ${MAX_DOCS_BLURB_BYTES} bytes, and write a bigger change into its guide page directly`;
+  }
+  return null;
+}

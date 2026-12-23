@@ -68,8 +68,8 @@ export function ApprovalsPage() {
           <button type="button" disabled={busy || chosen.length === 0} onClick={() => void answer("approve", chosen)} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
             Approve selected{chosen.length ? ` (${chosen.length})` : ""}
           </button>
-          <button type="button" disabled={busy} onClick={() => void answer("approve", "all")} className="min-h-11 rounded-lg border border-line px-4 text-sm font-medium disabled:opacity-50">
-            Approve all ({items.length})
+          <button type="button" disabled={busy || items.every((i) => i.bed)} onClick={() => void answer("approve", "all")} className="min-h-11 rounded-lg border border-line px-4 text-sm font-medium disabled:opacity-50">
+            Approve all ({items.filter((i) => !i.bed).length})
           </button>
         </div>
       )}
@@ -77,7 +77,7 @@ export function ApprovalsPage() {
         {items.map((i) => (
           <li key={keyOf(i)} data-testid="approval-row" className="rounded-xl border border-line bg-surface p-3 space-y-2">
             <label className="flex items-start gap-3">
-              <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />
+              {i.bed ? <span className="mt-1 h-5 w-5 shrink-0" aria-hidden="true" /> : <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />}
               <span className="min-w-0 space-y-1">
                 <span className="block text-sm font-medium break-words">{i.title}</span>
                 {i.words && <span className="block text-xs break-words">Your words, as the assistant quotes them: “{i.words}”</span>}
@@ -87,10 +87,10 @@ export function ApprovalsPage() {
             </label>
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={busy} onClick={() => void answer("approve", [i])} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
-                {i.kind === "start" ? "Start" : "Approve"}
+                {i.bed ? "Bed is clear, start it" : i.kind === "start" ? "Start" : "Approve"}
               </button>
               <button type="button" disabled={busy} onClick={() => void answer("decline", [i])} className="min-h-11 rounded-lg border border-line px-4 text-sm disabled:opacity-50">
-                {i.kind === "start" ? "Don't start" : "Decline"}
+                {i.bed ? "Not now" : i.kind === "start" ? "Don't start" : "Decline"}
               </button>
             </div>
           </li>

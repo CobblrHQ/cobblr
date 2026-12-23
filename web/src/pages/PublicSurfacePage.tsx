@@ -93,12 +93,16 @@ export function NamedPublicPage() {
     queryKey: ["public-named", org, address],
     queryFn: async () => {
       const res = await fetch(`/api/v1/public/named/${encodeURIComponent(org ?? "")}/${encodeURIComponent(address ?? "")}`);
-      if (!res.ok) throw new Error("not_found");
+      // Only a missing or ended address reads as one: a 502 is "try again", not "this link has expired".
+      // 404-is: a-state: the address was never made, or its owner ended it
+      if (res.status === 404 || res.status === 410) throw new Error("not_found");
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return (await res.json()) as { token: string };
     },
     retry: false,
   });
   if (named.isLoading) return <PublicShell>Loading…</PublicShell>;
+  if (named.error && (named.error as Error).message !== "not_found") return <PublicShell><Gone error={(named.error as Error).message} /></PublicShell>;
   return <PublicSurfacePage token={named.data?.token} missing={!named.data} />;
 }
 
@@ -148,7 +152,8 @@ export function PublicSurfacePage({ token: given, missing }: { token?: string; m
   if (surface.isLoading) {
     return <PublicShell theme={theme}>Loading…</PublicShell>;
   }
-  if (surface.error) {
+  // A failed refresh keeps the last good data: a wall display shows it, never an error in its place.
+  if (surface.error && !surface.data) {
     const e = (surface.error as Error).message;
     return (
       <PublicShell theme={theme}>
@@ -185,6 +190,11 @@ export function PublicSurfacePage({ token: given, missing }: { token?: string; m
 
   return (
     <PublicShell title={data.surface.name} theme={theme}>
+      {surface.error && (
+        <p className="mb-3 text-xs text-faint" role="status">
+          Couldn't refresh just now. Showing what was here at {new Date(surface.dataUpdatedAt).toLocaleTimeString()}.
+        </p>
+      )}
       {theme.banner_image && (
         <div className="aspect-[3/1] rounded-xl overflow-hidden mb-6 bg-subtle dark:bg-slate-800">
           <img

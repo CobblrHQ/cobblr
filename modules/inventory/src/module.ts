@@ -876,7 +876,9 @@ export default defineModule({
         invokeHandler: "inventory.restore-part",
         argsSchema: {
           partId: { label: "The part", type: "text" },
-          qty: { label: "The count to put back", type: "number" },
+          qty_delta: { label: "How much the run moved, to take back", type: "number" },
+          lot_changes: { label: "The lots the run changed, to take back", type: "json" },
+          qty: { label: "The count to put back (an Undo issued before qty_delta)", type: "number" },
           name: { label: "The name to put back", type: "text" },
           location_id: { label: "The place to put back", type: "text" },
           metadata: { label: "Fields to put back", type: "json" },

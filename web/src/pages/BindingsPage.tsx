@@ -255,6 +255,8 @@ function WireFiringsPanel({ slug }: { slug: string }) {
             event?: string;
             action?: string;
             error?: string;
+            declined?: boolean;
+            reason?: string;
             source_kind?: string;
             source_id?: string;
           };
@@ -270,7 +272,7 @@ function WireFiringsPanel({ slug }: { slug: string }) {
             >
               <div className="flex items-center gap-2 flex-wrap">
                 <span className={"text-[10px] uppercase " + (failed ? "text-ember-500" : "text-moss-600")}>
-                  {failed ? "failed" : "fired"}
+                  {failed ? "failed" : d.declined ? "nothing to do" : "fired"}
                 </span>
                 <span className="tabular-nums text-[10px] text-faint">{new Date(it.occurred_at).toLocaleString()}</span>
                 <span className="font-mono text-[10px] text-accent">{d.event ?? "?"}</span>
@@ -280,6 +282,7 @@ function WireFiringsPanel({ slug }: { slug: string }) {
               {d.error && (
                 <div className="font-mono text-[10px] text-ember-600 dark:text-ember-300 mt-1 break-all">{d.error}</div>
               )}
+              {d.declined && d.reason && <div className="text-[10px] text-faint mt-1 break-words">Nothing to do: {d.reason}</div>}
             </li>
           );
         })}

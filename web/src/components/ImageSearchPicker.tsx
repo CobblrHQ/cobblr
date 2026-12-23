@@ -195,6 +195,23 @@ export function ImageSearchPicker({
     };
   }, [compact]);
   const opts = source.filter((o) => !broken.has(o.url));
+  const noneLoaded = source.length > 0 && opts.length === 0;
+  const failedToLoad = (
+    <span className="inline-flex flex-wrap items-center gap-1.5 not-italic">
+      {source.length} {source.length === 1 ? "picture" : "pictures"} found, none would load.
+      <button
+        type="button"
+        onClick={() => {
+          setBroken(new Set());
+          if (usesProp) onSearch?.(searched);
+          else void fetched.refetch();
+        }}
+        className="inline-flex min-h-9 shrink-0 items-center rounded-md border border-line dark:border-slate-600 px-2.5 text-xs font-medium text-content dark:text-mortar-100 hover:border-faint"
+      >
+        Try again
+      </button>
+    </span>
+  );
   // What the server remembers for a record: the photo in use and the AI's
   // pick, marked after any reload. A caller that knows better (a pick it
   // just made) says so.
@@ -251,6 +268,8 @@ export function ImageSearchPicker({
   // how two surfaces that look alike start behaving differently.
   const tiles = opts.map((o) => {
     const isBest = !!aiUrl && o.url === aiUrl;
+    const lacks = o.missing?.length ? `no ${o.missing.join(", ")}` : "";
+    const named = lacks ? `${o.title} (${lacks})` : o.title;
     return (
       <SelectableTile
         key={o.url}
@@ -258,8 +277,10 @@ export function ImageSearchPicker({
         selectedLabel="In use"
         disabled={busy && !phone}
         onClick={() => (phone ? tileClick(o) : pickTile(o))}
-        title={phone ? `View full size: ${o.title} (${o.source})` : isBest ? `AI's pick: ${o.title} (${o.source})` : `Use this image: ${o.title} (${o.source})`}
-        aria-label={phone ? `View full size: ${o.title}` : `Use this image: ${o.title}`}
+        title={phone ? `View full size: ${named} (${o.source})` : isBest ? `AI's pick: ${named} (${o.source})` : `Use this image: ${named} (${o.source})`}
+        aria-label={phone ? `View full size: ${named}` : `Use this image: ${named}`}
+        // Its own corner: the full-size button takes a finger's width of the bottom.
+        topRight={lacks ? <span className="max-w-[3.5rem] truncate rounded bg-black/70 px-1 text-[10px] leading-4 text-white">{lacks}</span> : null}
         topLeft={isBest ? <AiMark /> : phone ? <PhotoSourceBadge kind="web" /> : null}
         bottomRight={
           !phone && (
@@ -290,6 +311,7 @@ export function ImageSearchPicker({
           fit="contain"
           className="bg-transparent"
           onBroken={() => setBroken((s) => new Set(s).add(o.url))}
+          onUnavailable={() => setBroken((s) => new Set(s).add(o.url))}
         />
       </SelectableTile>
     );
@@ -414,7 +436,7 @@ export function ImageSearchPicker({
           <div className="text-xs text-faint animate-pulse">finding photo options…</div>
         ) : opts.length === 0 ? (
           <div className={`text-xs italic ${throttled ? "text-amber-700 dark:text-amber-300" : "text-faint"}`}>
-            {throttled ? rateLimited : searched ? `nothing found for "${searched}"` : "no web photos yet"}
+            {noneLoaded ? failedToLoad : throttled ? rateLimited : searched ? `nothing found for "${searched}"` : "no web photos yet"}
           </div>
         ) : null}
         {aiReason && (
@@ -523,7 +545,7 @@ export function ImageSearchPicker({
               <div className="text-xs text-faint animate-pulse px-2">finding photo options…</div>
             ) : opts.length === 0 ? (
               <div className={`text-xs italic px-2 ${throttled ? "text-amber-700 dark:text-amber-300" : "text-faint"}`}>
-                {throttled ? rateLimited : searched ? `nothing found for "${searched}"` : "no web photos yet"}
+                {noneLoaded ? failedToLoad : throttled ? rateLimited : searched ? `nothing found for "${searched}"` : "no web photos yet"}
               </div>
             ) : (
               tiles
@@ -560,7 +582,7 @@ export function ImageSearchPicker({
   return (
     <div ref={rootRef} className="space-y-1.5">
       {searchable ? (
-        <form onSubmit={submit} className="flex items-center gap-1.5">
+        <form onSubmit={submit} className="flex flex-wrap items-center justify-end gap-1.5">
           <SearchInput
             ref={boxRef}
             value={term}
@@ -573,8 +595,9 @@ export function ImageSearchPicker({
             placeholder="search or paste an image link…"
             aria-label="Search for a picture, or paste an image link"
             size="sm"
-            // The box gives way first on a narrow phone; the buttons keep their words.
-            wrapperClassName="flex-1 min-w-0"
+            // In a narrow column the box takes its own line and the buttons
+            // go under it: beside them it showed three letters (#10058).
+            wrapperClassName="flex-1 basis-56 min-w-0"
           />
           <button
             type="submit"
@@ -605,7 +628,7 @@ export function ImageSearchPicker({
         <div className="text-[11px] text-faint animate-pulse">finding photo options…</div>
       ) : opts.length === 0 ? (
         <div className={`text-[11px] italic ${throttled ? "text-amber-700 dark:text-amber-300" : "text-faint"}`}>
-          {throttled ? rateLimited : searched ? `no images found for "${searched}"` : "no photo options"}
+          {noneLoaded ? failedToLoad : throttled ? rateLimited : searched ? `no images found for "${searched}"` : "no photo options"}
         </div>
       ) : (
         <div className="space-y-1.5">

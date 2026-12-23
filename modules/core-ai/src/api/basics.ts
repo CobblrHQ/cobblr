@@ -1299,12 +1299,7 @@ async function workspaceAnswer(req: Request, message: string, opts: { aiOn: bool
     }
     if (q.kind === "attention") {
       const r = await wsApi.request("GET", "/attention");
-      const items = ((r.body as { items?: unknown[] }).items ?? []) as unknown[];
-      return {
-        answer: items.length === 0 ? "Nothing needs you" : `${items.length} thing${items.length === 1 ? "" : "s"} need you`,
-        detail: items.length ? "open the dashboard to see them" : "nothing waiting",
-        from: "workspace",
-      };
+      return { ...attentionSaid(r.body as AttentionBody), from: "workspace" };
     }
     if (q.kind === "due") {
       // The calendar every module feeds: maintenance, tasks, expiry dates and
@@ -1426,3 +1421,20 @@ basicsRouter.post(
     res.json(found.from === "guide" ? { answer: found.answer, from: found.from } : found);
   }),
 );
+
+export interface AttentionBody { items?: unknown[]; unavailable?: unknown; partial?: unknown }
+
+/** What the attention feed's answer says in words. "Nothing needs you" is only
+ *  true of what was read, so a source that could not be read, or only in part,
+ *  is named beside it. */
+export function attentionSaid(body: AttentionBody): { answer: string; detail: string } {
+  const items = body.items ?? [];
+  const names = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+  const unread = names(body.unavailable);
+  const cut = names(body.partial);
+  const unreadSaid = [unread.length ? `could not read ${unread.join(", ")}` : "", cut.length ? `only part of ${cut.join(", ")} was read` : ""].filter(Boolean).join("; ");
+  return {
+    answer: items.length === 0 ? (unreadSaid ? "Nothing found that needs you" : "Nothing needs you") : `${items.length} thing${items.length === 1 ? "" : "s"} need you`,
+    detail: [items.length ? "open the dashboard to see them" : unreadSaid ? "" : "nothing waiting", unreadSaid].filter(Boolean).join("; "),
+  };
+}

@@ -2388,6 +2388,26 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     kind: "owns",
+    id: "inventory:a-count-is-written-by-the-stock-path",
+    what: "writing a part's count (`.set({ qty: ... })` on inventory_parts): stockDeltaIn / withBatchesIn in modules/inventory/src/api/action-handlers.ts, which lock the row, floor the change, write the lots and the ledger line together; set-to and move-between-places are modes of it (setTo, moveStockIn)",
+    why:
+      "stock was written in a dozen places and only one was right: a recount wrote 'minus 2' for a count that went 7 to 8, a move was two " +
+      "separate commits that could make 20 units from 12, and a consumed reservation wrote a line for stock that never existed (#9990)",
+    owner: "modules/inventory/src/api/action-handlers.ts",
+    scope: ["modules/inventory/src/**/*.ts"],
+    detect: /\.set\(\s*\{\s*qty\s*:/,
+    use: "withBatches / withBatchesIn (a change by, a set to via setTo) or moveStockIn (between two places) from modules/inventory/src/api/action-handlers.ts; do not add a writer.",
+    except: {
+      "modules/inventory/src/api/assembly-finish.ts": "an assembly's accepted units move in one transaction with their work order; moves to the one path when assembly takes lots (#9990 follow-up)",
+      "modules/inventory/src/api/kits.ts": "a kit's parts and its output move together in one transaction; moves to the one path with its lots (#9990 follow-up)",
+      "modules/inventory/src/api/package-receiving.ts": "a received package adds to its record in the receiving transaction; moves to the one path with the receipt outbox (#9990 follow-up)",
+      "modules/inventory/src/api/paste-use.ts": "a paste draw in millilitres keeps the opened jar's clock in its own transaction (#9990 follow-up)",
+      "modules/inventory/src/api/placement-consumption.ts": "a placement's attrition draws in the placement's transaction (#9990 follow-up)",
+      "modules/inventory/src/api/stock-shapes.ts": "a change of stock shape rewrites the count and unit together by conversion; not a stock move (#9990 follow-up)",
+    },
+  },
+  {
+    kind: "owns",
     id: "sales:an-order-change-is-written-down",
     what: "writing to a sales order's timeline: orderHappened in modules/sales/src/history.ts, which also writes the workspace log and the status_changed event",
     why:

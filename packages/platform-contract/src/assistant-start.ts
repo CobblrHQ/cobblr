@@ -130,6 +130,18 @@ export function normaliseWords(words: string): string {
 /** How long a start request an assistant left waits for its owner. */
 export const START_REQUEST_TTL_MS = 30 * 60_000;
 
+/** A start refused only because of the bed is held for a day: whoever looks at
+ *  the bed may be away from it for hours (#10009). */
+export const BED_REQUEST_TTL_MS = 24 * 3_600_000;
+export const BED_REQUEST_START_LABEL = "Bed is clear, start it";
+export const BED_REQUEST_DECLINE_LABEL = "Not now";
+export const bedRequestAsks = (printer: string, file: string) => `${printer}: ${file} is ready to print. Is the bed clear?`;
+
+/** What the assistant is told when its start was held for the bed. */
+export function bedRequestWaitingSentence(requestId: string, stillWaiting: boolean): string {
+  return `${stillWaiting ? "That is still waiting" : "The start is held"}: the owner has one card in Cobblr asking whether the bed is clear (request ${requestId}). If they press "${BED_REQUEST_START_LABEL}" that print starts once, as them; it lapses after a day. Do not call again or mark the bed clear yourself: tell the owner to look at their notifications. Read how it went with platform:read-assistant-requests (request_id ${requestId}).`;
+}
+
 /** The platform actions behind the two buttons on the owner's card. Only the
  *  person the request is for can press them (assistant-start-requests.ts). */
 /** The entity type a start request's notification names (its subject). */

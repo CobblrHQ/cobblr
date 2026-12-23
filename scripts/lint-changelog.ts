@@ -30,7 +30,7 @@ import { lintProse } from "./prose-rules.mjs";
 import { ALL_ENTRY_TYPES, AUDIENCE_TYPES, isInternalChangelogEntry } from "./publish/changelog-filter.mjs";
 // plain .mjs module, shared with docs-flush so this gate and the
 // release-time splice can never disagree about what "the heading exists" means
-import { findHeadingLine, headingsAlreadyIn, listHeadings, paragraphsAlreadyIn, parseDocsTarget, resolveDocsTarget } from "./docs-target.mjs";
+import { docsBlurbProblem, findHeadingLine, headingsAlreadyIn, listHeadings, paragraphsAlreadyIn, parseDocsTarget, resolveDocsTarget } from "./docs-target.mjs";
 import { isSecurityEntry, notSecurityReason, owedEntryMessage, securityReasons } from "./lib/security-changelog.mjs";
 import { areaForScope, AREAS_FILE, GUIDE_INDEX } from "./lib/user-guide.mjs";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
@@ -154,6 +154,11 @@ function findBase(): string | null {
             ? `Name the area page instead: docs_target: ${page}#${heading || "<Heading>"}`
             : `Name the page of its area (docs/user-guide/<area>.md#<Heading>); scope "${scope ?? ""}" has no area yet, so add it to ${AREAS_FILE}`),
       );
+      continue;
+    }
+    const tooBig = docsBlurbProblem(file, readFileSync(`changelog.d/${f}`, "utf8").split(/^## docs\s*$/m)[1] ?? "");
+    if (tooBig) {
+      bad.push(`  changelog.d/${f}: ${tooBig}`);
       continue;
     }
     if (!file.endsWith(".md") || !heading) {

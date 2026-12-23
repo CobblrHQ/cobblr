@@ -44,6 +44,7 @@ import {
 import { evictBarcodeCaches, rememberLocalIdentity } from "./barcode-cache.js";
 import { mediaSearchExtras, isFreshCategory, coverQuery, colorWordOnly, colorFromText } from "./ddg-images.js";
 import { pictureOptions } from "./picture-options.js";
+import { missingVariantWords } from "./shows-the-thing.js";
 import { curatedImageUrl } from "./curated-images.js";
 import { pickedImageUrl } from "./picked-images.js";
 import { formFactorFromObservation } from "./form-factor.js";
@@ -297,7 +298,9 @@ export async function refreshCatalogImageByName(
     // plastic kettle is not given a stainless one (picture-agrees.ts, #3584).
     // The ones that agree go first; if none is left the row keeps the
     // person's own photo and the choice stays open.
-    const agreeing = picturesThatAgree(looksOfRow(cur ?? {}, name), found.items);
+    // Nor one of a sibling model: an unattended pick says Pro, Mini or Metal
+    // when the item does (shows-the-thing.ts).
+    const agreeing = picturesThatAgree(looksOfRow(cur ?? {}, name), found.items).filter((r) => !missingVariantWords(r, { name, brand: brand || soldBy }).length);
     if (found.items.length && !agreeing.length) console.warn(`[core-scan] every picture for ${JSON.stringify(q)} contradicts the item; keeping its own photo`);
     ranked = agreeing.map((r) => r.url).filter((u): u is string => !!u);
     rankedTitles = new Map(agreeing.map((r) => [r.url, r.title ?? ""]));

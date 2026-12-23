@@ -30,6 +30,7 @@ import type {
 import { AI_JOB_PRIVACY, aiCallDeadlineFor, aiCapabilityChain, type AiCallDeadline, aiDefaultJobOf, aiJobOf, isChatTurn, isFloatingModel, type AiChainStep } from "@cobblr/platform-contract";
 import { ladderWithoutRedirects, servedModelOf, type AiModelChoice } from "@cobblr/platform-contract/ai-models";
 import { getTenantDb } from "../db/tenant.js";
+import { refuseIfOverBudget, spentThisMonthCents } from "./ai-budget.js";
 import { meta } from "../db/meta.js";
 import * as integrationsImpl from "./integrations.js";
 import { resolvePersonalProvider, type ResolvedPersonalProvider, aiKeptByItsOwner } from "./user-credentials.js";
@@ -201,6 +202,8 @@ interface ProviderRow {
   credentials_enc: string;
   enabled: boolean;
   config: Record<string, unknown>;
+  /** The month's cap on what this connection may cost (null: none). */
+  monthly_budget_cents?: number | null;
   /** The connection's own name ("Claude bridge (Sam)"): a workspace
    *  provider's label, or a personal connection's. */
   label?: string | null;
@@ -1290,6 +1293,10 @@ const invokeRaw = async (
       throw aiRefusal("replay_only", `no provider available: replay-only (no cached ${req.capability} result for this input)`);
     }
   }
+
+  // The month's budget, checked where a paid call is about to be made: a
+  // cached reply above costs nothing and is never refused for it.
+  await refuseIfOverBudget(row, nameOf(row), async () => spentThisMonthCents((await getTenantDb(req.orgId)) as never, row.provider_id), model);
 
   // Single-flight: if a byte-identical cacheable call is ALREADY talking to the
   // provider, ride its result instead of firing a second identical call. Skipped

@@ -81,6 +81,9 @@ export async function watchOutsidePrints(db: Kysely<DigifabDB>, orgId: string): 
 }
 
 let registered = false;
+/** Workspaces this process has seen a machine connection in: the only ones an ordinary round opens. */
+const withConnections = new Set<string>();
+let round = 0;
 
 export function registerOutsideWatch(): void {
   if (registered) return;
@@ -90,7 +93,16 @@ export function registerOutsideWatch(): void {
     everyMs: EVERY_MS,
     firstAfterMs: 90_000,
     module: "digifab",
+    // The first round and every tenth look at every workspace, so one that connected its first printer since is found within 20 min.
+    candidates: async (orgIds) => {
+      round += 1;
+      if (round === 1 || round % 10 === 0) return null;
+      const inScope = new Set(orgIds);
+      return [...withConnections].filter((o) => inScope.has(o));
+    },
     visit: async ({ orgId, db }) => {
+      if ((await platform().devices.connections().list(orgId)).some((c) => c.enabled !== false)) withConnections.add(orgId);
+      else withConnections.delete(orgId);
       const r = await watchOutsidePrints(db as Kysely<DigifabDB>, orgId);
       if (r.started || r.ended) console.log(`[digifab] outside prints org ${orgId}: ${r.started} started, ${r.ended} ended`);
     },

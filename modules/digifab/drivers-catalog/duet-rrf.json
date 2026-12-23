@@ -1,7 +1,8 @@
 {
   "id": "duet-rrf",
   "name": "Duet (RepRapFirmware)",
-  "version": "1.3.0",
+  "version": "1.4.0",
+  "objectModel": "rrf",
   "routing": false,
   "test": { "method": "GET", "path": "/rr_status?type=1" },
   "listDevices": {
@@ -30,6 +31,7 @@
         }
       },
       "temps": {"nozzle": {"actual": "$.temps.current.1", "target": "$.temps.tools.active.0.0"}, "bed": {"actual": "$.temps.bed.current", "target": "$.temps.bed.active"}},
+      "remainingSec": "$.timesLeft.file",
       "progress": "$.fractionPrinted",
       "progressScale": 1
     }

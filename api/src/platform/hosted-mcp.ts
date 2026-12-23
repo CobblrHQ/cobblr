@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
 import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool } from "@cobblr/code-mode";
-import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, WORKSPACE_TOOLS, jsonSchemaOf, mcpParamsOf, mcpToolName, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
+import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, hostedToolList, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import { instanceOfGrants, signMcpWriteGrant, verifySession } from "../auth/jwt.js";
 import { resolveApiToken } from "../auth/api-tokens.js";
@@ -39,60 +39,10 @@ const SERVER_INFO = { name: "cobblr", version: "0.1.0" };
 type Json = Record<string, unknown>;
 
 // ── tool specs (MCP inputSchema = JSON Schema) ──────────────────────────────
-const WORKSPACE_PROP = {
-  workspace: { type: "string", description: "Workspace (org) slug. Optional if ?workspace= is set on the endpoint URL, or use cobblr_list_workspaces." },
-};
-/** The tool surface, GENERATED from the ONE registry the in-app chat and the
- *  stdio mcp-server also read (`@cobblr/workspace-tools`).
- *
- *  It used to be a hand-kept array of six. The registry grew to twenty-plus and
- *  this list did not, so everything added after it — the attention feed, the
- *  activity log, notifications, maintenance, the calendar, the scan inbox, the
- *  workspace-setup reader, the escort — was invisible to every hosted client
- *  AND to Ask Cobb over the bridge relay, which reads this endpoint. Nothing
- *  failed; the model simply had fewer tools than the product had, and said so
- *  in prose that read like a limitation (found 2026-08-15). A second copy of a
- *  registry is a second thing to forget, so there is no second copy now.
- *
- *  `cobblr_list_workspaces` stays hand-written: it is the ONLY tool that is not
- *  workspace-scoped (it answers "which workspaces?"), so it has no entry in a
- *  registry whose every tool takes a workspace. */
-const LIST_WORKSPACES = {
-  name: "cobblr_list_workspaces",
-  description:
-    "List the workspaces (orgs) this token can access, with slugs + your role. Call first if you don't know the slug.",
-  inputSchema: { type: "object", properties: {} },
-};
-
-/** cobblr_run and cobblr_types: code mode, from the one package the stdio
- *  server also registers them from. Not registry tools (a script is not a
- *  workspace read), so they are added here beside the registry's. */
-const CODE_MODE_SPECS = CODE_MODE_TOOLS.map((t) => {
-  const schema = jsonSchemaOf(t.params) as { type: string; properties?: Record<string, unknown>; required?: string[] };
-  return { name: t.name as string, description: t.description, inputSchema: { ...schema, properties: { ...WORKSPACE_PROP, ...(schema.properties ?? {}) } } };
-});
-
-export const HOSTED_MCP_TOOLS = [
-  LIST_WORKSPACES,
-  ...CODE_MODE_SPECS,
-  ...WORKSPACE_TOOLS.map((t) => {
-    const schema = jsonSchemaOf(mcpParamsOf(t)) as {
-      type: string;
-      properties?: Record<string, unknown>;
-      required?: string[];
-    };
-    return {
-      name: mcpToolName(t.name),
-      description: t.description,
-      inputSchema: {
-        ...schema,
-        // Every registry tool is workspace-scoped; the hosted endpoint takes
-        // the slug per call (or from ?workspace=), unlike the stdio server.
-        properties: { ...WORKSPACE_PROP, ...(schema.properties ?? {}) },
-      },
-    };
-  }),
-];
+/** The tool surface, built by the one function the lint that counts what every
+ *  turn sends also calls (hostedToolList), with code mode's two tools beside
+ *  the registry's. */
+export const HOSTED_MCP_TOOLS = hostedToolList(CODE_MODE_TOOLS);
 
 // ── REST proxy (caller's Bearer reused → all auth/permissions enforced) ──────
 async function rest(token: string, method: string, path: string, body?: unknown, idempotencyKey?: string): Promise<unknown> {

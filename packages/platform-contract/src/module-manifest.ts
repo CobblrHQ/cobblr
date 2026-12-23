@@ -63,6 +63,10 @@ const ModuleManifest = z.object({
   // docs/design-decisions/release-channels.md + architecture/module-layers.md.
   maturity: z.enum(["hidden", "experimental", "beta", "stable"]).default("stable"),
 
+  /** True for a module a server open to strangers must not load (a trial): one that can be pointed at machines or another
+   *  outside device. The module says it, so the loader names no module. */
+  notOnPublicTrial: z.boolean().optional(),
+
   // Capability vs. domain. A *capability* module is ambient plumbing that
   // makes other things work (views, search, scan, ai, recurrence, …) — it
   // has no decision content ("do you want search?") and no behavioural

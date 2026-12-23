@@ -13,6 +13,9 @@ import { meta } from "../db/meta.js";
 import { dispatch } from "./notifications.js";
 import { announceNotificationChange } from "./notification-stream.js";
 import {
+  BED_REQUEST_DECLINE_LABEL,
+  BED_REQUEST_START_LABEL,
+  bedRequestAsks,
   START_REQUEST_DECLINE_ACTION,
   START_REQUEST_START_ACTION,
   START_REQUEST_SUBJECT,
@@ -127,6 +130,26 @@ async function sendLone(orgId: string, userId: string, w: Waiting): Promise<void
   if (w.kind === "start") {
     const r = await meta.selectFrom("assistant_start_requests").selectAll().where("id", "=", w.id).executeTakeFirst();
     if (!r) return;
+    if (r.kind === "bed") {
+      const message = bedRequestAsks(r.printer, r.file);
+      const sent = await dispatch({
+        orgId,
+        userId,
+        eventType: START_REQUESTED_EVENT,
+        entityType: START_REQUEST_SUBJECT,
+        entityId: r.id,
+        message,
+        priority: "high",
+        link_url: APPROVALS_PATH,
+        card: { heading: "A print is ready to start", body: `${message}\n\n${r.connection_name} asked for it on your word. Look at the bed first: it starts only if you press "${BED_REQUEST_START_LABEL}", and your press is your word that the bed is clear. It lapses in a day.` },
+        actions: [
+          { id: "start", label: BED_REQUEST_START_LABEL, action: START_REQUEST_START_ACTION, args: { request_id: r.id }, style: "primary" },
+          { id: "dont", label: BED_REQUEST_DECLINE_LABEL, action: START_REQUEST_DECLINE_ACTION, args: { request_id: r.id }, style: "secondary" },
+        ],
+      });
+      if (sent.notificationId) await pointAt([w], sent.notificationId);
+      return;
+    }
     const said = r.words ? ` The assistant says you said: “${r.words}”` : "";
     const message = `${r.connection_name} asked to start ${r.file} on ${r.printer}. Start it?${said}`;
     const sent = await dispatch({

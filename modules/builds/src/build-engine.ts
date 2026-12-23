@@ -7,6 +7,7 @@ import { type Kysely } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
 import { shortageSentence } from "./shortage.js";
+import { freeFor, holdTarget } from "@cobblr/platform-contract/stock-free";
 
 export interface ComponentInput {
   part_id: string;
@@ -253,11 +254,15 @@ export async function explodeLeafComponents(
 
 /** One reading of the shelf for a whole question: each part's stock is looked
  *  up once, however many plans ask. */
-export function shelf(orgId: string): (partId: string) => Promise<number> {
+export function shelf(orgId: string, buildId?: string): (partId: string) => Promise<number> {
+  // What is held for this build is not held against it; anything else held (an
+  // order's, a project's) is not on the shelf for it, and stock kept in
+  // several places counts by its total (stock-free.ts).
+  const purpose = buildId ? holdTarget("builds", "build", buildId) : undefined;
   const seen = new Map<string, Promise<number>>();
   return (partId) => {
     if (!seen.has(partId)) {
-      seen.set(partId, platform().entities.lookup(orgId, "inventory:part", partId).then((e) => Number((e?.fields?.qty as number | undefined) ?? 0) || 0).catch(() => 0));
+      seen.set(partId, platform().entities.lookup(orgId, "inventory:part", partId).then((e) => freeFor(e?.fields, { purpose })).catch(() => 0));
     }
     return seen.get(partId)!;
   };
@@ -319,7 +324,7 @@ export async function buildLoopOf(db: Kysely<BuildsDB>, buildId: string): Promis
 }
 
 /** The make-or-buy plan for `qty` runs of a build, read from its tables and the shelf. */
-export async function planBuild(orgId: string, buildId: string, qty: number, stockOf = shelf(orgId)): Promise<BuildPlan> {
+export async function planBuild(orgId: string, buildId: string, qty: number, stockOf = shelf(orgId, buildId)): Promise<BuildPlan> {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<BuildsDB>;
   return loopRefusal(db, () => planWith(
     componentRows(db),
@@ -360,7 +365,7 @@ export async function buildableOf(orgId: string, buildId: string): Promise<Build
   // A build made with itself makes none, and says through which builds.
   const loop = await buildLoopOf((await platform().tenants.getDb(orgId)) as Kysely<BuildsDB>, buildId);
   if (loop) return { max_buildable: 0, limiting: [], components: [], loop, plan: { leaves: [], from_stock: [], sub_assemblies: [] } };
-  const stockOf = shelf(orgId);
+  const stockOf = shelf(orgId, buildId);
   const one = await planBuild(orgId, buildId, 1, stockOf);
   const components = await readComponentStock(orgId, planInputs(one));
   const required = one.leaves.filter((c) => !c.optional && c.quantity > 0);

@@ -237,7 +237,7 @@ orgsRouter.get("/:slug/modules", requireAuth, withTenant, async (req, res, next)
         enabled_at: on?.enabled_at ?? null,
       };
     });
-    res.json({ items });
+    res.json({ items, kept_out_by_server: (await import("../modules/registry.js")).listKeptOut() });
   } catch (err) {
     next(err);
   }

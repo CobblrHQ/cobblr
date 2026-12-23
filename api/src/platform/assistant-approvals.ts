@@ -10,6 +10,7 @@
 
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { ASSISTANT_SETTINGS, isAssistantSettingId } from "@cobblr/platform-contract/assistant-settings";
+import { bedRequestAsks } from "@cobblr/platform-contract/assistant-start";
 import { meta } from "../db/meta.js";
 import { declineStartRequest, startStartRequest, type StartRequestDeps, realDeps } from "./assistant-start-requests.js";
 import { approveSettingRequest, declineSettingRequest, realSettingDeps, type SettingDeps } from "./assistant-setting-requests.js";
@@ -27,6 +28,8 @@ export interface ApprovalItem {
   asked_at: string;
   expires_at: string;
   note: string | null;
+  /** A print held only for the bed: approving all never presses it, because the press is the person's word that the bed is clear. */
+  bed?: true;
 }
 
 /** What waits for this person, oldest first. A request whose time is up is not listed. */
@@ -61,7 +64,8 @@ export async function listApprovals(orgId: string, userId: string, now: Date = n
       id: r.id,
       group_id: null,
       assistant: r.connection_name,
-      title: `${r.connection_name} asked to start ${r.file} on ${r.printer}.`,
+      title: r.kind === "bed" ? bedRequestAsks(r.printer, r.file) : `${r.connection_name} asked to start ${r.file} on ${r.printer}.`,
+      ...(r.kind === "bed" ? { bed: true as const } : {}),
       words: r.words,
       asked_at: iso(r.created_at),
       expires_at: iso(r.expires_at),
@@ -98,7 +102,8 @@ export async function answerApprovals(
 ): Promise<AnswerResult[]> {
   const waiting = await listApprovals(orgId, userId, deps.setting.now());
   const mayAnswer = new Set(waiting.map((w) => `${w.kind}:${w.id}`));
-  const targets = which === null ? waiting.map((w) => ({ kind: w.kind, id: w.id })) : which;
+  // "Approve all" leaves a bed question alone: its press is the person's word that the bed is clear, given on its own card.
+  const targets = which === null ? waiting.filter((w) => !(decision === "approve" && w.bed)).map((w) => ({ kind: w.kind, id: w.id })) : which;
   const results: AnswerResult[] = [];
   const seen = new Set<string>();
   for (const t of targets) {

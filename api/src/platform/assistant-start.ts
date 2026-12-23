@@ -530,6 +530,22 @@ async function finishStart(claimId: string, run: StartRun, how: "started" | "not
   );
 }
 
+/** A start the action refused ONLY because of the bed (it says so in its data)
+ *  is held for the owner with one card, and the assistant is told so instead of
+ *  being left at a dead end (#10009). Any other refusal is returned as it was. */
+async function heldForTheBed(run: StartRun, answered: { error?: unknown; data?: unknown }, result: unknown): Promise<unknown> {
+  const data = (answered.data ?? null) as (StartData & { held_for_bed?: unknown }) | null;
+  if (data?.held_for_bed !== true || typeof answered.error !== "string") return result;
+  const r = run.request;
+  const { leaveBedRequest, bedHeldSentence } = await import("./assistant-start-requests.js");
+  const left = await leaveBedRequest({
+    orgId: r.orgId, userId: r.userId, connection: run.connection, words: r.words, requestId: r.requestId, file: r.file,
+    printer: data.printer ?? r.device, device: data.device ?? r.device, connectionArg: data.connection ?? (r.connection || null),
+  });
+  if (!left) return result;
+  return { ...answered, ok: false, error: `${answered.error} ${bedHeldSentence(left)}`, data: { ...data, held_request_id: left.id } };
+}
+
 /** Claim the go-ahead, run the action, and settle the claim by how it ended.
  *
  *  What the action answers is the whole of how it ended: `ok: false` is its
@@ -551,7 +567,7 @@ export async function runOneStart(run: StartRun, invoke: () => Promise<unknown>)
   if (answered?.ok === true) await finishStart(claim.claimId, run, "started", answered as Record<string, unknown>, "");
   else if (answered?.ok === false) await finishStart(claim.claimId, run, "not-sent", null, typeof answered.error === "string" ? answered.error : "the action declined");
   else await finishStart(claim.claimId, run, "unknown", null, "the action did not say whether it ran");
-  return { go: true, result };
+  return { go: true, result: answered?.ok === false ? await heldForTheBed(run, answered as { error?: unknown; data?: unknown }, result) : result };
 }
 
 // ── the route that sets the switch ───────────────────────────────────────

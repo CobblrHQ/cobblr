@@ -16,9 +16,12 @@
 //      exponential backoff.
 //
 // Locking is per-row via SKIP LOCKED so multiple api instances can
-// race without colliding. A stale lock (locked_at > 15min) is
-// treated as a crashed worker and the job is reclaimed automatically
-// at the start of each tick.
+// race without colliding. The attempt is counted in the claim itself, so a job
+// that kills the process runs out of attempts instead of returning for ever.
+// A running job refreshes its lock every minute; a lock nobody has refreshed
+// for 15 minutes is a crashed worker, and its job is reclaimed (or failed, if
+// it has used every attempt) by the next sweep. A job finishes only where the
+// lock is still this worker's.
 //
 // What this is NOT (yet):
 //   - distributed coordination beyond SKIP LOCKED
@@ -37,6 +40,11 @@ const WORKER_ID = `${process.pid}-${randomUUID().slice(0, 8)}`;
 // as crashed and reclaim. 15min is generous for any reasonable
 // handler; cron-style "every N minutes" jobs should be much shorter.
 const STALE_LOCK_MS = 15 * 60 * 1000;
+// A running job says it is alive this often, so a backup or an import that runs
+// longer than STALE_LOCK_MS is never mistaken for a crashed worker's.
+const HEARTBEAT_MS = 60 * 1000;
+// The sweep reads the whole table's running rows; once in a while is enough.
+const SWEEP_EVERY_MS = 30 * 1000;
 
 // Worker poll cadence. Tight enough that a just-enqueued job runs
 // within a few seconds; loose enough that an idle queue doesn't burn
@@ -149,19 +157,25 @@ export async function hasPendingJob(args: {
   return new Set(rows.map((r) => r.org_id));
 }
 
-/** Reclaim stale locks (worker crashed mid-execution) so the next
- *  tick's claim can pick them up. Idempotent. */
+/** Reclaim stale locks (worker crashed mid-execution) so the next tick's claim
+ *  can pick them up, or fail the job when the crash used its last attempt (the
+ *  claim already counted it). Idempotent. */
 async function sweepStaleLocks(): Promise<number> {
   const cutoff = new Date(Date.now() - STALE_LOCK_MS);
-  const reclaimed = await meta
-    .updateTable("core_queue_jobs")
-    .set({ status: "queued", locked_at: null, locked_by: null } as never)
-    .where("status", "=", "running")
-    .where("locked_at", "<", cutoff)
-    .returning("id")
-    .execute();
-  return reclaimed.length;
+  const { rows } = await sql<{ id: string }>`
+    update core_queue_jobs
+       set status = case when attempts >= max_attempts then 'failed' else 'queued' end,
+           failed_at = case when attempts >= max_attempts then now() else failed_at end,
+           error = case when attempts >= max_attempts then 'The worker stopped while running this job, every time it was tried.' else error end,
+           locked_at = null, locked_by = null
+     where status = 'running' and locked_at < ${cutoff}
+    returning id`.execute(meta);
+  return rows.length;
 }
+
+/** Jobs a queue has running here right now, across overlapping ticks. */
+const inFlight = new Map<string, number>();
+let lastSweepAt = 0;
 
 type ClaimedJob = { id: string; org_id: string; queue: string; payload: Record<string, unknown>; attempts: number; max_attempts: number };
 
@@ -172,21 +186,23 @@ type ClaimedJob = { id: string; org_id: string; queue: string; payload: Record<s
  *  checkout each, so a tick held as many meta clients as there are queues. Main's test run 56224 on the CI box named
  *  it: 14 meta clients held by `no request: claim (queue.js)` at once, and the same burst had starved the suite's own
  *  API on run 55631 (33 held by timers, 80 of 80 in use). A claim now costs one client whatever the queue count.
- *  max_attempts comes back with the claim, which also drops the second SELECT each job made. */
-async function claimAll(queues: string[], limit: number): Promise<ClaimedJob[]> {
+ *  max_attempts comes back with the claim, which also drops the second SELECT each job made.
+ *  `attempts` comes back counting THIS attempt: it is incremented here, before the handler runs, so a handler that
+ *  takes the process down is still counted. Each queue has its own limit (what it has room for). */
+async function claimAll(queues: string[], limits: number[]): Promise<ClaimedJob[]> {
   if (queues.length === 0) return [];
   const now = new Date();
   const { rows } = await sql<ClaimedJob>`
     update core_queue_jobs as j
-       set status = 'running', locked_at = ${now}, locked_by = ${WORKER_ID}
+       set status = 'running', locked_at = ${now}, locked_by = ${WORKER_ID}, attempts = j.attempts + 1
      where j.id in (
        select picked.id
-         from unnest(${queues}::text[]) as q(name)
+         from unnest(${queues}::text[], ${limits}::int[]) as q(name, lim)
          cross join lateral (
            select id from core_queue_jobs
             where status = 'queued' and run_at <= ${now} and queue = q.name
             order by run_at asc
-            limit ${limit}
+            limit q.lim
             for update skip locked
          ) as picked
      )
@@ -194,8 +210,16 @@ async function claimAll(queues: string[], limit: number): Promise<ClaimedJob[]> 
   return rows.map((r) => ({ ...r, payload: (r.payload as Record<string, unknown>) ?? {} }));
 }
 
+/** Only the worker that holds a job's lock may finish it: one that was reclaimed
+ *  while it ran (its lock went stale) must not overwrite the second run's state:
+ *  each finishing update below says `locked_by = this worker and still running`. */
+function lostLock(id: string, result: unknown): void {
+  const n = (result as Array<{ numUpdatedRows?: bigint }> | undefined)?.[0]?.numUpdatedRows;
+  if (n !== undefined && Number(n) === 0) console.warn(`[queue] job ${id} finished after its lock was taken over; its result was not recorded`);
+}
+
 async function markDone(id: string): Promise<void> {
-  await meta
+  lostLock(id, await meta
     .updateTable("core_queue_jobs")
     .set({
       status: "done",
@@ -204,45 +228,62 @@ async function markDone(id: string): Promise<void> {
       completed_at: new Date(),
     } as never)
     .where("id", "=", id)
-    .execute();
+    .where("locked_by", "=", WORKER_ID)
+    .where("status", "=", "running")
+    .execute());
 }
 
+/** Keep a running job's lock fresh while its handler runs. */
+async function heartbeat(id: string): Promise<void> {
+  await meta
+    .updateTable("core_queue_jobs")
+    .set({ locked_at: new Date() } as never)
+    .where("id", "=", id)
+    .where("locked_by", "=", WORKER_ID)
+    .where("status", "=", "running")
+    .execute()
+    .catch((err) => console.error(`[queue] heartbeat for job ${id} failed:`, (err as Error).message));
+}
+
+/** `attempts` counts the attempt that just failed: the claim already added it. */
 async function markFailedOrRetry(
   id: string,
   attempts: number,
   maxAttempts: number,
   err: Error,
 ): Promise<"retried" | "failed"> {
-  if (attempts + 1 >= maxAttempts) {
-    await meta
+  if (attempts >= maxAttempts) {
+    lostLock(id, await meta
       .updateTable("core_queue_jobs")
       .set({
         status: "failed",
-        attempts: attempts + 1,
         locked_at: null,
         locked_by: null,
         failed_at: new Date(),
         error: err.message.slice(0, 2000),
       } as never)
       .where("id", "=", id)
-      .execute();
+      .where("locked_by", "=", WORKER_ID)
+      .where("status", "=", "running")
+      .execute());
     return "failed";
   }
   // Exponential backoff: 5s, 30s, 3m, 18m, ... bounded at 1h.
-  const delaySec = Math.min(5 * 6 ** attempts, 3600);
+  const delaySec = Math.min(5 * 6 ** (attempts - 1), 3600);
   const nextRun = new Date(Date.now() + delaySec * 1000);
-  await meta
+  lostLock(id, await meta
     .updateTable("core_queue_jobs")
     .set({
       status: "queued",
-      attempts: attempts + 1,
       locked_at: null,
       locked_by: null,
       run_at: nextRun as never,
       error: err.message.slice(0, 2000),
     } as never)
     .where("id", "=", id)
-    .execute();
+    .where("locked_by", "=", WORKER_ID)
+    .where("status", "=", "running")
+    .execute());
   return "retried";
 }
 
@@ -258,27 +299,38 @@ export interface TickResult {
  *  statement, and invokes the handler. Errors per job are logged + retried; the loop never
  *  takes down the worker. */
 export async function tick(): Promise<TickResult> {
-  const staleReclaimed = await sweepStaleLocks();
+  let staleReclaimed = 0;
+  if (Date.now() - lastSweepAt >= SWEEP_EVERY_MS) {
+    lastSweepAt = Date.now();
+    staleReclaimed = await sweepStaleLocks();
+  }
   let ran = 0;
   let failed = 0;
   let retried = 0;
 
-  // One claim for every queue (claimAll), then each queue's jobs in parallel: a slow handler on one queue
-  // shouldn't block another queue's throughput.
-  const claimed = await claimAll(Array.from(handlers.keys()), JOBS_PER_TICK);
+  // One claim for every queue that has room (claimAll), then each queue's jobs in parallel: a slow handler on one
+  // queue shouldn't block another queue's throughput. A queue whose handlers are still running from an earlier tick is
+  // asked for only what it has room for, so one queue never runs more than JOBS_PER_TICK at once however slow it is.
+  const open = Array.from(handlers.keys()).filter((q) => JOBS_PER_TICK - (inFlight.get(q) ?? 0) > 0);
+  const claimed = await claimAll(open, open.map((q) => JOBS_PER_TICK - (inFlight.get(q) ?? 0)));
   const byQueue = new Map<string, ClaimedJob[]>();
-  for (const job of claimed) byQueue.set(job.queue, [...(byQueue.get(job.queue) ?? []), job]);
+  for (const job of claimed) {
+    byQueue.set(job.queue, [...(byQueue.get(job.queue) ?? []), job]);
+    inFlight.set(job.queue, (inFlight.get(job.queue) ?? 0) + 1);
+  }
   await Promise.all(
     Array.from(byQueue.entries()).map(async ([queue, jobs]) => {
       const handler = handlers.get(queue);
-      if (!handler) return;
       for (const job of jobs) {
+        const beat = setInterval(() => void heartbeat(job.id), HEARTBEAT_MS);
         try {
+          if (!handler) throw new Error(`no worker is registered for ${queue}`);
           await handler({
             id: job.id,
             orgId: job.org_id,
             payload: job.payload,
-            attempts: job.attempts,
+            // Attempts made BEFORE this one, as handlers have always read it.
+            attempts: job.attempts - 1,
           });
           await markDone(job.id);
           ran++;
@@ -290,6 +342,9 @@ export async function tick(): Promise<TickResult> {
             `[queue:${queue}] job ${job.id} ${outcome}:`,
             (err as Error).message,
           );
+        } finally {
+          clearInterval(beat);
+          inFlight.set(queue, Math.max(0, (inFlight.get(queue) ?? 1) - 1));
         }
       }
     }),

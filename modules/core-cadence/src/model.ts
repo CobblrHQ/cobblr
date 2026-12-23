@@ -157,14 +157,37 @@ function confidenceOf(events: CadenceEvent[]): CadenceState["confidence"] {
   return n < 4 ? "low" : "good";
 }
 
-/** Everything derivable from one item's ledger. */
-export function cadenceState(events: CadenceEvent[]): CadenceState {
+/**
+ * Days until stock hits zero, counted from `now`.
+ *
+ * The ledger only changes when someone logs something, so a sum of deltas says
+ * nothing about the days since. Six weekly list check-offs sum to 6 whether the
+ * last one was yesterday or a month ago, and a run-out that never moves can
+ * never come due. So the stock is worn down at the learned rate from the last
+ * thing logged. A ledger with no consume or discard in it (a list check-off is
+ * all that was ever recorded) is read the way `cadenceRate` reads it: a
+ * re-purchase means the previous lot is gone, so only the last lot is left.
+ */
+function runoutFrom(events: CadenceEvent[], rate: number, onHand: number, now: Date): number {
+  const last = events.reduce((t, e) => Math.max(t, e.occurred_at.getTime()), 0);
+  const anyUsed = events.some((e) => e.event_type === "consume" || e.event_type === "discard");
+  const lastPurchase = ratePurchases(events).at(-1);
+  const baseline = anyUsed || !lastPurchase ? onHand : Math.min(onHand, Math.max(0, lastPurchase.qty_delta));
+  const elapsedDays = Math.max(0, (now.getTime() - last) / MS_PER_DAY);
+  return Math.max(0, baseline - rate * elapsedDays) / rate;
+}
+
+/** Everything derivable from one item's ledger. With `now` the run-out counts
+ *  down with time (the app always passes it); without it the run-out is read
+ *  as of the last thing logged. */
+export function cadenceState(events: CadenceEvent[], now?: Date): CadenceState {
   const rate = cadenceRate(events);
   const every = replenishEveryDays(events);
   const onHand = onHandEstimate(events);
   const confidence = confidenceOf(events);
   // No rate (or no stock) means no honest run-out date.
-  const runout = rate !== null && rate > 0 && confidence !== "learning" ? onHand / rate : null;
+  const runout =
+    rate !== null && rate > 0 && confidence !== "learning" ? (now ? runoutFrom(events, rate, onHand, now) : onHand / rate) : null;
   return {
     on_hand_estimate: onHand,
     cadence_rate: confidence === "learning" ? null : rate,

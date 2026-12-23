@@ -26,6 +26,7 @@ import { kindOfDeletePath } from "./kind-delete.js";
 import { itemNounFor } from "@cobblr/platform-contract/plural";
 import { APPROVALS_PATH } from "@cobblr/platform-contract/assistant-settings";
 import { announceNotificationChange } from "./notification-stream.js";
+import { alreadyDecided } from "./request-closing.js";
 
 export const CONFIRM_HELD_CHANGE_ACTION = "platform:confirm-held-change";
 export const KEEP_HELD_CHANGE_ACTION = "platform:keep-held-change";
@@ -228,12 +229,45 @@ async function settleSiblings(row: { id: string; org_id: string; user_id: string
   for (const o of others) await settleCard(o.notification_id, row.user_id);
 }
 
+/** The decision a held change holds, in words, for a press on an old copy. */
+function decisionOf(row: { status: string; summary: string; outcome: string | null; decided_at: Date | null }): string {
+  switch (row.status) {
+    case "kept": return alreadyDecided(`you kept ${row.summary}, so nothing was deleted`, row.decided_at);
+    case "done": return alreadyDecided(row.outcome || `Deleted ${row.summary}`, row.decided_at);
+    case "failed": return alreadyDecided(row.outcome || "The delete did not go through", row.decided_at);
+    case "expired": return alreadyDecided(row.outcome || `That request lapsed unanswered, so nothing was deleted`, row.decided_at);
+    default: return "That was already answered.";
+  }
+}
+
+/** A waiting delete whose record is already gone (deleted another way) closes,
+ *  and its card is read: nothing is left to ask. Returns whether it closed.
+ *  A record that cannot be found out about leaves the card asking. */
+export async function closeIfRecordGone(row: { id: string; org_id: string; user_id: string; status: string; method: string; path: string; summary: string; notification_id: string | null }): Promise<boolean> {
+  if (row.status !== "waiting") return false;
+  try {
+    const hit = await kindOfDeletePath(row.org_id, row.path);
+    if (!hit) return false;
+    const rec = await platform().entities.lookup(row.org_id, hit.kind.id, hit.id);
+    if (rec) return false;
+  } catch {
+    return false;
+  }
+  const outcome = `${row.summary[0]!.toUpperCase()}${row.summary.slice(1)} was already deleted another way. Nothing more to delete.`;
+  const won = await meta.updateTable("ai_held_changes").set({ status: "expired", outcome, decided_at: new Date() }).where("id", "=", row.id).where("status", "=", "waiting").returning(["id"]).executeTakeFirst();
+  if (!won) return false;
+  await settleCard(row.notification_id, row.user_id);
+  await settleSiblings(row, outcome);
+  return true;
+}
+
 /** What one held change is now, for the page its notification opens. Only its
  *  own person reads it. */
 export async function readHeldChange(orgId: string, userId: string, changeId: string) {
   if (!/^[0-9a-f-]{36}$/i.test(changeId)) return null;
-  const row = await meta.selectFrom("ai_held_changes").select(["id", "summary", "status", "outcome", "decided_at", "created_at", "door"]).where("id", "=", changeId).where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
+  let row = await meta.selectFrom("ai_held_changes").selectAll().where("id", "=", changeId).where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
   if (!row) return null;
+  if (await closeIfRecordGone(row)) row = (await meta.selectFrom("ai_held_changes").selectAll().where("id", "=", changeId).executeTakeFirst()) ?? row;
   const expiresAt = new Date(row.created_at).getTime() + HELD_CHANGE_TTL_MS;
   const lapsed = row.status === "waiting" && Date.now() > expiresAt;
   return {
@@ -290,7 +324,11 @@ async function claim(changeId: string, userId: string, to: "done" | "kept") {
       .executeTakeFirst();
     if (retaken) return { row: retaken, retaken: true } as const;
   }
-  if (row.status !== "waiting") return { refusal: "That was already answered." } as const;
+  if (row.status !== "waiting") return { refusal: decisionOf(row) } as const;
+  if (await closeIfRecordGone(row)) {
+    const after = await meta.selectFrom("ai_held_changes").selectAll().where("id", "=", changeId).executeTakeFirstOrThrow();
+    return { refusal: decisionOf(after) } as const;
+  }
   if (Date.now() - new Date(row.created_at).getTime() > HELD_CHANGE_TTL_MS) {
     await meta.updateTable("ai_held_changes").set({ status: "expired", decided_at: new Date() }).where("id", "=", changeId).where("status", "=", "waiting").execute();
     await settleCard(row.notification_id);
@@ -303,7 +341,10 @@ async function claim(changeId: string, userId: string, to: "done" | "kept") {
     .where("status", "=", "waiting")
     .returningAll()
     .executeTakeFirst();
-  if (!won) return { refusal: "That was already answered." } as const;
+  if (!won) {
+    const after = await meta.selectFrom("ai_held_changes").selectAll().where("id", "=", changeId).executeTakeFirst();
+    return { refusal: after ? decisionOf(after) : "That was already answered." } as const;
+  }
   return { row: won, retaken: false } as const;
 }
 

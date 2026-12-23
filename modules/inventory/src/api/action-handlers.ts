@@ -37,6 +37,13 @@ import {
   type ArrivingLot,
   consumeOldest,
   consumeNewest,
+  takeLots,
+  putLots,
+  applyLotChanges,
+  lotChanges,
+  reverseLotChanges,
+  roundQty,
+  type LotChange,
   consumeLot,
   lotIs,
   lotPickOf,
@@ -479,6 +486,13 @@ export async function partSnapshot(orgId: string, partId: string): Promise<PartS
 /** What a run changed, with the values before: the arguments of restore-part. */
 export interface PartUndoState {
   partId: string;
+  /** What the run moved, signed: Undo takes exactly this back, so a use
+   *  pressed since, or a print's draw, stands. */
+  qty_delta?: number;
+  /** The same change lot by lot, taken back lot by lot. */
+  lot_changes?: LotChange[];
+  /** The count to write back. Only an Undo issued before `qty_delta` existed
+   *  carries it; nothing writes it now. */
   qty?: number;
   name?: string;
   manufacturer?: string | null;
@@ -487,6 +501,9 @@ export interface PartUndoState {
   metadata?: Record<string, unknown>;
   /** Metadata keys that did not exist before, to remove. */
   absent?: string[];
+  /** What the run left in each metadata key it changed: Undo puts a key back
+   *  only while it still holds this, so a date someone edited since stands. */
+  written?: Record<string, unknown>;
 }
 
 function same(a: unknown, b: unknown): boolean {
@@ -514,25 +531,53 @@ async function withPartUndo(
   if (!partId || !before || result.ok !== true || result.skipped) return result;
   const after = await partSnapshot(ctx.orgId, partId);
   if (!after) return result;
-  const state = partUndoState(partId, before, after);
+  // The run reports what it moved; the snapshots only say whether anything else changed.
+  const reported = result as { delta?: unknown; lot_changes?: unknown };
+  const moved = typeof reported.delta === "number" && Number.isFinite(reported.delta)
+    ? { delta: reported.delta, ...(Array.isArray(reported.lot_changes) ? { lot_changes: reported.lot_changes as LotChange[] } : {}) }
+    : undefined;
+  const state = partUndoState(partId, before, after, moved);
   return state ? { ...result, undo_state: state } : result;
 }
 
 /** What changed between two snapshots of a part, with the values before, or
  *  null when nothing did. */
-export function partUndoState(partId: string, before: PartSnapshot, after: PartSnapshot): PartUndoState | null {
+export function partUndoState(partId: string, before: PartSnapshot, after: PartSnapshot, moved?: { delta: number; lot_changes?: LotChange[] }): PartUndoState | null {
   const state: PartUndoState = { partId };
-  if (after.qty !== before.qty) state.qty = before.qty;
+  // The change itself, never the count before it: pressing Undo on an old
+  // toast must not erase what was used since. The run's own report is the
+  // record; the difference of two snapshots is the fallback for a run that
+  // does not report one.
+  const qtyDelta = moved ? roundQty(moved.delta) : after.qty !== before.qty ? roundQty(after.qty - before.qty) : 0;
+  if (qtyDelta !== 0) state.qty_delta = qtyDelta;
+  if (moved?.lot_changes?.length) state.lot_changes = moved.lot_changes;
   if (after.name !== before.name) state.name = before.name;
   if (after.manufacturer !== before.manufacturer) state.manufacturer = before.manufacturer;
   if (after.location_id !== before.location_id) state.location_id = before.location_id;
   const keys = new Set([...Object.keys(before.metadata), ...Object.keys(after.metadata)]);
   for (const k of keys) {
+    // The lots follow the count: a count that moved is taken back lot by lot, never by writing the old lots over the new.
+    // The visible dates (expires_on, acquired_on) are not the lots: the run wrote them too, so they go back with it.
+    if (qtyDelta !== 0 && k === "batches") continue;
     if (same(before.metadata[k], after.metadata[k])) continue;
+    (state.written ??= {})[k] = after.metadata[k] ?? null;
     if (k in before.metadata) (state.metadata ??= {})[k] = before.metadata[k];
     else (state.absent ??= []).push(k);
   }
   return Object.keys(state).length === 1 ? null : state;
+}
+
+/** The metadata keys an Undo writes back: every key its run changed, except
+ *  one someone has changed since (it no longer holds what the run wrote), so
+ *  what Undo takes back is its own change and nothing later. */
+export function metadataToPutBack(
+  state: Pick<PartUndoState, "metadata" | "absent" | "written">,
+  current: Record<string, unknown>,
+): { set: Record<string, unknown>; absent: string[] } {
+  const untouched = (k: string) => !state.written || !(k in state.written) || same(current[k], state.written[k]);
+  const set = Object.fromEntries(Object.entries(state.metadata && typeof state.metadata === "object" ? state.metadata : {}).filter(([k]) => untouched(k)));
+  const absent = (Array.isArray(state.absent) ? state.absent.filter((k): k is string => typeof k === "string") : []).filter(untouched);
+  return { set, absent };
 }
 
 /** The step that puts the part back, from a result the wrapper decorated. */
@@ -554,7 +599,16 @@ async function restorePart(ctx: ActionInvokeContext): Promise<Record<string, unk
   const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<InventoryDB>;
   const current = await partSnapshot(ctx.orgId, partId);
   if (!current) return { ok: false, error: "part_not_found" };
-  if (typeof a.qty === "number" && a.qty !== current.qty) {
+  let putBack: Record<string, unknown> | null = null;
+  if (typeof a.qty_delta === "number" && a.qty_delta !== 0) {
+    const changes = Array.isArray(a.lot_changes) ? reverseLotChanges(a.lot_changes) : null;
+    putBack = await withBatches(ctx.orgId, partId, "put back", roundQty(-a.qty_delta), (batches) => (changes ? applyLotChanges(batches, changes) : batches), {
+      userId: ctx.userId,
+      correction: true,
+      takesBack: true,
+    });
+    if (putBack.ok !== true) return putBack;
+  } else if (typeof a.qty === "number" && a.qty !== current.qty) {
     const applied = await applyStockDelta(ctx.orgId, { partId, delta: a.qty - current.qty, reason: "put back" });
     if (applied.ok !== true) return applied;
   }
@@ -579,8 +633,7 @@ async function restorePart(ctx: ActionInvokeContext): Promise<Record<string, unk
       await db.updateTable("inventory_parts").set({ location_id: a.location_id ?? null } as never).where("id", "=", partId).execute();
     }
   }
-  const set = a.metadata && typeof a.metadata === "object" ? a.metadata : {};
-  const absent = Array.isArray(a.absent) ? a.absent.filter((k): k is string => typeof k === "string") : [];
+  const { set, absent } = metadataToPutBack(a, current.metadata);
   if (Object.keys(set).length || absent.length) {
     // Each step in its own parens: `-` binds tighter than `||` in Postgres,
     // so `a || b - 'k'` removes k from b (where it never was) and leaves it
@@ -591,7 +644,13 @@ async function restorePart(ctx: ActionInvokeContext): Promise<Record<string, unk
     await db.updateTable("inventory_parts").set({ metadata: expr as never, updated_at: new Date() }).where("id", "=", partId).execute();
   }
   await platform().events.emit("inventory.part.updated", { orgId: ctx.orgId, partId });
-  return { ok: true, summary: `Put ${current.name} back the way it was.`, partId };
+  return {
+    ok: true,
+    summary: `Put ${current.name} back the way it was.`,
+    partId,
+    ...(typeof putBack?.delta === "number" ? { delta: putBack.delta } : {}),
+    ...(putBack?.lot_changes ? { lot_changes: putBack.lot_changes } : {}),
+  };
 }
 
 /**
@@ -676,7 +735,7 @@ export async function withBatches(
   reason: string,
   delta: number,
   mutate: (batches: Batch[], ctx: { today: string; shelfLifeDays: number | null; qtyBefore: number }) => Batch[],
-  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; operationId?: string; tap?: "part_used" | "part_restocked"; history?: (trx: Transaction<InventoryDB>, log: (p: ActivityLogParams) => Promise<void>) => Promise<void> } = {},
+  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; setTo?: number; operationId?: string; tap?: "part_used" | "part_restocked"; history?: (trx: Transaction<InventoryDB>, log: (p: ActivityLogParams) => Promise<void>) => Promise<void> } = {},
 ): Promise<Record<string, unknown>> {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
   const prep = await prepareBatches(orgId, partId, opts);
@@ -700,12 +759,12 @@ export async function withBatchesIn(
   orgId: string,
   partId: string,
   reason: string,
-  delta: number,
+  deltaAsked: number,
   mutate: (batches: Batch[], ctx: { today: string; shelfLifeDays: number | null; qtyBefore: number }) => Batch[],
-  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; operationId?: string },
+  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; operationId?: string; /** Set the count to this: the change is worked out from the count read under the lock, so a use that landed a moment ago is not written over. */ setTo?: number },
   prep: BatchPrep,
 ): Promise<BatchRun> {
-  if (delta < 0 && !opts.correction) await assertStorageReady(trx, orgId, partId);
+  if (deltaAsked < 0 && !opts.correction) await assertStorageReady(trx, orgId, partId);
   const row = await trx
     .selectFrom("inventory_parts")
     .select(["id", "qty", "metadata", "name"])
@@ -717,6 +776,7 @@ export async function withBatchesIn(
 
   const md = ((row.metadata as Record<string, unknown> | null) ?? {}) as Record<string, unknown>;
   const qtyNow = Number(row.qty);
+  const delta = opts.setTo === undefined ? deltaAsked : roundQty(opts.setTo - qtyNow);
   const roleDate = prep.roles?.expiry ? md[prep.roles.expiry] : undefined;
   const expiresOn = typeof md.expires_on === "string" && md.expires_on ? md.expires_on : typeof roleDate === "string" && roleDate ? roleDate : null;
 
@@ -794,7 +854,84 @@ export async function withBatchesIn(
     .where("id", "=", partId)
     .execute();
 
-  return { out: {}, movement, reason, extra: { batches: next, expires_on: visible.expires_on, qty: qtyAfter } };
+  return { out: {}, movement, reason, extra: { batches: next, expires_on: visible.expires_on, qty: qtyAfter, lot_changes: lotChanges(current, next) } };
+}
+
+/** Stock moved between two places of one thing, as one transaction: both
+ *  rows locked in id order (two people moving the same stock wait for each
+ *  other), what leaves the first is exactly what lands on the second, and
+ *  either side refusing undoes the whole move. Run it on one transaction,
+ *  then `finishBatches` both runs after the commit. */
+export interface StockMove {
+  fromId: string;
+  toId: string;
+  qty: number;
+  pick?: { lot?: string; expires_on?: string };
+  fromReason: string;
+  toReason: string;
+  userId?: string | null;
+  sourceKind?: string | null;
+}
+
+export interface StockMoveRuns {
+  from: BatchRun;
+  to: BatchRun;
+  /** The lots that really moved, and how many units they hold. */
+  moved: Batch[];
+  qty: number;
+}
+
+export class MoveRefused extends Error {
+  constructor(readonly code: string, message: string) {
+    super(message);
+  }
+}
+
+export async function moveStockIn(
+  trx: Transaction<InventoryDB>,
+  orgId: string,
+  m: StockMove,
+  preps: { from: BatchPrep; to: BatchPrep },
+): Promise<StockMoveRuns> {
+  const qty = roundQty(m.qty);
+  if (!(qty > 0)) throw new MoveRefused("nothing_to_move", "Say how many to move.");
+  if (m.fromId === m.toId) throw new MoveRefused("same_place", "That is where it already is.");
+  // The order every mover locks in, so two moves in opposite directions cannot wait on each other.
+  await trx.selectFrom("inventory_parts").select("id").where("id", "in", [m.fromId, m.toId]).orderBy("id").forUpdate().execute();
+  let moved: Batch[] = [];
+  const state: { refused: MoveRefused | null } = { refused: null };
+  const from = await withBatchesIn(
+    trx, orgId, m.fromId, m.fromReason, -qty,
+    (batches) => {
+      const r = takeLots(batches, qty, m.pick);
+      if ("refused" in r) {
+        state.refused = r.refused === "no_such_lot"
+          ? new MoveRefused("no_such_lot", "There is no such lot there.")
+          : new MoveRefused("lot_too_small", `That lot has only ${r.have} there.`);
+        return batches;
+      }
+      moved = r.moved;
+      return r.batches;
+    },
+    { userId: m.userId, sourceKind: m.sourceKind, sourceId: m.toId },
+    preps.from,
+  );
+  if (state.refused) throw state.refused;
+  if (from.out.ok === false) throw new MoveRefused(String(from.out.error ?? "not_moved"), "Nothing was moved.");
+  // What the first place really gave up is what the second receives: a clamp
+  // (the count fell under us) or a record that did not move is not a move.
+  const gave = from.movement && typeof from.movement.applied === "number" ? roundQty(-from.movement.applied) : 0;
+  if (gave !== qty) throw new MoveRefused("not_enough", `Only ${gave} could be taken from there.`);
+  const to = await withBatchesIn(
+    trx, orgId, m.toId, m.toReason, qty,
+    (batches) => putLots(batches, moved),
+    { userId: m.userId, sourceKind: m.sourceKind, sourceId: m.fromId },
+    preps.to,
+  );
+  if (to.out.ok === false) throw new MoveRefused(String(to.out.error ?? "not_moved"), "The other place cannot take it, so nothing was moved.");
+  const landed = to.movement && typeof to.movement.applied === "number" ? roundQty(to.movement.applied) : 0;
+  if (landed !== qty) throw new MoveRefused("not_received", "The other place did not take it, so nothing was moved.");
+  return { from, to, moved, qty };
 }
 
 export function registerInventoryActionHandlers(): void {
@@ -1472,28 +1609,18 @@ export function registerInventoryActionHandlers(): void {
         return { ok: true, skipped: true, reason: "missing partId or qty" };
       }
       if (qty < 0) return { ok: false, error: BELOW_ZERO, partId, requested: qty };
-      const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<InventoryDB>;
-      const was = await db.selectFrom("inventory_parts").select("qty").where("id", "=", partId).executeTakeFirst();
-      if (!was) return { ok: false, error: "part_not_found" };
-      const updated = await db
-        .updateTable("inventory_parts")
-        .set({ qty: sql<string>`${qty}::numeric`, updated_at: new Date() })
-        .where("id", "=", partId)
-        .returning(["id", "name", "qty", "min_qty"])
-        .executeTakeFirst();
-      if (!updated) return { ok: false, error: "part_not_found" };
-      const newQty = Number(updated.qty);
-      // A recount is a correction: a statement line the burn rate never reads
-      // as use, and low stock when it lands the part at its minimum.
-      await stockMoved(db, ctx.orgId, {
-        partId: updated.id,
-        delta: newQty - Number(was.qty),
-        newQty,
-        minQty: updated.min_qty == null ? null : Number(updated.min_qty),
-        reason,
-        ledger: { kind: "correction" },
+      // One transaction, the count read under the row lock: a use that lands
+      // while this is typed is not written over, and the history line says what
+      // really moved (a recount is a correction the burn rate never reads as use).
+      const out = await withBatches(ctx.orgId, partId, reason, 0, (batches) => batches, {
+        userId: ctx.userId,
+        setTo: qty,
+        correction: true,
       });
-      return { ok: true, partId: updated.id, newQty };
+      if (out.ok === false) return out;
+      // Skipped for a reason other than "the count already was that" (an outside tracker counts it): nothing was set.
+      if (out.skipped && out.reason !== "no quantity change") return out;
+      return { ok: true, partId, newQty: qty, delta: typeof out.delta === "number" ? out.delta : 0, ...(out.lot_changes ? { lot_changes: out.lot_changes } : {}) };
     }),
   );
 
@@ -2149,15 +2276,34 @@ export function registerInventoryActionHandlers(): void {
       .executeTakeFirst();
     if (!row) return { ok: false, error: `no allocation with id ${id}` };
     if (row.status === "reserved") return { ok: true, skipped: true, reason: "still reserved" };
-    if (row.status === "consumed") {
-      const back = await applyStockDelta(ctx.orgId, { partId: row.part_id, delta: Number(row.qty), reason: "put back (reservation reopened)" });
-      if (back.ok !== true) return back;
-    }
-    await db
-      .updateTable("inventory_allocations")
-      .set({ status: "reserved", consumed_at: null, released_at: null })
-      .where("id", "=", id)
-      .execute();
+    // What consuming really took is on the ledger line it wrote, and that is
+    // what comes back: never the amount reserved (a short shelf took less, an
+    // open ball took what was left on it). The count, the lots and the status
+    // move together, or none of them do.
+    const prep = row.status === "consumed" ? await prepareBatches(ctx.orgId, row.part_id, { userId: ctx.userId }) : null;
+    const run = await db.transaction().execute(async (trx) => {
+      const locked = await trx.selectFrom("inventory_allocations").select(["status"]).where("id", "=", id).forUpdate().executeTakeFirst();
+      if (!locked || locked.status !== row.status) return "changed" as const;
+      let putBack: BatchRun | null = null;
+      if (locked.status === "consumed" && prep) {
+        const taken = await trx
+          .selectFrom("inventory_consumption")
+          .select(sql<string>`coalesce(sum(delta::numeric), 0)`.as("n"))
+          .where("part_id", "=", row.part_id)
+          .where("source_kind", "=", "allocation")
+          .where("source_id", "=", id)
+          .executeTakeFirst();
+        const amount = roundQty(-Number(taken?.n ?? 0));
+        if (amount > 0) {
+          putBack = await withBatchesIn(trx, ctx.orgId, row.part_id, "put back (reservation reopened)", amount, (batches) => batches, { userId: ctx.userId, correction: true, takesBack: true, sourceKind: "allocation", sourceId: id }, prep);
+          if (putBack.out.ok === false) throw new ActionRefusal(String(putBack.out.error ?? "The stock could not be put back."));
+        }
+      }
+      await trx.updateTable("inventory_allocations").set({ status: "reserved", consumed_at: null, released_at: null }).where("id", "=", id).execute();
+      return putBack;
+    });
+    if (run === "changed") return { ok: true, skipped: true, reason: "the reservation changed since" };
+    if (run) await finishBatches(db, ctx.orgId, run);
     return { ok: true, summary: `Reopened the reservation of ${row.qty}.`, allocation_id: id, was: row.status };
   });
   // Reopening is undone by settling it again the way it was.

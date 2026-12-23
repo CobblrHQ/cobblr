@@ -7,7 +7,7 @@ import type { FamilyManifest } from "../../core/families.js";
 export const armsManifest: FamilyManifest = {
   part: {
     id: "arms",
-    label: "Robot arms",
+    label: "Robot arms (experimental)",
     description: "Robot arms as machines: their controller's state, programs, compatibility, stations and runs, and cells of machines run as one job.",
     default: "with-collection",
     collections: ["robot-arms"],

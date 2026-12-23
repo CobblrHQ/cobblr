@@ -51,9 +51,19 @@ export function sortBatches(batches: Batch[]): Batch[] {
   });
 }
 
+/** The one place a quantity is tidied. The count column keeps nine decimals,
+ *  so a lot is rounded to nine too: half a kilo stays half a kilo, and
+ *  0.1 + 0.2 stays 0.3 instead of 0.30000000000000004. Nothing else rounds a
+ *  lot's quantity, and nothing rounds it to a whole number. */
+export function roundQty(n: number): number {
+  if (!Number.isFinite(n)) return 0;
+  const r = Math.round(n * 1e9) / 1e9;
+  return r === 0 ? 0 : r;
+}
+
 /** Sum of what is actually there. The visible qty. */
 export function batchQty(batches: Batch[]): number {
-  return batches.reduce((n, b) => n + Math.max(0, b.qty), 0);
+  return roundQty(batches.reduce((n, b) => n + Math.max(0, b.qty), 0));
 }
 
 /** The date the visible `expires_on` should carry: the soonest one still held.
@@ -77,13 +87,14 @@ export function addBatch(
   batches: Batch[],
   add: { received_on: string; expires_on: string; qty?: number; lot?: string },
 ): Batch[] {
-  const qty = Math.max(1, Math.trunc(add.qty ?? 1));
+  const qty = roundQty(add.qty ?? 1);
+  if (!(qty > 0)) return batches;
   const lot = add.lot?.trim() || undefined;
   const same = batches.find(
     (b) => b.received_on === add.received_on && b.expires_on === add.expires_on && (b.lot || undefined) === lot,
   );
   if (same) {
-    return sortBatches(batches.map((b) => (b === same ? { ...b, qty: b.qty + qty } : b)));
+    return sortBatches(batches.map((b) => (b === same ? { ...b, qty: roundQty(b.qty + qty) } : b)));
   }
   return sortBatches([...batches, { received_on: add.received_on, expires_on: add.expires_on, qty, ...(lot ? { lot } : {}) }]);
 }
@@ -100,15 +111,15 @@ export function consumeOldest(
   batches: Batch[],
   count = 1,
 ): { batches: Batch[]; consumed: Array<{ expires_on: string; qty: number }> } {
-  let left = Math.max(1, Math.trunc(count));
+  let left = roundQty(count);
   const out = sortBatches(batches).map((b) => ({ ...b }));
   const consumed: Array<{ expires_on: string; qty: number }> = [];
   for (const b of out) {
     if (left <= 0) break;
     if (b.qty <= 0) continue;
     const take = Math.min(b.qty, left);
-    b.qty -= take;
-    left -= take;
+    b.qty = roundQty(b.qty - take);
+    left = roundQty(left - take);
     consumed.push({ expires_on: b.expires_on, qty: take });
   }
   // A spent lot is dropped rather than kept at zero: an empty row in the
@@ -136,15 +147,15 @@ export function clearPastDate(
  *  older lot and leave the cancelled purchase's date on the item (#7877).
  *  A lot with no arrival date counts as oldest. Whole and part units alike. */
 export function consumeNewest(batches: Batch[], count: number): Batch[] {
-  let left = Math.max(0, count);
+  let left = roundQty(Math.max(0, count));
   const out = batches.map((b) => ({ ...b }));
   const newestFirst = [...out].sort((a, b) => b.received_on.localeCompare(a.received_on) || (b.expires_on ? 0 : 1) - (a.expires_on ? 0 : 1) || a.expires_on.localeCompare(b.expires_on));
   for (const b of newestFirst) {
     if (left <= 0) break;
     if (b.qty <= 0) continue;
     const take = Math.min(b.qty, left);
-    b.qty -= take;
-    left -= take;
+    b.qty = roundQty(b.qty - take);
+    left = roundQty(left - take);
   }
   return sortBatches(out.filter((b) => b.qty > 0));
 }
@@ -183,7 +194,7 @@ export function consumeLot(
   const target = out.find((b) => b.qty > 0 && lotIs(b, pick));
   if (!target) return { refused: "no_such_lot" };
   const lot = { ...target };
-  target.qty -= Math.min(target.qty, Math.max(1, Math.trunc(count)));
+  target.qty = roundQty(target.qty - Math.min(target.qty, roundQty(Math.max(0, count))));
   return { batches: out.filter((b) => b.qty > 0), lot };
 }
 
@@ -211,13 +222,13 @@ export function takeLots(
   count: number,
   pick?: { lot?: string; expires_on?: string },
 ): { batches: Batch[]; moved: Batch[] } | { refused: "no_such_lot" | "lot_too_small"; have: number } {
-  let left = Math.max(0, count);
+  let left = roundQty(Math.max(0, count));
   const out = sortBatches(batches).map((b) => ({ ...b }));
   const matches = (b: Batch) =>
     (pick?.lot ? b.lot === pick.lot.trim() : true) && (pick?.expires_on ? b.expires_on === pick.expires_on : true);
   if (pick && (pick.lot || pick.expires_on)) {
     const chosen = out.filter(matches);
-    const have = chosen.reduce((n, b) => n + Math.max(0, b.qty), 0);
+    const have = batchQty(chosen);
     if (!chosen.length) return { refused: "no_such_lot", have: 0 };
     if (have < left) return { refused: "lot_too_small", have };
   }
@@ -227,8 +238,8 @@ export function takeLots(
     if (b.qty <= 0) continue;
     if (pick && (pick.lot || pick.expires_on) && !matches(b)) continue;
     const take = Math.min(b.qty, left);
-    b.qty -= take;
-    left -= take;
+    b.qty = roundQty(b.qty - take);
+    left = roundQty(left - take);
     moved.push({ received_on: b.received_on, expires_on: b.expires_on, qty: take, ...(b.lot ? { lot: b.lot } : {}) });
   }
   return { batches: out.filter((b) => b.qty > 0), moved };
@@ -243,6 +254,60 @@ export function putLots(batches: Batch[], moved: Batch[]): Batch[] {
     out = addBatch(out, { received_on: m.received_on, expires_on: m.expires_on, qty: m.qty, ...(m.lot ? { lot: m.lot } : {}) });
   }
   return out;
+}
+
+/** One lot's part of a change: the lot, and how much it grew (positive) or
+ *  shrank (negative). The recorded line of a change to the lots; an Undo takes
+ *  these back, so it never has to write an old array or work an amount out
+ *  again. */
+export interface LotChange {
+  received_on: string;
+  expires_on: string;
+  lot?: string;
+  qty: number;
+}
+
+const lotKey = (b: { received_on: string; expires_on: string; lot?: string }) => `${b.received_on}|${b.expires_on}|${b.lot ?? ""}`;
+
+/** What a change did to the lots, lot by lot. */
+export function lotChanges(before: Batch[], after: Batch[]): LotChange[] {
+  const net = new Map<string, LotChange>();
+  const note = (b: Batch, sign: 1 | -1) => {
+    const k = lotKey(b);
+    const row = net.get(k) ?? { received_on: b.received_on, expires_on: b.expires_on, ...(b.lot ? { lot: b.lot } : {}), qty: 0 };
+    row.qty = roundQty(row.qty + sign * b.qty);
+    net.set(k, row);
+  };
+  for (const b of after) note(b, 1);
+  for (const b of before) note(b, -1);
+  return [...net.values()].filter((c) => c.qty !== 0);
+}
+
+/** The same change, taken back. */
+export function reverseLotChanges(changes: readonly LotChange[]): LotChange[] {
+  return changes.map((c) => ({ ...c, qty: roundQty(-c.qty) }));
+}
+
+/** Apply recorded lot changes to the lots as they stand now. A lot that grew
+ *  is added; a lot that shrank is taken from the same lot, and what that lot
+ *  no longer holds is taken from the newest stock, so the count still comes
+ *  out right when someone else has used part of it since. */
+export function applyLotChanges(batches: Batch[], changes: readonly LotChange[]): Batch[] {
+  let out = batches.map((b) => ({ ...b }));
+  let short = 0;
+  for (const c of changes) {
+    if (c.qty > 0) {
+      out = addBatch(out, { received_on: c.received_on, expires_on: c.expires_on, qty: c.qty, ...(c.lot ? { lot: c.lot } : {}) });
+      continue;
+    }
+    const want = roundQty(-c.qty);
+    const mine = out.find((b) => lotKey(b) === lotKey(c));
+    const take = mine ? Math.min(mine.qty, want) : 0;
+    if (mine) mine.qty = roundQty(mine.qty - take);
+    short = roundQty(short + want - take);
+    out = out.filter((b) => b.qty > 0);
+  }
+  return short > 0 ? consumeNewest(out, short) : sortBatches(out);
 }
 
 /**
@@ -267,7 +332,7 @@ export function batchesFrom(
         return {
           received_on: String((b as Batch).received_on ?? ""),
           expires_on: String((b as Batch).expires_on ?? ""),
-          qty: Number((b as Batch).qty ?? 0),
+          qty: roundQty(Number((b as Batch).qty ?? 0)),
           ...(lot ? { lot } : {}),
         };
       })
@@ -344,7 +409,7 @@ export function batchDrift(
 ): { expected: number; actual: number } | null {
   if (batches.length === 0) return null;
   const expected = batchQty(batches);
-  return expected === visibleQty ? null : { expected, actual: visibleQty };
+  return expected === roundQty(visibleQty) ? null : { expected, actual: visibleQty };
 }
 
 /**
@@ -362,9 +427,9 @@ export function reconcileToQty(batches: Batch[], visibleQty: number): Batch[] {
   if (!drift) return batches;
   if (visibleQty <= 0) return [];
   if (drift.actual < drift.expected) {
-    return consumeOldest(batches, drift.expected - drift.actual).batches;
+    return consumeOldest(batches, roundQty(drift.expected - drift.actual)).batches;
   }
-  const extra = drift.actual - drift.expected;
+  const extra = roundQty(drift.actual - drift.expected);
   // Deliberately dateless. Inventing an expiry for stock that appeared by an
   // unknown route would put a confident deadline on something nobody recorded.
   return sortBatches([...batches, { received_on: "", expires_on: "", qty: extra }]);

@@ -20,6 +20,17 @@ export function dayOf(v: unknown): number | null {
   return Number.isFinite(t) ? t : null;
 }
 
+/** The moment a stored value names, in this person's zone: a plain date is the
+ *  start of that local day (`new Date("2026-12-24")` is UTC midnight, the 23rd
+ *  west of Greenwich); a value with a time is the instant it says. Null for neither. */
+export function momentOf(v: unknown): number | null {
+  const s = v == null ? "" : String(v).trim();
+  if (!s) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return dayOf(s);
+  const t = new Date(s).getTime();
+  return Number.isFinite(t) ? t : null;
+}
+
 /** The stored value moved to `dayKey`, keeping its time of day if it had one. */
 export function onDay(original: unknown, dayKey: string): string {
   const s = original == null ? "" : String(original);

@@ -3,6 +3,7 @@ type: feature
 scope: core-apps
 date: 2026-12-17
 docs_target: docs/user-guide/apps.md#3.15 Apps (`core-apps`, stock)
+docs_published: 2026-12-23
 ---
 
 Apps can show the printer farm: a card for each printer with its state, progress, temperatures, bed and camera picture, and custom code can read it with cobblr.floor(). An app can look at machines but never start, pause or stop one.

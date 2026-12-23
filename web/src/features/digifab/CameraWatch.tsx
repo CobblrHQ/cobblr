@@ -61,21 +61,28 @@ export function CameraWatchLine({ slug, connId, d }: { slug: string; connId: str
   const cam = d.camera_finding;
   const watch = d.camera_watch;
   if (!cam || !watch || d.managed_by_detector) return null;
+  // The camera is looked for after the card is up, so these two rows change
+  // their words ("not looked for yet" becomes "no camera") and their buttons
+  // (Look again, Switch on) come and go once the look lands, and everything
+  // under them moved a finger's width at that moment (#9869). Each row keeps
+  // the room of its button, drawn hidden when it does not apply.
+  const row = admin ? "min-h-11 " : "";
+  const room = (words: string) => admin && <button type="button" className="min-h-11 underline" style={{ visibility: "hidden" }} aria-hidden tabIndex={-1} disabled>{words}</button>;
   return (
     <div className="mt-1 text-[10px] text-faint">
-      <div className="flex flex-wrap items-center gap-x-2" title={cam.note}>
+      <div className={`${row}flex flex-wrap items-center gap-x-2`} title={cam.note}>
         <span className="inline-flex items-center gap-1"><Camera size={10} /> {cam.label}</span>
-        {admin && cam.state !== "found" && <button type="button" className="min-h-11 underline" disabled={again.isPending} onClick={() => again.mutate()}>Look again</button>}
+        {admin && cam.state !== "found" ? <button type="button" className="min-h-11 underline" disabled={again.isPending} onClick={() => again.mutate()}>Look again</button> : room("Look again")}
       </div>
-      <div className="flex flex-wrap items-center gap-x-2">
+      <div className={`${row}flex flex-wrap items-center gap-x-2`}>
         <span className={watch.watching ? "text-emerald-600 dark:text-emerald-500" : undefined} title={watch.watching ? `Watched by ${watch.detector.label}` : watch.label}>
           {watch.watching ? `Watching (${watch.detector.label})` : watch.label}
         </span>
-        {admin && cam.state !== "none" && (
+        {admin && cam.state !== "none" ? (
           <button type="button" className="min-h-11 underline" disabled={set.isPending} onClick={() => set.mutate(!watch.watching)}>
             {watch.watching ? "Switch off" : "Switch on"}
           </button>
-        )}
+        ) : room("Switch off")}
       </div>
     </div>
   );

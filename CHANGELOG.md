@@ -2,6 +2,13 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-23
+
+### Fixes
+- A Duet on RepRapFirmware 3.6 is read again: it showed as unknown with no temperatures and failed its connection test.
+- A photo search the web turned away says so instead of "no images found", leaves a machine's "#2" out, and never sets another model's picture (a Simple Metal for a Simple Pro)
+- A stock card on a phone takes two lines, not a quarter of the screen. An item with a name, a quantity and a minimum is now its name and one line of figures. Empty places, categories and minimums take no space, "avail" shows only when it differs from the quantity, and "low" sits on the name's line. Every control on the list is a 44 px target.
+
 ## 2026-12-21
 
 ### Security
@@ -9,6 +16,7 @@ User-facing changes, newest first. Dates are release dates.
 - Your assistant can delete one record when you say so, with its own switch beside the print one, off until you turn it on.
 
 ### Features
+- When your assistant tries to start a print and only the bed stands in the way, you now get one card, "Is the bed clear?", with Bed is clear, start it and Not now, and one press starts exactly that file.
 - Your assistant can upload a photo and undo it, record stock use and undo it, hand a file over a one-use address without it passing through the chat, and every action it cannot run now carries a written reason.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
 - Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
@@ -23,6 +31,10 @@ User-facing changes, newest first. Dates are release dates.
 - Tapping a notification that asks you a question now opens that question, with Delete it and Keep it on the page, and a question already answered or withdrawn opens a page saying what happened. Asking twice for the same record keeps one card, and answering settles every card for it.
 - Your assistant can tell your own photo from a web or catalog picture on a record, and an acrylic and a wooden version of the same thing no longer share a picture
 - An assistant can file an opened spool: a list's own State field is checked against its own choices, a list can be named the way its page names it ("Spools"), and a spool is never mistaken for another maker's filament type.
+- Automations say what happened: one that has nothing to do no longer holds a purchase receipt open, a refused or crashed run shows as failed on the wires page (and one that found nothing to do says so), one failing record no longer skips the rest, and a condition that cannot be read stops the automation instead of running it on everything. The dashboard's needs-you list reads every record and says which part it could not read, a connection past its monthly AI budget is no longer asked, the run-out date of an item you only ever buy now counts down, and a long background job is no longer run twice.
+- Money and dates read right everywhere: Purchases spend no longer counts cancelled or unbought orders, an invoice with tax can be paid in full and the tax appears in the totals and the accountant's file, the stock worth tile never adds currencies as one amount, a price under a cent keeps its digits, 0,125 reads as an eighth and not 125, a parcel's delivery day and a trend's dates no longer show a day early, and a scan card, a label, a discard, an Undo or a public page no longer says it worked when the call failed.
+- A question your assistant leaves you (a delete, a print, a setting) now has one answer: a newer ask for the same printer replaces the older, answering one copy closes the others, a record deleted another way closes its card, and pressing an old copy says what was already decided instead of leaving a live button.
+- Stock changes in one safe way: restocking half a kilo keeps the lot about to expire, a count set while someone else uses stock no longer overwrites it, a move between two places can no longer make or lose stock, and Undo takes back only its own change
 - When your assistant reads a record it now says whether the record's picture is your own photo or a catalog or web pick, and which site it came from
 
 ## 2026-12-19

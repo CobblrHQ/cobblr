@@ -38,12 +38,14 @@ export async function withAnotherIdentity<T>(
   attempt: (agent: string) => Promise<T>,
   agents: readonly string[] = AGENTS,
   state: { index: number } = identityState,
+  onRefused?: (err: DdgThrottledError) => void,
 ): Promise<T> {
   const first = agents[state.index % agents.length]!;
   try {
     return await attempt(first);
   } catch (err) {
     if (!(err instanceof DdgThrottledError) || err.reason === "unreachable" || agents.length < 2) throw err;
+    onRefused?.(err);
     state.index = (state.index + 1) % agents.length;
     const next = agents[state.index]!;
     console.warn(`[core-scan] engine ${err.reason} (${err.status}) for one identity; asking again as another`);
@@ -286,6 +288,14 @@ export function collectionNoun(name: string, collection: string | null | undefin
   return words.some((w) => w.length >= 3 && own.has(w)) ? words.join(" ") : "";
 }
 
+/** A number that says which one of several ("#2", "No. 3", "(2)", "unit 4")
+ *  at the END of a name: it is which of the owner's own things this is, and
+ *  says nothing to a search engine. A number that belongs to the thing ("#8
+ *  screw", "MK4", "Ender 3") is not written that way there. */
+export function withoutUnitNumber(name: string): string {
+  return name.replace(/(?:\s*#\s?\d{1,3}|\s*\(\s?#?\d{1,3}\s?\)|\s+(?:no\.|no|number|unit)\s?#?\d{1,3})\s*$/i, "").trim() || name.trim();
+}
+
 /** Build an image-search query that puts the BRAND in the query, not just the
  *  ranking. A generic name like "Blended Scotch Whiskey" matches any scotch (a
  *  Kirkland item came back as Johnnie Walker), and ranking by brand can't help
@@ -523,8 +533,8 @@ function isNetworkFailure(err: unknown): boolean {
   return !!code && /^(ETIMEDOUT|ECONNRESET|ECONNREFUSED|EHOSTUNREACH|ENETUNREACH|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)$/.test(code);
 }
 
-function imageSearchOnce(query: string, limit: number): Promise<DdgImageResult[]> {
-  return withAnotherIdentity((agent) => imageSearchAs(query, limit, agent));
+function imageSearchOnce(query: string, limit: number, onRefused: (err: DdgThrottledError) => void): Promise<DdgImageResult[]> {
+  return withAnotherIdentity((agent) => imageSearchAs(query, limit, agent), AGENTS, identityState, onRefused);
 }
 
 async function imageSearchAs(query: string, limit: number, agent: string): Promise<DdgImageResult[]> {
@@ -573,7 +583,9 @@ async function imageSearchAs(query: string, limit: number, agent: string): Promi
  * right results." A fresh vqd handshake on a second/third try usually recovers
  * it, so retry-on-empty (with a small backoff) before giving up. A thrown error
  * (429 / handshake fail) is a different failure mode → surface it, don't retry
- * here. Returns [] only after every attempt came back genuinely empty.
+ * here. Returns [] only after every attempt came back genuinely empty. Empty
+ * after a refusal in the same ask is the wall in another shape, and is thrown
+ * as one (#10058): the same phrase had 12 pictures thirty seconds earlier.
  */
 /** The engine refused us, not the query. A burst from one address earns a
  *  403 for a while - the staging host returned 403 to every query for over an
@@ -637,14 +649,16 @@ export async function searchImages(query: string, limit = 8): Promise<DdgImageRe
   if (recorded) return recorded.slice(0, limit);
   if (replayingWeb()) return [];
   const ATTEMPTS = 3;
+  let refusal: DdgThrottledError | undefined;
   for (let i = 0; i < ATTEMPTS; i++) {
-    const out = await imageSearchOnce(query, limit);
+    const out = await imageSearchOnce(query, limit, (err) => (refusal = err));
     if (out.length > 0) {
       writeWebCassette("images", query, out);
       return out;
     }
     if (i < ATTEMPTS - 1) await new Promise((r) => setTimeout(r, 450 * (i + 1)));
   }
+  if (refusal) throw refusal;
   writeWebCassette("images", query, []);
   return [];
 }

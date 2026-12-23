@@ -29,8 +29,8 @@ import {
 } from "@cobblr/platform-contract/holdings";
 import { instanceOf, partKindOf, sessionUser, tenantContext, tenantDb, type InventoryDB } from "../db.js";
 import { isLowStock, onHandCount, openUnitsFor } from "../on-hand.js";
-import { expiryFor, putLots, takeLots, addBatch, servedLots, type Batch } from "../batches.js";
-import { withBatches } from "./action-handlers.js";
+import { expiryFor, takeLots, addBatch, servedLots, type Batch } from "../batches.js";
+import { finishBatches, MoveRefused, moveStockIn, prepareBatches, withBatches } from "./action-handlers.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 import { refuseIfLent } from "@cobblr/platform-contract/action-gate";
@@ -366,7 +366,7 @@ export async function addHolding(
   if (input.qty > 0) {
     await recordConsumption(c.db, { partId: inserted.id, delta: input.qty, reason: "counted in a new place", sourceKind: c.kind, sourceId: card.id });
   }
-  // capability-except activity:a-change-and-its-history-line-commit-together: holding splits and combines write through platform pairings and placement, and moveLots commits withBatches separately; their summary cannot commit with those services (#9035)
+  // capability-except activity:a-change-and-its-history-line-commit-together: holding splits and combines write through platform pairings and placement, and moveLots commits its own transaction (moveStockIn); their summary cannot commit with those services (#9035)
   await platform().activity.log({
     orgId: c.orgId,
     userId: c.userId,
@@ -518,29 +518,19 @@ export async function moveLots(
   fromName: string,
   toName: string,
 ): Promise<Batch[] | Refusal> {
-  let moved: Batch[] = [];
-  const out = await withBatches(
-    c.orgId,
-    fromId,
-    `moved to ${toName}`,
-    -qty,
-    (batches) => {
-      const r = takeLots(batches, qty, pick);
-      if ("refused" in r) return batches;
-      moved = r.moved;
-      return r.batches;
-    },
-    { userId: c.userId, sourceKind: c.kind, sourceId: toId },
-  );
-  if (out.ok === false) {
-    return { status: 409, error: { code: String(out.error ?? "not_moved"), message: "Nothing was moved." } };
+  const opts = { userId: c.userId };
+  const preps = { from: await prepareBatches(c.orgId, fromId, opts), to: await prepareBatches(c.orgId, toId, opts) };
+  try {
+    const runs = await c.db.transaction().execute((trx) =>
+      moveStockIn(trx, c.orgId, { fromId, toId, qty, pick, fromReason: `moved to ${toName}`, toReason: `moved from ${fromName}`, userId: c.userId, sourceKind: c.kind }, preps),
+    );
+    await finishBatches(c.db, c.orgId, runs.from);
+    await finishBatches(c.db, c.orgId, runs.to);
+    return runs.moved;
+  } catch (error) {
+    if (error instanceof MoveRefused) return { status: 409, error: { code: error.code, message: error.message } };
+    throw error;
   }
-  await withBatches(c.orgId, toId, `moved from ${fromName}`, qty, (batches) => putLots(batches, moved), {
-    userId: c.userId,
-    sourceKind: c.kind,
-    sourceId: fromId,
-  });
-  return moved;
 }
 
 /** A place in the app that is not the record's page ("floor plan") says so on

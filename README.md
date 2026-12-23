@@ -15,7 +15,7 @@ yourself, so the niche app you cannot find stops being missing.
 scanning, machines, maintenance, projects, purchases, files, recurring
 schedules, saved views, tags, notifications. Ignore the rest.
 
-**Bundles** are 31 ready-made setups that install a whole shape in one click:
+**Bundles** are ready-made setups that install a whole shape in one click:
 the right fields, units, and a saved view, pinned. Yarn, Home Inventory, Plants,
 Pets, Vehicles, Filament, Lego, Medications, Warranties, and more. Install adds
 only what the bundle brings, uninstall takes only that away, and anything you
@@ -83,7 +83,8 @@ Cloudflare, or Tailscale, none of which open a port. You can add HTTPS later in 
 two-line edit, so it is not a decision you have to get right up front.
 
 Releases come on two channels. `nightly` carries what landed the day before.
-`2026.8.0` is the first numbered release.
+Numbered releases are tagged from it, such as `2026.12.0`; pin one with
+`COBBLR_VERSION` to stay put.
 
 ## Where things are
 
@@ -92,7 +93,7 @@ Releases come on two channels. `nightly` carries what landed the day before.
 | `api/` | Express + Kysely backend, and the wasm sandbox that runs third-party modules |
 | `web/` | React + Vite frontend, installable as a PWA |
 | `modules/` | The first-party modules |
-| `bundles/` | The 31 ready-made setups |
+| `bundles/` | The ready-made setups |
 | `packages/` | The contract modules build against, shared UI, and the sandbox SDK |
 | `deploy/selfhost/` | Compose overlays, TLS proxy configs, and the standalone image stack |
 

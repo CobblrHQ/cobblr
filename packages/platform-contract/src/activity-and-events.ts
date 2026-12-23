@@ -161,6 +161,11 @@ export interface EventDelivery {
    *  forever (#7407). Unset, a final refusal fails the delivery like any
    *  other. */
   refused?(key: string, message: string): Promise<void>;
+  /** Action ids whose recipients the emitter cannot do without (purchases:
+   *  the stock write). They run first, and only they fail the delivery when
+   *  they decline. Any other automation answering "nothing to do" is
+   *  acknowledged: it must not hold the emitter's work open for ever. */
+  required?: readonly string[];
 }
 
 export interface PlatformEvents {

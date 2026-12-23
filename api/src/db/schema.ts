@@ -456,6 +456,8 @@ export interface AssistantStartRequestsTable {
   expires_at: Date;
   decided_at: Date | null;
   asker_request_id: string | null;
+  /** "start": an assistant refused a start that needs a person. "bed": its start was held only for the bed (#10009). */
+  kind: Generated<"start" | "bed">;
 }
 
 /** A setting an assistant asked its owner to change (assistant-setting-requests.ts). */

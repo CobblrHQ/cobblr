@@ -7,7 +7,7 @@ import type { FamilyManifest } from "../../core/families.js";
 export const kilnsManifest: FamilyManifest = {
   part: {
     id: "kilns",
-    label: "Kilns",
+    label: "Kilns (experimental)",
     description: "Kilns as machines: their profiles and components, firing logs with every piece, and Start and Stop at their station.",
     default: "on",
     routes: ["/kilns"],

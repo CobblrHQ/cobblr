@@ -20,6 +20,7 @@ import { platform } from "@cobblr/platform-contract";
 import type { CoreScanDB } from "../db.js";
 import { colorFromText, deriveImageQuery, isFreshCategory, selectTopCandidates } from "./ddg-images.js";
 import { pictureOptions } from "./picture-options.js";
+import { missingVariantWords } from "./shows-the-thing.js";
 import { downloadCatalogImage } from "./enrich.js";
 import { mergeMeta, standingHints } from "./metadata.js";
 import { nameWithColor, tidyTruncatedName } from "./item-name.js";
@@ -327,7 +328,8 @@ export async function autoRankCatalogPhoto(opts: {
     looksOfRow(row, ctx.name ?? row.suggested_name),
     (await pictureOptions({ query: ctx.query, name: ctx.name, brand: ctx.brand, color: ctx.color, fresh: isFreshCategory(ctx.category), limit: 24 })).items,
   );
-  const candidates = selectTopCandidates(pool, ctx.brand, ctx.query, IMAGE_BUDGET, ctx.color);
+  const sameModel = pool.filter((r) => !missingVariantWords(r, { name: ctx.name ?? ctx.query!, brand: ctx.brand }).length);
+  const candidates = selectTopCandidates(sameModel, ctx.brand, ctx.query, IMAGE_BUDGET, ctx.color);
   // One candidate is not a choice — applying it would be the plain heuristic
   // pick at the price of a vision call.
   if (candidates.length < 2) return { ranked: false, skipped: "not enough candidates to choose between" };

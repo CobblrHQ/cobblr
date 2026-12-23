@@ -19,8 +19,8 @@ import { sql } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody } from "./util.js";
-import { recordConsumption } from "./stock-ledger.js";
-import { stockMoved } from "./stock-moved.js";
+import { consumeOldest, roundQty } from "../batches.js";
+import { finishBatches, prepareBatches, withBatchesIn, type BatchRun } from "./action-handlers.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 
 export const allocationsRouter = Router({ mergeParams: true });
@@ -196,6 +196,8 @@ export async function settleAllocation(
   // Consuming decrements stock on the underlying part — both
   // updates land in one transaction so a half-applied consumption
   // can't happen.
+  const pre = status === "consumed" ? await db.selectFrom("inventory_allocations").select("part_id").where("id", "=", id).executeTakeFirst() : undefined;
+  const prep = pre ? await prepareBatches(orgId, pre.part_id, { userId }) : null;
   const result = await platform().activity.transaction(orgId, db, async (trx, log) => {
     const current = await trx
       .selectFrom("inventory_allocations")
@@ -223,38 +225,26 @@ export async function settleAllocation(
       .forUpdate().executeTakeFirst();
     const take = status === "consumed" && onPart?.unit_of ? String(Math.max(0, Number(onPart.qty))) : current.qty;
 
+    let drew: BatchRun | null = null;
     if (status === "consumed") {
-      await assertStorageReady(trx, orgId, current.part_id);
-      await trx
-        .updateTable("inventory_parts")
-        .set({
-          // Never below zero: the reservation was bounded when it was made,
-          // but stock can have moved since (stock-floor.ts, and the column's
-          // own CHECK).
-          qty: sql<string>`greatest(0, qty - ${take}::numeric)`,
-          updated_at: new Date(),
-        })
-        .where("id", "=", current.part_id)
-        .execute();
-
-      // The code-verified gap consumption-ledger.md §7.3 closed: consuming an
-      // allocation decremented qty but never wrote the ledger, so a project
-      // pulling from a bound skein produced NO statement line and that skein's
-      // running balance disagreed with reality. Inside this same transaction
-      // (so the decrement + the row commit or roll back together — no
-      // double-count, no orphan line), one withdrawal row is written against
-      // the part, attributed to the allocation's target. The reason is the
-      // binding's own label ("Winter scarf") when set, else a readable target
-      // descriptor.
-      await recordConsumption(trx, {
-        partId: current.part_id,
-        delta: -Number(take),
-        reason: (current.reason && current.reason.trim())
-          || `for ${current.target_entity_type}`,
-        sourceKind: "allocation",
-        sourceId: current.id,
-      });
+      // The one stock path (row lock, floor, lots, the ledger line): what the
+      // shelf really gave is what is written and what is announced. A
+      // reservation larger than the shelf takes what is there; it never
+      // writes a line, or tells a wire, for stock that never existed. The
+      // reason is the binding's own label ("Winter scarf") when set, else a
+      // readable target descriptor (consumption-ledger.md §7.3).
+      drew = await withBatchesIn(
+        trx,
+        orgId,
+        current.part_id,
+        (current.reason && current.reason.trim()) || `for ${current.target_entity_type}`,
+        -Number(take),
+        (batches) => consumeOldest(batches, Number(take)).batches,
+        { userId, sourceKind: "allocation", sourceId: current.id },
+        prep!,
+      );
     }
+    const drawn = drew?.movement && typeof drew.movement.applied === "number" ? roundQty(-drew.movement.applied) : 0;
 
     const next = await trx
       .updateTable("inventory_allocations")
@@ -275,9 +265,9 @@ export async function settleAllocation(
       userId,
       action,
       ref: { module: "inventory", entityType: "allocation", entityId: next.id },
-      diff: { subject: { kind: "inventory:part", id: current.part_id }, part_id: current.part_id, qty: status === "consumed" ? take : current.qty },
+      diff: { subject: { kind: "inventory:part", id: current.part_id }, part_id: current.part_id, qty: status === "consumed" ? String(drawn) : current.qty },
     });
-    return { ok: true as const, next, partId: current.part_id, qty: status === "consumed" ? take : current.qty };
+    return { ok: true as const, next, partId: current.part_id, qty: status === "consumed" ? String(drawn) : current.qty, drew };
   });
 
   if ("error" in result) {
@@ -291,22 +281,12 @@ export async function settleAllocation(
     partId: result.partId,
     qty: Number(result.qty),
   });
-  if (status === "consumed") {
+  if (status === "consumed" && result.drew) {
     // The statement line was written inside the transaction above; the rest
     // of what follows a count change (stock.changed, low stock) is the one
-    // sequence (stock-moved.ts). A project using up a bound skein can put it
-    // on the shopping list like any other use.
-    const part = await db.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", result.partId).executeTakeFirst();
-    if (part) {
-      await stockMoved(db, orgId, {
-        partId: result.partId,
-        delta: -Number(result.qty),
-        newQty: Number(part.qty),
-        minQty: part.min_qty == null ? null : Number(part.min_qty),
-        reason: "allocation_consumed",
-        ledger: false,
-      });
-    }
+    // sequence (stock-moved.ts), told what the shelf really gave. A project
+    // using up a bound skein can put it on the shopping list like any other use.
+    await finishBatches(db, orgId, result.drew);
   }
   return { ok: true, next: result.next, partId: result.partId, qty: result.qty };
 }

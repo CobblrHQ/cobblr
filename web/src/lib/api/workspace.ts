@@ -264,7 +264,7 @@ export const workspaceApi = {
   /** The dashboard "what needs me" feed (attention.ts) — derived from field
    *  semantics: low stock, overdue/upcoming dates, pending captures. */
   getAttention: (slug: string, today?: string) =>
-    request<{ items: AttentionFeedItem[] }>(
+    request<{ items: AttentionFeedItem[]; unavailable?: string[]; partial?: string[] }>(
       "GET",
       // The client's calendar day, so "overdue" and "due today" are read the
       // way the schedule beside the feed reads them, not by the server clock.

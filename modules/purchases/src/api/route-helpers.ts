@@ -1,9 +1,9 @@
 /**
- * A pg `date` column comes back as a JS Date at LOCAL midnight (there is no
- * setTypeParser override in this repo), so `.toISOString().slice(0, 10)` moves
- * it a calendar day for any server east of Greenwich - a Berlin box turned
- * "arrives Aug 26" into an Aug 25 calendar event. Local getters read the same
- * day pg parsed.
+ * A pg `date` column comes back as a plain "YYYY-MM-DD" string: every client
+ * is born with DAYS_STAY_DAYS (api/src/db/client-error-guard.ts), so no zone
+ * can move it. This reads that string as it is; the Date branch is only for a
+ * value that was already made into a Date (a timestamp column, a test double),
+ * read by local getters like the rest of the day helpers.
  */
 export function localDayOf(v: unknown): string | null {
   if (!v) return null;

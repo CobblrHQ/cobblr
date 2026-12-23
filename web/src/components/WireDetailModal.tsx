@@ -230,7 +230,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
             <ul className={"space-y-1 " + FEED_SCROLL}>
               {matching.map((r) => {
                 const failed = r.action === "wire_failed";
-                const d = (r.diff ?? {}) as { error?: string; event?: string };
+                const d = (r.diff ?? {}) as { error?: string; event?: string; declined?: boolean; reason?: string };
                 return (
                   <li
                     key={r.id}
@@ -248,7 +248,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
                           (failed ? "text-ember-500" : "text-moss-600")
                         }
                       >
-                        {failed ? "failed" : "fired"}
+                        {failed ? "failed" : d.declined ? "nothing to do" : "fired"}
                       </span>
                       <span className="tabular-nums text-[10px] text-faint">
                         {new Date(r.occurred_at).toLocaleString()}
@@ -263,6 +263,9 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
                       <div className="font-mono text-[10px] text-ember-600 dark:text-ember-300 mt-1 break-all">
                         {d.error}
                       </div>
+                    )}
+                    {d.declined && d.reason && (
+                      <div className="text-[10px] text-faint mt-1 break-words">Nothing to do: {d.reason}</div>
                     )}
                   </li>
                 );

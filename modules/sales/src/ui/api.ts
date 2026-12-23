@@ -104,6 +104,9 @@ export interface SalesReturnView {
 /** The one answer to "how much?" for an order (returns.ts orderMoney). */
 export interface OrderMoneyView {
   currency: string;
+  subtotal?: number;
+  tax_rate?: number;
+  tax?: number;
   gross: number;
   returned_value: number;
   refunded: number;

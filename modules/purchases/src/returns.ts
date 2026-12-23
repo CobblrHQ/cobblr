@@ -289,7 +289,7 @@ async function tellStock(orgId: string, ret: ReturnRow, sign: -1 | 1): Promise<v
   let stockConfirmed = false;
   try {
     await platform().events.emit("purchases.order_item.returned", payload, {
-      id: `${ret.id}:${ret.steps.length}:${sign}`, completed: [],
+      id: `${ret.id}:${ret.steps.length}:${sign}`, completed: [], required: ["inventory:adjust-stock"],
       acknowledge: async key => { if (key.startsWith("wire:inventory:adjust-stock ")) stockConfirmed = true; },
     });
   } catch (error) {

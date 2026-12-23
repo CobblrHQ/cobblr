@@ -604,7 +604,7 @@ export const bundlesApi = {
   moduleNavCount: (slug: string, moduleName: string, path: string) =>
     request<Record<string, unknown>>("GET", `/orgs/${slug}/modules/${moduleName}${path}`),
   orgModules: (slug: string) =>
-    request<{ items: OrgModuleListItem[] }>("GET", `/orgs/${slug}/modules`),
+    request<{ items: OrgModuleListItem[]; kept_out_by_server?: Array<{ name: string; displayName: string; reason: string }> }>("GET", `/orgs/${slug}/modules`),
   enableModule: (slug: string, name: string) =>
     request<{ module: string; already_enabled: boolean }>(
       "POST",

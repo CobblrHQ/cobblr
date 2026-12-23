@@ -38,10 +38,6 @@ export default defineModule({
       registerDocumentsInbound();
       const { registerCopyCompletion } = await import("./copy-completion.js");
       registerCopyCompletion();
-      const { registerLibraryPairingPresentationHeal } = await import("./heal-pairing-presentations.js");
-      registerLibraryPairingPresentationHeal();
-      const { registerCopiesOnTheirRecordsHeal } = await import("./heal-copies-on-their-records.js");
-      registerCopiesOnTheirRecordsHeal();
     },
   },
 

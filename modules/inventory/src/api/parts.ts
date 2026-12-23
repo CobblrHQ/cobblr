@@ -3,7 +3,7 @@ import { stockViews } from "./stock-shapes.js";
 import { recordName } from "@cobblr/platform-contract/record-name";
 import { logPartCreated } from "./part-created.js";
 import { stockUnitRefusal } from "../stock-unit.js";
-import { fieldCurrency } from "@cobblr/platform-contract/money";
+import { fieldCurrency, moneyCurrencyPaths } from "@cobblr/platform-contract/money";
 // /parts — full CRUD plus the stock-adjust endpoint.
 //
 // Computed reads (assigned_qty, available_qty, low_stock) come from
@@ -452,11 +452,18 @@ partsRouter.get("/dashboard", asyncHandler(async (req, res) => {
   const emptyUnits = await openUnitsFor(db, empty.map((p) => p.id));
   const out = empty.filter((p) => onHandCount(Number(p.qty), emptyUnits.get(p.id) ?? []) - Number(p.assigned_qty ?? 0) <= 0).length;
   // What the stock cost: each part's cost times what is on hand, for the parts that have a cost (#8791).
+  // One sum per currency, never one sum of all: 5,000 JPY beside 20 USD is not 5,020 of anything.
+  const orgId = tenantContext(req).org.id;
+  const currency = await platform().money.currency(orgId);
+  const partCurrency = sql<string>`upper(coalesce(${sql.join(moneyCurrencyPaths("cost").map((path) => sql`nullif(metadata #>> ${path}::text[], '')`))}, ${currency}))`;
   const worth = await db.selectFrom("inventory_parts")
-    .select([sql<string | null>`sum(cost * qty)::text`.as("sum"), sql<number>`count(cost)::int`.as("costed")])
-    .where("instance", "=", instance).where("archived", "=", false).where("cost", "is not", null).where(sql<boolean>`qty > 0`).executeTakeFirstOrThrow();
-  const currency = await platform().money.currency(tenantContext(req).org.id);
-  res.json({ total: total.total, low, out, stock_value: worth.sum === null ? null : roundMoneyAmount(Number(worth.sum), currency), currency });
+    .select([partCurrency.as("currency"), sql<string>`sum(cost * qty)::text`.as("sum")])
+    .where("instance", "=", instance).where("archived", "=", false).where("cost", "is not", null).where(sql<boolean>`qty > 0`)
+    // By position: the expression binds values, so a second copy of it would be other parameters and Postgres reads it as another expression.
+    .groupBy(sql`1`).execute();
+  const day = await platform().accounts.dayFor(sessionUser(req).id, { said: req.query.today });
+  const stock = worth.length ? await platform().money.total(orgId, worth.map((w) => ({ value: { amount: Number(w.sum), currency: /^[A-Z]{3}$/.test(w.currency) ? w.currency : currency }, day })), currency) : null;
+  res.json({ total: total.total, low, out, stock_value: stock === null ? null : roundMoneyAmount(stock.amount, currency), stock_value_excluded: stock?.excluded ?? {}, currency });
 }));
 
 partsRouter.get(

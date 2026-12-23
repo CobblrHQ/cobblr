@@ -2,6 +2,7 @@ import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { fieldCurrency, isCurrency } from "@cobblr/platform-contract/money";
 import { receiptPending } from "../receipt-pending.js";
 import { orderFigures, combineOrderTotals } from "../order-money.js";
+import { countsAsBought } from "../price-stats.js";
 // /orders — REST for purchases orders + the nested /items collection.
 // A 'status' transition to 'arrived' emits purchases.order.arrived
 // so downstream wires (e.g. bump inventory stock) can react.
@@ -256,12 +257,13 @@ ordersRouter.get(
     const orgId = tenantContext(req).org.id;
     const rows = await orderFigures(orgId, tenantDb(req), await q.selectAll("o").execute());
     const currency = await platform().money.currency(orgId);
-    const sum = combineOrderTotals(rows.map((o) => o.money_total), currency);
+    const bought = rows.filter((o) => countsAsBought(o.status));
+    const sum = combineOrderTotals(bought.map((o) => o.money_total), currency);
     const byMonth = new Map<string, number>();
     const byVendor = new Map<string, number>();
     const from = new Date(); from.setUTCMonth(from.getUTCMonth() - 5, 1);
     const firstMonth = from.toISOString().slice(0, 7);
-    for (const o of rows) {
+    for (const o of bought) {
       const month = String(o.ordered_at || o.created_at).slice(0, 7);
       const date = o.ordered_at || o.created_at;
       const key = date instanceof Date ? date.toISOString().slice(0, 7) : month;

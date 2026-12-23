@@ -71,14 +71,14 @@ export class MoneyFileRefused extends Error {}
 export function accountingCsv(orders: readonly AccountingOrder[]): string {
   const wrong = orders.filter((o) => {
     const m = o.money;
-    return (o.status !== "cancelled" && m.impossible_lines > 0) || ![m.gross, m.returned_value, m.refunded, m.net_total, m.kept, m.refund_due, m.owed].every(Number.isFinite);
+    return (o.status !== "cancelled" && m.impossible_lines > 0) || ![m.gross, m.tax, m.returned_value, m.refunded, m.net_total, m.kept, m.refund_due, m.owed].every(Number.isFinite);
   });
   if (wrong.length) {
     const named = wrong.slice(0, 5).map((o) => o.order_number ?? "an order with no number").join(", ");
     throw new MoneyFileRefused(`Check the quantities and prices before exporting: ${named}${wrong.length > 5 ? ` and ${wrong.length - 5} more` : ""}.`);
   }
   return toCsv(
-    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed"],
+    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Tax in total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed"],
     orders.map((o) => [
       o.order_number ?? "",
       o.order_date?.slice(0, 10) ?? "",
@@ -88,6 +88,7 @@ export function accountingCsv(orders: readonly AccountingOrder[]): string {
       o.paid_on ?? "",
       o.money.currency,
       o.money.gross,
+      o.money.tax,
       o.money.returned_value,
       o.money.refunded,
       o.money.net_total,

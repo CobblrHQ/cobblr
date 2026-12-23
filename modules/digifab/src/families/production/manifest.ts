@@ -7,7 +7,7 @@ import type { FamilyManifest } from "../../core/families.js";
 export const productionManifest: FamilyManifest = {
   part: {
     id: "production",
-    label: "Electronics production",
+    label: "Electronics production (experimental)",
     description: "Electronics production: paste reflow profiles and the oven's bridge driver, and testing boards on their jigs.",
     default: "on",
     routes: ["/production", "/reflow"],

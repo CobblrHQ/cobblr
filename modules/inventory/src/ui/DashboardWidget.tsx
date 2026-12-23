@@ -17,7 +17,7 @@ async function getJson<T>(url: string, getToken: () => string | null): Promise<T
   return r.json() as Promise<T>;
 }
 
-type Counts = { total: number; low: number; out?: number; stock_value?: number | null; currency?: string };
+type Counts = { total: number; low: number; out?: number; stock_value?: number | null; stock_value_excluded?: Record<string, number>; currency?: string };
 type Inst = { instance_name: string; display_name: string; is_default?: boolean };
 
 const shortOf = (low: number, out: number) => [low > 0 && `${low} low-stock`, out > 0 && `${out} out of stock`].filter(Boolean).join(" · ");
@@ -28,7 +28,8 @@ function worth(base: Counts | undefined, rows: ReadonlyArray<Counts>): string | 
   if (!parts.length) return null;
   const currency = parts.find((c) => c.currency)?.currency;
   const text = formatStoredMoney(parts.reduce((n, c) => n + (c.stock_value ?? 0), 0), "amount", currency ? { currency } : undefined);
-  return text ? `${text} in stock` : null;
+  const left = [...new Set(parts.flatMap((c) => Object.keys(c.stock_value_excluded ?? {})))];
+  return text ? `${text} in stock${left.length ? `, not counting ${left.join(", ")}` : ""}` : null;
 }
 
 function InventoryDashboardWidget({ slug, getToken }: DashboardWidgetProps) {

@@ -157,16 +157,16 @@ You want `"ok":true` and a `version`. Then, in order:
 Match the symptom before changing anything:
 
 - **Browser says the connection is not secure, or `SSL_ERROR_INTERNAL_ERROR_ALERT`
-  on tsnet** — no certificate was issued, almost always because
+  on tsnet**, no certificate was issued, almost always because
   `COBBLR_SITE_ADDRESS` is not a name that node owns. Compare it to the
   machine's full name in the Tailscale admin console, and check whether an
   older node already took the first part of the name.
-- **The api never turns healthy** — read `docker compose logs api`. A boot that
+- **The api never turns healthy**, read `docker compose logs api`. A boot that
   fails on a migration says so and stops on purpose rather than serving a
   half-migrated database.
-- **The camera does not work on the phone** — check the page is on `https://`.
+- **The camera does not work on the phone**, check the page is on `https://`.
   This is a browser rule and there is no setting in Cobblr that changes it.
-- **Anything else** — https://docs.cobblr.xyz/troubleshooting is organised by
+- **Anything else**, https://docs.cobblr.xyz/troubleshooting is organised by
   symptom, and its error-message table maps exact strings to causes.
 
 ## What not to do

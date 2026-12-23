@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-17
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-23
 ---
 
 Print updates can make a Discord channel for each printer, and Setup links a Discord server and shows which of its channels Cobblr manages.

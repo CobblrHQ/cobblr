@@ -17,6 +17,7 @@ import { ExternalLink, Truck, HelpCircle, PackageCheck, PackageX, Loader2 } from
 import { api, type ShipmentState, type TrackingLookup } from "../../lib/api";
 import type { EntityDetailPanelCtx } from "../../panels/types";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
+import { dayLabel } from "@cobblr/platform-contract/day";
 
 /** How each state reads and looks. A row per state, so a new state is a row.
  *  Delivered is the only good news and the only green; an exception is the
@@ -44,6 +45,8 @@ const STATE_STYLE: Record<ShipmentState, { label: string; tone: string; Icon: ty
 
 function day(iso: string | null): string | null {
   if (!iso) return null;
+  // A bare date is a day, the same day in every zone; a timestamp is a moment.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) return dayLabel(iso, { weekday: "short", month: "short", day: "numeric" });
   const d = new Date(iso);
   return Number.isNaN(d.getTime())
     ? null

@@ -64,7 +64,7 @@ export function registerCadenceComputedContext(): void {
         occurred_at: new Date(r.occurred_at),
       }));
 
-      const s = cadenceState(events);
+      const s = cadenceState(events, new Date());
       // While confidence is "learning" the engine returns nulls rather than a
       // fabricated date; a computed field renders that as an empty cell, which
       // is the honest answer and the one the cold-start rule asks for.

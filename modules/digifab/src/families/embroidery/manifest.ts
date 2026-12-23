@@ -7,7 +7,7 @@ import type { FamilyManifest } from "../../core/families.js";
 export const embroideryManifest: FamilyManifest = {
   part: {
     id: "embroidery",
-    label: "Embroidery",
+    label: "Embroidery (experimental)",
     description: "Embroidery machines: their hoops and formats, designs, and runs written to USB and recorded at the station.",
     default: "on",
     routes: ["/embroidery"],

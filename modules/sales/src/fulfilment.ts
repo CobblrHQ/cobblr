@@ -11,6 +11,7 @@
 // logged and ignored here, so the order went to fulfilled having shipped
 // nothing (five phantom brackets in the #4049 walk).
 
+import { freeFor } from "@cobblr/platform-contract/stock-free";
 import { type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { SalesDB, SalesOrderStatus } from "./db.js";
@@ -97,7 +98,7 @@ async function readOnHand(orgId: string, partIds: string[]): Promise<Map<string,
   for (const id of partIds) {
     const ent = await platform().entities.lookup(orgId, "inventory:part", id);
     const unit = typeof ent?.fields?.unit === "string" && ent.fields.unit.trim() ? ent.fields.unit.trim() : null;
-    out.set(id, ent ? { name: ent.title, on_hand: Math.max(0, Number(ent.fields?.qty ?? 0) || 0), unit, href: ent.detailUrl ?? null } : null);
+    out.set(id, ent ? { name: ent.title, on_hand: freeFor(ent.fields, { ignoreModules: ["sales"] }), unit, href: ent.detailUrl ?? null } : null);
   }
   return out;
 }

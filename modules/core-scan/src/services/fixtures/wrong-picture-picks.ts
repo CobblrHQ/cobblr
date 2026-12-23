@@ -87,4 +87,18 @@ export const WRONG_PICTURE_PICKS: PicturePick[] = [
     wrong: [{ ...shot("Bose QuietComfort headphones", "https://shop.example-audio.com/qc.jpg"), why: "a guess at which Bose" }],
     right: null,
   },
+  {
+    // The maker and the family matched; the one word that tells the two
+    // printers apart was missing (#10058).
+    record: { name: "Printrbot Simple Pro #2", brand: "Printrbot" },
+    wrong: [{ ...shot("Printrbot All Metal 3D Printer", "https://parts.example-shop.com/Printrbot-All-Metal-3D-Printer-2.jpg"), why: "the Simple Metal, another model" }],
+    right: shot("Printrbot Simple Pro 3D printer", "https://parts.example-shop.com/printrbot-simple-pro.jpg"),
+  },
+  {
+    // The maker and the family matched; the one word that tells the two
+    // printers apart was missing (#10058).
+    record: { name: "Printrbot Simple Pro 3D printer", brand: "Printrbot" },
+    wrong: [{ ...shot("Printrbot All Metal 3D Printer", "https://parts.example-shop.com/Printrbot-All-Metal-3D-Printer-2.jpg"), why: "the Simple Metal, another model" }],
+    right: shot("Printrbot Simple Pro 3D printer", "https://parts.example-shop.com/printrbot-simple-pro.jpg"),
+  },
 ];

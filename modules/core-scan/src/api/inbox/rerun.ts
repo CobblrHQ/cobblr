@@ -19,6 +19,7 @@ import { identifyTypedIdentifier } from "../../services/identify-identifier.js";
 import { type CatalogSource, type CatalogStep, popStep, seedHistory } from "../../services/catalog-history.js";
 import { selectTopCandidates, isFreshCategory } from "../../services/ddg-images.js";
 import { pictureOptions } from "../../services/picture-options.js";
+import { missingVariantWords } from "../../services/shows-the-thing.js";
 import { rankPhotoWithAi, isRankFailure, rankFailureSentence } from "../../services/rank-photo.js";
 import { looksOfRow, picturesThatAgree } from "../../services/picture-agrees.js";
 import { deriveRankContext, IMAGE_BUDGET, readPhotoRankEnabled, writePhotoRankEnabled } from "../../services/auto-rank.js";
@@ -701,14 +702,21 @@ rerunRouter.get(
     // ranked by catalog quality, the library first for a fresh thing and
     // beside the engine otherwise, and the engine's refusal reported so the
     // card can say "not answering" rather than "nothing found".
-    const { items, throttled } = await pictureOptions({
+    const { items, throttled, searched } = await pictureOptions({
       query: rank.query,
       name: rank.name,
       brand: rank.brand,
       color: rank.color,
       fresh: isFreshCategory(rank.category),
     });
-    res.json({ items, query: rank.query, color: rank.color, throttled });
+    // The model's own pictures first; the others say which word they lack.
+    const subject = { name: rank.name ?? rank.query, brand: rank.brand };
+    const marked = items.map((r) => {
+      const missing = missingVariantWords(r, subject);
+      return missing.length ? { ...r, missing } : r;
+    });
+    const shown = [...marked.filter((r) => !("missing" in r)), ...marked.filter((r) => "missing" in r)];
+    res.json({ items: shown, query: searched, color: rank.color, throttled });
   }),
 );
 

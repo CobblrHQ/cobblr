@@ -22,7 +22,6 @@ import { getShareViewToken } from "../lib/share-view";
 import { isSandboxSession } from "../lib/sandbox-session";
 import { BringInBackup } from "../components/BringInBackup";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
-import { RecentActivity } from "../components/RecentActivity";
 import { useFirstAnswersIn } from "../dashboard/useFirstAnswersIn";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -65,6 +64,11 @@ import { loadModuleTiles } from "../dashboard/moduleTiles";
 import { lazyWithPreload } from "../lib/lazy-preload";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
+// Recent activity carries the activity-words table and the sentence builder (about
+// 8 KB of the dashboard's 350 KB first load, #5822). It is below the first screen
+// and loads with the page's own code (dashboardCode), so it is not on the way to
+// the first paint and nothing arrives after the page is shown.
+const RecentActivity = lazyWithPreload(() => import("../components/RecentActivity").then((m) => ({ default: m.RecentActivity })));
 // The "what do you want to do?" panel loads beside the dashboard rather than
 // with it: on an established workspace it is a collapsed bar below the data,
 // and on a blank one its place is held at its height until it arrives (#4945).
@@ -156,7 +160,7 @@ export function QuickLinks({ slug }: { slug: string }) {
 /** The page's code that loads beside it, started with the page's own chunk
  *  and in before the page is shown, so nothing arrives after it (#6563). */
 const dashboardCode = startPageCode(() =>
-  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), loadModuleTiles()]),
+  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), RecentActivity.preload(), loadModuleTiles()]),
 );
 
 export function Dashboard() {
@@ -499,7 +503,13 @@ function AttentionFeed({ slug }: { slug: string }) {
   // shows the scanned queue + col-3 typed captures right below — a third
   // "N captures waiting" line was pure double-count.
   const items = (q.data?.items ?? []).filter((i) => i.kind !== "pending_scans");
-  if (items.length === 0) return null;
+  // What could not be read, or only in part: "nothing needs you" is only true
+  // of what was read.
+  const unreadable = q.data?.unavailable ?? [];
+  const cut = q.data?.partial ?? [];
+  const unread =
+    [unreadable.length ? `Could not read ${unreadable.join(", ")}.` : "", cut.length ? `Only part of ${cut.join(", ")} was read, so counts there may be higher.` : ""].filter(Boolean).join(" ");
+  if (items.length === 0 && !unread) return null;
   const tone: Record<string, string> = {
     overdue: "border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-950/20",
     due_today: "border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20",
@@ -520,6 +530,7 @@ function AttentionFeed({ slug }: { slug: string }) {
       {/* Things with a date are what a reminder is for: the moment to say a
           Discord message can bring them to you. */}
       <DiscordReminderOffer hasDated={cards.some((c) => c.type === "dated")} />
+      {unread && <div className="text-xs text-amber-700 dark:text-amber-400" role="status">{unread}</div>}
       <ul className="space-y-1.5">
         {/* A collection's overdue, today and coming-up rows as ONE card
             (attention-cards.ts); every other row as it was. */}
@@ -1476,7 +1487,11 @@ function ArrangeableBody({
       // The "what do you want to do" + waiting-to-file capture queue, now a
       // first-class section above recent activity (was demoted below everything).
       return <GettingStartedPanel slug={slug} collapsedOnly />;
-    return <RecentActivity slug={slug} editing={editing} heading={<SectionTitle>recent activity</SectionTitle>} />;
+    return (
+      <Suspense fallback={<div aria-busy="true" />}>
+        <RecentActivity slug={slug} editing={editing} heading={<SectionTitle>recent activity</SectionTitle>} />
+      </Suspense>
+    );
   };
 
   return (

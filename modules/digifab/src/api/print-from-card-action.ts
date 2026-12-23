@@ -54,14 +54,22 @@ export function registerPrintFromCardAction(): void {
     if (held) return { ok: false, error: held };
     const key = { connectionId: connection.id, deviceId: picked.device.id };
     // bed_clear is a person saying the bed is clear: it moves the bed to Clear (a person, via the assistant), then the start gate decides.
+    // A refusal that is ONLY about the bed, to an assistant, says so in its data: the platform holds the start
+    // for the person with one card (Is the bed clear?) instead of leaving the assistant at a dead end (#10009).
+    const forTheBed = (error: string) => ({
+      ok: false as const,
+      error,
+      ...(ctx.byAssistant ? { data: { held_for_bed: true, connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } } : {}),
+    });
     if (ctx.args?.bed_clear === true) {
       const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant, fresh: freshReadingOf(db, ctx.orgId, key) });
-      if (!said.ok) return { ok: false, error: said.message };
+      if (!said.ok) return said.code === "bed_printing" ? forTheBed(said.message) : { ok: false, error: said.message };
     }
     const bedClear = ctx.args?.bed_clear === true || await clearedSinceLastEnd(db, key);
     const sent = await startCardPrintThroughGate(db, key, file, () => driver.printFile!(picked.device.id, file, { bedClear }), ctx.userId);
     if (!sent.ok && sent.code === "start_unknown") return { ok: false, error: `${CHECK_PRINTER_NOTE} The bed stays marked as printing until you say which.` };
-    if (!sent.ok) return { ok: false, error: sent.code === "bed_not_clear" ? sent.message : sent.result.detail ?? "The start was not sent." };
+    if (!sent.ok && sent.code === "bed_not_clear") return forTheBed(sent.message);
+    if (!sent.ok) return { ok: false, error: sent.result.detail ?? "The start was not sent." };
     return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
   });
 }
