@@ -18,6 +18,9 @@ import { theirDay } from "@cobblr/platform-contract/day";
 import { requireAPerson } from "@cobblr/platform-contract/person-door";
 import { Router, type Response } from "express";
 import { humanizeProviderError, type ProviderFailureDetail } from "./provider-error.js";
+import { connectionDoubt, verificationFrom } from "@cobblr/platform-contract/connection-verification";
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
+import type { AiRefusalCode } from "@cobblr/platform-contract/ai-refusal";
 import { providerReasonOf } from "@cobblr/platform-contract/provider-reason";
 import { argsFromCallRecord, missingActionArgs, undeclaredActionArgs, reconcileActionArgs, recordTargetInArgs, whoByName, type Person } from "./action-args-guard.js";
 import { groundingNudgeFor } from "./groundless-answer.js";
@@ -250,6 +253,12 @@ function asWriteMode(v: unknown): WriteMode {
   return v === "off" || v === "auto" ? v : "ask";
 }
 
+async function providerIsOn(req: Parameters<typeof tenantDb>[0], providerId: string): Promise<boolean> {
+  const def = platform().ai.getProvider(providerId);
+  if (def && Object.keys(def.describeCredentials()).length === 0) return true;
+  return !!(await tenantDb(req).selectFrom("core_ai_providers").select("id").where("provider_id", "=", providerId).where("enabled", "=", true).executeTakeFirst());
+}
+
 async function chatPrefsOf(req: Parameters<typeof tenantDb>[0]): Promise<ChatToolPrefs> {
   try {
     const row = await tenantDb(req)
@@ -258,6 +267,9 @@ async function chatPrefsOf(req: Parameters<typeof tenantDb>[0]): Promise<ChatToo
       .where("user_id", "=", sessionUserId(req) ?? "")
       .executeTakeFirst();
     if (!row) return DEFAULT_PREFS;
+    // A pick of a provider since removed or switched off is no pick: kept,
+    // every message asked for it and was refused while another was here (#10072).
+    if (row.provider_id && !row.credential_id && !(await providerIsOn(req, row.provider_id as string))) row.model = null;
     // The model fields ride along only when a choice exists. A caller that
     // never chose sees exactly the two-field shape it always did, and "never
     // chose" and "went back to the default" are the same state, which they are.
@@ -891,7 +903,7 @@ const ChatBody = z.object({
  *  Extracted so the SAME code serves the legacy blocking POST and the
  *  persisted-turn path; a `res.json` in here would tie it to one. */
 class TurnError extends Error {
-  constructor(public status: number, message: string, public detail?: ProviderFailureDetail) { super(message); }
+  constructor(public status: number, message: string, public detail?: ProviderFailureDetail, public refusal?: AiRefusalCode) { super(message); }
 }
 
 /** What a failed call carried beside its message (the router's refusal:
@@ -1308,13 +1320,16 @@ async function answerTurn(
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    const status = /no provider|not entitled|not available/i.test(msg) ? 409 : 502;
+    // The router's refusal, read off its code: which of the reasons it was is
+    // what the person is told (ai-failure-sentence.ts, #10072).
+    const refused = aiFailureSaid(err);
+    const status = refused?.noAi ? 409 : 502;
     // A 502 here left NO server-side trace — the only record was one
     // access-log line, so diagnosing one meant reconstructing the turn from
     // proxy, container and relay logs. The chat that fails for an
     // infrastructure reason is exactly the one worth logging (2026-08-18).
     if (status === 502) console.error(`[core-ai] chat failed: ${msg}`);
-    throw new TurnError(status, msg, failureDetailOf(err));
+    throw new TurnError(status, refused?.noAi ? refused.message : msg, failureDetailOf(err), refused?.noAi ? refused.code : undefined);
   }
 
   const done = appliedSummaries(outcome.applied);
@@ -1671,7 +1686,7 @@ chatRouter.post(
           error: {
             code: "no_ai",
             message: human.message,
-            ...(human.code ? { reason: human.code } : {}),
+            ...(human.code ? { reason: human.code } : err instanceof TurnError && err.refusal ? { reason: err.refusal } : {}),
             ...(human.retryAfterSec ? { retry_after_sec: human.retryAfterSec } : {}),
             ...(human.resetsAt ? { resets_at: human.resetsAt } : {}),
           },
@@ -1732,7 +1747,7 @@ chatRouter.post(
         await finishTurn(tdb, turnId, {
           ok: false,
           error: human.message,
-          ...(human.code ? { code: human.code } : {}),
+          ...(human.code ? { code: human.code } : err instanceof TurnError && err.refusal ? { code: err.refusal } : {}),
           ...(human.retryAfterSec ? { retryAfterSec: human.retryAfterSec } : {}),
           ...(human.resetsAt ? { resetsAt: human.resetsAt } : {}),
         }).catch(() => {});
@@ -2200,12 +2215,14 @@ chatRouter.get(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const userId = sessionUserId(req) ?? "";
     const orgId = tenantContext(req).org.id;
-    const [prefs, rows, routed, chain, chatDefault] = await Promise.all([
+    const [prefs, enabled, routed, chain, setDefault] = await Promise.all([
       chatPrefsOf(req),
       tenantDb(req)
         .selectFrom("core_ai_providers")
-        .select(["provider_id", "label", "enabled", "config"])
+        .select(["provider_id", "label", "enabled", "config", "verification"])
         .where("enabled", "=", true)
+        .orderBy("created_at", "asc")
+        .orderBy("id", "asc")
         .execute()
         .catch(() => []),
       // The module-facing seam for "which personal connections may this
@@ -2233,6 +2250,11 @@ chatRouter.get(
       ...(p.capabilities.chat?.defaultModel ? { defaultModel: p.capabilities.chat.defaultModel } : {}),
       ...(p.modelNotes ? { modelNotes: p.modelNotes } : {}),
     }));
+    // In the router's order, so the pill names the one that answers: a
+    // connection that failed its test after the rest, and a default that names
+    // a provider no longer here is no default (#10072).
+    const rows = [...enabled].sort((a, b) => connectionDoubt(verificationFrom(a.verification)) - connectionDoubt(verificationFrom(b.verification)));
+    const chatDefault = setDefault?.provider_id && !setDefault.credential_id && !(await providerIsOn(req, setDefault.provider_id)) ? undefined : setDefault;
     const firstEnabled = rows[0] ? providers.find((p) => p.id === rows[0]!.provider_id) : undefined;
     const workspaceDefault = chatDefault?.provider_id && chatDefault.model
       ? { provider_id: chatDefault.credential_id ? (routed.find((c) => c.credentialId === chatDefault.credential_id)?.providerId ?? chatDefault.provider_id) : chatDefault.provider_id, model: chosenModel(chatDefault) }

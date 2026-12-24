@@ -29,6 +29,7 @@ import {
   type AppRow,
   type Refusal,
 } from "./app-store.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const appsRouter = Router({ mergeParams: true });
 
@@ -208,6 +209,7 @@ appsRouter.post(
       return;
     }
     const minted = await platform().auth.mintAppToken({ userId: user.id, appSlug: row.slug, editKinds: appEditKinds(row.pages) });
+    answerIsNotKept(res);
     res.json(minted);
   }),
 );

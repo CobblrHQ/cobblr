@@ -33,6 +33,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 interface ManifestWire {
   source_kind: string;
   action_id: string;
@@ -170,8 +171,7 @@ export function BundleComposerPage() {
 
   function copy() {
     if (!json) return;
-    void navigator.clipboard.writeText(json);
-    toast.success("Bundle JSON copied.");
+    void copySaying(toast, json, "Bundle JSON copied.");
   }
 
   const changeShape = useChangeWorkspaceShape();

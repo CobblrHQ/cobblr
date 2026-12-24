@@ -196,6 +196,8 @@ export function Lightbox({ items, index, onIndex = () => {}, onClose, searchSlot
 
       <div
         className={"relative flex-1 min-h-0 flex items-center justify-center " + (zoomed ? "overflow-auto p-4" : "p-4 sm:p-6")}
+        // Clear of the clock and the notch, which would cover the picture's top edge.
+        style={{ paddingTop: "max(1rem, calc(var(--inset-top) + 0.5rem))" }}
         onTouchStart={onTouchStart}
         onTouchEnd={onTouchEnd}
         data-testid="lightbox-stage"

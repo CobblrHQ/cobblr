@@ -1769,6 +1769,7 @@ superAdminRouter.get("/feedback", async (req, res, next) => {
         "f.announce_message_id",
         "f.held_summary",
         "f.held_reply",
+        "f.owner_replies",
         "f.published_at",
         "f.created_at",
         "f.updated_at",

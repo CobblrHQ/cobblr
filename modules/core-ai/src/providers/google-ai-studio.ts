@@ -274,6 +274,9 @@ function googleAiStudioPreset(): ReturnType<typeof buildCompatProvider> {
           // the broken thing.
           label: "API key",
           secret: true,
+          // How its keys have started, older and newer: enough to know one in
+          // another provider's form, never a reason to refuse one here.
+          starts_with: ["AIza", "AQ."],
         },
         model: {
           // Quota is PER MODEL on the free tier, and the gap is 25x, so the field states

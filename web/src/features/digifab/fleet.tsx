@@ -50,7 +50,7 @@ import { useLater, Lightbox, SegmentedChoice, Modal, useToast, useConfirm, useIm
 import { Combobox } from "../../components/Combobox";
 import { fetchAllMachines, type LinkableMachine } from "./all-machines";
 import { BambuConnectionNotices } from "./UnlinkedPrinters";
-import { CameraWatchLine, CameraWatchPrompt } from "./CameraWatch";
+import { CameraAccessRequest, CameraWatchLine, CameraWatchPrompt } from "./CameraWatch";
 import type { ModulePageTabCtx, EntityDetailPanelCtx } from "../../panels/types";
 import { capitalise, machineWords, type MachineWords } from "../../lib/machine-words";
 import { withArticle } from "@cobblr/platform-contract/plural";
@@ -181,6 +181,7 @@ export function CreateConnectionModal({
         <label className="block">
           <span className={lbl}>Base URL</span>
           <AddressInput value={baseUrl} onValue={setBaseUrl} placeholder="http://farm.local:4000" className={field} />
+          {!needsBridge(baseUrl, { hosted }) && <HomeNetworkHint address={baseUrl} hosted={hosted} />}
           {needsBridge(baseUrl, { hosted }) && (
             <span className="block mt-1 space-y-1">
               <HomeNetworkHint address={baseUrl} hosted={hosted} />
@@ -1035,6 +1036,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
         return (
           <>
             {!machineIds && <BambuConnectionNotices slug={slug} connections={data.connections} />}
+            {!machineIds && <CameraAccessRequest slug={slug} />}
             {!machineIds && <CameraWatchPrompt slug={slug} hasPrinters={data.connections.some((c) => c.devices.some((x) => x.station_kind === "print" || !x.station_kind))} />}
             {sections.map((sec) => {
               const gridCls = dense ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5" : mode === "cams" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2";
@@ -1961,7 +1963,10 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
   const bedClear = mayHoldAPart && bedClearTicked;
   const startCard = useMutation({
     mutationFn: (file: string) => api.printDigifabFile(slug, connId, deviceId, file, bedClear),
-    onSuccess: () => toast.success("Start sent - watch the printer"),
+    onSuccess: (r) => {
+      toast.success("Start sent - watch the printer");
+      if (r.unwatched) toast.info(r.unwatched, { duration: 12_000 });
+    },
     onError: (e) => toast.error(errorSentence(e, "Couldn't start the print")),
   });
   const doStartCard = async () => {
@@ -2292,8 +2297,9 @@ export function FilesPanel({ slug, connId, deviceId, onZoom, history, onOpenPrin
     if (!(await confirm({ title: `Print "${name}"?`, message: "This starts the print on the printer now.", confirmLabel: "Print" }))) return;
     setPrinting(name);
     try {
-      await api.printDigifabFile(slug, connId, deviceId, name);
+      const r = await api.printDigifabFile(slug, connId, deviceId, name);
       toast.success(`Sent "${name}". The print is starting.`);
+      if (r.unwatched) toast.info(r.unwatched, { duration: 12_000 });
     } catch (e) {
       toast.error(errorSentence(e, "Couldn't start the print"));
     } finally {

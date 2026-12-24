@@ -25,6 +25,7 @@ import { Code, Modal, useToast, useConfirm, SegmentedChoice } from "@cobblr/plat
 import { TOKEN_ACCESS, TOKEN_ACCESS_LABEL, TOKEN_ACCESS_MEANS, type TokenAccess } from "@cobblr/platform-contract/token-access";
 import { useAuth } from "../auth/AuthContext";
 import { grantLabel, initialGrant, isLegacyFullToken } from "../lib/token-grant";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 /** A token being replaced: what to prefill, and what to offer revoking after. */
 interface RotateTarget {
@@ -524,6 +525,9 @@ function MintModal({
                 options={TOKEN_ACCESS.map((a) => ({ value: a, label: TOKEN_ACCESS_LABEL[a], hint: TOKEN_ACCESS_MEANS[a] }))}
               />
             </div>
+            <p className="text-xs text-muted dark:text-slate-400">
+              This holds whatever uses the token, an AI assistant too. The Changes setting in the chat does not.
+            </p>
             {access === "full" && !workspace && (
               <p className="text-xs text-ember-500">
                 This token will be able to do anything you can, in every workspace. Treat it like a password.
@@ -571,12 +575,8 @@ function RevealedModal({
   const toast = useToast();
   async function copy() {
     if (!revealed) return;
-    try {
-      await navigator.clipboard.writeText(revealed.plaintext);
-      toast.success("Token copied. Save it somewhere safe - it won't be shown again.");
-    } catch {
-      toast.info(revealed.plaintext, { duration: 30_000 });
-    }
+    if (await copyText(revealed.plaintext)) toast.success("Token copied. Save it somewhere safe - it won't be shown again.");
+    else toast.info(revealed.plaintext, { duration: 30_000 });
   }
   return (
     <Modal

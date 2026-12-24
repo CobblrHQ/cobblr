@@ -11,6 +11,7 @@ import { useEffect, useState } from "react";
 import { NumberStepper } from "./NumberStepper";
 import { AmountControl } from "./AmountControl";
 import { errorSentence } from "./MutationError";
+import { useToast } from "./ToastContext";
 
 export function StockStepper({
   qty,
@@ -44,18 +45,22 @@ export function StockStepper({
 }
 
 function CountStepper({ qty, onStep, label, size }: { qty: number; onStep: (delta: number) => Promise<number>; label: string; size: "md" | "sm" }) {
+  const toast = useToast();
   const [shown, setShown] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A refetch brings the ledger's own number; it replaces the last tap's.
   useEffect(() => setShown(null), [qty]);
   const value = shown ?? qty;
-  const step = async (delta: number) => {
+  const step = async (delta: number, undoable = true) => {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
       setShown(await onStep(delta));
+      // One tap too many is one tap back; a typed count is not.
+      // UNDO: a change the other way, so what somebody took or added since is kept
+      if (undoable && Math.abs(delta) > 1) toast.success(`${label}: ${value} is now ${value + delta}.`, { actionLabel: "Undo", onAction: () => step(-delta, false) });
     } catch (e) {
       setError(errorSentence(e));
     } finally {
@@ -67,6 +72,7 @@ function CountStepper({ qty, onStep, label, size }: { qty: number; onStep: (delt
     <span className="inline-flex max-w-full flex-col items-end" data-testid="stock-stepper">
       <NumberStepper
         className="inline-flex max-w-full items-center gap-1.5"
+        relativeSigns
         preserveConcurrentChanges
         value={value}
         min={0}

@@ -34,6 +34,7 @@ interface CandidateLike {
   label?: string;
   category?: string;
   category_is_new?: boolean;
+  bundle_external_id?: string;
 }
 
 /** Mutates in place, like the fills beside it. Only a candidate on a
@@ -45,18 +46,29 @@ interface CandidateLike {
  *  A move onto a table another candidate already holds is not a second way to
  *  file there, it is the same chip twice: the moved one goes. It arrived with
  *  none of the fills the first one got, and the ISBN backfill then gave a
- *  scanned book's duplicate another edition's number (#3543). */
+ *  scanned book's duplicate another edition's number (#3543).
+ *
+ *  A list an app would have to make is never moved onto: the candidate stays
+ *  in the list that is here, category and all, and the other stands beside it
+ *  as an offer (#10073). */
 export function retargetByCategory(candidates: CandidateLike[], menu: readonly ScanMenuEntry[]): number {
   let moved = 0;
   const movedOnes = new Set<CandidateLike>();
+  const offered: CandidateLike[] = [];
   for (const cand of candidates) {
     if (cand.instance) continue;
     if (!cand.category) continue;
     const siblings = menu
       .filter((e) => e.module === cand.module && e.instance)
       .map((e) => ({ instance: e.instance!, label: e.label, noun: e.noun, keywords: [...(e.scan_keywords ?? []), ...heldThings(e)], entry: e }));
-    const hit = instanceForCategory(cand.category, siblings);
+    // One that is here is asked before one that would have to be made.
+    const hit = instanceForCategory(cand.category, siblings.filter((s) => !s.entry.bundle_external_id)) ?? instanceForCategory(cand.category, siblings);
     if (!hit) continue;
+    if (hit.entry.bundle_external_id) {
+      const { category: _said, category_is_new: _new, ...rest } = cand;
+      offered.push({ ...rest, module: hit.entry.module, instance: hit.entry.instance, kind: hit.entry.kind, label: hit.entry.label, bundle_external_id: hit.entry.bundle_external_id, ...("fields" in cand ? { fields: {} } : {}) });
+      continue;
+    }
     cand.instance = hit.entry.instance;
     cand.kind = hit.entry.kind;
     cand.label = hit.entry.label;
@@ -76,6 +88,7 @@ export function retargetByCategory(candidates: CandidateLike[], menu: readonly S
     });
     candidates.splice(0, candidates.length, ...kept);
   }
+  for (const o of offered) if (!candidates.some((c) => c.module === o.module && (c.instance ?? null) === o.instance)) candidates.push(o);
   return moved;
 }
 
@@ -87,7 +100,7 @@ export function retargetByCategory(candidates: CandidateLike[], menu: readonly S
 export function listNamedByCategory(category: unknown, menu: readonly ScanMenuEntry[]): ScanMenuEntry | null {
   if (typeof category !== "string" || !category.trim()) return null;
   const named = menu
-    .filter((e) => e.instance)
+    .filter((e) => e.instance && !e.bundle_external_id)
     .map((e) => ({ instance: e.instance!, label: e.label, noun: e.noun, keywords: [...(e.scan_keywords ?? []), ...heldThings(e)], entry: e }));
   return instanceForCategory(category, named)?.entry ?? null;
 }

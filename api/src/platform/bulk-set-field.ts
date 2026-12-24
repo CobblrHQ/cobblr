@@ -42,6 +42,7 @@ async function fieldsFor(orgId: string, kind: string): Promise<BulkField[]> {
 }
 
 export async function commonBulkFields(orgId: string, kinds: readonly string[]): Promise<BulkField[]> {
+  kinds = [...new Set(kinds)];
   if (!kinds.length || kinds.length > 50) return [];
   const lists = await Promise.all([...new Set(kinds)].map((kind) => fieldsFor(orgId, kind)));
   return (lists[0] ?? []).filter((f) => lists.every((list) => list.some((other) => other.name === f.name && other.type === f.type && other.ref_kind === f.ref_kind && other.money === f.money)));

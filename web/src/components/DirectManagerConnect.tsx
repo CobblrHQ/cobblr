@@ -16,6 +16,15 @@ import { HomeNetworkHint } from "./HomeNetworkHint";
 import { errorSentence } from "@cobblr/platform-web";
 
 
+/** What a machine that answered with a refusal said, or null when nothing
+ *  answered. `detail` is the driver's test result: "status 403". */
+export function refusedWords(detail: string | undefined, kindLabel: string, keyHint?: string): string | null {
+  const status = /^status (\d{3})$/.exec(detail ?? "")?.[1];
+  if (!status) return null;
+  if (status === "401" || status === "403") return `${kindLabel} answered, but refused the API key.${keyHint ? ` It takes: ${keyHint}.` : ""}`;
+  return `Something answered at that address, but not the way ${kindLabel} does (status ${status}). Check the port and the kind of printer.`;
+}
+
 export function DirectManagerConnect({
   driverId,
   kindLabel,
@@ -82,7 +91,15 @@ export function DirectManagerConnect({
         ...credField,
       });
       // 4. Test (best-effort) + discover devices.
-      const test = await api.testDigifabConnection(activeSlug, conn.id).catch(() => ({ ok: false }));
+      const test: { ok: boolean; detail?: string } = await api.testDigifabConnection(activeSlug, conn.id).catch(() => ({ ok: false }));
+      // It answered and said no. That is not "couldn't reach it": the person
+      // checked their network while the key was wrong (#10084). Nothing half
+      // made is kept, and the form stays as typed.
+      const refusal = refusedWords(test.detail, kindLabel, entry.credentialHint);
+      if (!test.ok && refusal) {
+        await api.deleteDigifabConnection(activeSlug, conn.id).catch(() => undefined);
+        throw new ApiError(422, "machine_refused", refusal);
+      }
       const devices = (await api.listDigifabDevices(activeSlug, conn.id).catch(() => ({ items: [] as DigifabDevice[] }))).items;
       return { conn, devices, ok: !!test.ok };
     },
@@ -107,7 +124,7 @@ export function DirectManagerConnect({
       {auth && (
         <label className="block">
           <span className={lbl}>API key{entry?.credentialHint ? ` · ${entry.credentialHint}` : ""}</span>
-          <input value={cred} onChange={(e) => setCred(e.target.value)} placeholder="optional for some firmwares" className={field} />
+          <input value={cred} onChange={(e) => setCred(e.target.value)} placeholder={/optional|none/i.test(entry?.credentialHint ?? "") ? "optional" : `needed by ${kindLabel}`} className={field} />
         </label>
       )}
       <HomeNetworkHint address={url} hosted={hosted} />

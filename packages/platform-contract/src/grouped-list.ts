@@ -1,3 +1,4 @@
+import { NAME_COLLATION } from "@cobblr/platform-contract/name-order";
 import { moneyCurrencyPaths } from "@cobblr/platform-contract/money";
 import { sql, type Kysely, type RawBuilder, type SelectQueryBuilder } from "kysely";
 
@@ -73,6 +74,11 @@ const jsonValue = (name: string) => sql`coalesce(data->${name}, data->'metadata'
 const textValue = (name: string) => sql`(${jsonValue(name)} #>> '{}')`;
 const numeric = (value: ReturnType<typeof sql>) => sql`case when (${value}) ~ '^[+-]?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$' then (${value})::numeric end`;
 
+/** Groups in the order people count, a parent before its own groups: compared
+ *  level by level, so the path is still a list when it is sorted. */
+const pathOrder = (path: RawBuilder<unknown>) =>
+  sql`(regexp_replace(lower(${path}::text), '[[:space:]]+', '', 'g')::text[]) collate ${sql.id(NAME_COLLATION)}`;
+
 export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan: GroupPlan, page: GroupPage) {
   const keys = plan.by.map(({ field, bucket }) => {
     const value = plan.values?.[field] ?? textValue(field === "title" ? "name" : field);
@@ -119,7 +125,7 @@ export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan:
     counts as (select path, count(*)::int as count from levels group by path),
     ${totals}
     chosen as (
-      select keys from keyed ${pathFilter} group by keys order by keys
+      select keys from keyed ${pathFilter} group by keys order by ${pathOrder(sql`keys`)}
       limit ${Math.min(Math.max(page.group_limit ?? 20, 1), 20)} offset ${Math.max(page.group_offset ?? 0, 0)}
     ), ranked as (
       select keyed.*, row_number() over (partition by keyed.keys order by position) as rn
@@ -131,7 +137,7 @@ export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan:
     )
     select coalesce((
       select jsonb_agg(jsonb_build_object('keys', h.path, 'count', c.count, 'totals', coalesce(t.totals, '{}'::jsonb),
-        'item_ids', coalesce((select jsonb_agg(data->>'id' order by position) from shown where keys = h.path), '[]'::jsonb)) order by h.path)
+        'item_ids', coalesce((select jsonb_agg(data->>'id' order by position) from shown where keys = h.path), '[]'::jsonb)) order by ${pathOrder(sql`h.path`)})
       from headers h join counts c on c.path is not distinct from h.path left join all_totals t on t.path is not distinct from h.path
     ), '[]'::jsonb) as groups,
     coalesce((select totals from all_totals where cardinality(path) = 0), '{}'::jsonb) as totals,

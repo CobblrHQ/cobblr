@@ -46,6 +46,7 @@ export interface NumberStepperProps {
   onChange: (next: number) => void;
   /** Stock corrections keep changes made by others while the count was typed. */
   preserveConcurrentChanges?: boolean;
+  relativeSigns?: boolean;
   min?: number;
   max?: number;
   /** A write is in flight: taps still count, and the next write waits for it. */
@@ -84,6 +85,7 @@ export function NumberStepper({
   onChange,
   min: minProp,
   preserveConcurrentChanges = false,
+  relativeSigns = false,
   max,
   busy = false,
   typed,
@@ -181,6 +183,7 @@ export function NumberStepper({
         <TypeableNumber
           value={shown}
           label={label}
+          relativeSigns={relativeSigns}
           allowNegative={signed}
           signedText={signed}
           decimal={decimal}

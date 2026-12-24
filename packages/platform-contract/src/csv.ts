@@ -125,3 +125,14 @@ export function parseCsv(text: string, opts: { delimiter?: string; strict?: bool
   if (rows.length && rows[rows.length - 1]!.every((c) => c === "")) rows.pop();
   return rows;
 }
+
+/** Choose from complete quoted records, favouring a consistent header width. */
+export function detectCsvDelimiter(whole: string): string {
+  // The first rows tell; a long file is not read three times over.
+  const text = whole.slice(0, 100_000);
+  return [",", ";", "\t"].map((delimiter) => {
+    const rows = parseCsv(text, { delimiter }).filter((r) => r.some(Boolean)).slice(0, 12);
+    const width = rows[0]?.length ?? 0;
+    return { delimiter, score: width > 1 ? rows.filter((r) => r.length === width).length * 100 + width : 0 };
+  }).sort((a, b) => b.score - a.score)[0]!.delimiter;
+}

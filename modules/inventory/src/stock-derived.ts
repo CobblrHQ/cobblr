@@ -40,6 +40,12 @@ export function isLowStock(input: { onHand: number; assigned?: number; minQty: n
   return input.onHand - (input.assigned ?? 0) <= input.minQty;
 }
 
+/** Is it out of stock? Counted, nothing left to use, and no minimum to call it
+ *  low by. The home page's number and the list it opens both ask this. */
+export function isOutOfStock(input: { onHand: number; assigned?: number; minQty: number | null; approximate?: number | null }): boolean {
+  return input.minQty == null && input.approximate == null && input.onHand - (input.assigned ?? 0) <= 0;
+}
+
 /** What a row shows as Available: what is on hand (the unopened count plus
  *  every open unit still holding something) less what is reserved. An older
  *  api answers without `on_hand`, and then this is the count face's own

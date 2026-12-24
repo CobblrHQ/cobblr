@@ -17,6 +17,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { createSurface, metaDb } from "./surfaces.js";
 import { platform } from "@cobblr/platform-contract";
 import { instantFromInput } from "@cobblr/platform-contract/day";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const pagesRouter = Router({ mergeParams: true });
 
@@ -241,6 +242,7 @@ pagesRouter.post(
       config: parsed.data.visibility !== undefined ? { visibility: readVisibility(parsed.data.visibility) } : {},
       expires_at: parsed.data.expires_at ?? null,
     });
+    answerIsNotKept(res);
     res.status(201).json({ id: row.id, label: row.name, url: `/p/${row.token}`, expires_at: row.expires_at });
   }),
 );

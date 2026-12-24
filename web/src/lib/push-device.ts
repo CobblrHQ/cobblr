@@ -15,12 +15,17 @@ export interface PushEnv {
   /** A service worker, PushManager and Notification are all here. */
   canPush: boolean;
   permission: NotificationPermission | "unsupported";
+  /** False on a page opened over plain http from another computer, where a
+   *  browser takes no push at all, whatever browser it is (#10081). */
+  secure?: boolean;
   userAgent: string;
   platform: string;
   maxTouchPoints: number;
 }
 
 export type PushReadiness =
+  /** Opened over plain http: no browser and no Home Screen icon helps. */
+  | { kind: "needs-https" }
   /** An iPhone or iPad in the browser: push comes only to the Home Screen app. */
   | { kind: "install-first" }
   /** This browser has no Web Push at all (or the app is running without its service worker). */
@@ -45,8 +50,15 @@ export function howToAllowAgain(env: Pick<PushEnv, "userAgent" | "platform" | "m
   return "Click the icon left of the address bar, open Site settings, and set Notifications to Allow. Then reload the page.";
 }
 
+/** Why no device can be notified here, for the person and whoever runs the server. */
+export function needsHttpsSentence(): string {
+  return `Notifications need a secure address (https), and ${productName()} was opened here over plain http. No browser sends them without it.`;
+}
+
 /** What this device can do about push, right now. */
 export function pushReadiness(env: PushEnv): PushReadiness {
+  // Before the Home Screen walk: an icon added over http cannot take a push either.
+  if (env.secure === false) return { kind: "needs-https" };
   if (isApple(env) && env.route.kind !== "installed") return { kind: "install-first" };
   if (!env.canPush || env.permission === "unsupported") return { kind: "unsupported" };
   if (env.permission === "denied") return { kind: "denied", howToAllow: howToAllowAgain(env) };
@@ -71,6 +83,7 @@ export function readPushEnv(route: InstallRoute): PushEnv {
   return {
     route,
     canPush,
+    secure: typeof window === "undefined" ? undefined : window.isSecureContext,
     permission: typeof Notification === "undefined" ? "unsupported" : Notification.permission,
     userAgent: nav?.userAgent ?? "",
     platform: nav?.platform ?? "",
@@ -115,6 +128,8 @@ export type PushTurnOnFailure =
   | "dismissed"
   /** This browser has no Web Push. */
   | "unsupported"
+  /** The page was opened over plain http, where no browser takes a push. */
+  | "needs-https"
   /** The server has not made its push key yet. */
   | "no-key"
   /** The page's service worker never started, so nothing can subscribe. */
@@ -144,6 +159,7 @@ export async function turnOnPushHere(publicKey: string | null | undefined, env: 
   const epoch = signOuts;
   const askedAs = accountToken();
   const signedOutSince = () => signOuts !== epoch;
+  if (env.secure === false) return { ok: false, why: "needs-https" };
   if (!env.canPush) return { ok: false, why: "unsupported" };
   if (!publicKey) return { ok: false, why: "no-key" };
   const answer = await Notification.requestPermission();
@@ -211,6 +227,7 @@ export function pushTurnOnProblem(failure: { why: PushTurnOnFailure; message?: s
     "no-key": said ? { says: `${/[.!?]$/.test(said) ? said : `${said}.`} Nothing was turned on.`, next: "Tell whoever runs this server, then try again." } : { says: "This server has not made its notification key yet, so nothing was turned on.", next: "Try again in a minute." },
     "no-worker": { says: "This page's background worker did not start, and notifications need it.", next: `Reload the page and press Try again. If it keeps happening, open ${productName()} in another browser.` },
     refused: { says: `The browser allowed notifications but would not sign this device up for them.${detail}`, next: "Check that your computer or phone lets this browser show notifications (its system notification settings), then press Try again. A private window can't take them." },
+    "needs-https": { says: needsHttpsSentence(), next: "Whoever runs this server can add one: see Turn on HTTPS in the install guide." },
     "not-saved": { says: `This device signed up, but ${productName()} could not save it.${detail}`, next: "Press Try again." },
     "signed-out": { says: "You signed out before this device finished turning on, so it was left off.", next: "Sign in and press Turn on again." },
   };

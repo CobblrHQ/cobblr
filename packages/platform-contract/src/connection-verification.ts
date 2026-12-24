@@ -109,12 +109,30 @@ export function verificationLabel(v: ConnectionVerification | null | undefined):
     case "invalid":
       return v.reason === "model_unavailable" ? "Model not available" : "Key not valid";
     case "unverifiable":
+      if (v.reason === "no_credit") return "No credit on this account";
+      if (v.reason === "own_address") return "Wrong address";
       return v.reason === "quota" ? "Could not verify (usage limit)" : "Could not verify";
     case "unverified":
       return "Unverified";
     default:
       return "Not checked yet";
   }
+}
+
+/** How much a connection's last test says against it: 0 nothing (it passed, or
+ *  was never tested), 1 the test did not pass (its model, a usage limit, no
+ *  answer), 2 the provider refused the key outright. A connection that failed
+ *  its test never holds the place of a better one: it is asked after it, and
+ *  does not keep a new one off (#10072). */
+export function connectionDoubt(v: { state?: string; reason?: string } | null | undefined): 0 | 1 | 2 {
+  if (!v?.reason || isWorkingVerification(v)) return 0;
+  return v.reason === "invalid_key" ? 2 : 1;
+}
+
+/** The provider itself refused this connection when it was last tested: its
+ *  key, or its model. */
+export function refusedByItsProvider(v: { state?: string; reason?: string } | null | undefined): boolean {
+  return connectionDoubt(v) > 0 && (v?.reason === "invalid_key" || v?.reason === "model_unavailable");
 }
 
 export function isWorkingVerification(v: { state?: string } | null | undefined): boolean {

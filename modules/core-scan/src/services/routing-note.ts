@@ -15,6 +15,7 @@
 
 import { categoryDisplay } from "@cobblr/platform-contract/category-reconcile";
 import { fallbackHint, RETIRED_FALLBACK_HINTS, type AiFallback, type ProviderErrorReason } from "@cobblr/platform-contract/scan-fallback";
+import { PROVIDER_REASONS } from "@cobblr/platform-contract/provider-reason";
 
 // ── The card's note, from the step that actually decided ─────────────────────
 //
@@ -31,7 +32,7 @@ import { fallbackHint, RETIRED_FALLBACK_HINTS, type AiFallback, type ProviderErr
 // known fallback sentences are stripped from the verdict before composing.
 
 const FALLBACKS: AiFallback[] = ["no-provider", "background", "not-entitled", "not-shared", "provider-error", "no-answer"];
-const REASONS: Array<ProviderErrorReason | undefined> = [undefined, "invalid_key", "quota", "model_unavailable", "unreachable", "unknown"];
+const REASONS: Array<ProviderErrorReason | undefined> = [undefined, ...PROVIDER_REASONS];
 // The retired wordings first: an old sentence may contain a new, shorter one
 // as a substring, and the longer must go before the shorter can be looked for.
 const KNOWN_ROUTING_SENTENCES = [...new Set([...RETIRED_FALLBACK_HINTS, ...FALLBACKS.flatMap((why) => REASONS.map((r) => fallbackHint(why, r)))])];

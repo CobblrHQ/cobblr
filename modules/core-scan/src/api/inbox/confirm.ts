@@ -26,7 +26,6 @@ import { RAN_OUT_KEY, ranOut, type RanOutOutcome } from "../../services/ran-out.
 import { applyAxisValue, clearAxisValue, readAxisValue, type AxisTarget } from "@cobblr/platform-contract/category-axis";
 import { FiledQuantity, copiedCountOf, filedQuantityOf, isOwnCopy } from "../../services/filed-quantity.js";
 import { expiryDefaults, pastItsShelfLife, pastShelfLifeSentence } from "../../services/shelf-life.js";
-import { type Request } from "express";
 import { sql } from "kysely";
 import { z } from "zod";
 import { claimOrderLine } from "../../services/receipt-order.js";
@@ -40,7 +39,6 @@ import { BundleInstaller, tableForFiling, type FilingCandidate } from "../../ser
 import { scanPurpose, scanPurposeReview, FILED_INTO_KEY, type FiledInto } from "@cobblr/platform-contract/scan-triage";
 import { nextBinName } from "@cobblr/platform-contract/scan-tools";
 import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
-import { type LiveTable } from "../../services/resolve-offers.js";
 import { resolveNativeIdentity } from "../../native-identity.js";
 import { asyncHandler, badBody, requireRole } from "../util.js";
 import { downloadCatalogImage } from "../../services/enrich.js";
@@ -64,7 +62,7 @@ import { wordsOf } from "../../services/open-facts-allergens.js";
 import { bulkDoubt } from "../../services/bulk-doubt.js";
 import { filingDestination } from "../../services/destination.js";
 import { withPersonName } from "../../services/user-name.js";
-import { INTERNAL_API, INTO_BIN, NEW_BIN, destinationTablesFor, filedIntoFor, liveTablesFor, matchItem, served, storedCandidateList, tableCategoryWord } from "./shared.js";
+import { INTERNAL_API, INTO_BIN, NEW_BIN, asTheyStandFor, destinationTablesFor, dropLiveTables, filedIntoFor, liveTablesFor, matchItem, served, storedCandidateList, tableCategoryWord } from "./shared.js";
 import { FILED_SINCE_ASKED_KEY, filedSinceMatched } from "../../services/filed-since.js";
 
 export const confirmRouter = Router({ mergeParams: true });
@@ -261,7 +259,7 @@ confirmRouter.post(
     // An offered app not yet installed keeps the old path: installing it is
     // the door's to ask (file-through-confirm.ts).
     if (!parsed.data.target_module && !parsed.data.target_kind && !parsed.data.instance) {
-      const goes = filingDestination(row as never, await destinationTablesFor(req), await liveTablesFor(req));
+      const goes = filingDestination((await asTheyStandFor(req, [row]))[0] as never, await destinationTablesFor(req), await liveTablesFor(req));
       if (goes?.module && goes.kind && !goes.bundle_external_id) {
         parsed.data.target_module = goes.module;
         parsed.data.target_kind = goes.kind;
@@ -410,13 +408,15 @@ confirmRouter.post(
         res.status(403).json({ error: { code: "table_not_installed", message: blocked.sentence, blocked } });
         return;
       }
-      res.status(409).json({ error: { code: "table_not_installed", message: `This item ${table.reason}.` } });
+      // Read past the cache: the list may have gone while this was open.
+      if (table.missing) dropLiveTables(req);
+      res.status(409).json({ error: table.missing ? { code: "list_not_here", message: table.reason } : { code: "table_not_installed", message: `This item ${table.reason}.` } });
       return;
     }
     // An install on the way made a table this request's cached list does not
     // hold: read the tables again, or the filing is named by the module's
     // default ("Filed to Inventory" for a spool just filed into Filament).
-    if (installer.installed.length) (req as Request & { __liveTables?: Promise<LiveTable[]> }).__liveTables = undefined;
+    if (installer.installed.length) dropLiveTables(req);
     const instance = table.instance ?? undefined;
     // The owning module declares its scan target (create endpoint + quantity
     // field) via registerScannable. A caller may pass an INSTANCE kind

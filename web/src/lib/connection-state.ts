@@ -8,13 +8,19 @@ import { ApiError, type ConnectionVerification } from "./api";
 export type Tone = "ok" | "bad" | "warn" | "muted";
 
 /** What a model refusal leads with, wherever it is said: the key works, this
- *  model does not, and what to do. Never "the key was rejected" (#6050). */
-export function modelRefusalLead(why: { model?: string; default_answers?: string }): string {
+ *  model does not, and what to do. Never "the key was rejected" (#6050).
+ *  `modelField` is whether the form it is said over asks for a model: the
+ *  Claude form has none, and told people to clear it (#10072). */
+export function modelRefusalLead(why: { model?: string; default_answers?: string }, modelField?: boolean): string {
   const model = why.model ? why.model : "This model";
   const then = why.default_answers
     ? `${why.default_answers} answers on this key: clear the Model field to use it, or choose another model.`
-    : "Choose another model, or clear the Model field to use the connection's default.";
-  return `The key works, but ${model} will not answer for this account. ${then}`;
+    : modelField
+      ? "Choose another model, or clear the Model field to use the connection's default."
+      : modelField === false
+        ? ""
+        : "Choose another model for it.";
+  return `The key works, but ${model} will not answer for this account. ${then}`.trim();
 }
 
 /** The provider's own words, for diagnosis, after the explanation. */
@@ -94,13 +100,13 @@ export function keyRefusedBy(err: unknown): KeyRefusal | null {
 
 /** The confirm dialog for a refused save, by whether the provider actually
  *  rejected the key or the probe simply could not settle it. */
-export function refusalDialog(refused: KeyRefusal, replacing: boolean): { title: string; message: string; confirmLabel: string } {
+export function refusalDialog(refused: KeyRefusal, replacing: boolean, modelField = true): { title: string; message: string; confirmLabel: string } {
   // A model the account cannot use is not a rejected key: the heading names
   // the model and the lead says what to do (#6050).
   if (refused.settled && refused.reason === "model_unavailable") {
     return replacing
-      ? { title: "The new model is not available on this key", message: `${modelRefusalLead(refused)} The connection you had is still in place. Save the change anyway, marked unverified?${providerSaid(refused)}`, confirmLabel: "Replace as unverified" }
-      : { title: "This model is not available on this key", message: `${modelRefusalLead(refused)} You can save it anyway, marked unverified, and pick a model later.${providerSaid(refused)}`, confirmLabel: "Save as unverified" };
+      ? { title: "The new model is not available on this key", message: `${modelRefusalLead(refused, modelField)} The connection you had is still in place. Save the change anyway, marked unverified?${providerSaid(refused)}`, confirmLabel: "Replace as unverified" }
+      : { title: "This model is not available on this key", message: `${modelRefusalLead(refused, modelField)} You can save it anyway, marked unverified, and pick a model later.${providerSaid(refused)}`, confirmLabel: "Save as unverified" };
   }
   if (refused.settled) {
     return replacing

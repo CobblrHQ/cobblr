@@ -2,42 +2,30 @@
 // per-workspace `core_ai_providers` table. Encrypts credentials at
 // write time using the shared per-org master key.
 
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { isWorkingVerification, unverifiedRefusal, verificationOf, type ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
-import { providerSentence } from "@cobblr/platform-contract/provider-reason";
+import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
+import { isWorkingVerification, connectionDoubt, refusedByItsProvider, unverifiedRefusal, verificationFrom, verificationOf, type ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
+import { anothersKey, anothersKeyRefusal } from "@cobblr/platform-contract/ai-keys";
+import { connectionTestSaid } from "@cobblr/platform-contract/ai-verify";
 import { tenantDb, tenantContext } from "../db.js";
+import { probeForSave } from "./probe.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
 export const providersRouter = Router({ mergeParams: true });
 
-/**
- * The probe a save runs before a key is presented as ready (#2895): the
- * provider's cheapest call, no workspace data, and the verdict becomes the
- * row's verification. A provider with no probe is "unverified" by
- * construction and says so.
- */
-async function probeForSave(providerId: string, credentials: Record<string, unknown>, orgId: string): Promise<ConnectionVerification> {
-  const def = platform().ai.getProvider(providerId);
-  // A credential-less provider (a local model with its default address, the
-  // replay double) has nothing to reject; only a probe the provider can run
-  // says anything, and one that cannot is "unverified" by construction.
-  if (!Object.values(credentials).some((v) => typeof v === "string" && v.trim()) && !def?.testConnection) {
-    return { state: "unverified", at: new Date().toISOString(), message: "This provider has no way to be tested from here." };
-  }
-  if (!def?.testConnection) return { state: "unverified", at: new Date().toISOString(), message: "This provider has no way to be tested from here." };
-  try {
-    const probe = await def.testConnection({ ...credentials, __org_id: orgId });
-    // The adapter cannot know which door the key came through; this one is
-    // the workspace's, so the sentence points at Configuration → AI.
-    const model = typeof credentials.model === "string" && credentials.model.trim() ? credentials.model.trim() : null;
-    return verificationOf(probe.reason ? { ...probe, error: providerSentence(probe.reason, { provider: providerId, door: "workspace" }) } : probe, model);
-  } catch (err) {
-    return verificationOf({ ok: false, reason: "unknown", error: providerSentence("unknown", { provider: providerId, door: "workspace" }) });
-  }
+/** A key that is recognisably another provider's is not tested, not saved and
+ *  not sent, confirmed or not (#10071). */
+function refusedAsAnothersKey(res: Response, providerId: string, credentials: Record<string, unknown>): boolean {
+  const owner = anothersKey(platform().ai.listProviders(), providerId, credentials);
+  if (!owner) return false;
+  res.status(409).json(anothersKeyRefusal(owner, platform().ai.getProvider(providerId)?.label ?? providerId));
+  return true;
 }
+
+const canSwitch = (role: string): boolean => roleSatisfies(role as "owner", ["owner", "admin"]);
 
 const verificationJson = (v: ConnectionVerification) => sql`${JSON.stringify(v)}::jsonb` as never;
 
@@ -101,7 +89,7 @@ providersRouter.post(
     const ctx = tenantContext(req);
     // Same org injection as /:id/test, so a bridge-transit provider can derive its key.
     const result = await def.testConnection({ ...parsed.data.credentials, __org_id: ctx.org.id });
-    res.json(result);
+    res.json(connectionTestSaid(result, "form"));
   }),
 );
 
@@ -159,6 +147,7 @@ providersRouter.post(
       return;
     }
     const ctx = tenantContext(req);
+    if (refusedAsAnothersKey(res, parsed.data.provider_id, parsed.data.credentials)) return;
     // The key is tested before the connection is presented as ready. A
     // rejected key is not saved unless the person says so, and then it is
     // saved as unverified rather than as ready.
@@ -182,12 +171,19 @@ providersRouter.post(
     // provider on a shared rig took over the AI of another session's run
     // mid-capture.) An explicit `enabled: true` in the request still wins, so
     // a caller that MEANS to switch can say so.
-    const alreadyActive = await db
+    //
+    // One that failed its test holds nobody's place: a wrong key saved "as
+    // unverified" left the right one, added next, switched off, and Cobb said
+    // there was no AI (#10072). So a new one that did better takes over, and
+    // the answer names what it took over from. One that works stays.
+    const active = await db
       .selectFrom("core_ai_providers")
-      .select("id")
+      .select(["label", "verification"])
       .where("enabled", "=", true)
-      .executeTakeFirst();
-    const enabled = parsed.data.enabled ?? !alreadyActive;
+      .execute();
+    const doubt = connectionDoubt(verification);
+    const enabled = parsed.data.enabled ?? active.every((r) => connectionDoubt(verificationFrom(r.verification)) > doubt);
+    const tookOverFrom = enabled ? active.filter((r) => connectionDoubt(verificationFrom(r.verification)) > doubt).map((r) => r.label) : [];
     const row = await db
       .insertInto("core_ai_providers")
       .values({
@@ -216,7 +212,7 @@ providersRouter.post(
       providerId: row.provider_id,
       rowId: row.id,
     });
-    res.status(201).json(row);
+    res.status(201).json({ ...row, ...(tookOverFrom.length ? { took_over_from: tookOverFrom } : {}) });
   }),
 );
 
@@ -252,6 +248,7 @@ providersRouter.patch(
         res.status(404).json({ error: { code: "not_found", message: "provider not found" } });
         return;
       }
+      if (refusedAsAnothersKey(res, current.provider_id, parsed.data.credentials)) return;
       let verification = await probeForSave(current.provider_id, parsed.data.credentials, ctx.org.id);
       // A rejected key is always refused until confirmed; an unsettled one only
       // when it would displace a key that VERIFIED (there is a working key to
@@ -341,7 +338,7 @@ providersRouter.post(
     const db = tenantDb(req);
     const row = await db
       .selectFrom("core_ai_providers")
-      .select(["provider_id", "credentials_enc"])
+      .select(["provider_id", "credentials_enc", "enabled", "verification"])
       .where("id", "=", id)
       .executeTakeFirst();
     if (!row) {
@@ -359,9 +356,21 @@ providersRouter.post(
     const probed = def?.testConnection
       ? await def.testConnection({ ...creds, __org_id: ctx.org.id }).catch(() => ({ ok: false, reason: "unknown" as const }))
       : { ok: true, note: "provider has no test implementation; assumed ok" };
-    const result = probed.reason ? { ...probed, error: providerSentence(probed.reason, { provider: row.provider_id, door: "workspace" }) } : probed;
+    const result = connectionTestSaid({ provider: def?.label, ...probed }, "workspace");
     const verification = def?.testConnection ? verificationOf(result) : { state: "unverified" as const, at: new Date().toISOString(), message: "This provider has no way to be tested from here." };
-    await db.updateTable("core_ai_providers").set({ verification: verificationJson(verification), updated_at: new Date() } as never).where("id", "=", id).execute();
-    res.json({ ...result, verification });
+    // One that had not yet passed, saved off behind a key its provider refused,
+    // is the one to use as soon as it passes (#10072). One that passed before
+    // and is off was switched off by somebody.
+    let turnedOn = false;
+    if (!row.enabled && isWorkingVerification(verification) && !isWorkingVerification(verificationFrom(row.verification)) && canSwitch(ctx.role)) {
+      const on = await db.selectFrom("core_ai_providers").select(["verification"]).where("enabled", "=", true).execute();
+      turnedOn = on.length > 0 && on.every((r) => refusedByItsProvider(verificationFrom(r.verification)));
+    }
+    await db
+      .updateTable("core_ai_providers")
+      .set({ verification: verificationJson(verification), updated_at: new Date(), ...(turnedOn ? { enabled: true } : {}) } as never)
+      .where("id", "=", id)
+      .execute();
+    res.json({ ...result, verification, ...(turnedOn ? { turned_on: true } : {}) });
   }),
 );

@@ -45,6 +45,7 @@ import { INSTALL_SCRIPT } from "../platform/edge-bridge-install-script.js";
 import { makeIpLimiter, overLimit, rateLimited } from "../platform/ip-limiter.js";
 import { edgeBridgeName, edgeChannelKey, parseBridgeReport, parsePollLanes, parseRelayResponse } from "@cobblr/platform-contract/edge-channel";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const edgeRouter = Router({ mergeParams: true });
 edgeRouter.use(requireAuth, withTenant);
@@ -253,6 +254,7 @@ edgeRouter.post("/pairing-codes", async (req, res, next) => {
     return;
   }
   try {
+    answerIsNotKept(res);
     res.status(201).json(
       await createPairingCode({
         orgId: req.tenant!.org.id,

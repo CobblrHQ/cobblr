@@ -18,6 +18,7 @@ import {
   type DecodeStats,
 } from "../lib/scanDiag";
 import { useLater } from "@cobblr/platform-web";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 export function ScanDiagPanel({
   getTrack,
@@ -80,12 +81,12 @@ export function ScanDiagPanel({
           onClick={() => {
             if (!facts) return;
             const text = factsToText(facts, decodeStats());
-            void navigator.clipboard?.writeText(text)
-              .then(() => { setCopied(true); later.after("copied", 1800, () => setCopied(false)); })
-              .catch(() => {
-                // Clipboard can be blocked; showing it is still better than nothing.
-                window.prompt("copy this:", text);
-              });
+            void copyText(text).then((done) => {
+              // Clipboard can be blocked; showing it is still better than nothing.
+              if (!done) return void window.prompt("copy this:", text);
+              setCopied(true);
+              later.after("copied", 1800, () => setCopied(false));
+            });
           }}
           aria-label="Copy the report"
           className="inline-flex items-center gap-1 rounded border border-cobble-400/60 px-2 py-1 text-cobble-200"

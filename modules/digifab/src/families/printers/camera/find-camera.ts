@@ -31,8 +31,10 @@ export interface CameraFacts {
   /** The bridge driver a printer is behind (config.driver of an edge connection). */
   driverKey: string | null;
   deviceId: string;
-  /** A Bambu printer's LAN address and access code are stored (a camera needs both). */
+  /** A Bambu printer's LAN address and access code are known (a camera needs both): typed, or the account's code and the printer's reported address. */
   bambuLan: boolean;
+  /** Which of the two a Bambu camera still lacks, when it lacks one. Absent means both are unknown. */
+  bambuHas?: { code: boolean; address: boolean };
   /** An address a person typed for this printer's camera. */
   typedAddress: string | null;
   /** The address the driver reports for its camera (Moonraker webcams, a Duet's webcam URL, …). */
@@ -63,7 +65,8 @@ export function cameraFinding(f: CameraFacts): CameraFinding {
   const edge = f.connectionType === "edge_adapter";
   if (f.connectionType === "bambu" || f.driverKey === "bambu") {
     if (!f.bambuLan) {
-      return { state: "none", via_bridge: false, source: null, note: "No camera yet: give this printer its LAN address and access code (Printer, LAN access) and its camera is found." };
+      const note = f.bambuHas?.code && !f.bambuHas.address ? ADDRESS_NEEDED_NOTE : !f.bambuHas?.code && f.bambuHas?.address ? CODE_NEEDED_NOTE : LAN_ACCESS_NEEDED_NOTE;
+      return { state: "none", via_bridge: false, source: null, note };
     }
     const rtsp = bambuCameraKind(f.deviceId) === "rtsp";
     return {
@@ -91,6 +94,14 @@ export function cameraFinding(f: CameraFacts): CameraFinding {
   return { state: "none", via_bridge: false, source: null, note: (f.driverKey && SETUP_BY_DRIVER[f.driverKey]) || "No camera reported. Set a camera address for this printer and it is watched." };
 }
 
+/** The note on a Bambu printer whose camera waits for its owner to type its LAN address and access code. */
+export const LAN_ACCESS_NEEDED_NOTE = "No camera yet: give this printer its LAN address and access code (Printer, LAN access) and its camera is found.";
+
+/** Cobblr holds this printer's access code (from the linked account) but not where it is on the network. */
+export const ADDRESS_NEEDED_NOTE = "No camera yet: Cobblr has this printer's access code but not its address. It is found when the printer reports it, or type the address (Printer, LAN access).";
+/** The printer's address is known but its access code is not (it is not on a linked account, or the account did not give it). */
+export const CODE_NEEDED_NOTE = "No camera yet: this printer's access code is missing. Type it (Printer, LAN access) and its camera is found.";
+
 export interface FindCameraDeps {
   /** One frame from an address, or null when it answers none. */
   frameFromAddress: (url: string) => Promise<{ bytes: Buffer } | null>;
@@ -106,6 +117,8 @@ export async function findCamera(facts: CameraFacts, deps: FindCameraDeps): Prom
 
 /** Keep what was found for one printer. A finding that is the same as the last one leaves its time alone. */
 export async function recordCameraFinding(db: Kysely<DigifabDB>, connId: string, deviceId: string, f: CameraFinding): Promise<void> {
+  const same = await db.selectFrom("digifab_printer_cameras").select(["state", "via_bridge", "source", "note"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+  if (same && same.state === f.state && !!same.via_bridge === f.via_bridge && (same.source ?? null) === f.source && (same.note ?? "") === f.note) return;
   const row = { state: f.state, via_bridge: f.via_bridge, source: f.source, note: f.note, checked_at: new Date() };
   await db
     .insertInto("digifab_printer_cameras")

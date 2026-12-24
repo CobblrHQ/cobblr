@@ -10,6 +10,7 @@
 // profiles, the spools placed in their slots, live state, pool order) and this
 // ranks them, so the rule is tested without a farm.
 
+import { nameColour } from "@cobblr/platform-contract/colour";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import type { LoadedSpool, PrinterCandidate } from "../../core/printing.js";
 
@@ -87,11 +88,11 @@ function reasonFor(ask: PrintAsk, c: PrinterCandidate, fits: boolean | null, pic
   else if (!ask.bbox_mm) parts.push("the part's size is not known");
   else parts.push("no build volume on its Printing profile");
   const s = pick.spool;
-  if (s && pick.grade === 0) parts.push(`${s.material}${s.color ? ` ${s.color}` : ""} loaded${s.slot ? ` in slot ${s.slot}` : ""}, ${Math.round(s.grams_left ?? 0)} g left`);
-  else if (s && pick.grade === 1) parts.push(`${s.material}${s.color ? ` ${s.color}` : ""} loaded${s.slot ? ` in slot ${s.slot}` : ""}${ask.grams == null && s.grams_left != null ? `, ${Math.round(s.grams_left)} g left` : ", amount left not known"}`);
-  else if (s && !pick.colorMatch) parts.push(`${s.material} loaded, but not ${ask.color}`);
+  if (s && pick.grade === 0) parts.push(`${s.material}${s.color ? ` ${nameColour(s.color)}` : ""} loaded${s.slot ? ` in slot ${s.slot}` : ""}, ${Math.round(s.grams_left ?? 0)} g left`);
+  else if (s && pick.grade === 1) parts.push(`${s.material}${s.color ? ` ${nameColour(s.color)}` : ""} loaded${s.slot ? ` in slot ${s.slot}` : ""}${ask.grams == null && s.grams_left != null ? `, ${Math.round(s.grams_left)} g left` : ", amount left not known"}`);
+  else if (s && !pick.colorMatch) parts.push(`${s.material} loaded, but not ${nameColour(ask.color)}`);
   else if (s) parts.push(`${s.material} loaded, ${Math.round(s.grams_left ?? 0)} g left, ${ask.grams} g needed`);
-  else parts.push(`no ${ask.material}${ask.color ? ` ${ask.color}` : ""} loaded`);
+  else parts.push(`no ${ask.material}${ask.color ? ` ${nameColour(ask.color)}` : ""} loaded`);
   parts.push(c.idle ? "idle" : "busy");
   return parts.join("; ");
 }

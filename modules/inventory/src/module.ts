@@ -14,7 +14,7 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.23.9",
+  version: "0.24.0",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
@@ -210,6 +210,7 @@ export default defineModule({
   exposes: {
     notifications: [
       { eventType: "inventory.low-stock", label: "Running low", description: "A daily summary of items at or below their minimum stock." },
+      { eventType: "inventory.spoolman-unreachable", label: "Spoolman out of reach", description: "A connected Spoolman has not answered for an hour, and again when it does." },
     ],
     events: [
       "inventory.part.created",
@@ -1251,6 +1252,26 @@ export default defineModule({
         invokeHandler: "inventory.pull-connected-stock",
         userInvokable: true,
         argsSchema: {
+          connection: { label: "Which Spoolman (its name; empty: the only one)", type: "text" },
+        },
+      },
+      // ACTION-TEMPLATE: its handler sits beside inventory:pull-connected-stock in pull-connected-stock-action.ts, which finds the connection for both.
+      {
+        group: "stock",
+        // UI-SCREEN: /inventory/*
+        id: "inventory:set-connected-stock-auto-read",
+        changes: "workspace",
+        // ADMIN-ONLY: the page's own route PATCH /spoolman/connections/:id is owner or admin (spoolman.ts)
+        runBy: "admin",
+        examples: ["stop reading Spoolman by itself", "read my Spoolman automatically again"],
+        label: "Read Spoolman automatically",
+        description: "Turn a connected Spoolman's automatic reading (about once a minute) on or off. Args: { on, connection? }.",
+        scope: "workspace",
+        invokeHandler: "inventory.set-connected-stock-auto-read",
+        userInvokable: true,
+        undoable: true,
+        argsSchema: {
+          on: { label: "true to read it automatically, false to stop", type: "text" },
           connection: { label: "Which Spoolman (its name; empty: the only one)", type: "text" },
         },
       },

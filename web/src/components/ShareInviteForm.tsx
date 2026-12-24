@@ -7,12 +7,13 @@
 // system share sheet, in case the email lands in spam.
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName } from "@cobblr/platform-web";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Share } from "lucide-react";
 import { SegmentedChoice } from "@cobblr/platform-web";
 import { api, type ShareInviteMade } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 const WHERE_KEY = "cobblr.share.where";
 
@@ -107,16 +108,17 @@ export function InviteForm({ slug, onDone, collection }: { slug: string; onDone:
 function InviteMadeResult({ made }: { made: ShareInviteMade }) {
   const [copied, setCopied] = useState(false);
   const url = made.invite_url;
+  const linkBox = useRef<HTMLInputElement>(null);
   return (
     <div className="space-y-2 rounded-lg border border-line bg-subtle p-3 dark:border-slate-600" data-testid="share-invite-made">
       <p role="status" className="text-sm font-medium text-content">{made.said ?? "Invite link made. Send it to them yourself."}</p>
       <div className="flex flex-wrap gap-2">
-        <input readOnly value={url} aria-label="Invite link" data-testid="share-invite-url" className="min-w-0 flex-1 basis-48 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-content dark:border-slate-600" onFocus={(e) => e.currentTarget.select()} />
+        <input ref={linkBox} readOnly value={url} aria-label="Invite link" data-testid="share-invite-url" className="min-w-0 flex-1 basis-48 rounded-lg border border-line bg-surface px-3 py-2 text-xs text-content dark:border-slate-600" onFocus={(e) => e.currentTarget.select()} />
         <button
           type="button"
           onClick={async () => {
-            await navigator.clipboard?.writeText(url).catch(() => undefined);
-            setCopied(true);
+            if (await copyText(url)) setCopied(true);
+            else linkBox.current?.select();
           }}
           className="inline-flex min-h-11 items-center gap-1 rounded-lg border border-line px-3 text-sm text-muted hover:text-accent dark:border-slate-600"
         >

@@ -20,6 +20,7 @@ import { api, fetchAuthBlobUrl, type DocumentFindSystem, type DocumentRow, type 
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const key = (slug: string, kind: string, id: string) => ["record-documents", slug, kind, id];
 /** How often an open record looks again for items a library pushed. */
@@ -383,8 +384,7 @@ function InstantSetup({ slug, setup }: { slug: string; setup: RecordDocuments["s
                 type="button"
                 className="text-accent shrink-0 min-h-8"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(url);
-                  toast.success("Copied");
+                  void copySaying(toast, url, "Copied");
                 }}
               >
                 Copy

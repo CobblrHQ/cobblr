@@ -70,7 +70,9 @@ function check(file: string, raw: string): Violation[] {
   for (const m of src.matchAll(/<input\b/g)) {
     const end = src.indexOf("/>", m.index!);
     const el = src.slice(m.index!, end < 0 ? m.index! + 800 : end + 2);
-    if (!/\btype=(?:"number"|\{"number"\}|\{[^}]*"number")/.test(el)) continue;
+    const dynamic = el.match(/\btype=\{([A-Za-z_$][\w$]*)\}/)?.[1];
+    const mayBeNumber = dynamic && new RegExp(`\\b(?:const|let)\\s+${dynamic}\\b[^;]*`).test(src) && src.includes('"number"');
+    if (!/\btype=(?:"number"|\{"number"\}|\{[^}]*"number")/.test(el) && !mayBeNumber) continue;
     const line = src.slice(0, m.index!).split("\n").length;
     if (allowed(line, el.split("\n").length)) continue;
     out.push({ file, line, what: 'a bare <input type="number">: it drops a comma it does not understand ("1,5" kept as 15). Use <NumberInput>' });

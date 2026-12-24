@@ -18,13 +18,15 @@ import { generateYourApp } from "../lib/generate-your-app";
 import { suggestFeatured } from "../lib/suggest-featured";
 import { suggestKinds } from "../lib/suggest-kinds";
 import { useBundleDetail } from "../components/useBundleDetail";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Wand2, Copy, Check, AlertTriangle, Sparkles } from "lucide-react";
 import { OnceQuiet, rovingRadio, useLater, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
-import { api, ApiError, type BundleValidation } from "../lib/api";
+import { api, type BundleValidation } from "../lib/api";
+import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { Cobb } from "../components/Cobb";
 import { pluralise, itemNounFor } from "@cobblr/platform-contract/plural";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 // Tolerant: pull the first {…} block out of a paste (handles "Here's your
 // bundle: { … }" prose around the JSON).
@@ -59,12 +61,13 @@ function CobbAtWork({ children }: { children: ReactNode }) {
 
 function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
   const later = useLater();
+  const toast = useToast();
   const [done, setDone] = useState(false);
   return (
     <button
       type="button"
       onClick={async () => {
-        await navigator.clipboard.writeText(text).catch(() => {});
+        if (!(await copySaying(toast, text, null))) return;
         setDone(true);
         later.after("done", 1500, () => setDone(false));
       }}
@@ -96,6 +99,7 @@ export function BuildPage() {
   const { activeSlug } = useActiveOrg();
   const slug = activeSlug ?? "";
   const toast = useToast();
+  const qc = useQueryClient();
 
   // "tweak" = add a field/wire to existing kinds (pick 1-3). "workspace" = the
   // architect: describe a whole app, the AI enables modules + builds the schema
@@ -202,6 +206,12 @@ export function BuildPage() {
       return next;
     });
 
+  /** The server's own reason there is no AI to ask, and what happens instead. */
+  function noAiHere(why: string | undefined) {
+    toast.info(`${why ?? "No AI could be asked."} Here is a prompt to run in any AI chat instead.`);
+    void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.status(slug) });
+  }
+
   // Hosted (Phase 2): the server calls AI itself + auto-repairs. ASYNC — /build
   // returns a "building" draft id immediately (a whole-workspace generation runs
   // ~150s, past any proxy timeout), so we poll the draft until it's done. Falls
@@ -232,7 +242,7 @@ export function BuildPage() {
         if (d.status === "failed") {
           const err = d.validation?.errors?.[0];
           if (err?.code === "no_ai_provider") {
-            toast.success("AI isn't enabled for this workspace - switching to the copy-paste prompt.");
+            noAiHere(err.message);
             await buildPrompt();
             return;
           }
@@ -249,11 +259,6 @@ export function BuildPage() {
       }
       toast.error("That took longer than expected - try again in a moment.");
     } catch (e) {
-      if (e instanceof ApiError && e.status === 409) {
-        toast.success("AI isn't enabled for this workspace - switching to the copy-paste prompt.");
-        await buildPrompt();
-        return;
-      }
       toast.error(errorSentence(e, "Build failed."));
     } finally {
       setBusy(null);
@@ -308,7 +313,7 @@ export function BuildPage() {
             setDraftId(p.draft_id);
             setPrompt(p.prompt ?? null);
             setWarnings(p.warnings ?? []);
-            toast.success("AI isn't enabled here - copy the refine prompt into your agent and paste the result back.");
+            noAiHere(err.message);
             return;
           }
           toast.error(err?.message ?? "Refine failed.");
@@ -352,8 +357,7 @@ export function BuildPage() {
     setBusy("repair");
     try {
       const { prompt: rp } = await api.authoringRepairPrompt(slug, draftId);
-      await navigator.clipboard.writeText(rp).catch(() => {});
-      toast.success("Repair prompt copied - run it, then paste the fix back.");
+      await copySaying(toast, rp, "Repair prompt copied - run it, then paste the fix back.");
     } catch (e) {
       toast.error(errorSentence(e, "Couldn't build a repair prompt."));
     } finally {

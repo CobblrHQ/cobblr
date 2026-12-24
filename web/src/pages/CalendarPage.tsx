@@ -19,6 +19,7 @@ import { WEEKDAYS, MONTHS, isoLocal as iso, buildMonthGrid, shiftMonth } from ".
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 // Coarse colour per source/category.
 const CAT_STYLE: Record<string, string> = {
@@ -329,7 +330,7 @@ function SubscribeBar({ slug }: { slug: string }) {
         {enabled && url && (
           <>
             <input aria-label="Calendar feed link" readOnly value={url} className="input flex-1 font-mono text-xs" onFocus={(e) => e.currentTarget.select()} />
-            <button aria-label="Copy URL" onClick={() => { void navigator.clipboard?.writeText(url); toast.success("Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy URL">
+            <button aria-label="Copy URL" onClick={() => { void copySaying(toast, url, "Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy URL">
               <Copy size={14} />
             </button>
             <button aria-label="Rotate (invalidate old URL)" onClick={() => rotate.mutate()} disabled={!canManage || rotate.isPending} className="p-2 rounded hover:bg-cobble-100 disabled:opacity-50 disabled:hover:bg-transparent dark:hover:bg-slate-800 transition" title="Rotate (invalidate old URL)">

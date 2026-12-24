@@ -10,6 +10,7 @@ import { randomBytes } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
 import { tenantDb, tenantContext } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const inboundTokensRouter = Router({ mergeParams: true });
 
@@ -85,6 +86,7 @@ inboundTokensRouter.post(
       tokenId: row.id,
       connectorId: row.connector_id,
     });
+    answerIsNotKept(res);
     res.status(201).json(row);
   }),
 );

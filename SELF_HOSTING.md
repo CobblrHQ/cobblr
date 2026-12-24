@@ -162,6 +162,46 @@ that each device must trust that CA once.
 
 Prefer DuckDNS or Cloudflare if you can - they skip this entirely.
 
+## AI with your Claude subscription (optional)
+
+Your own Claude plan (Pro, Max, Team or Enterprise) can be the AI, with no API
+key, through one extra container that is off unless you ask. For your own
+instance and your own plan only: Anthropic's
+[terms](https://code.claude.com/docs/en/legal-and-compliance) apply to your
+account, and everyone who can add an AI connection on your instance spends your
+plan.
+
+1. On a computer with Claude Code installed, run `claude setup-token` and copy
+   the token (it lasts one year).
+2. In the folder that holds your `docker-compose.yml`, add two lines to `.env`.
+   Keep `caddy` and any other profile you already have in the second one:
+
+   ```bash
+   CLAUDE_CODE_OAUTH_TOKEN=paste-the-token-here
+   COMPOSE_PROFILES=caddy,claude
+   ```
+
+3. Start it (download the current `docker-compose.yml` first if yours has no
+   `claude-helper` service):
+
+   ```bash
+   docker compose pull && docker compose up -d
+   ```
+
+4. In Cobblr: **Configuration → AI**, add **Claude subscription (helper)**, then
+   **Test**. The test asks for a real reply and shows it a picture.
+
+On its first start the helper downloads Claude Code. Claude Code is downloaded
+from Anthropic, it is not part of our image, so the first few minutes Test says
+it is still downloading. To run another version than the pinned one, add
+`CLAUDE_CODE_VERSION=<version>` to `.env` and run `docker compose up -d`.
+
+A new token goes into the same line of `.env`, then `docker compose up -d` (a
+restart is not enough). To stop using it: `docker compose rm -sf claude-helper`,
+take `claude` out of `COMPOSE_PROFILES`, delete the token line, and remove the
+connection in Cobblr. If the test fails, it says what to do;
+`docker compose logs claude-helper` shows the rest.
+
 ## Troubleshooting
 
 - **Phone can't reach the DuckDNS name, laptop can.** Some routers and Pi-hole

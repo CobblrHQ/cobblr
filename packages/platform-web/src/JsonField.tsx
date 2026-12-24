@@ -11,6 +11,7 @@ import { useEffect, useId, useState } from "react";
 import { useLater } from "./use-later";
 import { Validator } from "@cfworker/json-schema";
 import { errorSentence } from "./MutationError";
+import { copyText } from "./copy-text";
 
 // An INTERPRETING validator, never a compiling one. Ajv builds each schema into
 // code with new Function, which the app's Content-Security-Policy refuses once
@@ -89,7 +90,7 @@ export function JsonField({
   const id = useId();
   const [text, setText] = useState(() => serialize(value));
   const [errors, setErrors] = useState<string[]>(() => evaluateJson(serialize(value), { schema, required }).errors);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"yes" | "no" | null>(null);
   const later = useLater();
 
   // Re-seed when the parent pushes a genuinely different value (reset / connector
@@ -119,10 +120,10 @@ export function JsonField({
   };
 
   const copy = () => {
-    void navigator.clipboard.writeText(text).then(() => {
+    void copyText(text).then((done) => {
       if (!later.alive) return;
-      setCopied(true);
-      later.after("copied", 1500, () => setCopied(false));
+      setCopied(done ? "yes" : "no");
+      later.after("copied", done ? 1500 : 5000, () => setCopied(null));
     });
   };
 
@@ -138,7 +139,7 @@ export function JsonField({
         )}
         <div className="flex items-center gap-3">
           <button type="button" onClick={copy} className="text-[10px] text-accent hover:underline">
-            {copied ? "Copied" : "Copy"}
+            {copied === "yes" ? "Copied" : copied === "no" ? "Select it and copy it yourself" : "Copy"}
           </button>
           <button type="button" onClick={format} className="text-[10px] text-accent hover:underline">
             Format

@@ -27,6 +27,7 @@ export function register(): void {
         api_key: {
           label: "OpenRouter API key (openrouter.ai/keys, requests transit OpenRouter)",
           secret: true,
+          starts_with: ["sk-or-"],
         },
         model: {
           label: "Model (e.g. anthropic/claude-sonnet-5, openai/gpt-5.5, openrouter.ai/models)",

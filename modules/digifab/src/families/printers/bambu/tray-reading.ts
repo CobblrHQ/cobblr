@@ -8,12 +8,18 @@
 // (a person or the RFID tag chose it), not a sensor reading, so a reading is
 // what the printer was told, which is why a print's own file is checked too.
 
+import { normalizeColour } from "@cobblr/platform-contract/colour";
+
 export interface TrayReading {
   slot: string;
   /** The material token as the printer holds it ("PETG", "PLA"), upper case; null when the slot is empty. */
   type: string | null;
   /** "#RRGGBB", null when the tray names none. */
   color: string | null;
+  /** Is anything in the tray? (The external holder keeps reporting the last filament SET on it with nothing there,
+   *  so for it this is always null: its type is a setting, not a presence.) From the printer's presence bits, apart from the type: a spool can be in
+   *  and not yet defined (no type set). Null when the printer does not say (the external holder has no sensor). */
+  present: boolean | null;
   /** Where it came from: "ext" or "ams-<unit>-<tray>". */
   source: string;
 }
@@ -21,6 +27,19 @@ export interface TrayReading {
 export function hexColor(c: unknown): string | null {
   if (typeof c !== "string" || !/^[0-9a-fA-F]{6,8}$/.test(c)) return null;
   return `#${c.slice(0, 6).toUpperCase()}`;
+}
+
+/** Which trays hold something, by slot, from ams.tray_exist_bits (a hex number, one bit per tray: unit * 4 + tray).
+ *  The one place that reads it. Empty when the report does not carry it. */
+export function trayPresence(report: unknown): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const ams = (report as { ams?: { tray_exist_bits?: unknown; ams?: unknown } } | null | undefined)?.ams;
+  const raw = ams?.tray_exist_bits;
+  const bits = typeof raw === "string" && /^[0-9a-fA-F]+$/.test(raw) ? parseInt(raw, 16) : typeof raw === "number" ? raw : null;
+  if (bits === null || !Number.isFinite(bits)) return out;
+  const units = Array.isArray(ams?.ams) ? (ams!.ams as unknown[]).length : 0;
+  for (let i = 0; i < units * 4; i++) out.set(String(i + 1), ((bits >> i) & 1) === 1);
+  return out;
 }
 
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().toUpperCase() : null);
@@ -31,6 +50,7 @@ export function readTrays(report: unknown): TrayReading[] {
   if (!report || typeof report !== "object") return [];
   const p = report as Record<string, unknown>;
   const out: TrayReading[] = [];
+  const presence = trayPresence(report);
   const amsRoot = p.ams as { ams?: unknown } | undefined;
   const units = Array.isArray(amsRoot?.ams) ? (amsRoot!.ams as Record<string, unknown>[]) : [];
   units.forEach((unit, position) => {
@@ -39,13 +59,14 @@ export function readTrays(report: unknown): TrayReading[] {
       const index = Number(t.id);
       if (!Number.isInteger(index) || index < 0 || index > 3) continue;
       const type = text(t.tray_type);
-      out.push({ slot: String(position * 4 + index + 1), type, color: type ? hexColor(t.tray_color) : null, source: `ams-${String(unit.id ?? position)}-${index}` });
+      const slot = String(position * 4 + index + 1);
+      out.push({ slot, type, color: type ? hexColor(t.tray_color) : null, present: type ? true : (presence.get(slot) ?? null), source: `ams-${String(unit.id ?? position)}-${index}` });
     }
   });
   const vt = p.vt_tray as Record<string, unknown> | undefined;
   if (vt && typeof vt === "object") {
     const type = text(vt.tray_type);
-    out.push({ slot: String(units.length * 4 + 1), type, color: type ? hexColor(vt.tray_color) : null, source: "ext" });
+    out.push({ slot: String(units.length * 4 + 1), type, color: type ? hexColor(vt.tray_color) : null, present: null, source: "ext" });
   }
   return out.sort((a, b) => Number(a.slot) - Number(b.slot));
 }
@@ -71,7 +92,8 @@ export function nearColor(a: string | null | undefined, b: string | null | undef
 }
 
 function rgb(c: string | null | undefined): [number, number, number] | null {
-  const m = /^#?([0-9a-f]{6})$/i.exec((c ?? "").trim());
+  // A spool's colour may be a name a person typed ("Turquoise", "Sky blue"): it matches as the swatch it means.
+  const m = /^#?([0-9a-f]{6})$/i.exec(normalizeColour(c) ?? (c ?? "").trim());
   if (!m) return null;
   const n = parseInt(m[1]!, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];

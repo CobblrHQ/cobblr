@@ -40,7 +40,7 @@ interface JobRow {
   created_at: Date;
 }
 interface Db {
-  core_services_jobs: JobRow & { confirmed_by: string | null; updated_at: Date; finished_at: Date | null; error: unknown; message: string | null };
+  core_services_jobs: JobRow & { confirmed_by: string | null; updated_at: Date; finished_at: Date | null; skipped_at: Date | null; error: unknown; message: string | null };
   core_services_job_files: { job_id: string; name: string; direction: "in" | "out"; sha256: string | null };
 }
 const tdb = async (orgId: string) => (await getTenantDb(orgId)) as unknown as Kysely<Db>;
@@ -99,6 +99,10 @@ export async function confirmServiceJob(orgId: string, jobId: string, userId: st
       .where("job_id", "=", jobId)
       .execute();
     await settleJobCards(orgId, jobId, "confirm");
+    // Armed first, then asked: whichever of the event and this sees the other
+    // starts it, and the firing takes the arming away, so it starts once.
+    const waitsFor = serviceConfirmTriggers().find((t) => t.event === trigger.event);
+    if (await waitsFor?.finished(orgId, trigger.match_value).catch(() => false)) await fireConfirmTriggers(orgId, trigger.event, trigger.match_value);
     return;
   }
 
@@ -306,6 +310,10 @@ export function registerServiceConfirm(): void {
       if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
       const job = await (await tdb(orgId)).selectFrom("core_services_jobs").select(["capability"]).where("id", "=", id).executeTakeFirst();
       return job ? `when the ${job.capability} job finishes` : null;
+    },
+    finished: async (orgId, id) => {
+      const job = await (await tdb(orgId)).selectFrom("core_services_jobs").select(["status", "skipped_at"]).where("id", "=", id).executeTakeFirst();
+      return job?.status === "done" || !!job?.skipped_at;
     },
   });
   onServiceConfirmTrigger((t) => {

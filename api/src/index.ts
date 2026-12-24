@@ -1183,6 +1183,7 @@ async function boot() {
     // a component in a server, an item in a location); see
     // docs/design-decisions/placement-and-containment.md.
     fields: {
+      hiddenNative: async ({ orgId, kind }) => (await meta.selectFrom("native_field_overrides").select("name").where("org_id", "=", orgId).where("entity_kind", "=", kind).where("hidden", "=", true).execute()).map((f) => f.name),
       retire: async ({ orgId, kind, name }) => {
         const rows = await meta
           .selectFrom("module_field_defs")

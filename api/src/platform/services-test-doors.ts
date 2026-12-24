@@ -67,10 +67,10 @@ function overlay(real: ServiceConnectionPort | null): ServiceConnectionPort {
       if (!real?.updateSecrets || adapterConfigs.has(id)) throw new Error("This test connection cannot save refreshed credentials.");
       await real.updateSecrets(id, group, expected, patch);
     },
-    adapterFetch: async (id) => {
+    adapterFetch: async (id, orgId) => {
       const config = adapterConfigs.get(id);
-      if (config) return adapterFetchFor(config, adapterOwners.get(id) ?? "");
-      return real?.adapterFetch ? real.adapterFetch(id) : null;
+      if (config) return adapterFetchFor(config, adapterOwners.get(id) ?? "", orgId);
+      return real?.adapterFetch ? real.adapterFetch(id, orgId) : null;
     },
     holders: async (orgId, capability) => [
       ...mine(orgId)

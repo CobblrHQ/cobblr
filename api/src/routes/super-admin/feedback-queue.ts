@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 // Working the feedback queue: moving an item, closing several at once, the close
 // button in a chat thread, and a reporter's screenshot. Moved out of
 // super-admin.ts, which is over the route-file size cap and only mounts new
@@ -20,7 +21,7 @@ import { feedbackReplyText } from "../../platform/feedback-reply-text.js";
 import { emailableUrl } from "../../platform/link-origin.js";
 import { notifyAccount } from "../../platform/notifications.js";
 import { productName } from "../../platform/product-name.js";
-import { deliverReporterReply, reflectFeedbackCard } from "./feedback-delivery.js";
+import { deliverReporterReply, reflectFeedbackCard, type ReleaseRow } from "./feedback-delivery.js";
 import { replayAccountWrite } from "../../platform/request-replays.js";
 
 export const feedbackQueueRouter = Router();
@@ -51,6 +52,12 @@ const UpdateFeedback = z.object({
   // back to a status-derived default. Best-effort — never fails the update.
   notify_reporter: z.boolean().optional(),
   reply_message: optionalText(2000),
+  // The owner's own words telling an agent to send this reply. Kept with the
+  // reply and shown in the console, never to the reporter. Without it an
+  // agent's reply to anyone but the owner is held for the owner to publish.
+  owner_go: z.string().trim().min(3).max(500).nullish(), // none-refused-ok: null and absent both mean no go was given
+  // Drop a held draft that was answered another way.
+  discard_held_reply: z.boolean().optional(),
   // Third-person "what was reported → what we fixed" note for the PUBLIC Discord
   // feedback-resolved post (NOT addressed to the reporter). Distinct from
   // reply_message (the personal in-app/email reply). Used when status=resolved.
@@ -80,6 +87,46 @@ const UpdateFeedback = z.object({
     })
     .optional(),
 });
+
+async function discardHeldReply(id: string): Promise<void> {
+  await meta.updateTable("feedback").set({ held_reply: null }).where("id", "=", id).execute();
+}
+
+// An agent's reply carrying the owner's go: claimed on the item before it is
+// sent, so the same request twice sends one message. Null when it already went.
+// A claim is given back when the reply certainly did not leave.
+async function sendOnOwnerGo(
+  row: ReleaseRow,
+  reply: string,
+  words: string,
+  tokenId: string | null,
+  deliver: () => ReturnType<typeof deliverReporterReply>,
+): Promise<Awaited<ReturnType<typeof deliverReporterReply>> | null> {
+  const message = reply.trim();
+  const key = createHash("sha256").update(message).digest("hex");
+  const token = tokenId ? await meta.selectFrom("api_tokens").select("name").where("id", "=", tokenId).executeTakeFirst() : undefined;
+  const entry = { key, at: new Date().toISOString(), token: token?.name ?? "unknown token", owner_go: words, message };
+  const claimed = await sql`
+    update feedback set owner_replies = owner_replies || ${JSON.stringify([entry])}::jsonb
+     where id = ${row.id} and not owner_replies @> ${JSON.stringify([{ key }])}::jsonb
+     returning id
+  `.execute(meta);
+  if (!claimed.rows.length) return null;
+  const giveBack = () => sql`
+    update feedback set owner_replies = coalesce(
+      (select jsonb_agg(e) from jsonb_array_elements(owner_replies) e where e->>'key' <> ${key}), '[]'::jsonb)
+     where id = ${row.id}
+  `.execute(meta);
+  try {
+    const sent = await deliver();
+    if (!sent.notified) await giveBack();
+    else await discardHeldReply(row.id);
+    return sent;
+  } catch (err) {
+    await giveBack();
+    throw err;
+  }
+}
 
 // Map a feedback row's status + admin_notes to its lifecycle stage, for the
 // Discord reaction trail. Terminal states win; otherwise the autopilot's
@@ -142,6 +189,10 @@ feedbackQueueRouter.patch("/:id", async (req, res, next) => {
     const parsed = UpdateFeedback.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: { code: "invalid_body", message: invalidBodyMessage(parsed.error.issues), details: parsed.error.issues } });
+      return;
+    }
+    if (parsed.data.owner_go && !(parsed.data.notify_reporter && parsed.data.reply_message?.trim())) {
+      res.status(400).json({ error: { code: "invalid_body", message: "owner_go goes with a reply: send notify_reporter and reply_message with it." } });
       return;
     }
     const patch: Record<string, unknown> = { updated_at: new Date() };
@@ -213,7 +264,9 @@ feedbackQueueRouter.patch("/:id", async (req, res, next) => {
     // the console or for the owner's own ticket, and otherwise held beside it.
     const agent = callerIsAgent(req.session);
     const wantsReply = !!parsed.data.notify_reporter;
-    const replyNow = wantsReply && resolveMayReplyNow({ callerIsAgent: agent, reporterIsOperator: agent ? await reporterIsOperator(row) : true });
+    const ownerGo = agent && wantsReply ? (parsed.data.owner_go ?? null) : null;
+    const replyNow = wantsReply && (!!ownerGo || resolveMayReplyNow({ callerIsAgent: agent, reporterIsOperator: agent ? await reporterIsOperator(row) : true }));
+    if (parsed.data.discard_held_reply) await discardHeldReply(row.id);
     const held = { summary: false, reply: false };
     if (parsed.data.status === "resolved") {
       const summary = summaryToHold(parsed.data);
@@ -232,12 +285,23 @@ feedbackQueueRouter.patch("/:id", async (req, res, next) => {
         .execute();
       held.reply = true;
     }
-    const sent = replyNow
-      ? await deliverReporterReply(row, parsed.data)
-      : { notified: false, emailed: false, delivery: {} as DeliveryOutcomes };
+    let sent = { notified: false, emailed: false, delivery: {} as DeliveryOutcomes };
+    let alreadySent = false;
+    if (replyNow) {
+      const deliver = () => deliverReporterReply(row, parsed.data);
+      if (ownerGo) {
+        const out = await sendOnOwnerGo(row, parsed.data.reply_message ?? "", ownerGo, req.session!.api_token_id, deliver);
+        if (out) sent = out;
+        else alreadySent = true;
+      } else {
+        sent = await deliver();
+        // A reply that went leaves no draft for anybody to publish a second time.
+        if (sent.notified) await discardHeldReply(row.id);
+      }
+    }
     const { notified, emailed, delivery } = sent;
 
-    res.json({ ...row, notified, emailed, reply_delivery: delivery, held });
+    res.json({ ...row, notified, emailed, reply_delivery: delivery, held, ...(alreadySent ? { already_sent: true } : {}) });
   } catch (err) {
     next(err);
   }
@@ -328,7 +392,7 @@ feedbackQueueRouter.post("/batch-resolve", replayAccountWrite, async (req, res, 
           const did = (fixNoteById.get(row.id) || summaryById.get(row.id) || reply_message || "").trim();
           const dmsg = feedbackReplyText(isResolved ? "resolved" : "wontfix", did);
           // DETACHED: a Discord thread reply; the reply is recorded on the ticket below either way
-          void pokeDiscordResolved({ thread_id: ref.thread_id, text: dmsg });
+          void pokeDiscordResolved({ thread_id: ref.thread_id, text: dmsg, resolved: true });
         }
       }
       // Record our per-item reply on the thread so it shows in /me/feedback.

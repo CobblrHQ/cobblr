@@ -1,4 +1,6 @@
-import { withGenerationCheck } from "@cobblr/platform-contract/ai-verify";
+import { withGenerationCheck, withListedModel } from "@cobblr/platform-contract/ai-verify";
+import { withOwnKeysOnly } from "@cobblr/platform-contract/ai-keys";
+import { connectionDoubt } from "@cobblr/platform-contract/connection-verification";
 import { PERSONAL_READER_PLACE, readPersonalDocument } from "@cobblr/platform-contract/personal-documents";
 // core-ai platform service.
 //
@@ -16,7 +18,7 @@ import { PERSONAL_READER_PLACE, readPersonalDocument } from "@cobblr/platform-co
 // See docs/modules/core-ai.md.
 
 import { askInOrder, listInOrder } from "./chain.js";
-import { aiRefusal, refusalCodeOf, type AiAttempt } from "@cobblr/platform-contract/ai-refusal";
+import { aiRefusal, refusalCodeOf, type AiAttempt, type AiRefusalError } from "@cobblr/platform-contract/ai-refusal";
 import { providerError, providerReasonOf, redactSecrets, REASONS_ANOTHER_PROVIDER_MAY_ANSWER } from "@cobblr/platform-contract/provider-reason";
 import { createHash } from "node:crypto";
 import type {
@@ -88,7 +90,34 @@ const providers = new Map<string, AiProviderDef>();
 export function registerProvider(p: AiProviderDef): void {
   // Every provider's verify generates once, with the model it answers with:
   // a models list is not verification (#6024, ai-verify.ts).
-  providers.set(p.id, withGenerationCheck(p));
+  // Whoever calls it, a family's "latest" becomes a listed model before it is
+  // sent (#10072).
+  // A key that is recognisably another provider's is never sent (#10071).
+  providers.set(p.id, withOwnKeysOnly(withGenerationCheck(withListedModel(p.selfHostedOnly ? onlySelfHosted(p) : p)), listProviders));
+}
+
+// A provider that is only for an instance its own owner runs
+// (`selfHostedOnly`, a person's own subscription). A hosted server is one that
+// says so or whose overlay set the strict endpoint policy; read at call time,
+// because the overlay sets that after the providers register.
+const hostedServer = (): boolean => process.env.COBBLR_HOSTED === "true" || endpointPolicy === "strict";
+const offered = (p: AiProviderDef): boolean => !p.selfHostedOnly || !hostedServer();
+
+/** Not listed there, and a connection saved elsewhere and restored there runs
+ *  nothing either. */
+function onlySelfHosted(p: AiProviderDef): AiProviderDef {
+  const refused = `${p.label} is only for a self-hosted instance.`;
+  const check = (): void => {
+    if (hostedServer()) throw new Error(refused);
+  };
+  return {
+    ...p,
+    invoke: async (ctx) => (check(), p.invoke(ctx)),
+    ...(p.testConnection
+      ? { testConnection: async (c: Record<string, unknown>) => (hostedServer() ? { ok: false as const, error: refused } : p.testConnection!(c)) }
+      : {}),
+    ...(p.listModels ? { listModels: async (c: Record<string, unknown>) => (check(), p.listModels!(c)) } : {}),
+  };
 }
 
 // Pluggable entitlement guard. Open core registers none (allow-all →
@@ -120,6 +149,7 @@ export function listProviders(): ReturnType<PlatformAi["listProviders"]> {
   // rather than a consequence of which register() call came first. Unranked providers
   // keep their registration order after the ranked ones.
   return Array.from(providers.values())
+    .filter(offered)
     .map((p, i) => ({ p, i }))
     .sort((a, b) => (a.p.rank ?? Number.MAX_SAFE_INTEGER) - (b.p.rank ?? Number.MAX_SAFE_INTEGER) || a.i - b.i)
     .map(({ p }) => ({
@@ -138,7 +168,8 @@ export function listProviders(): ReturnType<PlatformAi["listProviders"]> {
 }
 
 export function getProvider(id: string): AiProviderDef | null {
-  return providers.get(id) ?? null;
+  const p = providers.get(id);
+  return p && offered(p) ? p : null;
 }
 
 /**
@@ -207,6 +238,8 @@ interface ProviderRow {
   /** The connection's own name ("Claude bridge (Sam)"): a workspace
    *  provider's label, or a personal connection's. */
   label?: string | null;
+  /** What its last test said (connection-verification.ts). */
+  verification?: { state?: string; reason?: string } | null;
 }
 
 interface CapabilityDefaultRow {
@@ -274,6 +307,10 @@ async function workspaceJobChoice(
         .where("capability", "=", served)
         .executeTakeFirst();
       if (!row) continue;
+      // A choice that names a provider since removed or switched off is no
+      // choice: kept, it told a workspace with another, working connection
+      // that it had none (#10072).
+      if (row.provider_id && !row.credential_id && !(await stillConnected(orgId, row.provider_id, "on"))) continue;
       return {
         credentialId: row.credential_id ?? null,
         providerId: row.provider_id ?? null,
@@ -285,6 +322,16 @@ async function workspaceJobChoice(
   } catch {
     return null;
   }
+}
+
+/** Whether a workspace's own provider is still there: at all, or switched on.
+ *  A provider that needs no credentials needs no row. */
+async function stillConnected(orgId: string, providerId: string, as: "there" | "on"): Promise<boolean> {
+  const def = providers.get(providerId);
+  if (def && Object.keys(def.describeCredentials()).length === 0) return true;
+  const tdb = (await getTenantDb(orgId)) as unknown as { selectFrom: (t: string) => { select: (c: string[]) => { where: (c: string, o: string, v: unknown) => { execute: () => Promise<Array<{ enabled: boolean }>> } } } };
+  const rows = await tdb.selectFrom("core_ai_providers").select(["enabled"]).where("provider_id", "=", providerId).execute();
+  return rows.some((r) => as === "there" || r.enabled);
 }
 
 async function resolveProviderAndModel(
@@ -327,7 +374,7 @@ async function resolveProviderAndModel(
       .select(["capability", "provider_id", "model", "config", "model_follows"])
       .where("capability", "=", capability)
       .executeTakeFirst();
-    if (defaultRow && !exclude?.has(defaultRow.provider_id)) {
+    if (defaultRow && !exclude?.has(defaultRow.provider_id) && (await stillConnected(orgId, defaultRow.provider_id, "on"))) {
       providerId = defaultRow.provider_id;
       picked = picked || !!defaultRow.model;
       model = model ?? defaultRow.model_follows ?? defaultRow.model;
@@ -352,6 +399,9 @@ async function resolveProviderAndModel(
       .orderBy("created_at", "asc")
       .orderBy("id", "asc")
       .execute();
+    // One that failed its last test goes after the rest: a wrong key saved as
+    // unverified was asked first on every call (#10072).
+    rows.sort((a, b) => connectionDoubt(a.verification) - connectionDoubt(b.verification));
     outer: for (const served of aiCapabilityChain(capability)) {
       for (const candidate of rows) {
         if (exclude?.has(candidate.provider_id)) continue;
@@ -391,6 +441,8 @@ async function resolveProviderAndModel(
     }
   }
   if (!providerId) {
+    const off = await switchedOffFor(tdb, (pid) => aiCapabilityChain(capability).some((c) => !!providers.get(pid)?.capabilities[c]));
+    if (off && !exclude?.size) throw switchedOff(off);
     throw aiRefusal("no_provider", `no provider configured for capability ${capability}`);
   }
   const def = providers.get(providerId);
@@ -412,6 +464,8 @@ async function resolveProviderAndModel(
     // not a row-existence check. Credentialed providers still require a row.
     const needsCreds = Object.keys(def.describeCredentials()).length > 0;
     if (needsCreds) {
+      const off = await switchedOffFor(tdb, (pid) => pid === providerId);
+      if (off) throw switchedOff(off);
       throw aiRefusal("no_provider", `provider ${providerId} not installed (or disabled) in this workspace`);
     }
     row = { id: `virtual:${providerId}`, provider_id: providerId, credentials_enc: "", enabled: true, config: {} };
@@ -426,6 +480,19 @@ async function resolveProviderAndModel(
     throw aiRefusal("no_provider", `provider ${providerId} does not support ${capability}`);
   }
   return { row, model, picked };
+}
+
+/** A connection that could have served the call and is switched off. */
+async function switchedOffFor(
+  tdb: { selectFrom: (t: string) => { selectAll: () => { where: (c: string, o: string, v: unknown) => { execute: () => Promise<ProviderRow[]> } } } },
+  serves: (providerId: string) => boolean,
+): Promise<ProviderRow | null> {
+  const off = await tdb.selectFrom("core_ai_providers").selectAll().where("enabled", "=", false).execute();
+  return off.filter((r) => serves(r.provider_id)).sort((a, b) => connectionDoubt(a.verification) - connectionDoubt(b.verification))[0] ?? null;
+}
+
+function switchedOff(row: ProviderRow): Error {
+  return aiRefusal("switched_off", `no provider configured: ${nameOf(row)} is connected here but switched off`, { providerId: row.provider_id, providerLabel: nameOf(row), connectionId: row.id });
 }
 
 function truncate(s: string, n = 200): string {
@@ -471,6 +538,8 @@ export type AiAvailabilityReason =
   | "operator_disabled"
   | "not_entitled"
   | "no_provider"
+  /** Connected, and switched off. `connection` names it. */
+  | "switched_off"
   | "workspace_disabled"
   /** Nothing serves this person, and the AI routed here is someone else's
    *  own connection (#8855). `kept_by` names them. */
@@ -483,7 +552,7 @@ export async function checkAvailability(
   orgId: string,
   userId: string | null,
   capability: AiCapability = "chat",
-): Promise<{ available: boolean; reason: AiAvailabilityReason; source?: AiSource; kept_by?: string }> {
+): Promise<{ available: boolean; reason: AiAvailabilityReason; source?: AiSource; kept_by?: string; connection?: string; connection_id?: string }> {
   const verdict = await availabilityOf(orgId, userId, capability);
   return verdict.available || (verdict.reason !== "not_entitled" && verdict.reason !== "no_provider") ? verdict : withKeptBy(verdict, orgId, userId);
 }
@@ -496,70 +565,44 @@ async function withKeptBy<T extends { available: boolean; reason: AiAvailability
   return kept ? { ...verdict, reason: "not_shared", kept_by: kept.ownerName } : verdict;
 }
 
+/** Read off nextCandidate, the function the router itself asks first, so a
+ *  screen cannot say AI works where the next call is refused, or that there is
+ *  none where a call would be answered. Worked out on its own, this missed a
+ *  workspace's own order and a removed provider's leftovers (#10072). */
 async function availabilityOf(
   orgId: string,
   userId: string | null,
   capability: AiCapability,
-): Promise<{ available: boolean; reason: AiAvailabilityReason; source?: AiSource }> {
-  if (!env.COBBLR_AI_ENABLED) return { available: false, reason: "operator_disabled" };
-  // The person's own defaults for the job, where the workspace chose nothing
-  // for it: the router asks exactly those, so they alone decide (#5404).
-  const myJob = aiDefaultJobOf(capability);
-  if (userId && myJob && !(await workspaceJobChoice(orgId, capability))) {
-    const steps = await myAiJobSteps(userId, myJob);
-    if (steps.length) {
-      const usable = steps.some((s) => {
-        const def = s.connection ? providers.get(s.connection.providerId) : undefined;
-        return !!def && aiCapabilityChain(capability).some((c) => def.capabilities[c]);
-      });
-      return usable ? { available: true, reason: "ok", source: "personal" } : { available: false, reason: "no_provider" };
+): Promise<{ available: boolean; reason: AiAvailabilityReason; source?: AiSource; connection?: string; connection_id?: string }> {
+  try {
+    const { row, model, personal } = await nextCandidate({ orgId, userId: userId ?? undefined, capability }, []);
+    if (personal) return { available: true, reason: "ok", source: "personal" };
+    if (entitlementGuard) {
+      const verdict = await entitlementGuard({ orgId, capability, providerId: row.provider_id, model });
+      if (!verdict.allow) return { available: false, reason: "not_entitled" };
     }
-  }
-  // A user's OWN personal connection always works — it's their key, not the
-  // workspace's — so it wins even when the workspace turned shared AI off.
-  const personal = await resolvePersonalProvider(
-    orgId,
-    userId,
-    (pid) => !!providers.get(pid)?.capabilities[capability],
-    "ai-provider",
-    capability,
-  ).catch(() => null);
-  if (personal) return { available: true, reason: "ok", source: "personal" };
-  // Workspace opted out of shared/managed AI (the personal check above already
-  // let a personal key through; this blocks the workspace + managed defaults).
-  const org = await meta.selectFrom("orgs").select("ai_disabled").where("id", "=", orgId).executeTakeFirst().catch(() => null);
-  if (org?.ai_disabled) {
+    return { available: true, reason: "ok", source: sourceOf(row) };
+  } catch (err) {
+    const code = refusalCodeOf(err);
+    if (code === "operator_disabled") return { available: false, reason: code };
+    if (code === "switched_off") {
+      const off = err as AiRefusalError;
+      return { available: false, reason: code, connection: off.providerLabel, connection_id: off.connectionId };
+    }
+    if (code !== "workspace_disabled") return { available: false, reason: "no_provider" };
     // Still report WHAT WOULD serve AI if the workspace turned it back on, so the
     // UI can say "AI is available from your plan - flip the switch" rather than
     // leaving the user unsure whether anything is there. `source` undefined means
     // nothing would be available even once re-enabled (no provider connected).
-    let source: AiSource | undefined;
-    try {
-      const { row } = await resolveProviderAndModel(orgId, capability);
-      source = String(row.id).startsWith("virtual:") ? "managed" : "workspace";
-    } catch {
-      source = undefined;
-    }
+    const source = await resolveProviderAndModel(orgId, capability).then((r) => sourceOf(r.row), () => undefined);
     return { available: false, reason: "workspace_disabled", source };
   }
-  try {
-    const { row, model } = await resolveProviderAndModel(orgId, capability);
-    if (entitlementGuard) {
-      const verdict = await entitlementGuard({
-        orgId,
-        capability,
-        providerId: row.provider_id,
-        model,
-      });
-      if (!verdict.allow) return { available: false, reason: "not_entitled" };
-    }
-    // A credential-less provider resolves to a synthesized `virtual:` row — that
-    // is the managed/plan provider; a real row is a workspace-owned key.
-    const source: AiSource = String(row.id).startsWith("virtual:") ? "managed" : "workspace";
-    return { available: true, reason: "ok", source };
-  } catch {
-    return { available: false, reason: "no_provider" };
-  }
+}
+
+/** A credential-less provider resolves to a synthesized `virtual:` row: that is
+ *  the managed/plan provider. A real row is a workspace-owned key. */
+function sourceOf(row: Pick<ProviderRow, "id">): AiSource {
+  return String(row.id).startsWith("virtual:") ? "managed" : "workspace";
 }
 
 /** How many providers one call may ask, the first included. */
@@ -767,7 +810,11 @@ async function nextCandidate(
   // person's own defaults. When it set one, the call asks exactly those
   // steps and nothing else.
   if (!req.provider_id && !req.credential_id && !choice) {
-    const wsSteps = await workspaceAiJobSteps(req.orgId, aiJobOf(req.capability).id);
+    // A step whose provider was removed is no step. One switched off still is:
+    // the order says who may be asked, so nobody else is, and the refusal
+    // names it.
+    const wsSteps: WorkspaceAiJobStep[] = [];
+    for (const s of await workspaceAiJobSteps(req.orgId, aiJobOf(req.capability).id)) if (s.credentialId || (await stillConnected(req.orgId, s.providerId, "there"))) wsSteps.push(s);
     const free = req.costPolicy !== "free" || wsSteps.some((s) => providers.get(s.providerId)?.freeBackground);
     if (wsSteps.length && free) return workspaceStepsCandidate(req, wsSteps, tried, personalDocument);
   }
@@ -847,7 +894,9 @@ async function nextCandidate(
     (await resolveProviderAndModel(
       req.orgId,
       req.capability,
-      { provider_id: req.provider_id, model: req.model },
+      // A model named for a personal connection that is gone is not the model
+      // of whatever answers instead.
+      { provider_id: req.provider_id, model: req.credential_id ? undefined : req.model },
       triedWorkspace,
     ));
   if (req.costPolicy === "free" && !providers.get(row.provider_id)?.freeBackground) {
@@ -977,6 +1026,7 @@ async function workspaceStepsCandidate(
 ): Promise<{ row: ProviderRow; model: string; picked: boolean; personalCredentials?: Record<string, unknown>; personal: ResolvedPersonalProvider | null; fromWorkspace: true }> {
   const job = aiJobOf(req.capability);
   const why: string[] = [];
+  const allOff: ProviderRow[] = [];
   const doesJob = (pid: string) => aiCapabilityChain(req.capability).some((cap) => !!providers.get(pid)?.capabilities[cap]) && (!personalDocument || providers.get(pid)?.locality === "local");
   for (const s of steps) {
     const def = providers.get(s.providerId);
@@ -1009,7 +1059,9 @@ async function workspaceStepsCandidate(
       };
       const row = await tdb.selectFrom("core_ai_providers").selectAll().where("provider_id", "=", s.providerId).where("enabled", "=", true).executeTakeFirst();
       if (!row) {
-        why.push(`${fallbackName} is no longer set up here`);
+        why.push(`${fallbackName} is switched off here`);
+        const off = await switchedOffFor(tdb as unknown as Parameters<typeof switchedOffFor>[0], (pid) => pid === s.providerId);
+        if (off) allOff.push(off);
         continue;
       }
       candidate = { row, personal: null };
@@ -1026,6 +1078,8 @@ async function workspaceStepsCandidate(
     }
     return { ...candidate, model, picked: m.picked, fromWorkspace: true };
   }
+  // Every choice is here and switched off: the refusal names the first.
+  if (allOff[0] && allOff.length === why.length) throw switchedOff(allOff[0]);
   throw aiRefusal("no_provider", `None of this workspace's choices for ${job.title} could answer: ${why.join("; ") || "none is set"}.`);
 }
 
@@ -1703,7 +1757,10 @@ export async function modelsReportedBy(
   } catch (err) {
     value = { ok: false, error: redactSecrets((err as Error)?.message ?? String(err), Object.values(credentials ?? {})), models: pinnedOf(credentials ?? {}) };
   }
-  reported.set(key, { at: Date.now(), value });
+  // Only a list is kept: a refusal is the old key's, and the next key was told
+  // for a minute that it is not valid either (#10072).
+  if (value.ok) reported.set(key, { at: Date.now(), value });
+  else reported.delete(key);
   return value;
 }
 
@@ -1802,7 +1859,7 @@ async function modelsOfConnection(
       } catch (err) {
         value = { ok: false, error: redactSecrets((err as Error)?.message ?? String(err), Object.values(credentials)), models: pinnedOf(credentials) };
       }
-      reported.set(keys.listKey, { at: Date.now(), value });
+      if (value.ok) reported.set(keys.listKey, { at: Date.now(), value });
     }
     if (!value.ok && !value.models.length) return { ok: false, code: "models_unlisted", message: `Couldn't ask ${name} which models it serves: ${value.error}` };
     models = value.models;

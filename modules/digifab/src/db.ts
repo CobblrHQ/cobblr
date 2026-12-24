@@ -327,6 +327,9 @@ export interface DigifabPrintRulesTable {
   pre_actions: Generated<Array<{ control: string; params?: Record<string, unknown> } | { wait_ms: number }>>;
   post_actions: Generated<Array<{ control: string; params?: Record<string, unknown> } | { wait_ms: number }>>;
   enabled: Generated<boolean>;
+  /** Why the rule's last picture could not be taken, until the next one is. */
+  last_picture_error: ColumnType<string | null, string | null | undefined, string | null>;
+  last_picture_error_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -458,6 +461,7 @@ export interface DigifabDB {
   digifab_edge_shares: DigifabEdgeSharesTable;
   digifab_observed_prints: DigifabObservedPrintsTable;
   digifab_tray_readings: DigifabTrayReadingsTable;
+  digifab_slot_questions: DigifabSlotQuestionsTable;
   digifab_print_draws: DigifabPrintDrawsTable;
   digifab_bambu_tasks: DigifabBambuTasksTable;
   digifab_library: DigifabLibraryTable;
@@ -519,6 +523,9 @@ export interface DigifabPrinterCamerasTable {
   note: string | null;
   checked_at: Generated<Date>;
   created_at: Generated<Date>;
+  name: string | null; // the printer's name on the farm (0124)
+  asked_at: Date | null; // when the owner was last asked for this printer's access code (0124)
+  reported_ip: string | null; // the private address a Bambu printer last reported (0126)
 }
 
 /** The one shared picture-taker per printer (0101). */
@@ -542,6 +549,8 @@ export interface DigifabFailureWatchTable {
   score: Generated<number>;
   samples: Generated<number>;
   last_probability: number | null;
+  /** The last few scores of this print, newest last, comma separated (0125). */
+  recent: string | null;
   last_source: string | null;
   paused_at: Date | null;
   /** When the score crossed the threshold for this print: the alert went out then, whatever auto-pause is set to. */
@@ -667,7 +676,24 @@ export interface DigifabTrayReadingsTable {
   slot: string;
   tray_type: string | null;
   tray_color: string | null;
+  present: boolean | null;
   changed_at: Generated<Date>;
+}
+
+export interface DigifabSlotQuestionsTable {
+  id: Generated<string>;
+  machine_id: string;
+  slot: string;
+  reading_type: string | null;
+  reading_color: string | null;
+  changed_at: Generated<Date>;
+  asked_at: Date | null;
+  closed_at: Date | null;
+  closed_how: "answered" | "dismissed" | "cleared" | "matched" | null;
+  part_id: string | null;
+  material: string | null;
+  released_at: Date | null;
+  created_at: Generated<Date>;
 }
 
 /** A scoped grant of edge-bridge machines, redeemable into the recipient's

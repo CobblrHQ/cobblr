@@ -10,7 +10,8 @@ import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
 import type { CoreScanDB } from "../db.js";
 import { ranOutPlan } from "@cobblr/platform-contract/scan-triage";
 import { destinationTables, filingDestination } from "../services/destination.js";
-import { assembleMergedMenu } from "../services/matchmaker.js";
+import { assembleMergedMenu, offeredTables } from "../services/matchmaker.js";
+import { liveTablesOf } from "../services/resolve-offers.js";
 
 type Answer = { ran_out?: { took: boolean; on_list: boolean; needs_list: boolean; note: string | null }; entity_title?: string };
 
@@ -59,7 +60,7 @@ export function registerRanOutAction(): void {
     // row was going.
     const said = str(args.kind);
     // Where the row was going: the one destination the card shows.
-    const top = said ? null : filingDestination(row as never, destinationTables(await assembleMergedMenu(selfOrigin(), slug, token, ctx.orgId).catch(() => [])));
+    const top = said ? null : filingDestination(row as never, destinationTables(await assembleMergedMenu(selfOrigin(), slug, token, ctx.orgId).catch(() => [])), await liveTablesOf(ctx.orgId), await offeredTables(selfOrigin(), slug, token, ctx.orgId));
     const kind = said || (top?.kind && top.kind.includes(":") ? top.kind : top?.module && top.kind ? `${top.module}:${top.kind}` : "");
     if (!kind) return { ok: false, error: `Say where "${name}" is kept (kind), so it can be added at none.` };
     const [module, base] = kind.split(":");

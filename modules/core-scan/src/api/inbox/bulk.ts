@@ -12,7 +12,6 @@ import { scanReviewReason } from "@cobblr/platform-contract/scan-triage";
 import { platform } from "@cobblr/platform-contract";
 import { pastItsShelfLife, pastShelfLifeSentence } from "../../services/shelf-life.js";
 import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
-import { withResolvedOffers } from "../../services/resolve-offers.js";
 import { asyncHandler, badBody, requireRole } from "../util.js";
 import { isJunkName } from "../../services/enrich.js";
 import { refreshCatalogImageByName } from "../../services/enrich-photo.js";
@@ -22,7 +21,7 @@ import { withPersonName } from "../../services/user-name.js";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { refusalOf } from "@cobblr/platform-contract/self-call-refusal";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
-import { INTERNAL_API, destinationTablesFor, liveTablesFor, topCandidateCategory } from "./shared.js";
+import { INTERNAL_API, asTheyStandFor, destinationTablesFor, liveTablesFor, topCandidateCategory } from "./shared.js";
 
 export const bulkRouter = Router({ mergeParams: true });
 
@@ -121,7 +120,7 @@ bulkRouter.post(
     // plan must not promise "Create Yarn" over a Yarn that exists.
     const liveNow = await liveTablesFor(req);
     // The person's name is the name here as on the card (#2982).
-    const rows = (more ? fetched.slice(0, PAGE) : fetched).map((r) => withPersonName(withResolvedOffers(r, liveNow)));
+    const rows = (await asTheyStandFor(req, more ? fetched.slice(0, PAGE) : fetched)).map((r) => withPersonName(r));
 
     // Match every row FIRST, so the plan is computed against one consistent
     // picture. Doing it row-by-row while also writing would let an earlier

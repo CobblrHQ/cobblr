@@ -40,10 +40,18 @@ export function isAllowedAiScheme(url: string): boolean {
 // this module's copy cannot drift (it had already lost sync in other files).
 // This file keeps the PINNED fetch below; only the predicate moves out.
 import { isDangerousIp, isPrivateIp } from "@cobblr/platform-contract/private-ip";
+import { isOwnAddress } from "@cobblr/platform-contract/address-reach";
+import { providerError } from "@cobblr/platform-contract/provider-reason";
 export { isDangerousIp, isPrivateIp };
 
 function blocked(policy: AiEndpointPolicy, ip: string): boolean {
   return policy === "strict" ? isPrivateIp(ip) : isDangerousIp(ip);
+}
+
+/** A refused localhost. On a self-hosted box the person meant their own server,
+ *  so the refusal carries a reason that says which address to use (#10076). */
+function ownAddress(policy: AiEndpointPolicy, message: string): Error {
+  return policy === "lan" ? providerError("the AI endpoint", "own_address", message) : new Error(message);
 }
 
 /** Throws if `url` is not a safe AI endpoint under `policy`; otherwise RETURNS
@@ -60,11 +68,12 @@ export async function assertSafeAiEndpoint(url: string, policy: AiEndpointPolicy
   const host = new URL(url).hostname.replace(/^\[|\]$/g, "");
   const lowerHost = host.toLowerCase();
   if (lowerHost === "localhost" || lowerHost === "ip6-localhost" || lowerHost.endsWith(".localhost")) {
-    throw new Error("refused: loopback host is not allowed for an AI endpoint");
+    throw ownAddress(policy, "refused: loopback host is not allowed for an AI endpoint");
   }
   if (isIP(host)) {
     if (blocked(policy, host)) {
-      throw new Error(`refused: AI endpoint ${host} is a blocked address (${policy} policy)`);
+      const why = `refused: AI endpoint ${host} is a blocked address (${policy} policy)`;
+      throw isOwnAddress(url) ? ownAddress(policy, why) : new Error(why);
     }
     return host; // a literal IP is its own pin
   }

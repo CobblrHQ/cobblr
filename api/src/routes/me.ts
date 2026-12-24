@@ -1,6 +1,7 @@
 // /api/v1/me — current session profile + org memberships. Mirrors
 // the shape /auth/login returns so the web can reuse the same hook.
 
+import { checkCurrentPassword } from "../auth/own-proof.js";
 import { isUndeliverableAddress, normalizeUsername, usernameProblem } from "../platform/usernames.js";
 import { productName } from "../platform/product-name.js";
 import { childTerms } from "../auth/token-lineage.js";
@@ -27,10 +28,10 @@ import { requireAuth } from "../auth/middleware.js";
 import { mintTokenString } from "../auth/api-tokens.js";
 import { TOKEN_ACCESS, isTokenAccess, type TokenAccess } from "../auth/token-access.js";
 import { listScopeChoices, sanitizeScopes } from "../auth/scopes.js";
-import { hashPassword, verifyPassword } from "../auth/password.js";
+import { hashPassword } from "../auth/password.js";
 import { pendingEmailChange, requestEmailChange } from "../platform/email-change.js";
 import { linkOrigin } from "../platform/link-origin.js";
-import { signSession } from "../auth/jwt.js";
+import { signSignInSession } from "../auth/jwt.js";
 import * as notifications from "../platform/notifications.js";
 import { notificationKindsFor, notificationLabel } from "../platform/notification-kinds.js";
 import { onNotificationChange } from "../platform/notification-stream.js";
@@ -75,6 +76,7 @@ import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 import { REPLY_ACTION_ID, REPLY_MAX } from "@cobblr/platform-contract/notifications";
 import { replayAccountWrite } from "../platform/request-replays.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const meRouter = Router();
 meRouter.use(endApiTokensRouter);
@@ -397,11 +399,9 @@ meRouter.post("/me/password", requireAuth, async (req, res, next) => {
       .select(["id", "password_hash"])
       .where("id", "=", req.session!.id)
       .executeTakeFirstOrThrow();
-    const ok = await verifyPassword(parsed.data.current_password, row.password_hash);
-    if (!ok) {
-      res.status(403).json({
-        error: { code: "bad_current_password", message: "Current password is incorrect." },
-      });
+    const refused = await checkCurrentPassword(req.session!.id, row.password_hash, parsed.data.current_password, req.ip);
+    if (refused) {
+      res.status(refused.status).json({ error: { code: refused.code, message: refused.message } });
       return;
     }
     const newHash = await hashPassword(parsed.data.new_password);
@@ -411,7 +411,7 @@ meRouter.post("/me/password", requireAuth, async (req, res, next) => {
     const changedAt = new Date();
     await endSignIns(meta, req.session!.id, changedAt, { password_hash: newHash, must_reset_password: false });
     announceSignInsEnded(req.session!.id);
-    const freshToken = await signSession(req.session!.id);
+    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null);
     // Activity-log to whichever workspace the user is a member of
     // (security-relevant action — was missing per 2026-05-25 audit).
     // Picking the first owned org is best-effort; a per-user audit
@@ -507,7 +507,7 @@ meRouter.post("/me/sign-out-everywhere", requireAuth, async (req, res, next) => 
     let gone = meta.deleteFrom("push_subscriptions").where("user_id", "=", req.session!.id);
     if (keep) gone = gone.where("endpoint", "!=", keep);
     await gone.execute();
-    const freshToken = await signSession(req.session!.id);
+    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null);
     const firstOrg = await meta
       .selectFrom("org_memberships")
       .select("org_id")
@@ -635,8 +635,9 @@ meRouter.delete("/me", requireAuth, async (req, res, next) => {
       });
       return;
     }
-    if (!parsed.data.current_password || !(await verifyPassword(parsed.data.current_password, row.password_hash))) {
-      res.status(403).json({ error: { code: "bad_current_password", message: "Current password is incorrect." } });
+    const refused = await checkCurrentPassword(userId, row.password_hash, parsed.data.current_password, req.ip);
+    if (refused) {
+      res.status(refused.status).json({ error: { code: refused.code, message: refused.message } });
       return;
     }
     try {
@@ -1859,6 +1860,7 @@ meRouter.post("/me/api-tokens", requireAuth, async (req, res, next) => {
       await activity.log({ orgId: inserted.org_id, action: "api_token_created", ref: { module: null, entityType: "api_token", entityId: inserted.id }, diff: { name: inserted.name, access: inserted.access, expires_at: inserted.expires_at, minted_by_token: !!parentTokenId } }).catch(() => {});
     }
     // Plaintext goes back exactly once. The DB only ever has the hash.
+    answerIsNotKept(res);
     res.status(201).json({ ...inserted, token: plaintext });
   } catch (err) {
     next(err);

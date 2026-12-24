@@ -25,7 +25,7 @@ import {
 } from "@cobblr/platform-contract/scan-triage";
 import { candidatesWithUserFields } from "./user-fields.js";
 import { withPersonName } from "./user-name.js";
-import { resolveOffers, type LiveTable, type OfferLike } from "./resolve-offers.js";
+import { listIsMissing, resolveOffers, withResolvedOffers, type LiveTable, type OfferedTable, type OfferLike } from "./resolve-offers.js";
 
 /** A stored candidate list, from the jsonb column or its string form. */
 export function candidateList(raw: unknown): unknown[] {
@@ -66,7 +66,7 @@ export function destinationTables(menu: ReadonlyArray<ScanMenuTableEntry> | null
 function liveOf(tables: readonly ScanResolverTable[]): LiveTable[] {
   return tables
     .filter((t) => !t.bundle_external_id)
-    .map((t) => ({ module: t.module_name ?? t.instance_name, instance: t.instance_name === (t.module_name ?? t.instance_name) ? null : t.instance_name, label: t.display_name ?? t.instance_name }));
+    .map((t) => ({ module: t.module_name ?? t.instance_name, instance: t.instance_name === (t.module_name ?? t.instance_name) ? null : t.instance_name, label: t.display_name ?? t.instance_name, ...(t.kind ? { kind: t.kind } : {}) }));
 }
 
 /** The candidates as the card sees them: offers judged against the tables
@@ -91,8 +91,14 @@ export function candidateTableOf(c: unknown): { module: string | null; instance:
 }
 
 /** Where this item goes, as the card says it, and the candidate to file
- *  with. Null when nothing routes it. */
-export function filingDestination(row: DestinationRow, tables: readonly ScanResolverTable[], liveNow?: readonly LiveTable[]): DestinationCandidate | null {
+ *  with. Null when nothing routes it. Handed the lists that are here now, it
+ *  never answers with one that is not (#10073); `offers` are the lists an app
+ *  would make, so a pick of one is still said as that. */
+export function filingDestination(stored: DestinationRow, menu: readonly ScanResolverTable[], liveNow?: readonly LiveTable[], offers: readonly OfferedTable[] = []): DestinationCandidate | null {
+  const row = liveNow ? withResolvedOffers({ ...stored, suggested_candidates: candidateList(stored.suggested_candidates) }, liveNow as LiveTable[], offers) : stored;
+  // The menu may be some seconds old: a list deleted since is not a better fit.
+  // registry-filter-ok: drops only a list this workspace no longer has, read against the lists that are here now
+  const tables = liveNow ? menu.filter((t) => t.bundle_external_id || !listIsMissing({ module: t.module_name ?? t.instance_name, instance: t.instance_name }, liveNow as LiveTable[])) : menu;
   const cands = cardCandidates(row, tables, liveNow);
   const served = withPersonName({ ...row, suggested_name: row.suggested_name ?? null, suggested_candidates: cands });
   const d = scanDestination(served, { tables });

@@ -15,6 +15,7 @@ import { createPerson, listPeople, personForUser, updatePerson } from "../platfo
 import { thingsOfPerson } from "../platform/person-things.js";
 import { accountEmailFor } from "../platform/account-emails.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const peopleRouter = Router({ mergeParams: true });
 
@@ -142,6 +143,7 @@ peopleRouter.post("/:id/invite", requireAuth, withTenant, async (req, res, next)
       res.status(r.status).json({ error: { code: r.code, message: r.message } });
       return;
     }
+    answerIsNotKept(res);
     res.status(201).json({ ...r.invite, emailed: r.emailed });
   } catch (err) {
     next(err);

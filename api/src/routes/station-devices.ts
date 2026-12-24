@@ -18,6 +18,7 @@ import {
 } from "../platform/station-devices.js";
 import { isStationAddress, isStationCrewScope, stationAddressOfScope } from "@cobblr/platform-contract/station-screen";
 import { endStationPick, pickStationMember, setStationCrew, setStationMemberPin, stationCrew, stationMemberHasPin } from "../platform/station-crews.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 /** The tablet's half: no session, so a per-IP limit stands in front of both. */
 export const stationPublicRouter = Router();
@@ -151,6 +152,7 @@ stationDevicesRouter.post("/qr/:address", async (req, res, next) => {
       return;
     }
     const r = await rotateStationQr({ orgId: req.tenant!.org.id, userId: req.session!.id, address });
+    answerIsNotKept(res);
     res.json({ key: r!.key, ...(await stationQrState(req.tenant!.org.id, address)) });
   } catch (e) {
     next(e);

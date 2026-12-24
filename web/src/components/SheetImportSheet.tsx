@@ -399,7 +399,7 @@ function SheetCard({ plan, busy, override, onChange }: { plan: SheetPlanView; bu
                         )}
                       </div>
                       <div className="text-xs text-muted dark:text-slate-400 truncate">{c.samples.slice(0, 2).join(" · ") || "no values"}</div>
-                      {c.misfits > 0 && <div className="text-xs text-ember-600 dark:text-ember-400">{c.misfits} kept as written: they don't fit {destinationLabel(c.dest, target)}.</div>}
+                      {c.misfits > 0 && <div className="text-xs text-ember-600 dark:text-ember-400">{c.misfits} kept as written: they don't fit {destinationLabel(c.dest, target)}.{c.dest.to === "quantity" ? " Saved in How many (as written); these records will be not counted." : ""}</div>}
                     </div>
                     <select
                       value={destinationKey(c.dest)}

@@ -42,7 +42,7 @@ export interface MintedPairCode {
  *  someone else, whose earlier unclaimed codes for that person it voids. */
 export async function mintPairCode(
   req: Request,
-  opts: { userId: string; orgSlug: string; mintedBy?: string; ttlMs: number },
+  opts: { userId: string; orgSlug: string; mintedBy?: string; signedInAt?: number | null; ttlMs: number },
 ): Promise<MintedPairCode> {
   // DETACHED: housekeeping of expired codes; the next mint tries again
   void meta
@@ -64,6 +64,7 @@ export async function mintPairCode(
       code_hash: hashPairCode(code),
       expires_at: expiresAt,
       minted_by: opts.mintedBy ?? null,
+      signed_in_at: typeof opts.signedInAt === "number" ? new Date(opts.signedInAt * 1000) : null,
       request_ip: (req.ip ?? null) as string | null,
       request_ua: (req.get("user-agent") ?? null) as string | null,
     })

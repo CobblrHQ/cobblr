@@ -352,6 +352,7 @@ export { useLayerStack, topLayerZ, stackedZ, isTopLayer, inTopLayer } from "./la
 export { useDialogFocus, tabbables } from "./useDialogFocus";
 export { DragInput, type DragInputProps } from "./DragInput";
 export { OverlayLayer, PopoverLayer, BackdropLayer, useCloseOnPageScroll, clampToViewport, POPOVER_GUTTER, OVERLAY_LAYER_CLASS, POPOVER_LAYER_CLASS, BACKDROP_LAYER_CLASS, type LayerProps, type PopoverLayerProps } from "./fixed-layers";
+export { AnchoredPopover, type AnchoredPopoverProps } from "./AnchoredPopover";
 export { Code } from "./Code";
 export { LiveSurfaceProvider, useOverLiveSurface } from "./live-surface";
 export { describeUnreadableBody } from "./unreadableBody";

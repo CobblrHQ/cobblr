@@ -253,6 +253,59 @@ export function resolveListedModel(
   return newest ? { model: newest, retired: { from: model, family: parsed.family } } : { model };
 }
 
+/**
+ * The model a call on this connection sends, asked of the provider now with
+ * the connection's own key: what the router does before every call
+ * (concreteModel, which also remembers the listing), for a caller that has
+ * only a definition and credentials (a connection's test, before it is
+ * saved). A listing that cannot be read falls back to the provider's one
+ * fallback list, as the router's does. A provider with no catalog sends the
+ * model as named.
+ */
+export async function modelToSend(def: { modelCatalog?: AiModelCatalog }, credentials: Record<string, unknown>, model: string): Promise<AiModelResolution> {
+  const catalog = def.modelCatalog;
+  if (!catalog || (!catalog.familyOfLatest(model) && !catalog.parse(model))) return { model };
+  let listed: readonly AiListedModel[];
+  let live = true;
+  try {
+    listed = await catalog.list(credentials);
+  } catch {
+    listed = catalog.fallback;
+    live = false;
+  }
+  return resolveListedModel(catalog, model, listed, { live });
+}
+
+// SINGLE-PROCESS-SAFE: filled once per process as each adapter's catalog is defined, never changed after.
+const catalogs = new Map<string, AiModelCatalog>();
+
+/** Define a provider's catalog, so the door its calls leave through can tell
+ *  one of our own "latest" names from a model (refuseOurOwnModelName). */
+export function declareModelCatalog(providerId: string, catalog: AiModelCatalog): AiModelCatalog {
+  catalogs.set(providerId, catalog);
+  return catalog;
+}
+export function declaredModelCatalog(providerId: string): AiModelCatalog | undefined {
+  return catalogs.get(providerId);
+}
+
+/** Refuse to send a name only Cobblr knows. "claude-haiku-latest" went to
+ *  Anthropic from the connection test, and every new Claude connection was
+ *  told its model does not exist (#10072). */
+export function refuseOurOwnModelName(providerId: string, model: string): void {
+  if (catalogs.get(providerId)?.familyOfLatest(model)) {
+    throw new Error(`${providerId}: "${model}" is our own name for the newest of a family and is never sent; resolve it first (modelToSend, concreteModel)`);
+  }
+}
+
+/** Whether a connection's kept verdict says "model not available" about one of
+ *  our own names, which no provider was ever going to have: the test's
+ *  mistake, not the key's. */
+export function refusedOurOwnModelName(providerId: string, verification: unknown): boolean {
+  const v = verification as { reason?: unknown; model?: unknown } | null | undefined;
+  return v?.reason === "model_unavailable" && typeof v.model === "string" && !!catalogs.get(providerId)?.familyOfLatest(v.model);
+}
+
 function familyRank(catalog: AiModelCatalog, family: string): [number, string] {
   const i = catalog.familyOrder?.indexOf(family) ?? -1;
   return [i < 0 ? Number.MAX_SAFE_INTEGER : i, family];

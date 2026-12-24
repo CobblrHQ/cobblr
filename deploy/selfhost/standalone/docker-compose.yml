@@ -79,6 +79,11 @@ services:
       COBBLR_SERVER_BRIDGE_ENABLED: ${COBBLR_SERVER_BRIDGE_ENABLED:-false}
       COBBLR_SERVER_BRIDGE_DIR: /var/cobblr/server-bridge/workspaces
       COBBLR_SERVER_BRIDGE_ORIGIN: http://127.0.0.1:${COBBLR_BRIDGE_API_PORT:-14000}
+      # Your Claude token is for the claude-helper service alone: env_file above
+      # would hand it to the api too, and this empties it.
+      CLAUDE_CODE_OAUTH_TOKEN: ""
+      COBBLR_CLAUDE_HELPER_DIR: /var/cobblr/claude-helper
+    networks: [default, claude-helper]
     depends_on:
       db:
         condition: service_healthy
@@ -86,6 +91,7 @@ services:
       - ${COBBLR_DATA_ROOT:-./data}/files:/var/cobblr/files
       - ${COBBLR_DATA_ROOT:-./data}/modules:/var/cobblr/sandboxed-modules
       - ${COBBLR_DATA_ROOT:-./data}/server-bridge/workspaces:/var/cobblr/server-bridge/workspaces
+      - ${COBBLR_DATA_ROOT:-./data}/claude-helper:/var/cobblr/claude-helper
     # So `web` waits for the api to actually SERVE, not merely to start: without
     # it, during a long first-boot migration the web fronts the api and returns
     # 502s with no signal (audit L-APINEALTH). node's global fetch is always
@@ -121,6 +127,34 @@ services:
         condition: service_healthy
     healthcheck:
       disable: true
+    restart: unless-stopped
+    labels:
+      com.centurylinklabs.watchtower.enable: "true"
+
+  # ─── Claude subscription helper (opt in) ──────────────────────────────
+  # Answers Cobblr's AI with your own Claude plan, for your own instance only.
+  # Off unless asked for: put CLAUDE_CODE_OAUTH_TOKEN in .env and add `claude`
+  # to COMPOSE_PROFILES (or `docker compose --profile claude up -d`).
+  # No host port, and only the api shares its network. The token goes to this
+  # container alone. SELF_HOSTING.md, "AI with your Claude subscription"
+  claude-helper:
+    profiles: ["claude"]
+    image: ghcr.io/cobblrhq/cobblr-claude-helper:${COBBLR_VERSION:-latest}
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Empty: the version this Cobblr release pins.
+      CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
+    volumes:
+      # The secret the api writes, so that only it can ask. Nothing to type.
+      - ${COBBLR_DATA_ROOT:-./data}/claude-helper:/var/cobblr/claude-helper:ro
+      # Claude Code is downloaded from Anthropic into this on first start.
+      - claude-helper-cli:/opt/claude-cli
+    networks: [claude-helper]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
     restart: unless-stopped
     labels:
       com.centurylinklabs.watchtower.enable: "true"
@@ -267,3 +301,11 @@ services:
       WATCHTOWER_CLEANUP: "true"
       # A container mid-restart (the api during its migration boot) still counts.
       WATCHTOWER_INCLUDE_RESTARTING: "true"
+
+networks:
+  # The api and the helper only; the helper still reaches Anthropic through it.
+  claude-helper:
+
+volumes:
+  # The downloaded Claude Code. Safe to delete: it is downloaded again.
+  claude-helper-cli:

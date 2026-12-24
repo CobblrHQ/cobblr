@@ -149,13 +149,13 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-1.5">
         <div className={lbl}>Discord channels <span className="normal-case text-faint/70"> - defined once, used by any rule</span></div>
         {!adding && !template && (
-          <span className="flex items-center gap-3">
-            <button type="button" onClick={() => { setEditing(null); setLabel(""); setUrl(""); setEnabled(true); setAdding(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Add channel</button>
-            <button type="button" onClick={() => { setLabel("A channel per printer"); setServerId(""); setCategoryId(""); setPattern("{{printer}}"); setOneChannel(false); setTargetId(""); setTemplate(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Add a channel per printer</button>
-            <button type="button" onClick={() => { setLabel("A Discord server channel"); setServerId(""); setCategoryId(""); setOneChannel(true); setTargetId(""); setTemplate(true); }} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> Use a channel in a linked server</button>
+          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+            <button type="button" onClick={() => { setEditing(null); setLabel(""); setUrl(""); setEnabled(true); setAdding(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Add channel</button>
+            <button type="button" onClick={() => { setLabel("A channel per printer"); setServerId(""); setCategoryId(""); setPattern("{{printer}}"); setOneChannel(false); setTargetId(""); setTemplate(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Add a channel per printer</button>
+            <button type="button" onClick={() => { setLabel("A Discord server channel"); setServerId(""); setCategoryId(""); setOneChannel(true); setTargetId(""); setTemplate(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Use a channel in a linked server</button>
           </span>
         )}
       </div>

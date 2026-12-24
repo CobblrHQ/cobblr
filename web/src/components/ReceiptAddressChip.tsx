@@ -16,6 +16,7 @@ import { useToast } from "@cobblr/platform-web";
 import { HeaderMenu, MenuHead } from "./HeaderMenu";
 import { OwnAddressActions } from "./OwnAddressActions";
 import { ownAddressName } from "@cobblr/platform-contract/address-name";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 /** The same fact as the chip, laid out for INSIDE a menu: a phone folds the
  *  chip into the ⋯ menu, and a chip whose whole job is to open a panel cannot
@@ -44,8 +45,7 @@ export function ReceiptAddressMenuBlock({
         <button
           type="button"
           onClick={() => {
-            void navigator.clipboard?.writeText(address);
-            toast.success("Address copied");
+            void copySaying(toast, address, "Address copied");
             onCopied?.();
           }}
           className="ml-auto text-[11px] text-accent hover:underline"
@@ -107,8 +107,7 @@ export function ReceiptAddressChip({
             <button
               type="button"
               onClick={() => {
-                void navigator.clipboard?.writeText(address);
-                toast.success("Address copied");
+                void copySaying(toast, address, "Address copied");
               }}
               className="mt-1.5 w-full rounded bg-cobble-600 hover:bg-cobble-700 px-2 py-1 text-[11px] font-medium text-white transition"
             >

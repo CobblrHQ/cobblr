@@ -514,6 +514,8 @@ export interface AdapterRequest {
   path: string;
   headers?: Record<string, string>;
   body?: unknown;
+  /** Bytes sent as they are (a picture), with their own content-type in `headers`. Through a bridge they ride its file channel. */
+  raw?: Uint8Array;
   timeoutMs?: number;
 }
 export interface AdapterResponse {

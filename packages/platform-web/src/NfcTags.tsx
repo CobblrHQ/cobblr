@@ -1,6 +1,7 @@
 import { productName } from "./product-name";
 import { useEffect, useRef, useState } from "react";
 import { createNfcReader, isWebNfcAvailable, nfcFailure, nfcLabelMessage } from "./nfc";
+import { copyText } from "./copy-text";
 
 export interface NfcTarget { title: string; url: string }
 
@@ -50,8 +51,8 @@ export function NfcTags({ targets }: { targets: readonly NfcTarget[] }) {
             operation.current?.abort(); operation.current = null; setBusy(false);
           }}>Cancel write</button> : <button type="button" className={button} onClick={async () => {
             setError(null);
-            try { await navigator.clipboard.writeText(target.url); setCopied(true); }
-            catch { setError("Could not copy the link. Select the tag link above and copy it."); }
+            if (await copyText(target.url)) setCopied(true);
+            else { setError("Could not copy the link. Select the tag link above and copy it."); }
           }}>Copy tag link</button>}
           {!supported && copied && <button type="button" className={button} onClick={() => { setIndex((i) => i + 1); setCopied(false); }}>
             {index + 1 === targets.length ? "Done" : "Next tag"}

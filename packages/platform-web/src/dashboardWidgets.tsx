@@ -143,6 +143,7 @@ export function DashboardTile({
   primary,
   primaryNoun,
   secondary,
+  secondaryTo,
   attention,
   empty,
 }: {
@@ -157,6 +158,9 @@ export function DashboardTile({
    *  filtered number its noun and the two lines agree: "0 open" / "3 total". */
   primaryNoun?: string;
   secondary?: ReactNode;
+  /** Where the second line goes, when it counts something the tile's own page
+   *  does not single out: "79 out of stock" opens those 79. */
+  secondaryTo?: string;
   attention?: boolean;
   /** Explicitly "loaded and zero" — set by the widget (it knows its loading
    *  state; auto-detecting primary===0 would flicker-collapse during load). */
@@ -179,16 +183,13 @@ export function DashboardTile({
   // STAT-CHIP layout (prototype, the author sign-off pending): half the height of the
   // old tile — label + icon left, the number right on the same line, the
   // secondary fact underneath. Same grid, twice the density.
-  return (
-    <Link
-      to={to}
-      className={
+  const box =
         "rounded-lg border bg-surface dark:bg-slate-900 px-3 py-2.5 hover:border-cobble-300 dark:hover:border-cobble-700 transition flex flex-col gap-1 " +
         (attention
           ? "border-ember-300 dark:border-ember-700"
-          : "border-line dark:border-slate-700")
-      }
-    >
+          : "border-line dark:border-slate-700");
+  const facts = (
+    <>
       <div className="flex items-center gap-2">
         <Icon size={13} className={attention ? "text-ember-500" : "text-accent"} />
         <span className="text-[10px] uppercase tracking-widest text-muted dark:text-slate-400 truncate">
@@ -205,9 +206,24 @@ export function DashboardTile({
           )}
         </span>
       </div>
-      {secondary && (
-        <div className="text-[11px] text-muted dark:text-slate-400 truncate">{secondary}</div>
-      )}
+    </>
+  );
+  const under = "text-[11px] text-muted dark:text-slate-400 truncate";
+  // Two places to go: a link inside a link is none, so the tile's own link lies
+  // over the whole tile and the second line's lies over that.
+  if (secondary && secondaryTo) {
+    return (
+      <div className={"relative " + box}>
+        <Link to={to} aria-label={label} className="absolute inset-0 rounded-lg" />
+        {facts}
+        <Link to={secondaryTo} className={"relative z-10 -my-2 self-start max-w-full py-2 hover:underline " + under}>{secondary}</Link>
+      </div>
+    );
+  }
+  return (
+    <Link to={to} className={box}>
+      {facts}
+      {secondary && <div className={under}>{secondary}</div>}
     </Link>
   );
 }

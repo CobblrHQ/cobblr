@@ -16,11 +16,16 @@
 // names the model that generated, never a listed one. A pass is kept for a
 // few minutes, so pressing Test again costs nothing.
 //
+// A provider's default may be a family's "latest", which is our own name and
+// no model of the provider's, so the test asks for what a real call would send
+// (modelToSend, #10072).
+//
 // The registry applies this to every provider (api/src/platform/ai.ts
 // registerProvider), so a new provider cannot ship a list-only verify. A
 // provider whose own test already generates says so (`generatesInTest`).
 import type { AiConnectionTest, AiProviderDef } from "./index.js";
-import { providerReasonOf, providerSentence, reasonFromTransportError, redactSecrets, type ProviderReason } from "@cobblr/platform-contract/provider-reason";
+import { modelToSend } from "@cobblr/platform-contract/ai-models";
+import { providerError, providerReasonOf, providerSentence, reasonFromTransportError, redactSecrets, type CredentialDoor, type ProviderReason } from "@cobblr/platform-contract/provider-reason";
 
 /** What the verify asks: nothing from any workspace, a handful of tokens. */
 export const VERIFY_PROMPT = "Reply with the single word READY.";
@@ -96,6 +101,26 @@ async function generateOnce(def: AiProviderDef, credentials: Record<string, unkn
   }
 }
 
+/**
+ * A provider that is handed a family's "latest" sends the model it means now,
+ * whoever called it. The router resolves it first and logs what it resolved;
+ * this is for every other caller, so none of them can send a name the
+ * provider has never heard of (#10072).
+ */
+export function withListedModel(def: AiProviderDef): AiProviderDef {
+  const catalog = def.modelCatalog;
+  if (!catalog) return def;
+  return {
+    ...def,
+    invoke: async (ctx) => {
+      if (!catalog.familyOfLatest(ctx.model)) return def.invoke(ctx);
+      const r = await modelToSend(def, ctx.credentials, ctx.model);
+      if (r.model === null) throw providerError(def.id, "model_unavailable", r.reason);
+      return def.invoke({ ...ctx, model: r.model });
+    },
+  };
+}
+
 /** A provider whose verify is its own check, then one tiny generation. */
 export function withGenerationCheck(def: AiProviderDef, opts: { now?: () => number; timeoutMs?: number } = {}): AiProviderDef {
   const own = def.testConnection;
@@ -107,9 +132,21 @@ export function withGenerationCheck(def: AiProviderDef, opts: { now?: () => numb
     ...def,
     testConnection: async (credentials): Promise<AiConnectionTest> => {
       const checked = await own(credentials);
-      if (!checked.ok) return checked;
+      if (!checked.ok) return { ...checked, provider: checked.provider ?? label };
       const named = typeof credentials.model === "string" && credentials.model.trim() ? credentials.model.trim() : "";
-      const model = answeringModel(def, credentials);
+      const wanted = answeringModel(def, credentials);
+      const sends = await modelToSend(def, credentials, wanted);
+      if (sends.model === null) {
+        return {
+          ok: false,
+          reason: "model_unavailable",
+          error: providerSentence("model_unavailable", { provider: label }),
+          provider_said: sends.reason,
+          detail: sends.reason,
+          provider: label,
+        };
+      }
+      const model = sends.model;
       const key = passKey(def, model, credentials);
       if ((passes.get(key) ?? 0) > now()) return { ...checked, model };
       const secrets = Object.values(credentials);
@@ -127,7 +164,7 @@ export function withGenerationCheck(def: AiProviderDef, opts: { now?: () => numb
         let answers: string | undefined;
         // A model the person chose was refused: if the connection's default
         // answers on the same key, say which, so there is a model that works.
-        const fallback = named ? answeringModel(def, { ...credentials, model: "" }) : "";
+        const fallback = named ? ((await modelToSend(def, credentials, answeringModel(def, { ...credentials, model: "" }))).model ?? "") : "";
         if (named && fallback && fallback !== "default" && fallback !== model) {
           try {
             await generateOnce(def, { ...credentials, model: "" }, fallback, timeoutMs);
@@ -149,6 +186,14 @@ export function withGenerationCheck(def: AiProviderDef, opts: { now?: () => numb
       }
     },
   };
+}
+
+/** A failed test said for where the key is: under the form it is being typed
+ *  into, or for the page that keeps it. An adapter knows neither, nor the name
+ *  its provider goes by. */
+export function connectionTestSaid<T extends AiConnectionTest>(result: T, door: CredentialDoor): T {
+  if (result.ok || !result.reason || result.belongs_to || result.own_words) return result;
+  return { ...result, error: providerSentence(result.reason, { provider: result.provider ?? "", door, ...(result.model ? { model: result.model } : {}) }) };
 }
 
 /** For tests: forget every kept pass. */

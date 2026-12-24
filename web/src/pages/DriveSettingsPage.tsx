@@ -13,6 +13,7 @@ import { StatusRow, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import type { DriveMode } from "../hooks/useBrowserDrive";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const OPTIONS: Array<{ value: DriveMode; label: string; help: string }> = [
   { value: "off", label: "Off", help: "Claude can't touch this window. (Default.)" },
@@ -133,7 +134,7 @@ function ConnectFromClaude({ slug }: { slug: string }) {
                 <span className="text-xs text-faint">Point the {productName()} MCP server at this workspace:</span>
                 <button
                   type="button"
-                  onClick={() => { void navigator.clipboard?.writeText(snippet); toast.success("Copied"); }}
+                  onClick={() => { void copySaying(toast, snippet, "Copied"); }}
                   className="text-[10px] text-accent hover:underline"
                 >
                   Copy

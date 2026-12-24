@@ -56,3 +56,50 @@ export function addressReach(raw: string): AddressReach {
 export function needsBridge(raw: string, opts: { hosted: boolean }): boolean {
   return opts.hosted && addressReach(raw).kind === "home";
 }
+
+// ── an address that means the app itself ───────────────────────────────────
+//
+// `localhost` is what works in the person's browser, so it is what they type
+// for an OctoPrint, a Spoolman or an Ollama on the same server. From inside the
+// app's container it is the container, and nothing answers there: the printer
+// form said "loopback host is not allowed" and the AI form "could not answer.
+// Try again" (#10076, #10077). One rule and one sentence, for the form that
+// takes the address and the server that refuses it.
+
+/** Does this address name whatever machine asks, rather than another one? */
+export function isOwnAddress(raw: string): boolean {
+  const host = hostOf(raw);
+  return host === "localhost" || host === "ip6-localhost" || host.endsWith(".localhost") || host === "::1" || host === "0.0.0.0" || (ipFamily(host) === 4 && host.startsWith("127."));
+}
+
+/** The address a person would type instead: theirs, with a LAN address in it. */
+function likeThis(raw: string): string {
+  const text = raw.trim();
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `http://${text}`);
+    return `${u.protocol}//192.168.1.50${u.port ? `:${u.port}` : ""}`;
+  } catch {
+    return "http://192.168.1.50";
+  }
+}
+
+/** What to do about an own address, for the form and for the refusal. */
+export function ownAddressSentence(raw: string): string {
+  return `localhost here is the container this app runs in, not your server. Use your server's address on your network, such as ${likeThis(raw)}.`;
+}
+
+/** Why a server at this address did not answer, from the error a fetch threw:
+ *  the address is the app's own, its name is not known here, or nothing
+ *  listens there. `what` names the server ("Spoolman"). */
+export function whyNoAnswer(raw: string, err: unknown, what: string): string {
+  if (isOwnAddress(raw)) return ownAddressSentence(raw);
+  const said = [err, (err as { cause?: unknown } | null)?.cause].map((e) => (e && typeof e === "object" ? `${(e as { code?: unknown }).code ?? ""} ${(e as { message?: unknown }).message ?? ""}` : String(e ?? ""))).join(" ");
+  if (/egress: .*(private|internal|blocked|loopback)/i.test(said)) {
+    return `${raw.trim()} is on a private network, which the server is not allowed to reach. Use an address that is reachable from the internet.`;
+  }
+  const host = hostOf(raw);
+  if (/ENOTFOUND|EAI_AGAIN|cannot resolve|does not resolve/i.test(said)) {
+    return `The name ${host} is not known where this app runs${host.endsWith(".local") ? " (a container usually cannot look up a .local name)" : ""}. Use the address in numbers, such as ${likeThis(raw)}.`;
+  }
+  return `${what} did not answer at ${raw.trim()}. Check that it is running, that the address and port are right, and that it accepts connections from other computers.`;
+}

@@ -29,6 +29,14 @@ export interface RouteCandidate {
   fields?: Record<string, unknown>;
   category?: string | null;
   basis?: string;
+  bundle_external_id?: string;
+}
+
+/** What a route onto a menu entry must say about it: that the list is not here
+ *  yet, and the app that makes it. Dropping this is how a card offered "Add to
+ *  Components" in a workspace with no such list (#10073). */
+export function offerOf(e: Pick<ScanMenuEntry, "bundle_external_id">): { bundle_external_id?: string } {
+  return e.bundle_external_id ? { bundle_external_id: e.bundle_external_id } : {};
 }
 
 /** A table something is already kept in or headed to. */
@@ -84,6 +92,10 @@ function liftTo<C extends RouteCandidate>(candidates: C[], target: ScanMenuEntry
   const at = candidates.findIndex(same);
   if (at === 0) return false;
   const top = candidates[0];
+  // A list that would have to be made never takes the place of one that is
+  // here: it stands beside it, as an offer (#10073).
+  const beside = !!target.bundle_external_id && !!top && !top.bundle_external_id;
+  if (beside && at > 0) return false;
   const lifted: C =
     at > 0
       ? candidates[at]!
@@ -94,7 +106,12 @@ function liftTo<C extends RouteCandidate>(candidates: C[], target: ScanMenuEntry
           label: target.label,
           fields: carriedFields(top?.fields ?? {}, target),
           basis,
+          ...offerOf(target),
         } as C);
+  if (beside) {
+    candidates.push(lifted);
+    return false;
+  }
   const rest = candidates.filter((_, i) => i !== at);
   candidates.splice(0, candidates.length, lifted, ...rest);
   return true;

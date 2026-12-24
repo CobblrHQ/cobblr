@@ -4,6 +4,7 @@
 // Anything it does not recognise is left byte for byte as it was (Bambu's own purge) and says so.
 import { createHash } from "node:crypto";
 import { unzipSync, zipSync, type Zippable } from "fflate";
+import { zipUnpacksWithin } from "@cobblr/platform-contract/zip-capped";
 import { FULL_PURGE_MM } from "./bambu-purge.js";
 
 const rx = (src: string) => new RegExp(`^(?:${src})$`);
@@ -76,7 +77,7 @@ export function setStartPurge(gcode: string, mm: number): PurgeEdit {
   if (mm === FULL_PURGE_MM) return { ok: true, gcode, edited: false };
   const unknown: PurgeEdit = { ok: false, why: "the file's start G-code is not one Cobblr knows how to adjust" };
   if (/^; printer_model = (.*)$/m.exec(gcode)?.[1]?.trim() !== "Bambu Lab P1P") return { ok: false, why: "the file was not sliced for a P1P" };
-  if (new Set(gcode.match(/^\s*T\d{1,2}\s*$/gm)?.map((l) => l.trim()) ?? []).size !== 1) return { ok: false, why: "the file does not use exactly one filament, so it needs Bambu's own purge" };
+  if (new Set(gcode.match(/^[ \t]*T\d{1,2}[ \t]*$/gm)?.map((l) => l.trim()) ?? []).size !== 1) return { ok: false, why: "the file does not use exactly one filament, so it needs Bambu's own purge" };
   const a = gcode.indexOf(";===== prepare print temperature and material ==");
   if (a < 0) return unknown;
   let b = gcode.indexOf("; MACHINE_START_GCODE_END", a);
@@ -101,6 +102,9 @@ export function setStartPurge(gcode: string, mm: number): PurgeEdit {
   return { ok: true, gcode: gcode.slice(0, a) + L.join("\n") + E.join("\n"), edited: true };
 }
 
+/** A sliced plate and its previews, unpacked: far past any real one. */
+const UNPACKED_MAX_BYTES = 768 * 1024 * 1024;
+
 const md5 = (b: Uint8Array) => createHash("md5").update(b).digest("hex").toUpperCase();
 
 export type ThreeMfEdit =
@@ -108,8 +112,9 @@ export type ThreeMfEdit =
   | { ok: false; why: string };
 
 /** A sliced .3mf with its start purge at `mm`, its G-code checksum rewritten to match. Pure; never throws. */
-export function setStartPurgeIn3mf(bytes: Uint8Array, mm: number): ThreeMfEdit {
+export function setStartPurgeIn3mf(bytes: Uint8Array, mm: number, unpackedMax = UNPACKED_MAX_BYTES): ThreeMfEdit {
   if (mm === FULL_PURGE_MM) return { ok: true, bytes, edited: false };
+  if (!zipUnpacksWithin(bytes, unpackedMax)) return { ok: false, why: "the file unpacks to more than Cobblr opens" };
   let files: Record<string, Uint8Array>;
   try { files = unzipSync(bytes); } catch { return { ok: false, why: "the file is not a readable .3mf" }; }
   const plates = Object.keys(files).filter((n) => /^Metadata\/plate_\d+\.gcode$/.test(n));

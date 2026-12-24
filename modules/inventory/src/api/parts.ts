@@ -11,7 +11,7 @@ import { fieldCurrency, moneyCurrencyPaths } from "@cobblr/platform-contract/mon
 // time. We do not denormalise stock totals; one source of truth is
 // the row, and aggregations live in the read query.
 
-import { heldInLines, placeNames } from "@cobblr/platform-contract";
+import { heldInLines, placeNames, placePaths } from "@cobblr/platform-contract";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { sql, type Kysely, type RawBuilder } from "kysely";
@@ -22,7 +22,7 @@ import { formatMoneyPlain, moneyStorageOf, roundMoneyAmount, storedCents } from 
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { readsValues, refreshMeasureReadings } from "../measure-readings.js";
 import { floorDelta } from "../stock-floor.js";
-import { applyPartFilters, applyPartSearch, applyPartSort } from "./part-query.js";
+import { assetNumberSearch, exactNumberFirst, applyPartFilters, applyPartSearch, applyPartSort } from "./part-query.js";
 import { suggestKindsFromPhoto } from "./suggest-kinds.js";
 import { instanceOf, instanceQtyUnit, partKindOf, sessionUser, tenantContext, tenantDb, type InventoryDB } from "../db.js";
 import { asyncHandler, badBody, requireCapability, requireRole } from "./util.js";
@@ -33,7 +33,7 @@ import { disclosureHandler, fieldsShowStockSignal, latchInstanceStock } from "./
 import { computeReconcile } from "../reconcile.js";
 import { stockMoved } from "./stock-moved.js";
 import { goneStockRefusal, isGone, arrivingLots, withBatches } from "./action-handlers.js";
-import { isLowStock, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
+import { isLowStock, isOutOfStock, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
 import { consumptionUnitOf } from "../consumption-unit.js";
 import { attachHoldings, holdingsCtx, liftHoldingsToCards, releaseForDelete, spreadIdentity } from "./holdings.js";
 import { annotateInstalled } from "./installed.js";
@@ -244,6 +244,7 @@ const ListQuery = z.object({
   location_id: z.string().uuid().optional(),
   state: z.enum(["active", "draft", "needs_review"]).optional(),
   low_stock: Truthy.optional(),
+  out_of_stock: Truthy.optional(),
   /** Leave out what has nothing on hand: everything of it installed in an
    *  asset or machine, or none left. Off by default: an installed part's row
    *  still has value (what you own, what you paid, where it went). */
@@ -383,6 +384,7 @@ const listSelect = (db: ReturnType<typeof tenantDb>) =>
 async function matchingParts(req: Request, filter: z.output<typeof ListQuery>, today: string, unapplied: FilterPredicate[]) {
   let query = applyPartFilters(listSelect(tenantDb(req)), { filter: filter.filter, where: filter.where, today }, { table: "p", unapplied });
   query = applyPartSearch(query, filter.search, { table: "p", unreadable: unreadableFieldsOf(req) });
+  if (isTruthy(filter.out_of_stock)) query = query.where("p.min_qty", "is", null).where("p.approximate_qty", "is", null);
   if (filter.category_id) query = query.where("p.category_id", "=", filter.category_id);
   if (filter.location_id) query = query.where("p.location_id", "=", filter.location_id);
   if (filter.state) query = query.where("p.state", "=", filter.state);
@@ -448,9 +450,9 @@ partsRouter.get("/dashboard", asyncHandler(async (req, res) => {
   // Nothing on the shelf is not "stocked" whether or not a minimum was set.
   const empty = await listSelect(db).where("p.instance", "=", instance)
     .where("p.archived", "=", false).where("p.min_qty", "is", null)
-    .where("p.approximate_qty", "is", null).where(sql<boolean>`p.qty <= 0`).execute();
+    .where("p.approximate_qty", "is", null).execute();
   const emptyUnits = await openUnitsFor(db, empty.map((p) => p.id));
-  const out = empty.filter((p) => onHandCount(Number(p.qty), emptyUnits.get(p.id) ?? []) - Number(p.assigned_qty ?? 0) <= 0).length;
+  const out = empty.filter((p) => isOutOfStock({ onHand: onHandCount(Number(p.qty), emptyUnits.get(p.id) ?? []), assigned: Number(p.assigned_qty ?? 0), minQty: null })).length;
   // What the stock cost: each part's cost times what is on hand, for the parts that have a cost (#8791).
   // One sum per currency, never one sum of all: 5,000 JPY beside 20 USD is not 5,020 of anything.
   const orgId = tenantContext(req).org.id;
@@ -489,6 +491,7 @@ partsRouter.get(
     // a native column) with id as the tiebreaker; without one the list keeps
     // its (name, id) keyset order, which the cursor below depends on.
     const viewSorted = (filter.sort?.length ?? 0) > 0;
+    query = exactNumberFirst(query, filter.search, "p");
     query = viewSorted
       ? applyPartSort(query, filter.sort, { table: "p" }).orderBy("p.id")
       : query.orderBy(byName("p.name")).orderBy("p.id");
@@ -511,21 +514,23 @@ partsRouter.get(
         viewOffset = c.offset ?? 0;
         query = query.offset(viewOffset);
       } else if (c && c.name !== undefined && c.id !== undefined) {
-        query = query.where(
-          nameAfter("p.name", "p.id", String(c.name), String(c.id)),
-        );
+        const asset = assetNumberSearch(filter.search ?? "");
+        query = query.where(asset
+          ? sql<boolean>`p.asset_id is distinct from ${asset.n} and (exists (select 1 from inventory_parts previous where previous.id = ${String(c.id)} and previous.asset_id = ${asset.n}) or ${nameAfter("p.name", "p.id", String(c.name), String(c.id))})`
+          : nameAfter("p.name", "p.id", String(c.name), String(c.id)));
       }
     }
 
     const lowStockOnly =
       filter.low_stock === "1" || filter.low_stock === "true";
+    const outOnly = isTruthy(filter.out_of_stock);
 
     const hideUnavailable = filter.hide_unavailable === "1" || filter.hide_unavailable === "true";
     // How many records match, said on the first page: 12,200 parts read
     // "load more (100 shown)" and nobody could learn how many there were
     // (#8657). Only where the query is the whole answer: low stock and hide
     // unavailable are judged after it, so their pages carry no count.
-    const matching = !filter.cursor && !lowStockOnly && !hideUnavailable
+    const matching = !filter.cursor && !lowStockOnly && !outOnly && !hideUnavailable
       ? Number((await query.clearSelect().clearOrderBy().select(sql<string>`count(*)`.as("n")).executeTakeFirst())?.n ?? 0)
       : undefined;
     for (;;) {
@@ -573,7 +578,9 @@ partsRouter.get(
       const items = pageRows.map((r) => toItem(r, openUnits, remainderUnit));
       let filtered = lowStockOnly
         ? items.filter((p) => p.low_stock)
-        : items;
+        : outOnly
+          ? items.filter((p) => isOutOfStock({ onHand: p.on_hand, assigned: p.assigned_qty, minQty: p.min_qty, approximate: p.approximate_qty }))
+          : items;
       const cursorRow = pageRows[pageRows.length - 1];
 
       // One card per thing (docs/design-decisions/holdings-and-units.md): a
@@ -808,6 +815,13 @@ partsRouter.get(
     // Where each row is, by name: its place, or what it is inside ("Backpack,
     // in Desk drawer"), the same line the list and the record show.
     const where = await placeNames(tenantContext(req).org.id, "inventory:part", rows);
+    // A place is written whole, so the file can come back to the right cabinet's Drawer 21.
+    const paths = rows.some((r) => r.location_id) ? await placePaths(tenantContext(req).org.id) : new Map<string, string>();
+    const whereWhole = (r: { id: string; location_id: string | null }) => {
+      const line = where.get(r.id) ?? "";
+      const path = r.location_id ? paths.get(r.location_id) : undefined;
+      return path && (path === line || path.endsWith(` / ${line}`)) ? path : line;
+    };
 
     // The table's OWN columns come after the module's. A bundle's fields
     // (author, isbn, reading status on a bookshelf; expiry and storage on a
@@ -910,7 +924,7 @@ partsRouter.get(
         r.archived ? "true" : "false",
         r.state,
         r.category_name ?? "",
-        where.get(r.id) ?? "",
+        whereWhole(r),
         r.notes ?? "",
         new Date(r.created_at).toISOString(),
         ...ownFields.map((f) => ownCell(r as Record<string, unknown>, f)),

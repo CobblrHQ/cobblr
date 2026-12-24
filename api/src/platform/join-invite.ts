@@ -265,6 +265,8 @@ export async function labelJoinLink(orgId: string): Promise<{ token: string; org
     .where("i.org_id", "=", orgId)
     .where("i.reusable", "=", true)
     .where("i.offer_on_labels", "=", true)
+    // A label is read by whoever holds the thing.
+    .where("i.role", "!=", "admin")
     .where("i.revoked_at", "is", null)
     .orderBy("i.created_at", "desc")
     .execute();

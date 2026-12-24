@@ -354,8 +354,8 @@ export class EmbPattern {
     distanceToRequireTrim: number | null = null,
     clipping = true
   ): void {
-    let i = -1;
-    let ie = this.stitches.length - 1;
+    // Built into a new list: inserting into and cutting from the middle of the old one takes the square of the stitches.
+    const out: typeof this.stitches = [];
     let x = 0;
     let y = 0;
     let jumpCount = 0;
@@ -364,9 +364,8 @@ export class EmbPattern {
     let jumpDy = 0;
     let jumping = false;
     let trimmed = true;
-    while (i < ie) {
-      i += 1;
-      const stitch = this.stitches[i]!;
+    for (const stitch of this.stitches) {
+      out.push(stitch);
       const dx = stitch[0]! - x;
       const dy = stitch[1]! - y;
       [x, y] = stitch;
@@ -380,7 +379,7 @@ export class EmbPattern {
       }
       if (command !== EmbConstant.JUMP) continue;
       if (!jumping) {
-        [jumpDx, jumpDy, jumpCount, jumpStart] = [0, 0, 0, i];
+        [jumpDx, jumpDy, jumpCount, jumpStart] = [0, 0, 0, out.length - 1];
         jumping = true;
       }
       jumpCount += 1;
@@ -392,19 +391,15 @@ export class EmbPattern {
           (distanceToRequireTrim !== null &&
             (Math.abs(jumpDy) > distanceToRequireTrim || Math.abs(jumpDx) > distanceToRequireTrim)))
       ) {
-        this.insertStitchRelative(jumpStart, EmbConstant.TRIM);
+        const before = out[jumpStart - 1];
+        out.splice(jumpStart, 0, [before?.[0] ?? 0, before?.[1] ?? 0, EmbConstant.TRIM]);
         jumpStart += 1;
-        i += 1;
-        ie += 1;
         trimmed = true;
       }
-      if (clipping && jumpDx === 0 && jumpDy === 0) {
-        // The jumps went nowhere: drop them, keeping any trim added before them.
-        this.stitches.splice(jumpStart, i + 1 - jumpStart);
-        i = jumpStart - 1;
-        ie = this.stitches.length - 1;
-      }
+      // The jumps went nowhere: drop them, keeping any trim added before them.
+      if (clipping && jumpDx === 0 && jumpDy === 0) out.length = jumpStart;
     }
+    this.stitches = out;
   }
 
   convertJumpsToTrim(jumpsToRequireTrim = 3): void {

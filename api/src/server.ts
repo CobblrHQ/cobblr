@@ -57,6 +57,7 @@ import { publicRouter } from "./routes/public.js";
 import { changelogRouter } from "./routes/changelog.js";
 import { frameDocsRouter } from "./routes/frame-docs.js";
 import { meRouter } from "./routes/me.js";
+import { securityCardRouter } from "./routes/me/security-card.js";
 import { mePushOrgRouter, mePushRouter } from "./routes/me-push.js";
 import { oidcAdminRouter, oidcAuthRouter, oidcMeRouter } from "./routes/oidc.js";
 import { discordInteractionsRouter } from "./routes/discord-interactions.js";
@@ -444,6 +445,7 @@ export function createApp(): AppHandles {
   // answering only where COBBLR_CARRY_SOURCES names somewhere to read from.
   v1.use(carryRouter);
   v1.use(meRouter);
+  v1.use(securityCardRouter);
   v1.use(mePushRouter);
   v1.use(oidcMeRouter);
   // A one-shot URL for a document that must run inline scripts (a custom app

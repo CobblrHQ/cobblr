@@ -43,6 +43,7 @@ export const KERNEL_NOTIFICATION_KINDS: readonly NotificationKindDecl[] = [
   { eventType: "platform.mail_source.connected", label: "Mailbox connected", description: "A mailbox you connected started bringing receipts in." },
   { eventType: "platform.field.seller_upgrade", label: "Track sellers as a field?", description: "The same seller came up often enough, or through enough places, to be worth a field of its own." },
   { eventType: "platform.mail_source.stopped", label: "Mailbox stopped", description: "A connected mailbox stopped bringing receipts in, and why." },
+  { eventType: "platform.account.set_by_another_owner", scope: "account", label: "Another owner acted on your sign-in", description: "Another owner of a workspace of yours set your password or made a code that signs a phone in as you." },
   { eventType: "core-scan.email.forwarding_verification", scope: "account", label: "Confirm email forwarding", description: `Your mail provider wants you to confirm forwarding to ${productName()}.` },
   { eventType: "core-scan.email.received", scope: "account", label: "Receipt email received", description: "A receipt you emailed in arrived and is being read." },
   { eventType: "core-scan.email.imported", scope: "account", label: "Receipt imported", description: "The items on a receipt you emailed in are in your scan inbox." },

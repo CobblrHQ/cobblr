@@ -18,12 +18,25 @@ function placesWords(s: CombineSuggestion): string {
 function SuggestionRow({ s, onDone }: { s: CombineSuggestion; onDone: () => void }) {
   const { api } = useInventory();
   const toast = useToast();
-  // The card keeps the record with the most on hand; the others become its places.
-  const into = [...s.records].sort((a, b) => b.qty - a.qty)[0]!;
+  const [review, setReview] = useState(false);
+  // The card is the record with the most places, then the most on hand; the others become its places.
+  const into = [...s.records].sort((a, b) => b.places - a.places || b.qty - a.qty)[0]!;
   const combine = useMutation({
     mutationFn: () => api.combineHoldings(into.id, s.records.filter((r) => r.id !== into.id).map((r) => r.id)),
-    onSuccess: () => {
-      toast.success(`${into.name} is one item now, with a row for each place.`);
+    onSuccess: (result) => {
+      toast.success(`${into.name} is one item now, with a row for each place.`, {
+        // Splitting takes one row out: a record that brought places of its own would come back without them.
+        ...(s.records.every((r) => r.id === into.id || r.places <= 1) ? {
+          // UNDO: takes out only the rows this press put in; one already split off is refused and stays where it is
+          actionLabel: "Undo",
+          onAction: async () => {
+            try {
+              for (const id of result.combined) await api.splitHolding(into.id, id);
+              onDone();
+            } catch (e) { toast.error(errorSentence(e, "Could not undo the combine.")); }
+          },
+        } : {}),
+      });
       onDone();
     },
     onError: (e) => toast.error(errorSentence(e, "Couldn't combine them.")),
@@ -40,13 +53,14 @@ function SuggestionRow({ s, onDone }: { s: CombineSuggestion; onDone: () => void
         <span className="text-muted dark:text-slate-400"> · {placesWords(s)}</span>
         <span className="block text-[11px] text-faint">{s.records.length === 2 ? "Both have" : `All ${s.records.length} have`} {s.because}</span>
       </span>
+      {review && <div className="order-last basis-full flex flex-wrap gap-4 text-xs">{s.records.map((r) => <div key={r.id}><strong>{r.name}</strong><p>{r.location_name ?? "No place"}</p><p>{r.qty} on hand</p></div>)}</div>}
       <button
         type="button"
         disabled={combine.isPending}
-        onClick={() => combine.mutate()}
+        onClick={() => review ? combine.mutate() : setReview(true)}
         className="rounded-md bg-cobble-600 hover:bg-cobble-500 text-white text-xs font-medium px-3 py-1.5 transition disabled:opacity-50"
       >
-        Combine
+        {review ? "Confirm combine" : "Compare before combining"}
       </button>
       <button type="button" disabled={different.isPending} onClick={() => different.mutate()} className="text-xs text-muted hover:text-accent">
         They're different

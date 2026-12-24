@@ -49,7 +49,7 @@ export interface AiProviderDef {
   locality?: "local" | "cloud";
   id: string;
   label: string;
-  credentials: Record<string, { label: string; secret: boolean; format?: "uri"; choices?: Array<{ value: string; label: string }> }>;
+  credentials: Record<string, { label: string; secret: boolean; starts_with?: string[]; format?: "uri"; choices?: Array<{ value: string; label: string }> }>;
   capabilities: Record<string, { models: string[]; defaultModel?: string }>;
   /** What each model is called and costs, for any picker a person reads:
    *  "Gemini Flash Lite - 500 free a day" rather than an id. */
@@ -432,6 +432,9 @@ export interface DiscordChannelRow {
   archived: boolean;
 }
 
+/** The workspace open in this browser: a connection is tested the way it is used there, its bridge included. */
+const testingFrom = () => ({ testing_workspace: localStorage.getItem("cobblr.activeOrgSlug") ?? undefined });
+
 export const integrationsApi = {
   // Discord servers: link one through Discord's own screen, then manage its channels.
   discordServerStatus: (slug: string) =>
@@ -540,19 +543,19 @@ export const integrationsApi = {
     request<{ items: AiProviderDef[] }>("GET", "/me/connections/catalogue"),
   /** Check personal credentials without saving them (twin of testAiCredentials). */
   testConnection: (body: { provider_id: string; kind?: string; credentials: Record<string, string> }) =>
-    request<AiConnectionTest>("POST", "/me/connections/test", body),
+    request<AiConnectionTest>("POST", "/me/connections/test", { ...body, ...testingFrom() }),
   /** What a connection would be before it is saved: a service's name and
    *  what it offers, read from its manifest, or the field the manifest gets
    *  wrong (400 invalid_manifest, `details`). Nothing is stored. */
   previewConnection: (body: { provider_id: string; credentials: Record<string, string> }) =>
-    request<{ provider_id: string; label: string | null; preview: ServicePreview | null }>("POST", "/me/connections/preview", body),
+    request<{ provider_id: string; label: string | null; preview: ServicePreview | null }>("POST", "/me/connections/preview", { ...body, ...testingFrom() }),
   addConnection: (body: UserConnectionInput) =>
-    request<{ id: string; verification?: ConnectionVerification }>("POST", "/me/connections", body),
+    request<{ id: string; verification?: ConnectionVerification }>("POST", "/me/connections", { ...body, ...testingFrom() }),
   updateConnection: (id: string, body: Partial<UserConnectionInput>) =>
-    request<{ verification?: ConnectionVerification } | void>("PATCH", `/me/connections/${id}`, body),
+    request<{ verification?: ConnectionVerification } | void>("PATCH", `/me/connections/${id}`, { ...body, ...testingFrom() }),
   /** The Test button: probe the stored key again; the row's state follows. */
   testStoredConnection: (id: string) =>
-    request<{ verification: ConnectionVerification }>("POST", `/me/connections/${id}/test`, {}),
+    request<{ verification: ConnectionVerification }>("POST", `/me/connections/${id}/test`, testingFrom()),
   deleteConnection: (id: string) =>
     request<void>("DELETE", `/me/connections/${id}`),
   /** A consent-screen provider: the URL to send the browser to. `start` is

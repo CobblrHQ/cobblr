@@ -146,7 +146,7 @@ export const accountApi = {
   /** The person's linked sign-ins. */
   myOidc: () => request<{ items: Array<{ slug: string; display_name: string; linked: boolean; email: string | null; last_used_at: string | null }> }>("GET", "/me/oidc"),
   /** Start linking a provider to this account: the URL to send the browser to. */
-  linkOidc: (slug: string) => request<{ url: string }>("POST", `/me/oidc/${encodeURIComponent(slug)}/link`, {}),
+  linkOidc: (slug: string, current_password?: string) => request<{ url: string }>("POST", `/me/oidc/${encodeURIComponent(slug)}/link`, current_password ? { current_password } : {}),
   unlinkOidc: (slug: string) => request<{ ok: true }>("DELETE", `/me/oidc/${encodeURIComponent(slug)}`),
   // Email verification (consume link; resend for the signed-in user).
   /** The sign-in address, a change waiting for its link, and whether the
@@ -183,6 +183,7 @@ export const accountApi = {
     request<{ user: { nav_pref: unknown } }>("PATCH", "/me", { nav_pref }),
   /** Remember that this person has seen the tour, on the ACCOUNT — localStorage
    *  alone forgets on a new device, a different origin and a cleared cache. */
+  securityCard: () => request<{ show: boolean }>("GET", "/me/security-card"),
   /** A tip was shown to this person (the account keeps the first time). */
   tipShown: (id: string) =>
     request<{ tips: TipState }>("POST", `/me/tips/${encodeURIComponent(id)}/shown`, {}),

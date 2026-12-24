@@ -16,7 +16,7 @@
 
 // EGRESS-FILE: vendor-fixed - the provider's API address, written in the code
 import type { AiCapability } from "@cobblr/platform-contract";
-import type { AiListedModel, AiModelCatalog } from "@cobblr/platform-contract/ai-models";
+import { declareModelCatalog, type AiListedModel, type AiModelCatalog } from "@cobblr/platform-contract/ai-models";
 
 export const OPENAI_MODELS_URL = "https://api.openai.com/v1/models";
 
@@ -115,7 +115,7 @@ export function openAiCostCents(model: string, inputTokens: number, outputTokens
   return Math.ceil((inputTokens * p.input + outputTokens * p.output) / 1_000_000);
 }
 
-export const openAiCatalog: AiModelCatalog = {
+export const openAiCatalog: AiModelCatalog = declareModelCatalog("openai", {
   parse(id) {
     const m = GENERAL.exec(id);
     // gpt-4o is known by that name, not a version: offered and pinned as
@@ -148,7 +148,7 @@ export const openAiCatalog: AiModelCatalog = {
     return (body.data ?? []).flatMap((m) => (typeof m.id === "string" ? [{ id: m.id }] : []));
   },
   fallback: OPENAI_FALLBACK_MODELS,
-};
+});
 
 /** The adapter's per-job declaration, from the fallback and the rules: each
  *  tier's latest first, then the versions to pin; the default a tier's latest. */

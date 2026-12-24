@@ -20,7 +20,10 @@ function yourDay(): { today: string; time_zone?: string } {
 
 export interface AiStatus {
   available: boolean;
-  reason: "ok" | "operator_disabled" | "not_entitled" | "no_provider" | "workspace_disabled" | "not_shared";
+  reason: "ok" | "operator_disabled" | "not_entitled" | "no_provider" | "switched_off" | "workspace_disabled" | "not_shared";
+  /** With switched_off: the connection that is here and off. */
+  connection?: string;
+  connection_id?: string;
   /** With not_shared: whose own connection the AI here is (#8855). */
   kept_by?: string;
   /** When available, where the call would be served from — drives honest copy. */
@@ -688,7 +691,7 @@ export const aiApi = {
       /** Save a key the probe rejected anyway, marked unverified. */
       confirm_unverified?: boolean;
     },
-  ) => request<AiProvider>("POST", `/orgs/${slug}/modules/core-ai/providers`, body),
+  ) => request<AiProvider & { took_over_from?: string[] }>("POST", `/orgs/${slug}/modules/core-ai/providers`, body),
   updateAiProvider: (
     slug: string,
     id: string,

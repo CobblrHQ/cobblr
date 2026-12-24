@@ -4,8 +4,11 @@
 // the scan page, the homepage funnel, and /build all render this now.
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { errorSentence, useToast } from "@cobblr/platform-web";
 import { mayRead } from "../lib/acting-role";
+import { useRoleAtLeast } from "../lib/can";
+import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { Link } from "react-router-dom";
 import { CobbHead } from "./CobbHead";
 import { X } from "lucide-react";
@@ -13,15 +16,19 @@ import { api, type AiStatus } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { NO_AI_HERE, NO_AI_REMEDY } from "@cobblr/platform-contract/no-ai-words";
 
-/** Is AI usable for this workspace/user? Cached well beyond a session —
- *  availability only changes when someone reconfigures. */
+/** Is AI usable for this workspace/user? A yes is kept for minutes: it only
+ *  changes when someone reconfigures, and a call that is refused says so. A no
+ *  is asked again whenever a person comes back to the page: somebody connects
+ *  an AI in another tab, or on another device, and this one went on saying
+ *  there was none (#10072). */
 function useAiStatusQuery() {
   const { activeSlug } = useActiveOrg();
   return useQuery({
     queryKey: aiAvailabilityKeys.status(activeSlug),
     queryFn: () => api.getAiStatus(activeSlug),
     enabled: !!activeSlug && mayRead(`/orgs/${activeSlug}/ai-status`),
-    staleTime: 5 * 60_000,
+    staleTime: (q) => (q.state.data?.available ? 5 * 60_000 : 0),
+    refetchOnWindowFocus: true,
   });
 }
 export function useAiStatus(): AiStatus | null {
@@ -66,7 +73,7 @@ export function aiReach(status: AiStatus | null): { chat: boolean; identify: boo
 export function aiStatusLine(
   status: AiStatus | null,
   needs: AiNeeds = "chat",
-): { text: ReactNode | null; cta: { to: string; label: string } | null } | null {
+): { text: ReactNode | null; cta: { to: string; label: string } | null; turnOn?: { id: string; name: string } } | null {
   const reach = aiReach(status);
   if (!status || reach.chat) return null;
   if (needs === "identify" && reach.identify) return null;
@@ -123,6 +130,19 @@ export function aiStatusLine(
           </>
         ),
         cta: { to: "/configuration/ai", label: "Turn AI on \u2192" },
+      };
+    case "switched_off":
+      // A connection is in, and off: "AI isn't connected" sent an owner to add
+      // what they had already added (#10072).
+      return {
+        text: (
+          <>
+            <strong>{status.connection ?? "An AI"} is connected here but switched off.</strong> Cobb, the builder and
+            photo identify wait for it.{" "}
+          </>
+        ),
+        cta: { to: "/configuration/ai", label: "Turn it on \u2192" },
+        ...(status.connection_id ? { turnOn: { id: status.connection_id, name: status.connection ?? "AI" } } : {}),
       };
     case "not_entitled":
       // No AI here (the plan has none); anyone can bring their own (#9622).
@@ -226,7 +246,8 @@ export function AiOffNotice({
             identified - you'll fill those fields in yourself.{" "}
           </>
         )}
-        {line.cta && (
+        {line.turnOn && <TurnItOn {...line.turnOn} />}
+        {line.cta && !line.turnOn && (
           <Link to={line.cta.to} className="text-accent underline underline-offset-2 hover:no-underline">
             {!line.text && ctaLabel ? ctaLabel : line.cta.label}
           </Link>
@@ -251,6 +272,30 @@ export function AiOffNotice({
         </button>
       )}
     </div>
+  );
+}
+
+/** The one press that ends "switched off", where it is said. Somebody who may
+ *  not change the workspace's AI is told who can. */
+function TurnItOn({ id, name }: { id: string; name: string }) {
+  const { activeSlug } = useActiveOrg();
+  const toast = useToast();
+  const may = useRoleAtLeast(ADMIN_TIER);
+  const turnOn = useMutation({
+    mutationFn: () => api.updateAiProvider(activeSlug, id, { enabled: true }),
+    onSuccess: () => toast.success(`${name} is on.`),
+    onError: (e) => toast.error(errorSentence(e)),
+  });
+  if (!may) return <>Ask an owner or admin to turn it on.</>;
+  return (
+    <button
+      type="button"
+      disabled={turnOn.isPending}
+      onClick={() => turnOn.mutate()}
+      className="min-h-11 sm:min-h-0 rounded bg-cobble-600 px-3 py-1 font-medium text-white hover:bg-cobble-700 disabled:opacity-60"
+    >
+      Enable
+    </button>
   );
 }
 

@@ -4,18 +4,24 @@
 // api loads and at boot.
 // docs/modules/digifab-families.md says what has moved here and what is next.
 import { noteCameraOrg } from "./camera/camera-sweep.js";
+import { raiseAccessAsk } from "./camera/camera-access-ask.js";
+import { unwatchedNoteFor } from "./camera/unwatched.js";
+import { oneGrabAtATime } from "./camera/camera-once.js";
+import { storedPicture } from "./camera/stored-picture.js";
 import type { DigifabFamily } from "../../core/families.js";
 import { bambuRouter } from "./api/bambu.js";
 import { loadedRouter } from "./api/loaded.js";
+import { printerPicturesRouter } from "./api/pictures.js";
 import { printingProfilesRouter, registerPickPrinter } from "./api/printing-profiles.js";
 import { registerMaterialRecovery } from "./loaded-spools.js";
 import { registerPrintDrawRecovery } from "./print-draw.js";
 import { registerLoadOnPrinterAction } from "./load-on-printer-action.js";
+import { registerSlotQuestionActions } from "./slot-question-actions.js";
 import { noteFirmwareExtrusion } from "./firmware-extrusion.js";
 import { registerMakeRecovery } from "./make-recovery.js";
 import { registerPrintThis } from "./print-this.js";
 import { printing } from "./printing.js";
-import { bambuLanCameras, readBambuLanAccess, removeBambuLanAccess, writeBambuLanAccess } from "./api/bambu-lan-access.js";
+import { bambuLanCameras, readBambuLanAccess, removeBambuLanAccess, writeBambuLanAccess, writeCameraAccess } from "./api/bambu-lan-access.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { failureRouter } from "./api/failure.js";
 import { printRulesRouter } from "./api/print-rules.js";
@@ -35,6 +41,7 @@ import { getBambuStatusMap } from "./bambu/bambu-status-store.js";
 import { bambuTelemetry } from "./bambu/bambu-telemetry.js";
 import { registerAnswerCameraWatchAction } from "./api/answer-camera-watch-action.js";
 import { registerFindCameraAction } from "./api/find-camera-action.js";
+import { registerReadCameraPictureAction } from "./api/read-camera-picture-action.js";
 import { registerSetCameraWatchAction } from "./api/set-camera-watch-action.js";
 import { registerCheckForFailureAction } from "./api/check-for-failure-action.js";
 import { registerMarkBedClearAction } from "../../api/mark-bed-clear-action.js";
@@ -77,6 +84,8 @@ export const printersFamily: DigifabFamily = {
     { path: "/printing-profiles", router: printingProfilesRouter },
     // spools loaded on a printer, by slot
     { path: "/loaded", router: loadedRouter },
+    // a printer's latest kept picture, for a program
+    { path: "/fleet", router: printerPicturesRouter },
   ],
   // A printer that joins the farm gets its update channel, a renamed one has it renamed, a removed one has it archived.
   async deviceLinkChanged(db, orgId, change) {
@@ -105,6 +114,7 @@ export const printersFamily: DigifabFamily = {
     registerAnswerCameraWatchAction();
     registerSetCameraWatchAction();
     registerFindCameraAction();
+    registerReadCameraPictureAction();
     registerDetectorServices(); // the in-process print checks as inspect.print built-ins
     registerDetectorAdapters(); // PrintGuard, Obico, a LAN box: adapters on a person's connection
     registerPickPrinter(); // digifab:pick-printer (Services §14.3)
@@ -125,6 +135,7 @@ export const printersFamily: DigifabFamily = {
     registerMaterialRecovery();
     registerPrintDrawRecovery();
     registerLoadOnPrinterAction();
+    registerSlotQuestionActions();
     // Print this and batches pick up where a restart left them.
     registerMakeRecovery();
   },
@@ -141,7 +152,13 @@ export const printersFamily: DigifabFamily = {
   preferredDriver: (orgId, connectionId, deviceId) => bambuLanDriverFor(orgId, connectionId, deviceId),
   prepareStartFile: (a) => prepareBambuStartFile(a),
   lanCameras: (orgId, connection) => bambuLanCameras(orgId, connection),
-  deviceLan: { read: readBambuLanAccess, write: writeBambuLanAccess, remove: removeBambuLanAccess },
+  unwatchedOnStart: async (db, orgId, connectionId, deviceId, opts) => {
+    const said = await unwatchedNoteFor(db, connectionId, deviceId, opts);
+    if (said) await raiseAccessAsk(db, orgId).catch(() => null);
+    return said;
+  },
+  camera: { oneGrab: oneGrabAtATime, storedPicture },
+  deviceLan: { read: readBambuLanAccess, write: writeBambuLanAccess, remove: removeBambuLanAccess, writeCamera: writeCameraAccess },
   // A detector marked `owns` runs its printers' watch and camera (the single-owner rule).
   managedDevices: (db) => ownedDeviceRefs(db),
   // Each printer's camera and whether it is watched, and the one-time question, on the floor read.

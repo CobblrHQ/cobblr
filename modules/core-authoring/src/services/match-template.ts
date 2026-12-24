@@ -1,3 +1,4 @@
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import { NUMBER_OR_NULL, TEXT_OR_NULL, objectWith } from "@cobblr/platform-contract/ai-output-schemas";
 // Hosted match-template (Phase 2) — the non-dev path.
 //
@@ -68,8 +69,7 @@ export async function matchTemplateHosted(orgId: string, intent: string, userId?
     result = r.text;
   } catch (e) {
     // No provider configured, or the call failed — degrade, don't error.
-    const msg = e instanceof Error ? e.message : String(e);
-    return { template_id: null, confidence: 0, reason: msg.includes("no provider") ? "no_ai_provider" : "ai_error", ai: false };
+    return { template_id: null, confidence: 0, reason: aiFailureSaid(e)?.noAi ? "no_ai_provider" : "ai_error", ai: false };
   }
 
   const parsed = parseMatch(result);

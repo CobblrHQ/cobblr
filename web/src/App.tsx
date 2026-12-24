@@ -156,6 +156,7 @@ const SurfacesPage = lazy(() => import("./pages/SurfacesPage").then((m) => ({ de
 const ProductionTestPage = lazy(() => import("./pages/ProductionTestPage").then(m => ({ default: m.ProductionTestPage })));
 const ProductionStationPage = lazy(() => import("./pages/ProductionStationPage").then(m => ({ default: m.ProductionStationPage })));
 const DigifabPage = lazy(() => import("./pages/DigifabPage").then((m) => ({ default: m.DigifabPage })));
+const PrinterSlotQuestionPage = lazy(() => import("./pages/PrinterSlotQuestionPage").then((m) => ({ default: m.PrinterSlotQuestionPage })));
 const PrinterStationPage = lazy(() => import("./pages/PrinterStationPage").then((m) => ({ default: m.PrinterStationPage })));
 const EmbroideryPage = lazy(() => import("./pages/EmbroideryPage").then(m => ({ default: m.EmbroideryPage })));
 const FloorManagerPage = lazy(() => import("./pages/FloorManagerPage").then(m => ({ default: m.FloorManagerPage })));
@@ -764,6 +765,7 @@ function ActiveOrgScopedRoutes() {
           <Route path="/station/cell/:machineId" element={<CellStationPage />} />
           <Route path="/safety/robot-arms" element={<RobotSafetyPage />} />
           <Route path="/station/printer/:machineId" element={<PrinterStationPage />} />
+          <Route path="/station/printer/:machineId/slot/:slot" element={<PrinterSlotQuestionPage />} />
           <Route path="/station/production/:connectionId" element={<ProductionStationPage />} />
           <Route path="/station/machine/:connectionId/:deviceId" element={<MachineStationPage />} />
         </Route>

@@ -7,6 +7,7 @@ import type { FieldRole } from "@cobblr/platform-contract/field-vocabulary";
  *  a hand-removed field's do). The one door so a module never reaches the
  *  field-def table itself. Resolves with how many definitions went. */
 export interface PlatformFields {
+  hiddenNative(args: { orgId: string; kind: string }): Promise<string[]>;
   retire(args: { orgId: string; kind: string; name: string }): Promise<number>;
   /** The names of a kind's fields that carry `role` (its own and the ones a
    *  trait scope puts on it, "@physical"), so a module reads a meaning

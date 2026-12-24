@@ -491,7 +491,7 @@ export function AppLayout({ activeSlug }: { activeSlug: string }) {
             type="button"
             onClick={demoToast}
             title="Fire a sample toast (dev chip tradition)"
-            className={`absolute right-0 top-2 z-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-widest ${envBanner.chip}`}
+            className={`absolute right-0 top-2 z-0 rounded px-1 py-0.5 text-[9px] font-bold uppercase tracking-widest ${envBanner.chip}`} // PHONE-MENU: one short word in the desk sidebar, which a phone never draws
           >
             {envBanner.label}
           </button>

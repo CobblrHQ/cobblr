@@ -14,7 +14,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-ai",
-  version: "0.43.24",
+  version: "0.43.28",
   displayName: "AI",
   description:
     "Let AI help with your things: recognise photos, read text, sum up and match items to catalogs, using the provider you choose.",
@@ -52,4 +52,13 @@ export default defineModule({
   },
 
   subscribes: [],
+
+  lifecycle: {
+    onBoot: async () => {
+      const { registerConnectionsRefusedOurOwnNameHeal } = await import("./heal-connections-refused-our-own-name.js");
+      registerConnectionsRefusedOurOwnNameHeal();
+      const { registerAWorkingAiThatArrivedOffHeal } = await import("./heal-a-working-ai-that-arrived-off.js");
+      registerAWorkingAiThatArrivedOffHeal();
+    },
+  },
 });

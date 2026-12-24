@@ -27,6 +27,7 @@ import { platform } from "@cobblr/platform-contract";
 // ONE canonical rule in the contract now, so this module's copy cannot drift
 // from the kernel's. Re-exported under the names the driver code already uses.
 import { isDangerousIp, isPrivateIp } from "@cobblr/platform-contract/private-ip";
+import { isOwnAddress, ownAddressSentence } from "@cobblr/platform-contract/address-reach";
 
 export { isDangerousIp, isPrivateIp };
 
@@ -45,7 +46,7 @@ export async function resolveSafeMachineTarget(u: URL): Promise<{ address: strin
   const allowInternal = process.env.COBBLR_MACHINE_ALLOW_INTERNAL === "1";
   const isLoopbackIp = (ip: string) => ip === "::1" || (isIP(ip) === 4 && ip.split(".")[0] === "127");
   if (!allowInternal && (host === "localhost" || host === "ip6-localhost" || host.endsWith(".localhost"))) {
-    throw new Error("loopback host is not allowed");
+    throw new Error(platform().ai.getEndpointPolicy() === "strict" ? "loopback host is not allowed" : ownAddressSentence(u.href));
   }
   const strict = platform().ai.getEndpointPolicy() === "strict";
   const blocked = (ip: string) => {
@@ -55,6 +56,7 @@ export async function resolveSafeMachineTarget(u: URL): Promise<{ address: strin
 
   const literal = isIP(host);
   if (literal) {
+    if (blocked(host) && !strict && isOwnAddress(u.href)) throw new Error(ownAddressSentence(u.href));
     if (blocked(host)) throw new Error(`address ${host} is not allowed (${strict ? "strict" : "lan"} egress policy)`);
     return { address: host, family: literal };
   }

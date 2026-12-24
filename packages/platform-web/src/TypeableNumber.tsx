@@ -59,8 +59,10 @@ export function TypeableNumber({
   onTextChange,
   onRevert,
   decimal = false,
+  relativeSigns = false,
 }: {
   value: number;
+  relativeSigns?: boolean;
   /** A measured amount (metres, kilograms): a decimal point is part of the
    *  number, and the phone opens its decimal keypad. */
   decimal?: boolean;
@@ -80,6 +82,7 @@ export function TypeableNumber({
   /** Escape: the number it had when it was focused. */
   onRevert?: (before: number) => void;
 }) {
+  const [error, setError] = useState<string | null>(null);
   const [ownText, setOwnText] = useState(wholeText(value, signedText));
   const controlled = controlledText !== undefined && !!onTextChange;
   const text = controlled ? controlledText! : ownText;
@@ -100,12 +103,16 @@ export function TypeableNumber({
       return;
     }
     // An untouched count may be fractional or have refreshed while focused.
-    const n = !controlled && !wasEdited ? value : readTypedNumber(text, { allowNegative, decimal });
+    const n = !controlled && !wasEdited ? value : readTypedNumber(text, { allowNegative: allowNegative || relativeSigns, decimal });
     if (n === null) {
-      setText(wholeText(value, signedText));
+      if (relativeSigns) setError("Write one number: 26, or -12 to take twelve.");
+      else setText(wholeText(value, signedText));
       return;
     }
-    onCommit(n, !controlled && !wasEdited ? value : before.current);
+    setError(null);
+    const next = relativeSigns && /^[+−–-]/.test(text.trim()) && wasEdited ? before.current + n : n;
+    if (relativeSigns && next < 0) { setError("There is not enough stock to take that many."); return; }
+    onCommit(next, !controlled && !wasEdited ? value : before.current);
     // Until the caller confirms its answer, keep the last confirmed number.
     setText(wholeText(value, signedText));
   };
@@ -120,10 +127,11 @@ export function TypeableNumber({
     }
   };
   return (
+    <>
     <input
       type="text"
       inputMode={decimal ? "decimal" : "numeric"}
-      pattern={decimal ? (allowNegative ? "[-−+0-9.,]*" : "[0-9.,]*") : allowNegative ? "[-−+0-9]*" : "[0-9]*"}
+      pattern={decimal ? (allowNegative || relativeSigns ? "[-−+0-9.,]*" : "[0-9.,]*") : allowNegative || relativeSigns ? "[-−+0-9]*" : "[0-9]*"}
       enterKeyHint="done"
       autoComplete="off"
       aria-label={label}
@@ -143,11 +151,15 @@ export function TypeableNumber({
         // Letters are dropped; a point or comma is kept even in a whole-number
         // field, so a typed fraction is refused at commit and never read as a
         // different number (#6142).
-        setText(e.target.value.replace(allowNegative ? /[^\d+\-−–.,]/g : /[^\d.,]/g, ""));
+        setText(e.target.value.replace(allowNegative || relativeSigns ? /[^\d+\-−–.,]/g : /[^\d.,]/g, ""));
+        setError(null);
       }}
       onBlur={commit}
       onKeyDown={onKey}
       className={className}
+      aria-invalid={!!error}
     />
+    {error && <span role="alert" className="block max-w-[14rem] text-[11px] text-ember-600 dark:text-ember-400">{error}</span>}
+    </>
   );
 }

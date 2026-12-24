@@ -28,7 +28,7 @@ import { pictureAfterMatchAllowed } from "../../services/line-is-food.js";
 import { SCAN_REVIEW_CONFIDENCE, needsScanReview, scanHeldForReview, scanRowState, scanReviewReason, scanWaitingDays, type ScanTriageRow, type ScanRowStateContext, type ScanResolverTable, type FiledInto, scanFitItem } from "@cobblr/platform-contract/scan-triage";
 import { scanToolRelevance, type ScanToolHints } from "@cobblr/platform-contract/scan-tools";
 import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
-import { liveTablesOf, withResolvedOffers, type LiveTable } from "../../services/resolve-offers.js";
+import { candidatesAsTheyStand, listIsMissing, liveTablesOf, needsOffers, withResolvedOffers, type LiveTable, type OfferedTable } from "../../services/resolve-offers.js";
 import { asyncHandler } from "../util.js";
 import { classifiedCodeOf } from "@cobblr/platform-contract/scan-copy";
 import { pictureSearchAfterMatch, registerMatchRunners, rowShape } from "../../services/intake.js";
@@ -36,10 +36,11 @@ import { extractSerial, observeScanPhoto, refreshCatalogImageByName } from "../.
 import { mergeMeta } from "../../services/metadata.js";
 import { type CatalogSource, type CatalogStep, pushStep, seedHistory } from "../../services/catalog-history.js";
 import { matchQuery, scanPlaceOf, trackedMatchStampAt } from "../../services/tracked-stamp.js";
+import { listNotHere } from "../../services/file-through-confirm.js";
 import { candidateTableOf, destinationTables, filingDestination, type DestinationRow } from "../../services/destination.js";
 import { twinTablesOf } from "../../services/twin-tables.js";
 import { colouredTitleFor } from "../../services/auto-rank.js";
-import { assembleScanMenu, assembleMergedMenu, withProposedCategories, categoriesFromCandidateRows, runMatchmaker, heuristicMatch, reconcileSeriesSecondaries, type MatchCandidate, type ScanMenuEntry, perceiveRow } from "../../services/matchmaker.js";
+import { assembleScanMenu, assembleMergedMenu, offeredTables, withProposedCategories, categoriesFromCandidateRows, runMatchmaker, heuristicMatch, reconcileSeriesSecondaries, type MatchCandidate, type ScanMenuEntry, perceiveRow } from "../../services/matchmaker.js";
 import { sharedRead } from "../../services/shared-menu-read.js";
 import { candidatesForNamelessRow, isCuratedBarcodeIdentification, shouldAdoptCandidateName } from "../../services/adopt-name.js";
 import { guardReplayCandidates } from "../../services/replay-guard.js";
@@ -288,10 +289,30 @@ export async function served<T extends ScanTriageRow & {
   suggested_candidates?: unknown;
   suggested_metadata?: unknown;
 }>(req: Request, row: T): Promise<T & { needs_review: boolean; waiting_days: number | null; group_image_file_id: string | null }> {
-  const [withGroup] = await withGroupImages(req, [row]);
+  const [standing] = await asTheyStandFor(req, [row]);
+  const [withGroup] = await withGroupImages(req, [standing!]);
   const tables = await destinationTablesFor(req);
   const live = await liveTablesFor(req);
-  return withHeld(withDestination(withTitle(withResolvedOffers(withGroup!, live), await containerKindsFor(req), titleFormatFor(req)), row, tables, live), await scanViewerFor(req));
+  return withHeld(withDestination(withTitle(withGroup!, await containerKindsFor(req), titleFormatFor(req)), standing!, tables, live), await scanViewerFor(req));
+}
+
+/** The rows with every list they name judged against the workspace as it is
+ *  now (resolve-offers.ts): one that is here, or an offer to make it. What a
+ *  door reads before it says or files where a row goes. */
+export async function asTheyStandFor<T extends { suggested_candidates?: unknown; suggested_metadata?: unknown }>(req: Request, rows: readonly T[]): Promise<T[]> {
+  const live = await liveTablesFor(req);
+  const offers = needsOffers(rows, live) ? await offeredTablesFor(req) : [];
+  return rows.map((r) => withResolvedOffers(r, live, offers));
+}
+
+/** The lists an app would make here, read once per request. */
+async function offeredTablesFor(req: Request): Promise<OfferedTable[]> {
+  const holder = req as Request & { __offeredTables?: Promise<OfferedTable[]> };
+  const token = bearer(req);
+  if (!token) return [];
+  const { id, slug } = tenantContext(req).org;
+  holder.__offeredTables ??= offeredTables(INTERNAL_API, slug, token, id);
+  return holder.__offeredTables;
 }
 
 /** A stored row as the card reads it: the person's own field values over the
@@ -436,6 +457,21 @@ export async function liveTablesFor(req: Request): Promise<LiveTable[]> {
   const holder = req as Request & { __liveTables?: Promise<LiveTable[]> };
   holder.__liveTables ??= liveTablesOf(tenantContext(req).org.id);
   return holder.__liveTables;
+}
+
+/** The workspace's lists changed under this request: read them again. */
+export function dropLiveTables(req: Request): void {
+  (req as Request & { __liveTables?: Promise<LiveTable[]> }).__liveTables = undefined;
+}
+
+/** Why a person may not send a row to this list, or null when they may: it is
+ *  here, or an app would make it (kept as an offer). */
+export async function refusedList(req: Request, want: { module: string; instance?: string | null; label?: string | null }): Promise<string | null> {
+  const live = await liveTablesFor(req);
+  const list = { module: want.module, instance: want.instance ?? null };
+  if (!listIsMissing(list, live)) return null;
+  if ((await offeredTablesFor(req)).some((o) => o.instance === list.instance)) return null;
+  return listNotHere(want.label, want.module, live, "nothing changed");
 }
 
 /** The kinds this workspace declares as containers (the containment trait),
@@ -1407,6 +1443,18 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
       return null;
     });
     if (modelFacts?.filled.length || modelFacts?.spread) console.log(`[core-scan] ${opts.itemId}: model facts filled ${modelFacts.filled.join(", ") || "none"}; learned ${modelFacts.learned.join(", ") || "none"}, filled into ${modelFacts.spread} other row(s)`);
+
+    // Whatever pass wrote a route, what is stored is a list that is here or an
+    // offer that says it is not (#10073).
+    const standing = candidatesAsTheyStand(
+      candidates,
+      await liveTablesOf(opts.orgId),
+      menu.flatMap((e) => (e.bundle_external_id ? [{ module: e.module, instance: e.instance, kind: e.kind, label: e.label, bundle_external_id: e.bundle_external_id }] : [])),
+    );
+    if (standing !== candidates) {
+      console.warn(`[core-scan] ${opts.itemId}: a route named a list that is not in this workspace; it is stored as an offer or left out`);
+      candidates.splice(0, candidates.length, ...standing);
+    }
 
     // A row the lookup could not name stays nameless (adopt-name.ts, guard
     // 0): the route and the fields are stored, the invented name on each

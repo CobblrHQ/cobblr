@@ -17,6 +17,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 
 import { machineStationsRouter } from "./machine-stations.js";
 import { familyOfReviewKind, familyOfStationKind, familyStartingAtStation, requireFamilyProcess } from "../core/families.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const stationsRouter = Router({ mergeParams: true });
 stationsRouter.use("/machines", machineStationsRouter);
@@ -53,6 +54,7 @@ stationsRouter.post("/", asyncHandler(async (req, res) => {
     await log({ orgId, userId: sessionUser(req)?.id ?? null, action: "station_created", ref: { module: "digifab", entityType: "station", entityId: row.id }, diff: { label: row.label } });
     return row;
   });
+  answerIsNotKept(res);
   res.status(201).json({ ...row, token });
 }));
 

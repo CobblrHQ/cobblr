@@ -118,7 +118,8 @@ import { splitParentName } from "@cobblr/platform-contract/split-line";
 import { itemEnriching } from "./scan-status";
 import { attachBodyFor, confirmBodyFor, destinationCandidateOf, duplicateSummary, filedLine, isReadyToFile, placementPreview, type DoubtedRow } from "./scanFileAll";
 import { useScanViewer } from "./scanViewer";
-import { resolveInstanceForFiling } from "./scanInstall";
+import { installsForBatch } from "./scanInstall";
+import { clearFilingFailure, noteFilingFailure } from "../lib/filingFailures";
 import { arrivalLabel, arrivalOf } from "./scanArrival";
 import type { ScanBatchMeta } from "../lib/api";
 import { addSharedProducts, addedSharedMessage } from "../lib/sharedProducts";
@@ -2293,7 +2294,7 @@ export function ScanPage() {
     // this workspace." A whole receipt of groceries failed on every line
     // (reported 2026-08-21).
     //
-    // Once per BUNDLE, not once per item: four lines routed to Groceries need
+    // Once per list, not once per item: four lines routed to Groceries need
     // one install between them.
     //
     // KEEP THE ANSWER. Installing is only half of it - the install also reports
@@ -2303,30 +2304,13 @@ export function ScanPage() {
     // name the bundle. Confirming the candidate verbatim therefore asked for an
     // instance that installing had just declined to create, and every line of
     // the receipt 404'd on a bundle that had installed perfectly (2026-08-22).
-    const needed = new Map<string, string>();
-    for (const id of ids) {
-      // The table each row goes to is the card's (#3618), not the raw route.
-      const row = byId.get(id);
-      const cand = (row ? destinationCandidateOf(row, viewer) : undefined) as
-        | { bundle_external_id?: string; label?: string }
-        | undefined;
-      if (cand?.bundle_external_id) needed.set(cand.bundle_external_id, cand.label ?? "a table");
-    }
-    const installed = new Map<string, { instance: string | null }>();
-    for (const bundleId of needed.keys()) {
-      const fallback = [...ids]
-        .map((id) => {
-          const row = byId.get(id);
-          return row ? destinationCandidateOf(row, viewer) : undefined;
-        })
-        .find((c) => (c as { bundle_external_id?: string } | undefined)?.bundle_external_id === bundleId)
-        ?.instance;
-      const instance = await resolveInstanceForFiling(activeSlug, bundleId, fallback, (sum) => {
-        const line = installToastLine(sum);
-        if (line) toast.success(line);
-      });
-      installed.set(bundleId, { instance: instance ?? null });
-    }
+    //
+    // Per LIST, asked for as each row is filed: an app can make several, and an
+    // install that fails is the reason for that list's rows only.
+    const installFor = installsForBatch(activeSlug, (sum) => {
+      const line = installToastLine(sum);
+      if (line) toast.success(line);
+    });
     let ok = 0;
     let merged = 0;
     let skipped = 0;
@@ -2366,14 +2350,25 @@ export function ScanPage() {
         }
       }
       if (mergedThis) continue;
-      const bundleId = ((it ? destinationCandidateOf(it, viewer) : undefined) as { bundle_external_id?: string } | undefined)
-        ?.bundle_external_id;
+      clearFilingFailure(id);
+      const cand = it && isReadyToFile(it, viewer) ? destinationCandidateOf(it, viewer) : null;
+      let installed: { instance: string | null } | null = null;
+      if (cand?.bundle_external_id) {
+        try {
+          installed = { instance: (await installFor(cand.bundle_external_id, cand.instance)) ?? null };
+        } catch (e) {
+          failed++;
+          lastErr = errorSentence(e);
+          noteFilingFailure(id, lastErr);
+          continue;
+        }
+      }
       const body = it
         ? confirmBodyFor(
             it,
             agreedCategory,
             agreedLocationId,
-            (bundleId && installed.get(bundleId)) || null,
+            installed,
             // The DECLARED category axis, so the agreed category applies even
             // when the stored value spells it differently than the candidate,
             // and reaches a table that keeps its own categories by name.
@@ -2404,9 +2399,15 @@ export function ScanPage() {
         // Configuration") - throwing it away turned every total failure into
         // an unexplained green "0 confirmed · N failed" (2026-08-25 audit).
         lastErr = errorSentence(e);
+        noteFilingFailure(id, lastErr);
       }
     }
     setBulkProgress(null);
+    // A list that turned out not to be there: the page's own lists are old.
+    if (failed) {
+      void qc.invalidateQueries({ queryKey: ["instances", activeSlug] });
+      void qc.invalidateQueries({ queryKey: ["scan-menu", activeSlug] });
+    }
     void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
     offerGone(oldReceipt);
     if (held.length) {

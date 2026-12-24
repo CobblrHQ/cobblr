@@ -4,18 +4,26 @@
 //   2. user reviews → "Import N rows" → commit server-side
 
 import { errorSentence } from "@cobblr/platform-web";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileUp } from "lucide-react";
 import { LocationPicker, Modal } from "@cobblr/platform-web";
 import { useInventory } from "./context";
 import type { ImportResponse } from "./api";
+import { parseCsv, toCsv } from "@cobblr/platform-contract/csv";
 import { PART_FIELD_LABELS } from "../part-field-labels";
-
 import { countOf } from "@cobblr/platform-contract/plural";
+
+type ImportChoices = { delimiter?: "," | ";" | "\t"; number_style?: "decimal-dot" | "decimal-comma"; mapping: Record<string, number | null>; duplicates: "add" | "skip" };
+
+/** A native column by its name in the app; a table's own field by its own. */
+const labelFor = (field: string) => (PART_FIELD_LABELS as Record<string, string>)[field] ?? field.replace(/_/g, " ");
+
 export function ImportDialog({ onClose }: { onClose: (importedCount: number) => void }) {
   const { api, itemNounPlural } = useInventory();
   const qc = useQueryClient();
+  // What the preview guessed and a person changed. Each change reads the file again and keeps them on the preview.
+  const [choices, setChoices] = useState<ImportChoices>({ mapping: {}, duplicates: "add" });
   const [csv, setCsv] = useState("");
   const [defaultCat, setDefaultCat] = useState("");
   const [defaultLoc, setDefaultLoc] = useState("");
@@ -23,12 +31,20 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
   const [preview, setPreview] = useState<ImportResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const sourceRows = useMemo(() => parseCsv(csv, { delimiter: preview?.reading?.delimiter ?? "," }), [csv, preview?.reading?.delimiter]);
+  const change = (patch: Partial<ImportChoices>) => {
+    const next = { ...choices, ...patch };
+    setChoices(next);
+    dryRun.mutate(next);
+  };
+
   const cats = useQuery({ queryKey: ["inventory-categories"], queryFn: () => api.listCategories() });
 
   const dryRun = useMutation({
-    mutationFn: () =>
+    mutationFn: (now: ImportChoices) =>
       api.importParts({
         csv,
+        ...now,
         dry_run: true,
         default_category_id: defaultCat || null,
         default_location_id: defaultLoc || null,
@@ -47,6 +63,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
     mutationFn: () =>
       api.importParts({
         csv,
+        ...choices,
         dry_run: false,
         default_category_id: defaultCat || null,
         default_location_id: defaultLoc || null,
@@ -74,7 +91,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
       subtitle="paste a CSV or choose a file (common headers auto-detected; at minimum a name column)"
       size="lg"
     >
-      <div className="space-y-4">
+      <div className="min-w-0 space-y-4">
         {!preview && (
           <>
             {/* A file on a phone cannot be opened and copied into the box, so it
@@ -100,7 +117,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
               rows={10}
               className="input font-mono text-xs leading-relaxed"
             />
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <label className="block">
                 <span className="block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1">
                   Default category (if row's blank)
@@ -136,7 +153,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
               </button>
               <button
                 type="button"
-                onClick={() => dryRun.mutate()}
+                onClick={() => dryRun.mutate(choices)}
                 disabled={!csv.trim() || dryRun.isPending}
                 className="flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50"
               >
@@ -148,46 +165,47 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
 
         {preview && (
           <>
-            <DetectedHeaders headers={preview.detected_headers} />
+            <ReadAs preview={preview} choices={choices} busy={dryRun.isPending} onChange={change} />
             {preview.errors.length > 0 && (
               <div className="rounded-md bg-ember-50 border border-ember-100 px-3 py-2 text-xs text-ember-600 dark:text-ember-400">
                 <div className="flex items-center gap-1.5 font-medium mb-1">
                   <AlertTriangle size={12} /> {countOf(preview.errors.length, "row")} will not be imported
                 </div>
-                <ul className="space-y-0.5 font-mono">
-                  {preview.errors.slice(0, 5).map((e, i) => (
+                <ul className="max-h-64 overflow-auto break-words space-y-0.5 font-mono">
+                  {preview.errors.map((e, i) => (
                     <li key={i}>
                       row {e.row_number}: {e.message}
+                      <div>{(sourceRows[e.row_number - 1] ?? []).join(" · ")}</div>
                     </li>
                   ))}
-                  {preview.errors.length > 5 && (
-                    <li>…and {preview.errors.length - 5} more</li>
-                  )}
+
                 </ul>
               </div>
             )}
+            {preview.errors.length > 0 && <button type="button" className="min-h-11 underline" onClick={() => {
+              const grid = parseCsv(csv, { delimiter: preview.reading?.delimiter ?? "," });
+              const blob = new Blob([toCsv([...(grid[0] ?? []), "Reason"], preview.errors.map((e) => [...(grid[e.row_number - 1] ?? []), e.message]))], { type: "text/csv;charset=utf-8" });
+              const url = URL.createObjectURL(blob);
+              const link = document.createElement("a"); link.href = url; link.download = "problem-rows.csv"; link.click(); URL.revokeObjectURL(url);
+            }}>Save problem rows as CSV</button>}
             <ImportNotes preview={preview} />
-            <div className="rounded-md border border-line dark:border-slate-700 max-h-[280px] overflow-y-auto">
+            <div className="rounded-md border border-line dark:border-slate-700 max-w-full max-h-[280px] overflow-auto">
               <table className="w-full text-xs">
                 <thead className="bg-mortar-100 dark:bg-slate-800 sticky-in-scroller">
                   <tr className="text-[10px] uppercase tracking-widest text-muted dark:text-slate-400">
                     <th className="px-2 py-1.5 text-left">#</th>
-                    <th className="px-2 py-1.5 text-left">Name</th>
-                    <th className="px-2 py-1.5 text-right">{PART_FIELD_LABELS.qty}</th>
-                    <th className="px-2 py-1.5 text-left">Unit</th>
-                    <th className="px-2 py-1.5 text-left">Category</th>
-                    <th className="px-2 py-1.5 text-left">Location</th>
+                    {Object.entries(preview.detected_headers).filter(([, v]) => v !== null).map(([field]) => <th key={field} className="px-2 py-1.5 text-left">{labelFor(field)}</th>)}
                   </tr>
                 </thead>
                 <tbody>
                   {preview.rows.map((r) => (
                     <tr key={r.row_number} className="border-t border-line dark:border-slate-700">
                       <td className="px-2 py-1 text-faint dark:text-slate-500 font-mono">{r.row_number}</td>
-                      <td className="px-2 py-1 text-content dark:text-mortar-100">{r.name}</td>
-                      <td className="px-2 py-1 text-right font-mono">{r.qty}</td>
-                      <td className="px-2 py-1 text-muted dark:text-slate-400">{r.unit ?? "—"}</td>
-                      <td className="px-2 py-1 text-muted dark:text-slate-400">{r.category_name ?? "—"}</td>
-                      <td className="px-2 py-1 text-muted dark:text-slate-400">{r.location_name ?? "—"}</td>
+                      {Object.entries(preview.detected_headers).filter(([, v]) => v !== null).map(([field]) => {
+                        const values = r as unknown as Record<string, unknown>;
+                        const value = field === "qty" && values.approximate_qty != null ? `~${String(values.approximate_qty)}` : r.metadata?.[field] ?? values[field === "category" ? "category_name" : field === "location" ? "location_name" : field];
+                        return <td key={field} className="px-2 py-1">{value == null ? "—" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}</td>;
+                      })}
                     </tr>
                   ))}
                 </tbody>
@@ -219,19 +237,55 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
   );
 }
 
-function DetectedHeaders({ headers }: { headers: Record<string, string | null> }) {
-  const hits = Object.entries(headers).filter(([_, v]) => v !== null);
-  if (hits.length === 0) return null;
+/** How the file was read, said in a line, with each choice beside it; which
+ *  column goes where is folded away until somebody wants it. */
+function ReadAs({ preview, choices, busy, onChange }: { preview: ImportResponse; choices: ImportChoices; busy: boolean; onChange: (patch: Partial<ImportChoices>) => void }) {
+  const sources = preview.source_headers ?? [];
+  const mapped = Object.values(preview.detected_headers).filter((v) => v !== null).length;
+  const label = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
   return (
-    <div className="text-[10px] font-mono text-muted dark:text-slate-400 bg-mortar-100 dark:bg-slate-800 rounded-md px-3 py-2">
-      <div className="text-accent mb-1">detected columns</div>
-      <div className="grid grid-cols-3 gap-x-3 gap-y-0.5">
-        {hits.map(([field, src]) => (
-          <div key={field}>
-            <span className="text-faint dark:text-slate-500">{field}:</span> {src}
-          </div>
-        ))}
+    <div className="space-y-3">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <label className="block min-w-0">
+          <span className={label}>Columns are split by</span>
+          <select className="input" disabled={busy} value={choices.delimiter ?? preview.reading?.delimiter ?? ","} onChange={(e) => onChange({ delimiter: e.target.value as ImportChoices["delimiter"], mapping: {} })}>
+            <option value=",">Commas</option>
+            <option value=";">Semicolons</option>
+            <option value={"\t"}>Tabs</option>
+          </select>
+        </label>
+        <label className="block min-w-0">
+          <span className={label}>A comma in a number</span>
+          <select className="input" disabled={busy} value={choices.number_style ?? preview.reading?.number_style ?? "decimal-dot"} onChange={(e) => onChange({ number_style: e.target.value as ImportChoices["number_style"] })}>
+            <option value="decimal-dot">Thousands: 1,234 is 1234</option>
+            <option value="decimal-comma">Decimals: 1,5 is one and a half</option>
+          </select>
+          {preview.reading?.example && <span className="mt-1 block text-xs text-muted dark:text-slate-400">In your file: {preview.reading.example}</span>}
+        </label>
+        <label className="block min-w-0">
+          <span className={label}>Rows you already have</span>
+          <select className="input" disabled={busy} value={choices.duplicates} onChange={(e) => onChange({ duplicates: e.target.value as ImportChoices["duplicates"] })}>
+            <option value="add">Add them anyway</option>
+            <option value="skip">Leave them out</option>
+          </select>
+        </label>
       </div>
+      <details className="rounded-md bg-mortar-100 dark:bg-slate-800 px-3 py-2 text-xs text-muted dark:text-slate-400">
+        <summary className="min-h-11 flex items-center cursor-pointer text-accent">{countOf(mapped, "column")} matched. Change which goes where</summary>
+        <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-3">
+          {Object.entries(preview.detected_headers).map(([field, src]) => (
+            <label key={field} className="block min-w-0">
+              <span className={label}>{labelFor(field)}</span>
+              <select className="input" disabled={busy} value={src == null ? "" : sources.indexOf(src)} onChange={(e) => onChange({ mapping: { ...choices.mapping, [field]: e.target.value === "" ? null : Number(e.target.value) } })}>
+                <option value="">Not in the file</option>
+                {sources.map((source, i) => (
+                  <option key={i} value={i}>{source || `Column ${i + 1}`}</option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+      </details>
     </div>
   );
 }
@@ -251,13 +305,13 @@ function ImportNotes({ preview }: { preview: ImportResponse }) {
           <div className="flex items-center gap-1.5 font-medium">
             <AlertTriangle size={12} /> Check {countOf(noted.length, "note")} before importing
           </div>
-          <ul className="space-y-0.5">
-            {noted.slice(0, 5).map((n, i) => (
+          <ul className="max-h-64 overflow-auto break-words space-y-0.5">
+            {noted.map((n, i) => (
               <li key={i}>
                 row {n.row}: {n.text}
               </li>
             ))}
-            {noted.length > 5 && <li>…and {noted.length - 5} more</li>}
+
           </ul>
         </>
       )}

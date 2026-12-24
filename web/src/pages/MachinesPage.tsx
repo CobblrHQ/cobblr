@@ -1,6 +1,6 @@
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../lib/can";
-import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, IdentityProblems, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, BackdropLayer, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, IdentityProblems, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
 // /machines — list view for the machines module, with a detail
 // modal launched per row. URL pattern:
 //
@@ -36,6 +36,7 @@ import { pictureStateFor, suggestedSrcFor, usePhotoSuggestions } from "../lib/ph
 import { EdgeBridgeSetup } from "../features/digifab/fleet";
 import { BambuConnectWizard } from "../components/BambuConnectWizard";
 import { BambuPrinterPicker } from "../components/BambuPrinterPicker";
+import { StatesMenu } from "../components/StatesMenu";
 import { resolvePrinterKind, hiddenPrinterFields } from "../lib/printerKind";
 import { capitalise, machineKindOf, machineKindForRecord, machineWordsFor, type MachineWords } from "../lib/machine-words";
 import { textHas } from "@cobblr/platform-contract/search-text";
@@ -247,7 +248,6 @@ export function MachinesPage({
       /* private mode / quota — non-fatal */
     }
   }, [stateKey, hiddenStates]);
-  const [stateMenuOpen, setStateMenuOpen] = useState(false);
   const allStates = useMemo(
     () => [...new Set(rows.map((m) => m.state).filter((s): s is string => !!s))].sort(compareChoices),
     [rows],
@@ -287,12 +287,14 @@ export function MachinesPage({
 
   // An active view's state filter wins over the ad-hoc "states" dropdown (the
   // dropdown is hidden while such a view is active); otherwise the dropdown's
-  // hidden set applies.
-  const stateVisible = viewStateFilter
-    ? rows.filter((m) => viewStateFilter.includes(m.state ?? ""))
-    : hiddenStates.size
-      ? rows.filter((m) => !hiddenStates.has(m.state ?? ""))
-      : rows;
+  // hidden set applies. Gone machines were asked for by name: none is held back.
+  const stateVisible = showGone
+    ? rows
+    : viewStateFilter
+      ? rows.filter((m) => viewStateFilter.includes(m.state ?? ""))
+      : hiddenStates.size
+        ? rows.filter((m) => !hiddenStates.has(m.state ?? ""))
+        : rows;
   const filtered = query
     ? stateVisible.filter((m) =>
         [m.name, m.manufacturer, m.family, m.type, m.short_name]
@@ -469,58 +471,14 @@ export function MachinesPage({
             lens: {lensModule.displayName} ×
           </Link>
         )}
-        {allStates.length > 1 && !viewStateFilter && (
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setStateMenuOpen((o) => !o)}
-              className={
-                `${HEADER_CONTROL} text-[10px] uppercase tracking-widest px-2.5 rounded-md border transition ` +
-                (hiddenStates.size
-                  ? "border-accent text-accent bg-accent/5"
-                  : "border-line dark:border-slate-600 text-muted hover:text-accent hover:border-accent")
-              }
-              title={`Show or hide ${nounPlural} by state`}
-            >
-              {hiddenStates.size ? `states · ${hiddenStates.size} hidden` : "states"}
-            </button>
-            {stateMenuOpen && (
-              <>
-                <BackdropLayer className="z-10" onClick={() => setStateMenuOpen(false)} />
-                <div className="absolute z-20 mt-1 left-0 min-w-44 max-h-72 overflow-y-auto rounded-lg border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 shadow-lg p-2 space-y-0.5">
-                  <div className="flex items-center justify-between text-[10px] uppercase tracking-widest text-faint px-1 mb-1">
-                    <span>show states</span>
-                    {hiddenStates.size > 0 && (
-                      <button type="button" onClick={() => setHiddenStates(new Set())} className="text-accent hover:underline normal-case tracking-normal">
-                        reset
-                      </button>
-                    )}
-                  </div>
-                  {allStates.map((s) => {
-                    const shown = !hiddenStates.has(s);
-                    return (
-                      <label key={s} className="flex items-center gap-2 px-1 py-0.5 text-xs cursor-pointer rounded hover:bg-subtle dark:hover:bg-slate-800">
-                        <input
-                          type="checkbox"
-                          checked={shown}
-                          onChange={() =>
-                            setHiddenStates((prev) => {
-                              const n = new Set(prev);
-                              if (shown) n.add(s);
-                              else n.delete(s);
-                              return n;
-                            })
-                          }
-                        />
-                        <span className="text-content dark:text-mortar-100 capitalize">{s}</span>
-                        <span className="ml-auto text-faint">{rows.filter((m) => m.state === s).length}</span>
-                      </label>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </div>
+        {allStates.length > 1 && !viewStateFilter && !showGone && (
+          <StatesMenu
+            states={allStates}
+            countOf={(state) => rows.filter((m) => m.state === state).length}
+            hidden={hiddenStates}
+            onChange={setHiddenStates}
+            title={`Show or hide ${nounPlural} by state`}
+          />
         )}
         {!instance && !lensName && availableLenses.length > 0 && (
           <select

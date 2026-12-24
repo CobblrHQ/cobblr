@@ -22,6 +22,7 @@ import { register as registerOpenRouter } from "../providers/openrouter.js";
 import { register as registerGoogleAiStudio } from "../providers/google-ai-studio.js";
 import { register as registerAnthropic } from "../providers/anthropic.js";
 import { register as registerEdgeBridge } from "../providers/edge-bridge.js";
+import { register as registerClaudeHelper } from "../providers/claude-helper.js";
 import { register as registerReplay } from "../providers/replay.js";
 import { edgeStatusRouter } from "./edge-status.js";
 import { registerServiceWriteModeSource } from "@cobblr/platform-contract/service-consent";
@@ -43,6 +44,7 @@ function registerBuiltins(): void {
   // edge channel (the proprietary relay registers channels into platform().edge).
   // Credential-less; inert until an edge agent connects — usable on self-host too.
   registerEdgeBridge();
+  registerClaudeHelper();
   // A recorded model for tests. Inert unless COBBLR_AI_REPLAY_DIR is set, so
   // it registers nothing on any real instance.
   registerReplay();

@@ -24,6 +24,7 @@ import { meta } from "../db/meta.js";
 import * as calendar from "../platform/calendar-registry.js";
 import { buildICS } from "../platform/ical.js";
 import { recordAddressForEntity } from "../platform/entities.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 // ── authed, org-scoped ────────────────────────────────────────────────
 export const calendarOrgRouter = Router({ mergeParams: true });
@@ -139,6 +140,7 @@ calendarOrgRouter.put(
           oc.column("org_id").doUpdateSet({ enabled: parsed.data.enabled, updated_at: new Date() }),
         )
         .execute();
+      answerIsNotKept(res);
       res.json({ enabled: parsed.data.enabled, token, url: feedUrl(req, token) });
     } catch (err) {
       next(err);
@@ -164,6 +166,7 @@ calendarOrgRouter.post(
           oc.column("org_id").doUpdateSet({ token, updated_at: new Date() }),
         )
         .execute();
+      answerIsNotKept(res);
       res.json({ token, url: feedUrl(req, token), enabled: true });
     } catch (err) {
       next(err);

@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.59.0",
+  version: "0.62.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -290,8 +290,13 @@ export default defineModule({
     // Who hears that a print is waiting for its one yes (Configuration > Who gets told).
     notifications: [
       {eventType:"digifab.ink.low",label:"Printer ink is running low",description:"An IPP printer reports an ink or toner supply at 10 percent or less. One alert until a known refill."},
-      { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament more than one spool of yours could be (or none is): pick the spool with one tap, so prints draw from the right one." },
+      { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament Cobblr cannot tell which spool it is: one card per slot opens a page where you scan the barcode, photograph the label or pick the spool, and say how much is left." },
       { eventType: "digifab.make.ready", label: "A print is ready to start", description: "Print this has sliced a model for a printer; the print waits on its Make for someone to start it." },
+      { eventType: "digifab.camera.access", label: "Printers that can't be watched yet", description: "Printers whose camera needs their LAN address and access code, named in one request that opens one form. Asked once, when a printer joins and when a print starts unwatched." },
+      { eventType: "digifab.print.started", label: "A print started", description: "A print began on a printer, from Cobblr or from the printer itself." },
+      { eventType: "digifab.print.progress", label: "A print is part way", description: "A print passed another quarter of its way, at most once a minute." },
+      { eventType: "digifab.print.completed", label: "A print finished", description: "A print finished on a printer." },
+      { eventType: "digifab.print.failed", label: "A print failed", description: "A print stopped on a printer before it finished." },
       { eventType: "digifab.alarm", label: "A machine raised an alarm", description: "A machine or robot arm raised an alarm: its operators are told at once, its supervisors and then its integrators if no one acknowledges it." },
       ...FAMILY_NOTIFICATIONS,
     ],
@@ -1073,16 +1078,58 @@ export default defineModule({
         id: "digifab:load-on-printer",
         changes: "records",
         runBy: "member",
-        examples: ["Put the green PETG spool on P1P 2", "Load spool 12 into slot 2 of Bambi"],
+        // Undo puts the spool back where it was, what it displaced back in its slot, and a recount back to the count before.
+        undoable: true,
+        examples: ["Put the green PETG spool on P1P 2", "Load spool 12 into slot 2 of Bambi", "Spool 159 is on Bambi slot 1, about half left"],
         label: "Load a spool on a printer",
-        description: "Puts a spool in a slot of a printer's Loaded filament (the one in that slot goes back to its shelf), so the next prints draw from it. Nothing is sent to the printer.",
+        description: "Says which spool is in a slot of a printer's Loaded filament (the one in that slot goes back to its shelf), so the next prints draw from it, and optionally how much of it is left (full, three_quarters, half, a_quarter, or grams). That is a person's answer: the printer's colour setting, which is a setting and not a sensor, no longer unloads it. Nothing is sent to the printer. Undo puts everything back.",
         appliesTo: { kinds: ["machines:machine"] },
         invokeHandler: "digifab.load-on-printer",
-        // UI-SCREEN: /machines/:id (the Loaded filament panel, and the buttons on "which spool is it?")
+        // UI-SCREEN: /station/printer/:machineId/slot/:slot (the page a "Which spool is on <printer> slot <n>?" card opens), and /machines/:id (the Loaded filament panel)
         argsSchema: {
           machine_id: { label: "The printer (its record id); left out when run from the printer's own page", type: "text" },
           part_id: { label: "The spool", type: "text", required: true },
           slot: { label: "The slot (1 on a plain printer; an AMS has four)", type: "text" },
+          left: { label: "How much is left: full, three_quarters, half or a_quarter (written as a recount of the spool)", type: "text" },
+          left_g: { label: "Or how many grams are left", type: "number" },
+        },
+      },
+      // UI-SCREEN: /station/printer/:machineId/slot/:slot (the card's "Not now" sits beside the page it opens)
+      // ACTION-TEMPLATE: its handler lives in the printers family (families/printers/slot-question-actions.ts); the core may not import a family.
+      {
+        group: "more",
+        id: "digifab:leave-slot-question",
+        changes: "records",
+        runBy: "member",
+        // Undo opens the question again, only if it is still the "Not now" that closed it (an answer given since stays).
+        undoable: true,
+        examples: ["not now, leave the slot question"],
+        label: "Leave a slot's spool question for now",
+        description: "Closes a \"Which spool is on this printer slot?\" question without an answer. Cobblr asks again only if the printer's reading of that slot changes. The button on that question's card.",
+        invokeHandler: "digifab.leave-slot-question",
+        scope: "workspace",
+        userInvokable: true,
+        argsSchema: {
+          question_id: { label: "The question", type: "text", required: true },
+          machine_id: { label: "The printer", type: "text" },
+          slot: { label: "The slot", type: "text" },
+        },
+      },
+      {
+        // UI-REACH: internal, the Undo of digifab:leave-slot-question; the card's Undo runs it, no screen offers it of its own
+        group: "more",
+        id: "digifab:reopen-slot-question",
+        changes: "records",
+        runBy: "member",
+        internal: true,
+        examples: ["ask the slot question again"],
+        label: "Ask a slot's spool question again",
+        description: "Internal, the inverse of leaving a slot's spool question for now: opens it again if the Not now closed it. Runs from Undo on the card; not for direct use.",
+        invokeHandler: "digifab.reopen-slot-question",
+        scope: "workspace",
+        userInvokable: false,
+        argsSchema: {
+          question_id: { label: "The question", type: "text", required: true },
         },
       },
     ],

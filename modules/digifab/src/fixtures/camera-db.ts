@@ -26,9 +26,14 @@ export async function cameraTestDb() {
     create table digifab_jobs (id uuid primary key default gen_random_uuid(), connection_id text, target_device text, status text, remote_job_id text, file_ref text, updated_at timestamptz not null default now());
     create table digifab_detectors (id uuid primary key default gen_random_uuid(), key text, label text, base_url text, config jsonb not null default '{}', enabled boolean not null default true, service_connection_id text);
   `);
-  for (const m of ["0020_print_rules.sql", "0021_print_rule_hooks.sql", "0034_print_rule_fired_events.sql"]) await pg.exec(migration(m));
+  for (const m of ["0020_print_rules.sql", "0021_print_rule_hooks.sql", "0034_print_rule_fired_events.sql", "0123_print_rule_picture_error.sql"]) await pg.exec(migration(m));
+  await pg.exec(migration("0014_bambu_status.sql"));
+  await pg.exec(migration("0028_fleet_device_cache.sql"));
   await pg.exec(migration("0031_failure_detection.sql"));
   await pg.exec(migration("0116_failure_watch_tripped.sql"));
+  await pg.exec(migration("0125_failure_watch_recent.sql"));
   await pg.exec(migration("0101_printer_cameras.sql"));
+  await pg.exec(migration("0124_camera_access_ask.sql"));
+  await pg.exec(migration("0126_printer_reported_address.sql"));
   return { db, pg, close: async () => { await db.destroy(); await pg.close(); } };
 }

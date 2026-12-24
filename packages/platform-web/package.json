@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/platform-web",
-  "version": "0.13.12",
+  "version": "0.13.13",
   "private": true,
   "type": "module",
   "sideEffects": [
@@ -29,6 +29,10 @@
     "./product-name": {
       "types": "./src/product-name.ts",
       "import": "./src/product-name.ts"
+    },
+    "./copy-text": {
+      "types": "./src/copy-text.ts",
+      "import": "./src/copy-text.ts"
     }
   },
   "scripts": {

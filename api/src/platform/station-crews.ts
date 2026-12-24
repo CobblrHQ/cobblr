@@ -159,6 +159,8 @@ export async function pickStationMember(p: { orgId: string; address: string; dev
       meta: { kind: "station-crew", address: p.address, label, device_token_id: p.deviceTokenId },
       org_id: p.orgId,
       access: STATION_TOKEN_ACCESS,
+      // Ends with the tablet's own token.
+      parent_token_id: p.deviceTokenId || null,
     })
     .execute();
   return { ok: true, pick: { token: plaintext, user_id: member.user_id, name: member.name, expires_at: expires.toISOString() } };

@@ -137,7 +137,7 @@ export async function capabilities(credentialId: string): Promise<string[]> {
   }
   const def = providerFor(row.provider_id, row.kind);
   if (!def?.capabilities) return [];
-  return await def.capabilities({ ...row.credentials, __connection_user_id: row.user_id }, { userId: row.user_id, credentialId });
+  return await def.capabilities({ ...row.credentials, __connection_user_id: row.user_id }, { userId: row.user_id, orgId: null, credentialId });
 }
 
 /** Per-(provider, field) secrecy across BOTH catalogues, so a value can be

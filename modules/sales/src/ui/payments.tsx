@@ -56,6 +56,7 @@ export function PaymentsPanel({ api, order }: { api: SalesApi; order: SalesOrder
           ))}
         </ul>
       )}
+      {(m.tax_taken_as_paid ?? 0) > 0 && <p data-testid="payment-tax-taken" className="text-xs text-muted">Paid before Cobblr counted an invoice's tax, so its tax of {money(m.tax_taken_as_paid!, currency)} is taken as paid too.</p>}
       {m.impossible_lines > 0 && <p data-testid="payment-impossible-line" className="text-xs text-ember-600 dark:text-ember-400">A line on this order has a number that can't be right, so these figures leave it out and the order can't read Paid. Correct the line.</p>}
       {m.owed > 0 && (
         <div className="flex flex-wrap gap-3">

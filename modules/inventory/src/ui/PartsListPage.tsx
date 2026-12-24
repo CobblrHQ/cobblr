@@ -3,12 +3,13 @@ import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { readRecordLoan } from "@cobblr/platform-contract/loan";
 import { dayHere } from "@cobblr/platform-contract/day";
 import { SpoolmanModal } from "./SpoolmanModal";
+import { SpoolmanStatus } from "./SpoolmanStatus";
 import { FilamentCatalog } from "./FilamentCatalog";
-import { SelectBox, LentChip, LocationChips, LocationPicker, Modal, NewItemMenu, useCloseToOrigin, useRecordActions, useStillAsking, workspaceFetch, editOf, useCan, useListSearch, NearSpellings } from "@cobblr/platform-web";
+import { AnchoredPopover, SelectBox, LentChip, LocationChips, LocationPicker, Modal, NewItemMenu, useCloseToOrigin, useRecordActions, useStillAsking, workspaceFetch, editOf, useCan, useListSearch, NearSpellings } from "@cobblr/platform-web";
 // Parts list — filterable table. Search, category, location, state,
 // low-stock toggle. Clicking a row opens the part detail page.
 
-import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { WhatsStillHereButton, WhatsStillHereSheet } from "./WhatsStillHere";
@@ -162,6 +163,8 @@ export function PartsListPage() {
   // directly with the same Bearer (same pattern as bulk-tag below).
   const [params, setParams] = useSearchParams();
   const viewId = params.get("view");
+  // Home's "out of stock" number opens the records it counted.
+  const outOnly = params.get("out_of_stock") === "1";
   const savedViews = useQuery({
     queryKey: ["inv-saved-views", orgSlug, entityKind],
     queryFn: async (): Promise<{ items: SavedViewLite[] }> => {
@@ -244,8 +247,9 @@ export function PartsListPage() {
     search: search.trim() || undefined,
     category_id: categoryId || undefined,
     location_id: locationId || undefined,
-    state: state === "all" ? undefined : state,
+    state: state === "all" || outOnly ? undefined : state,
     low_stock: lowOnly || undefined,
+    out_of_stock: outOnly || undefined,
     hide_unavailable: hideUnavailable || undefined,
     show_archived: archivedFilter === "include" || undefined,
     archived_only: archivedFilter === "only" || undefined,
@@ -254,7 +258,7 @@ export function PartsListPage() {
     needs_value: needsOnly || undefined,
     doesnt_fit: misfitOnly || undefined,
     lifecycle: lifecycle || undefined,
-    rows: byPlace ? "flat" : undefined,
+    rows: byPlace || outOnly ? "flat" : undefined,
     ...viewQ,
   };
   const parts = useInfiniteQuery({
@@ -265,7 +269,7 @@ export function PartsListPage() {
     queryKey: [
       "inventory-parts",
       entityKind,
-      { search, categoryId, locationId, state, lowOnly, hideUnavailable, archivedFilter, warrantyFilter, insuredOnly, needsOnly, misfitOnly, lifecycle, byPlace, view: activeView?.id ?? null },
+      { outOnly, search, categoryId, locationId, state, lowOnly, hideUnavailable, archivedFilter, warrantyFilter, insuredOnly, needsOnly, misfitOnly, lifecycle, byPlace, view: activeView?.id ?? null },
     ],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) =>
@@ -383,6 +387,7 @@ export function PartsListPage() {
   // Established tables (>25 rows) and saved views keep the full/declared grid.
   const [showAllCols, setShowAllCols] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const toolsButton = useRef<HTMLButtonElement>(null);
   // On a phone the data tools, the view switch and Lent out sit behind the one menu: eight controls filled half the first screen before the first item (#10047).
   const phone = useIsPhone();
   const sparse = !viewFields && partItems.length > 0 && partItems.length <= 25 && !showAllCols;
@@ -658,6 +663,15 @@ export function PartsListPage() {
         </div>
         </>
         )}
+        {outOnly && (
+          <button
+            type="button"
+            onClick={() => setParams((p) => { const n = new URLSearchParams(p); n.delete("out_of_stock"); return n; }, { replace: true })}
+            className="inline-flex min-h-11 items-center gap-1.5 rounded-full border border-amber-400 bg-amber-100 px-3 text-xs font-medium text-amber-900 dark:border-amber-700 dark:bg-amber-900/40 dark:text-amber-200"
+          >
+            Only what is out of stock <span className="underline">Show all</span>
+          </button>
+        )}
         {(needsValue.data?.count ?? 0) > 0 && (
           <button
             type="button"
@@ -698,9 +712,11 @@ export function PartsListPage() {
             row on a phone before any yarn was visible (2026-09-02). The base
             inventory list keeps them inline; it is a workbench, not an app. */}
         {instance || phone ? (
-          <div className="relative">
+          <div>
             <button
+              ref={toolsButton}
               type="button"
+              aria-haspopup="menu"
               onClick={() => setToolsOpen((o) => !o)}
               aria-expanded={toolsOpen}
               data-testid="list-tools"
@@ -711,8 +727,13 @@ export function PartsListPage() {
               <MoreHorizontal size={14} /> <span className="hidden sm:inline">Import / export</span>
             </button>
             {toolsOpen && (
-              <div
-                className="absolute right-0 z-20 mt-1 flex min-w-[200px] flex-col gap-1 rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-1 shadow-lg"
+              <AnchoredPopover
+                anchor={toolsButton}
+                align="right"
+                onClose={() => setToolsOpen(false)}
+                aria-label="Import / export"
+                data-testid="list-tools-menu"
+                className="flex w-max min-w-[200px] flex-col gap-1 rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-1 shadow-lg"
                 onClick={() => setToolsOpen(false)}
               >
             {phone && <ViewModeToggle mode={viewMode} onChange={setViewMode} />}
@@ -769,7 +790,7 @@ export function PartsListPage() {
                 <Download size={14} /> Spoolman
               </button>
             )}
-              </div>
+              </AnchoredPopover>
             )}
           </div>
         ) : (
@@ -844,6 +865,8 @@ export function PartsListPage() {
 
       {instance === "filament-types" && <FilamentCatalog />}
 
+      {instance === "filament" && <SpoolmanStatus instance={instance} />}
+
       {/* Saved-view chips — bundles ship pinned ones; the wizard lands here.
           On an instance page the PINNED views are already the tabs above the
           table (InstancePage), so the chips carry only the unpinned ones: a
@@ -880,7 +903,7 @@ export function PartsListPage() {
         // lost in the toolbar. Show a real "New <item>" button — unless the
         // emptiness is just a filter/search hiding rows (then guide to widen it).
         const hasFilters = !!(
-          search || categoryId || locationId || lowOnly || insuredOnly ||
+          search || categoryId || locationId || lowOnly || outOnly || insuredOnly ||
           lifecycle || warrantyFilter !== "all" || archivedFilter !== "hide"
         );
         // Lowercase for mid-sentence use (buttons keep the stored casing).

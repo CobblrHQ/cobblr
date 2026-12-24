@@ -244,12 +244,26 @@ export { subscribeWorkspaceWrite } from "@cobblr/platform-web";
 const aiListeners = new Set<() => void>();
 export function subscribeAiAvailability(listener: () => void): () => void {
   aiListeners.add(listener);
+  const otherTab = (e: StorageEvent) => {
+    if (e.key === AI_CHANGED_KEY) listener();
+  };
+  window.addEventListener("storage", otherTab);
   return () => {
     aiListeners.delete(listener);
+    window.removeEventListener("storage", otherTab);
   };
 }
+/** Written on every such change: a storage event tells the browser's other
+ *  tabs, which went on saying "AI isn't connected" (#10072). */
+const AI_CHANGED_KEY = "cobblr:ai-changed";
 function noteAiAvailabilityWrite(path: string): void {
-  if (AI_AVAILABILITY_WRITE.test(path)) aiListeners.forEach((l) => l());
+  if (!AI_AVAILABILITY_WRITE.test(path)) return;
+  aiListeners.forEach((l) => l());
+  try {
+    localStorage.setItem(AI_CHANGED_KEY, String(Date.now()));
+  } catch {
+    /* no storage: the other tabs ask again when they are looked at */
+  }
 }
 
 /** Ids, in order, as many as keep a query string well under what a proxy

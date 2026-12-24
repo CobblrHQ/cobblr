@@ -173,7 +173,7 @@ importZipRouter.post(
             // the way, never held whole.
             const at = `${file.path}.${spent.length}`;
             spent.push(at);
-            const unpacked = await unpackEntry(entry, at, platform().http.uploadSizeFor(filename, mimeFor(filename)).maxBytes);
+            const unpacked = await unpackEntry(entry, at, Math.min(entry.uncompressedSize, platform().http.uploadSizeFor(filename, mimeFor(filename)).maxBytes));
             await assertSharedFileSource(unpacked, mimeFor(filename), ctx.org.id, { sha256: unpacked.sha256, size: unpacked.size });
             const folderId = await ensureFolderPath(db, target, parts, cache);
             const fingerprint = { sha256: unpacked.sha256, size: unpacked.size };
@@ -203,13 +203,13 @@ importZipRouter.post(
 /** One zip entry to a file of its own, hashed as it inflates, and stopped at
  *  `limit`: the size the zip declares for an entry is only a claim, and a
  *  bomb lies about it. */
-async function unpackEntry(entry: unzipper.File, path: string, limit: number): Promise<{ path: string; size: number; sha256: string }> {
+export async function unpackEntry(entry: unzipper.File, path: string, limit: number): Promise<{ path: string; size: number; sha256: string }> {
   const hash = createHash("sha256");
   let size = 0;
   const meter = new Transform({
     transform(chunk: Buffer, _enc, done) {
       size += chunk.length;
-      if (size > limit) return done(new Error(`unpacks to more than the ${Math.round(limit / 1024 / 1024)} MB it can be`));
+      if (size > limit) return done(new Error("unpacks to more than it may"));
       hash.update(chunk);
       done(null, chunk);
     },

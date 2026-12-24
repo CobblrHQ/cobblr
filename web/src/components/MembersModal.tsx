@@ -3,6 +3,7 @@
 // invites with copy-link/revoke. A small form at the bottom mints
 // a new invite link.
 
+import { useOwnProof } from "./OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { productName, NumberInput } from "@cobblr/platform-web";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -20,6 +21,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ORG_ROLES, INVITABLE_ORG_ROLES, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { withArticle } from "@cobblr/platform-contract/plural";
+import { copySaying, copyText } from "@cobblr/platform-web/copy-text";
 
 interface Props {
   /** Render in-flow (settings page mode) instead of as an overlay. */
@@ -125,16 +127,35 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
 
   // A paused join link: turn it back on, or give it a new code so the old QR
   // (the one that got out) stops working, then print the new one.
+  const proof = useOwnProof();
+  // A secret once given is kept, so the next press copies or prints at once.
+  const [revealed, setRevealed] = useState<Record<string, string>>({});
+  // The list leaves out an owner or admin invite's secret; asking for it may ask for the password.
+  const withToken = (inv: WorkspaceInvite, then: (full: WorkspaceInvite) => void, password?: string): void => {
+    const known = inv.token ?? revealed[inv.id];
+    if (known) return then({ ...inv, token: known });
+    api
+      .inviteLink(slug, inv.id, password)
+      .then((r) => {
+        setRevealed((m) => ({ ...m, [inv.id]: r.token }));
+        then({ ...inv, token: r.token });
+      })
+      .catch((e: unknown) => {
+        if (!proof.ask(e, (given) => withToken(inv, then, given))) toast.error(errorSentence(e, "Couldn't get the link."));
+      });
+  };
   const resumeLink = useMutation({
-    mutationFn: (id: string) => api.resumeJoinLink(slug, id),
+    mutationFn: (v: { id: string; password?: string }) => api.resumeJoinLink(slug, v.id, v.password),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       toast.success("Join link on again.");
     },
-    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't resume it.")),
+    onError: (e: unknown, v) => {
+      if (!proof.ask(e, (password) => resumeLink.mutate({ id: v.id, password }))) toast.error(errorSentence(e, "Couldn't resume it."));
+    },
   });
   const rotateLink = useMutation({
-    mutationFn: (id: string) => api.rotateJoinLink(slug, id),
+    mutationFn: (v: { id: string; password?: string }) => api.rotateJoinLink(slug, v.id, v.password),
     onSuccess: async (inv) => {
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       const ok = await printJoinSheet(sheetFor(inv));
@@ -144,22 +165,24 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "New code made; the old QR no longer works. Press Print QR to print the new one.",
       );
     },
-    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't make a new code.")),
+    onError: (e: unknown, v) => {
+      if (!proof.ask(e, (password) => rotateLink.mutate({ id: v.id, password }))) toast.error(errorSentence(e, "Couldn't make a new code."));
+    },
   });
 
   const createInvite = useMutation({
-    mutationFn: () =>
+    mutationFn: (current_password?: string) =>
       api.createInvite(
         slug,
-        joinLink
+        { current_password, ...(joinLink
           ? {
               role: inviteRole,
               reusable: true,
               ...(Number(maxUses) > 0 ? { max_uses: Math.floor(Number(maxUses)) } : {}),
-              ...(onLabels ? { offer_on_labels: true } : {}),
+              ...(onLabels && inviteRole !== "admin" ? { offer_on_labels: true } : {}),
               pace: Number(paceLimit) > 0 ? { limit: Math.floor(Number(paceLimit)), period: pacePeriod } : null,
             }
-          : { email: inviteEmail.trim() || undefined, role: inviteRole },
+          : { email: inviteEmail.trim() || undefined, role: inviteRole }) },
       ),
     onSuccess: (inv) => {
       if (inv.reusable) {
@@ -188,7 +211,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown) => {
-      toast.error(errorSentence(e, "Couldn't create invite."));
+      if (!proof.ask(e, (password) => createInvite.mutate(password))) toast.error(errorSentence(e, "Couldn't create invite."));
     },
   });
 
@@ -201,12 +224,12 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       const sentTo = inviteEmail.trim();
       setInviteEmail("");
       const url = `${window.location.origin}/join/${inv.token}`;
-      void navigator.clipboard?.writeText(url).catch(() => {});
-      toast.success(
-        sentTo && inv.emailed
-          ? `Invite to start their own ${productName()} sent to ${sentTo}. Link copied too.`
-          : `“Start their own ${productName()}” link copied. Share it however you like.`,
-      );
+      const emailed = sentTo && inv.emailed;
+      if (emailed) {
+        void copyText(url).then((copied) => toast.success(`Invite to start their own ${productName()} sent to ${sentTo}.${copied ? " Link copied too." : ""}`));
+      } else {
+        void copySaying(toast, url, `“Start their own ${productName()}” link copied. Share it however you like.`);
+      }
     },
     onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't create invite."));
@@ -225,37 +248,31 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
   });
 
   const updateRole = useMutation({
-    mutationFn: (m: { userId: string; role: OrgMembership["role"] }) =>
-      api.updateMemberRole(slug, m.userId, m.role),
+    mutationFn: (m: { userId: string; role: OrgMembership["role"]; password?: string }) =>
+      api.updateMemberRole(slug, m.userId, m.role, m.password),
     onSuccess: () => {
       toast.success("Role updated.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
-    onError: (e: unknown) => {
-      toast.error(errorSentence(e, "Couldn't change role."));
+    onError: (e: unknown, m) => {
+      if (!proof.ask(e, (password) => updateRole.mutate({ ...m, password }))) toast.error(errorSentence(e, "Couldn't change role."));
     },
   });
 
   const removeMember = useMutation({
-    mutationFn: (userId: string) => api.removeMember(slug, userId),
+    mutationFn: (v: { userId: string; password?: string }) => api.removeMember(slug, v.userId, undefined, v.password),
     onSuccess: () => {
       toast.success("Member removed.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
-    onError: (e: unknown) => {
-      toast.error(errorSentence(e, "Couldn't remove."));
+    onError: (e: unknown, v) => {
+      if (!proof.ask(e, (password) => removeMember.mutate({ ...v, password }))) toast.error(errorSentence(e, "Couldn't remove."));
     },
   });
 
   async function copyInviteLink(inv: WorkspaceInvite, silent = false) {
     const url = `${window.location.origin}/invite/${inv.token}`;
-    try {
-      await navigator.clipboard.writeText(url);
-      if (!silent) toast.success("Invite link copied.");
-    } catch {
-      // Clipboard may be denied. Fall back to a prompt-style toast.
-      toast.info(url, { duration: 12_000 });
-    }
+    await copySaying(toast, url, silent ? null : "Invite link copied.");
   }
 
   // A member who owns things is asked who gets them (#3787): they stay the
@@ -263,7 +280,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
   const [leaving, setLeaving] = useState<{ member: WorkspaceMember; count: number; others: WorkspacePerson[] } | null>(null);
   const [handTo, setHandTo] = useState("");
   const removeWithHandOff = useMutation({
-    mutationFn: (v: { userId: string; handTo: string | null }) => api.removeMember(slug, v.userId, v.handTo ?? undefined),
+    mutationFn: (v: { userId: string; handTo: string | null; password?: string }) => api.removeMember(slug, v.userId, v.handTo ?? undefined, v.password),
     onSuccess: (r, v) => {
       setLeaving(null);
       setHandTo("");
@@ -276,7 +293,9 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "Member removed. What they own stays theirs.",
       );
     },
-    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't remove.")),
+    onError: (e: unknown, v) => {
+      if (!proof.ask(e, (password) => removeWithHandOff.mutate({ ...v, password }))) toast.error(errorSentence(e, "Couldn't remove."));
+    },
   });
 
   async function handleRemoveMember(m: WorkspaceMember) {
@@ -298,13 +317,13 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       confirmLabel: "Remove",
       destructive: true,
     });
-    if (ok) removeMember.mutate(m.user_id);
+    if (ok) removeMember.mutate({ userId: m.user_id });
   }
 
   function submitInvite(e: FormEvent) {
     e.preventDefault();
     if (inviteKind === "platform") createSignupInvite.mutate();
-    else createInvite.mutate();
+    else createInvite.mutate(undefined);
   }
 
   return (
@@ -432,7 +451,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                         </div>
                       )}
                       <div className="text-[10px] text-faint dark:text-slate-500 mt-0.5">
-                        token: <Code>…{inv.token.slice(-8)}</Code>{" "}
+                        {inv.token && <>token: <Code>…{inv.token.slice(-8)}</Code>{" "}</>}
                         {inv.expires_at && (
                           <>
                             · expires {new Date(inv.expires_at).toLocaleDateString()}
@@ -447,7 +466,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                           <button disabled={resumeLink.isPending}
                             type="button"
                             className="text-[11px] text-accent hover:underline"
-                            onClick={() => resumeLink.mutate(inv.id)}
+                            onClick={() => resumeLink.mutate({ id: inv.id })}
                             data-testid="join-link-resume"
                           >
                             Resume
@@ -455,7 +474,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                           <button disabled={rotateLink.isPending}
                             type="button"
                             className="text-[11px] text-accent hover:underline"
-                            onClick={() => rotateLink.mutate(inv.id)}
+                            onClick={() => rotateLink.mutate({ id: inv.id })}
                             data-testid="join-link-rotate"
                           >
                             New code
@@ -465,10 +484,12 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                     )}
                     {inv.reusable && (
                       <button
-                        onClick={async () => {
-                          const ok = await printJoinSheet(sheetFor(inv));
-                          if (!ok) toast.error("Your browser blocked the print window. Allow pop-ups for this site and press Print QR again.");
-                        }}
+                        onClick={() =>
+                          withToken(inv, async (full) => {
+                            const ok = await printJoinSheet(sheetFor(full));
+                            if (!ok) toast.error("Your browser blocked the print window. Allow pop-ups for this site and press Print QR again.");
+                          })
+                        }
                         className="text-faint hover:text-accent transition inline-flex items-center gap-1 min-h-8"
                         title="Print the wall QR"
                         data-testid="join-link-print"
@@ -478,7 +499,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                     )}
                     <button
                       aria-label="Copy invite link"
-                      onClick={() => copyInviteLink(inv)}
+                      onClick={() => withToken(inv, (full) => void copyInviteLink(full))}
                       className="text-faint hover:text-accent transition"
                       title="Copy invite link"
                     >
@@ -533,7 +554,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
                 </span>
               </label>
             )}
-            {inviteKind === "workspace" && joinLink && (
+            {inviteKind === "workspace" && joinLink && inviteRole !== "admin" && (
               <label className="flex items-start gap-2 text-xs text-content dark:text-mortar-200 cursor-pointer pl-5">
                 <input type="checkbox" checked={onLabels} onChange={(e) => setOnLabels(e.target.checked)} className="mt-0.5" data-testid="join-link-on-labels" />
                 <span>
@@ -664,6 +685,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           </p>
         )}
 
+        {proof.prompt}
         {leaving && (
           <Modal open onClose={() => setLeaving(null)} title={`Remove ${leaving.member.display_name}?`}>
             <div className="space-y-3 text-sm" data-testid="remove-hand-off">

@@ -122,6 +122,8 @@ export interface SalesPaymentsTable {
   method: string;
   paid_on: ColumnType<string, string | undefined, string | undefined>;
   created_by: string | null;
+  /** Recorded when the invoice's tax was owed with the lines. False on a payment from before that. */
+  tax_counted: boolean;
   created_at: Generated<Date>;
 }
 

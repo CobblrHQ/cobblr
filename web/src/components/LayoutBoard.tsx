@@ -7,7 +7,7 @@
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { RotateCw } from "lucide-react";
-import { isShortcut } from "@cobblr/platform-web";
+import { AnchoredPopover, isShortcut } from "@cobblr/platform-web";
 import { flagIsRed, frontEdge, ownSize, rotated, type Edge, type PlanFlag } from "@cobblr/platform-contract/plan-clearance";
 import { chipLabel, faceWidthPx, type Board, type BoardRack, type BoardThing } from "../lib/layoutBoard";
 import { nameUnder } from "../lib/planFit";
@@ -107,7 +107,7 @@ function ThingBox({ t, bound, editable, onDrop, print, pxPerMm, flags = [] }: { 
         setPeek((p) => !p);
       }}
       aria-label={why ? `${t.name}: ${why}` : t.name}
-      className={`absolute ${peek ? "overflow-visible z-20" : "overflow-hidden"} rounded-[3px] border text-[10px] leading-tight px-0.5 ${
+      className={`absolute overflow-hidden rounded-[3px] border text-[10px] leading-tight px-0.5 ${
         print
           ? "border-black bg-white text-black"
           : `${bad ? "border-ember-500 bg-ember-50 dark:bg-ember-950" : t.moved ? "border-accent bg-cobble-100 dark:bg-cobble-900" : "border-cobble-500/80 bg-cobble-100 dark:bg-cobble-900"} text-content dark:text-slate-100`
@@ -121,9 +121,9 @@ function ThingBox({ t, bound, editable, onDrop, print, pxPerMm, flags = [] }: { 
       </span>
       {print && !!t.size && <span className="block text-[8px]">{Math.round(t.size.w_mm)} wide</span>}
       {peek && (
-        <span className="absolute left-0 top-0 z-30 w-max max-w-[14rem] whitespace-normal rounded bg-surface dark:bg-slate-800 px-1.5 py-1 text-[11px] text-content dark:text-slate-100 shadow-md">
+        <AnchoredPopover anchor={ref} over kind="look" onClose={() => setPeek(false)} data-thing-peek="" className="w-max max-w-[14rem] whitespace-normal rounded bg-surface dark:bg-slate-800 px-1.5 py-1 text-[11px] text-content dark:text-slate-100 shadow-md">
           {t.name}
-        </span>
+        </AnchoredPopover>
       )}
     </div>
   );

@@ -7,7 +7,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { Bluetooth, Check, ChevronDown, Download, Hash, Monitor, Pencil, Plus, Printer, RotateCcw, RotateCw, Send, Settings2, Trash2, Wifi, Zap } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { NumberStepper, useRoleAtLeast, usePageTitle, usePageWidth, useToast, Modal, BACKDROP_LAYER_CLASS, useFieldDraft, NfcTags, isWebNfcAvailable, type NfcTarget, QueryError } from "@cobblr/platform-web";
+import { AnchoredPopover, NumberStepper, useRoleAtLeast, usePageTitle, usePageWidth, useToast, Modal, useFieldDraft, NfcTags, isWebNfcAvailable, type NfcTarget, QueryError } from "@cobblr/platform-web";
 import { PRINTER_MANAGERS } from "@cobblr/platform-contract/org-roles";
 import { useLabels } from "./context";
 import { BrowsePanel } from "./BrowsePanel";
@@ -158,6 +158,7 @@ export function QueuePage() {
   const isBleDefault =
     defaultPrinter?.driver === "browser-bluetooth" || defaultPrinter?.driver === "browser-serial";
   const [targetMenuOpen, setTargetMenuOpen] = useState(false);
+  const targetButton = useRef<HTMLButtonElement>(null);
   // One source of truth for which toolbar parts show. The sheet/label pickers and
   // the browser Print button share `sheetControls`/`browserPrint` so they can never
   // be gated apart again (the regression: no printer hid the pickers but kept Print,
@@ -969,13 +970,14 @@ export function QueuePage() {
           // (⌘P). The active target drives the whole toolbar — media funnel, print
           // button, preview — so switching to System print unlocks all media and
           // needs no "forget" (PM220S stays saved). See §defaultPrinter above.
-          <div className="relative">
-            {targetMenuOpen && (
-              <button aria-hidden tabIndex={-1} className={BACKDROP_LAYER_CLASS + " z-10 cursor-default"} onClick={() => setTargetMenuOpen(false)} />
-            )}
+          <div className="min-w-0 max-w-full">
             <button
+              ref={targetButton}
+              type="button"
+              aria-haspopup="menu"
+              aria-expanded={targetMenuOpen}
               onClick={() => setTargetMenuOpen((v) => !v)}
-              className="relative z-20 rounded-md border border-line dark:border-slate-600 hover:border-accent text-content dark:text-mortar-200 text-sm px-2.5 py-2 transition flex items-center gap-1.5"
+              className="rounded-md border border-line dark:border-slate-600 hover:border-accent text-content dark:text-mortar-200 text-sm px-2.5 py-2 transition flex max-w-full items-center gap-1.5"
               title="Where to print - a saved printer, or the system print dialog (⌘P)"
             >
               {defaultPrinter ? (
@@ -987,7 +989,7 @@ export function QueuePage() {
               ) : (
                 <Monitor size={14} className="text-faint" />
               )}
-              <span className="font-medium max-w-[10rem] truncate">{defaultPrinter ? printerDisplayName(defaultPrinter.name) : "System print"}</span>
+              <span className="font-medium min-w-0 max-w-[10rem] truncate">{defaultPrinter ? printerDisplayName(defaultPrinter.name) : "System print"}</span>
               {isBleDefault && (
                 <span
                   className={`w-1.5 h-1.5 rounded-full ${bleLive ? "bg-emerald-500" : "bg-slate-400 dark:bg-slate-600"}`}
@@ -997,7 +999,7 @@ export function QueuePage() {
               <ChevronDown size={13} className="text-faint" />
             </button>
             {targetMenuOpen && (
-              <div className="absolute left-0 z-20 mt-1.5 w-max min-w-[252px] max-w-[calc(100vw-3rem)] rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 shadow-xl p-1.5">
+              <AnchoredPopover anchor={targetButton} onClose={() => setTargetMenuOpen(false)} aria-label="Where to print" data-testid="print-target-menu" className="w-max min-w-[252px] rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 shadow-xl p-1.5">
                 <TargetItem
                   icon={<Monitor size={15} />}
                   title="System print"
@@ -1057,7 +1059,7 @@ export function QueuePage() {
                   />
                 )}
                 </>}
-              </div>
+              </AnchoredPopover>
             )}
           </div>
         )}

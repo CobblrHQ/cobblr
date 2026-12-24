@@ -67,7 +67,7 @@ export function ActualSizeControl({
           <div className="relative shrink-0" style={{ height: 28, width: rulerW + 30 }}>
             <div
               ref={rulerRef}
-              className="absolute left-0 top-1 rounded-sm border border-line dark:border-slate-500 bg-surface dark:bg-slate-900"
+              className="absolute left-0 top-1 rounded-sm border border-line dark:border-slate-500 bg-surface dark:bg-slate-900" // PHONE-MENU: a ruler of a few real centimetres, sized by its style; text size does not change it
               style={{ width: rulerW, height: 15 }}
             >
               {Array.from({ length: RULER_CM + 1 }, (_, cm) => {

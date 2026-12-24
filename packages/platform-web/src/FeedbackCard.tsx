@@ -281,6 +281,18 @@ export function FeedbackCard({
             ))}
         </div>
       )}
+      {!!f.owner_replies?.length && (
+        <ul className="space-y-1 text-xs" aria-label="Replies sent on your word">
+          {f.owner_replies.map((r) => (
+            <li key={r.at} className="rounded border border-line dark:border-slate-700 p-2 break-words">
+              <div className="text-faint dark:text-slate-500">
+                Sent by {r.token}, {new Date(r.at).toLocaleString()}, on your words: "{r.owner_go}"
+              </div>
+              <div className="text-content dark:text-mortar-200 whitespace-pre-wrap">{r.message}</div>
+            </li>
+          ))}
+        </ul>
+      )}
       {f.followups?.length > 0 && (
         <div className="border-l-2 border-indigo-300 dark:border-indigo-700 pl-2.5 space-y-1.5">
           <div className="text-[10px] uppercase tracking-wide text-faint dark:text-slate-500">

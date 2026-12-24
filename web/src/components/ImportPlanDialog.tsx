@@ -12,6 +12,7 @@ import { Modal, downloadBlob, useToast } from "@cobblr/platform-web";
 import { FLOORPLAN_PROMPT, problemSentence, readFloorplanFile, type FloorplanContainerT, type FloorplanRoomT } from "@cobblr/platform-contract/floorplan-format";
 import { ApiError, api, type FloorplanImportResult } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 const pct = (v: number, total: number) => `${(v / total) * 100}%`;
 
@@ -216,10 +217,9 @@ export function PlanFileButtons({ slug, exportId, exportName }: { slug: string; 
         type="button"
         className={btn}
         onClick={async () => {
-          try {
-            await navigator.clipboard.writeText(FLOORPLAN_PROMPT);
+          if (await copyText(FLOORPLAN_PROMPT)) {
             toast.success("Copied. Paste it into any AI, answer its questions, and import what it gives you.");
-          } catch {
+          } else {
             toast.error("Could not copy here. The prompt is in the docs: A floor plan as one file.");
           }
         }}

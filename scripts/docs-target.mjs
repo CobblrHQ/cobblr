@@ -113,6 +113,13 @@ export function listHeadings(text) {
   return headingLines(text).map((h) => h.text);
 }
 
+/** Why an entry's staged docs must wait although its code is live
+ *  (`docs_hold: <why>`), or null. An empty reason still holds: the safe reading. */
+export function docsHold(frontmatter) {
+  const m = String(frontmatter).match(/^docs_hold:[ \t]*(.*)$/m);
+  return m ? m[1].trim() || "no reason given" : null;
+}
+
 /** A staged blurb is one short note for one feature, written under docs/. */
 export const MAX_DOCS_BLURB_LINES = 15;
 export const MAX_DOCS_BLURB_BYTES = 4000;

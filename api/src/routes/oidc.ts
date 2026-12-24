@@ -13,6 +13,7 @@
 //   DELETE /me/oidc/:slug             unlink, never the last way in
 //   /super-admin/sign-in/…            the operator's providers and the
 //                                     password switch
+import { ownProofRefusal, refusedWithoutProof } from "../auth/own-proof.js";
 import { productName } from "../platform/product-name.js";
 import { Router, type Request } from "express";
 import { z } from "zod";
@@ -172,6 +173,9 @@ oidcMeRouter.post("/me/oidc/:slug/link", requireAuth, async (req, res, next) => 
     if (req.session!.auth_method !== "session" || req.session!.share_view || req.session!.app_scope) {
       return void res.status(403).json({ error: { code: "needs_you", message: "Linking a sign-in needs you, signed in yourself." } });
     }
+    // A linked provider signs in from then on, so linking takes proof.
+    const unproven = await ownProofRefusal(req.session!, typeof req.body?.current_password === "string" ? req.body.current_password : undefined);
+    if (unproven) return void res.status(unproven.status).json({ error: { code: unproven.code, message: unproven.message } });
     const p = await provider(String(req.params.slug));
     if (!p) return void res.status(404).json({ error: { code: "not_found", message: "That way of signing in is not set up here." } });
     res.json({ url: await startLogin(p, "link", req.session!.id, redirectUri(req)) });
@@ -245,6 +249,8 @@ oidcAdminRouter.post("/providers", replayAccountWrite, async (req, res, next) =>
   try {
     const b = ProviderBody.safeParse(req.body);
     if (!b.success) return void res.status(400).json({ error: { code: "invalid_body", message: b.error.issues[0]?.message ?? "Check the provider's settings.", details: b.error.issues } });
+    // A provider decides who signs in and as what.
+    if (await refusedWithoutProof(req, res)) return;
     const { client_secret, group_roles, ...rest } = b.data;
     const taken = await meta.selectFrom("oidc_providers").select("id").where("slug", "=", rest.slug).executeTakeFirst();
     if (taken) return void res.status(409).json({ error: { code: "slug_taken", message: "Another provider uses that short name." } });
@@ -268,7 +274,14 @@ oidcAdminRouter.patch("/providers/:id", async (req, res, next) => {
   try {
     const b = ProviderBody.partial().safeParse(req.body);
     if (!b.success) return void res.status(400).json({ error: { code: "invalid_body", message: b.error.issues[0]?.message ?? "Check the provider's settings.", details: b.error.issues } });
+    // A provider decides who signs in and as what.
+    if (await refusedWithoutProof(req, res)) return;
     const { client_secret, group_roles, ...rest } = b.data;
+    // The links people made are to the old issuer's accounts.
+    const was = await meta.selectFrom("oidc_providers").select("issuer").where("id", "=", String(req.params.id)).executeTakeFirst();
+    if (was && rest.issuer !== undefined && rest.issuer !== was.issuer) {
+      return void res.status(409).json({ error: { code: "issuer_is_fixed", message: "To use a different issuer, add a new provider instead." } });
+    }
     const row = await meta
       .updateTable("oidc_providers")
       .set({
@@ -323,6 +336,7 @@ oidcAdminRouter.put("/password", async (req, res, next) => {
   try {
     const b = z.object({ on: z.boolean() }).safeParse(req.body);
     if (!b.success) return void res.status(400).json({ error: { code: "invalid_body", message: "Say on or off." } });
+    if (await refusedWithoutProof(req, res)) return;
     const out = await setPasswordSignIn(b.data.on);
     if (!out.ok) return void res.status(409).json({ error: { code: "no_admin_through_provider", message: out.message } });
     res.json({ password_signin: b.data.on });

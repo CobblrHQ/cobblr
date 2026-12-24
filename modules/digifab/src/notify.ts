@@ -12,6 +12,7 @@
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "./db.js";
+import { familyStoredPicture } from "./core/families.js";
 
 export type PrintNotifyKind = "started" | "progress" | "completed" | "failed";
 
@@ -51,9 +52,11 @@ export async function notifyPrint(
   },
 ): Promise<void> {
   let machineName = o.device;
+  let connectionId: string | null = null;
   try {
     const db = await platform().tenants.getDb(orgId) as Kysely<DigifabDB>;
     const job = await db.selectFrom("digifab_jobs").select(["linked_machine_id", "connection_id"]).where("id", "=", o.jobId).executeTakeFirst();
+    connectionId = job?.connection_id ?? null;
     const link = job?.connection_id && o.device
       ? await db.selectFrom("digifab_device_links").select(["machine_id", "machine_label"])
         .where("connection_id", "=", job.connection_id).where("remote_device_id", "=", o.device).executeTakeFirst()
@@ -94,6 +97,9 @@ export async function notifyPrint(
     },
   };
 
+  // The bell carries the same stored picture the post does: the printer's camera, kept in the file store, never its address.
+  const picture = connectionId && o.device ? await familyStoredPicture(orgId, connectionId, o.device) : null;
+
   const eventType = `digifab.print.${o.kind}`;
   const members = await platform().notifications.orgMemberIds(orgId).catch(() => [] as string[]);
   // The job's own detail (its kind's detailRoute), in the workspace it is in.
@@ -111,6 +117,7 @@ export async function notifyPrint(
           entityType: "digifab:job",
           entityId: o.jobId,
           payload,
+          ...(picture ? { picture: { path: picture, alt: "print" } } : {}),
         })
         .catch(() => {}),
     ),
@@ -121,3 +128,4 @@ export async function notifyPrint(
 export function progressBucket(p: number | null | undefined): number {
   return Math.floor(Math.min(0.999, Math.max(0, p ?? 0)) * 4);
 }
+

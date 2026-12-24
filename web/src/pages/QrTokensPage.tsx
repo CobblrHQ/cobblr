@@ -13,6 +13,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { LinkInput, useConfirm, useToast, usePageTitle, downloadBlob, EntityChip, WorkspaceLink, QueryError } from "@cobblr/platform-web";
 import { readTypedLink } from "@cobblr/platform-contract/typed-link";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 /** The kind an action label's token names: the label itself, not a record. */
 const ACTION_LABEL_KIND = "labels:action-label";
@@ -268,8 +269,7 @@ export function QrTokensPage({ embedded = false }: { embedded?: boolean } = {}) 
                   <button
                     aria-label="Copy scan URL"
                     onClick={() => {
-                      void navigator.clipboard.writeText(scanUrl);
-                      toast.success("Scan URL copied");
+                      void copySaying(toast, scanUrl, "Scan URL copied");
                     }}
                     className="text-faint hover:text-accent transition p-1"
                     title="Copy scan URL"

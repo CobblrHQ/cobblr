@@ -21,8 +21,8 @@ export async function pruneOperatorLog(now = new Date()): Promise<{ sessions: nu
   return { sessions: Number(sessions.numDeletedRows), actions: Number(actions.numDeletedRows) };
 }
 
-/** Write what an operator removed from the console. The name is kept only for a workspace. */
-export async function recordOperatorAction(a: { operatorUserId: string; action: "workspace_deleted" | "user_deleted"; subjectKind: "workspace" | "user"; subjectId: string; subjectName?: string | null }): Promise<void> {
+/** Write what an operator did from the console or the server. The name is kept only for a workspace. */
+export async function recordOperatorAction(a: { operatorUserId: string; action: "workspace_deleted" | "user_deleted" | "temporary_password"; subjectKind: "workspace" | "user"; subjectId: string; subjectName?: string | null }): Promise<void> {
   await meta
     .insertInto("operator_actions")
     .values({ operator_user_id: a.operatorUserId, action: a.action, subject_kind: a.subjectKind, subject_id: a.subjectId, subject_name: a.subjectName ?? null })

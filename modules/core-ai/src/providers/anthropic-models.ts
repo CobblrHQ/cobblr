@@ -20,7 +20,7 @@
 
 // EGRESS-FILE: vendor-fixed - the provider's API address, written in the code
 import type { AiCapability } from "@cobblr/platform-contract";
-import type { AiListedModel, AiModelCatalog } from "@cobblr/platform-contract/ai-models";
+import { declareModelCatalog, type AiListedModel, type AiModelCatalog } from "@cobblr/platform-contract/ai-models";
 
 export const ANTHROPIC_MODELS_URL = "https://api.anthropic.com/v1/models";
 
@@ -206,7 +206,7 @@ export function anthropicListed(pages: readonly ListedPage[]): AiListedModel[] {
   return [...out.values()];
 }
 
-export const anthropicCatalog: AiModelCatalog = {
+export const anthropicCatalog: AiModelCatalog = declareModelCatalog("anthropic", {
   parse(id) {
     const m = ID.exec(anthropicAlias(id));
     if (!m) return null;
@@ -243,7 +243,7 @@ export const anthropicCatalog: AiModelCatalog = {
     return anthropicListed(pages);
   },
   fallback: ANTHROPIC_FALLBACK_MODELS,
-};
+});
 
 /** The adapter's per-job declaration, derived from the fallback and the
  *  rules: what a surface with no listing at hand offers, and the default

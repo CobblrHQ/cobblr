@@ -80,7 +80,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
   useEffect(() => {
     const el = box.current;
     if (!el || type !== "number") return;
-    const bad = text.trim() !== "" && said.value === null ? "Type a number" : said.value !== null && lo !== undefined && said.value < lo ? `At least ${writeLocaleNumber(lo, locale)}` : said.value !== null && hi !== undefined && said.value > hi ? `At most ${writeLocaleNumber(hi, locale)}` : "";
+    const bad = text.trim() !== "" && said.value === null ? (/["″”'′’/]|\bin(ch)?/i.test(text) ? "Write the number in this field's own unit, without fractions or inch marks" : "Type a number") : said.value !== null && lo !== undefined && said.value < lo ? `At least ${writeLocaleNumber(lo, locale)}` : said.value !== null && hi !== undefined && said.value > hi ? `At most ${writeLocaleNumber(hi, locale)}` : "";
     el.setCustomValidity(bad);
   });
 
@@ -125,7 +125,8 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
           onChange?.(event(next));
         }}
         onBlur={() => {
-          setEditing(false);
+          // 3/4" stays to be put right: taken away, nobody would know it was not saved. A half-typed "3," is only unfinished.
+          setEditing(said.value === null && /[^\d.,\s+−–-]/.test(text));
           const read = readLocaleNumber(text, locale).value;
           // Not a number: what the box held before comes back, and that is what the page hears.
           onBlur?.(event(text.trim() === "" ? "" : read === null ? outside : String(read)));

@@ -76,6 +76,16 @@ export interface VocabularyCapability extends Base {
 export const CAPABILITIES: Capability[] = [
   {
     kind: "owns",
+    id: "clipboard:one-copy-that-tells-the-truth",
+    what: "putting text on the clipboard, and saying whether it got there, is copyText",
+    why: "navigator.clipboard does not exist on a page opened over http, which is how a home server is opened: forty buttons called it themselves, many said Copied whatever happened, and a token shown once was lost (#10075)",
+    owner: "packages/platform-web/src/copy-text.ts",
+    scope: ["web/src/**/*.ts", "web/src/**/*.tsx", "modules/*/src/**/*.ts", "modules/*/src/**/*.tsx", "packages/platform-web/src/**/*.ts", "packages/platform-web/src/**/*.tsx"],
+    detect: /navigator\s*(?:\?\.|\.)\s*clipboard|execCommand\(\s*["']copy["']/,
+    use: "copySaying(toast, text, \"Copied\") or copyText(text) from @cobblr/platform-web/copy-text",
+  },
+  {
+    kind: "owns",
     id: "dev-mode:one-switch-for-development-behaviour",
     what: "behaviour that exists to make development easy (tokens returned in a response, signup open by default, no rate limits, full error text) is decided by devMode(), the COBBLR_DEV_TOKENS switch, and never by a NODE_ENV comparison",
     why: "NODE_ENV defaulted to development in the base compose file, so a self-hosted server that was never marked production returned password-reset tokens to anyone who asked for them",

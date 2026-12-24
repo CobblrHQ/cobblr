@@ -13,7 +13,7 @@ import { auditSplitSeries, healSplitSeriesWorkspace } from "../../services/split
 import { auditReroute, rerouteWorkspace } from "../../services/reroute-keyword-rows.js";
 import { undoReroutes } from "../../services/reroute-undo.js";
 import { fieldProvenanceOf, scanSourceConflict, type SourceConflict } from "@cobblr/platform-contract/acquisition-source";
-import { TRIAGE_SCAN_CAP, asTheCardReadsIt, destinationTablesFor, liveTablesFor, scanViewerFor } from "./shared.js";
+import { TRIAGE_SCAN_CAP, asTheCardReadsIt, asTheyStandFor, destinationTablesFor, liveTablesFor, scanViewerFor } from "./shared.js";
 
 export const queueRouter = Router({ mergeParams: true });
 
@@ -35,7 +35,7 @@ queueRouter.get(
       .orderBy("id", "desc")
       .execute();
     const canInstall = roleSatisfies((req as unknown as { tenant?: { role: string } }).tenant?.role as "owner", ["owner", "admin"]);
-    res.json(scannerQueue(rows, await destinationTablesFor(req), await liveTablesFor(req), { canInstall }));
+    res.json(scannerQueue(await asTheyStandFor(req, rows), await destinationTablesFor(req), await liveTablesFor(req), { canInstall }));
   }),
 );
 

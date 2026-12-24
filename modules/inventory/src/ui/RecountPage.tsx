@@ -14,6 +14,7 @@ import { useInventory } from "./context";
 import { placeChoices } from "./BulkMoveToPlace";
 import { RecountFinish } from "./RecountFinish";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 type Answer =
   | { kind: "matched"; title: string }
@@ -266,7 +267,7 @@ export function RecountPage() {
           <span className="min-w-0 flex-1">More hands: open this recount on another signed-in phone, or set a scan station to it in the station's settings. A thing is never counted twice.</span>
           <button
             type="button"
-            onClick={() => void navigator.clipboard?.writeText(window.location.href).then(() => toast.success("Link copied."), () => toast.error("The link could not be copied."))}
+            onClick={() => void copySaying(toast, window.location.href, "Link copied.")}
             className="min-h-11 rounded-md border border-line dark:border-slate-600 px-3 text-xs"
           >
             Copy link

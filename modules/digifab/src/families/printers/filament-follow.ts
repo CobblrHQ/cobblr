@@ -10,15 +10,18 @@
 // followTrays is the rule, over ports (what was read last, what is loaded, how
 // to move a spool, how to ask); followPrinterFilament binds it to the tenant.
 
-import { platform, NOTIFICATION_INBOX_PATH } from "@cobblr/platform-contract";
+import { platform } from "@cobblr/platform-contract";
+import { nameColour } from "@cobblr/platform-contract/colour";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { readTrays, nearColor, type TrayReading } from "./bambu/tray-reading.js";
 import { loadedOn, MACHINE_KIND } from "./loaded-spools.js";
+import { answerHolds, askAbout, claimSettled, closeOpen, isAmsSlot, lastLoadedHere, lastLoadedSlots, releaseAnswer, standingAnswers, type OpenQuestion } from "./slot-questions.js";
 import { purgeOnLoad } from "./purge-prime.js";
 import { loadedSpoolsForMachine } from "./api/printing-profiles.js";
 
 const THING_KIND = "inventory:part";
+export const SPOOL_INSTANCE_KIND = "filament:item";
 const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
 /** A spool that could be what a tray now holds. */
@@ -34,6 +37,17 @@ export interface Candidate {
   opened: string | null;
   /** The machine it is loaded on now, when it is on one. */
   onMachine: string | null;
+  /** When it was last said to be on THIS printer, ISO: "the last ones loaded there". */
+  lastHere?: string | null;
+  /** The slot it was last said to be in on THIS printer. */
+  lastSlot?: string | null;
+  /** What tells identical spools apart: the number to write on it, its barcode, what a full one weighs, where it is. */
+  assetId?: number | null;
+  upc?: string | null;
+  fullG?: number | null;
+  where?: string | null;
+  /** The spool's own photo, when it has one. */
+  image?: string | null;
 }
 
 export interface Question {
@@ -43,10 +57,15 @@ export interface Question {
   /** Why it is asked: a tray that changed, or a print whose file named another filament. */
   why: "tray" | "print";
   candidates: Candidate[];
+  /** At least one candidate agrees with the colour the printer is set to. When
+   *  none does, the words say so: the colour is a setting, not a sensor. */
+  colorMatched: boolean;
+  /** Something is in the tray but the printer has not been told what (a tray that is present with no type set). */
+  undefinedTray?: boolean;
 }
 
 export interface FollowPorts {
-  previous(): Promise<Map<string, { type: string | null; color: string | null }>>;
+  previous(): Promise<Map<string, { type: string | null; color: string | null; present?: boolean | null }>>;
   remember(readings: TrayReading[]): Promise<void>;
   /** The printer has at least this many slots (an AMS makes it four or five). */
   ensureSlots(n: number): Promise<void>;
@@ -55,6 +74,14 @@ export interface FollowPorts {
   load(partId: string, slot: string): Promise<void>;
   candidates(type: string, color: string | null): Promise<Candidate[]>;
   ask(q: Question): Promise<void>;
+  /** The answers a person gave that still stand, by slot. */
+  standing?(): Promise<Map<string, { partId: string; material: string | null }>>;
+  /** The slot read empty or changed material: its answer binds no more. */
+  release?(slot: string): Promise<void>;
+  /** The slot's question is moot: it read empty, or one spool fits. */
+  closeQuestion?(slot: string, how: "cleared" | "matched"): Promise<void>;
+  /** After a report: send the cards whose reading has stood still. */
+  settle?(): Promise<void>;
   /** A spool just loaded: the printer purges some of it (purge-prime.ts). */
   purge?(partId: string, slot: string): Promise<void>;
 }
@@ -84,31 +111,92 @@ export function rankCandidates(tray: { type: string; color: string | null }, spo
   return [...pool].sort((a, b) => open(a) - open(b) || (Date.parse(b.opened ?? "") || 0) - (Date.parse(a.opened ?? "") || 0) || a.name.localeCompare(b.name));
 }
 
+/** Every spool a person might mean when nothing says what it is: the ones last on this printer first, then the
+ *  most recently used or opened anywhere, open before sealed, and one on another printer last. */
+export function rankRecent(spools: readonly Candidate[], thisMachine: string): Candidate[] {
+  const key = (s: Candidate) => [!s.onMachine || s.onMachine === thisMachine ? 0 : 1, s.lastHere ? 0 : 1, s.state === "open" ? 0 : 1] as const;
+  return spools.filter((s) => s.state !== "empty" && s.gramsLeft !== 0).sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! - kb[i]!;
+    return (Date.parse(b.lastHere ?? "") || 0) - (Date.parse(a.lastHere ?? "") || 0) || (Date.parse(b.opened ?? "") || 0) - (Date.parse(a.opened ?? "") || 0) || a.name.localeCompare(b.name);
+  });
+}
+
+/** A tray set to PLA is offered a PLA+ spool, and one with no material recorded, after the exact ones: the printer
+ *  has no PLA+ setting, and a spool nobody typed a material for may well be PLA. Only offered, never loaded by
+ *  itself (agrees() and rankCandidates() stay exact). */
+export function isLooser(tray: { type: string }, s: { material: string | null }): boolean {
+  if (norm(tray.type) !== "pla") return false;
+  return norm(s.material) === "pla+" || !norm(s.material);
+}
+
+/** The spools to put on a question card: same material only, the ones that
+ *  agree with the colour first, one on another printer last, then open before
+ *  sealed, then (on an AMS slot) the spool last in THAT slot, then the last ones loaded on this printer, then newest opened. A
+ *  used-up spool is never offered. Colour never rules a spool out here: it is
+ *  the printer's setting. */
+export function rankForQuestion(tray: { type: string; color: string | null }, spools: readonly Candidate[], thisMachine: string, amsSlot: string | null = null): Candidate[] {
+  const same = spools.filter((s) => s.state !== "empty" && s.gramsLeft !== 0 && (norm(s.material) === norm(tray.type) || isLooser(tray, s)));
+  const key = (s: Candidate) => [isLooser(tray, s) ? 1 : 0, agrees(s, tray) ? 0 : 1, !s.onMachine || s.onMachine === thisMachine ? 0 : 1, s.state === "open" ? 0 : 1, amsSlot && s.lastSlot === amsSlot ? 0 : 1] as const;
+  return [...same].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i]! - kb[i]!;
+    return (Date.parse(b.lastHere ?? "") || 0) - (Date.parse(a.lastHere ?? "") || 0) || (Date.parse(b.opened ?? "") || 0) - (Date.parse(a.opened ?? "") || 0) || a.name.localeCompare(b.name);
+  });
+}
+
 export async function followTrays(readings: readonly TrayReading[], ports: FollowPorts, thisMachine: string): Promise<Move[]> {
   if (!readings.length) return [];
   const moves: Move[] = [];
   const before = await ports.previous();
   await ports.ensureSlots(Math.max(...readings.map((r) => Number(r.slot))));
   const loaded = await ports.loaded();
+  const standing = (await ports.standing?.()) ?? new Map<string, { partId: string; material: string | null }>();
   for (const r of readings) {
     const was = before.get(r.slot);
     if (!was) { moves.push({ kind: "remembered", slot: r.slot }); continue; }
-    if ((was.type ?? null) === r.type && (was.color ?? null) === r.color) continue;
+    // Only a CHANGE is news. "Is anything in it" turning from unknown (a printer's first report since an update or a
+    // restart) to known is the record catching up, never a change: nothing moves, nothing asks.
+    if ((was.type ?? null) === r.type && (was.color ?? null) === r.color && ((was.present ?? null) === null || (was.present ?? null) === (r.present ?? null))) continue;
     const here = loaded.find((l) => l.slot === r.slot);
+    // In the tray, not yet defined on the printer: a spool is loaded and nothing says which. Not an empty slot.
+    if (!r.type && r.present === true) {
+      const said = standing.get(r.slot);
+      if (said && answerHolds({ ...said, material: null }, here?.partId, "-")) continue;
+      const all = await ports.candidates("", null);
+      await ports.ask({ slot: r.slot, type: "", color: null, why: "tray", candidates: rankRecent(all, thisMachine), colorMatched: false, undefinedTray: true });
+      moves.push({ kind: "asked", slot: r.slot, candidates: all.length });
+      continue;
+    }
     if (!r.type) {
+      await ports.release?.(r.slot);
+      await ports.closeQuestion?.(r.slot, "cleared");
       if (here) { await ports.unload(here.partId); moves.push({ kind: "unloaded", slot: r.slot, partId: here.partId }); }
       continue;
     }
-    if (here && agrees(here, r)) continue;
-    // What was in the slot is not what the tray says now: it is off the printer.
-    if (here) { await ports.unload(here.partId); moves.push({ kind: "unloaded", slot: r.slot, partId: here.partId }); }
-    const found = rankCandidates({ type: r.type, color: r.color }, await ports.candidates(r.type, r.color), thisMachine);
-    const exact = found.length === 1 ? found[0]! : null;
-    if (exact) { await ports.load(exact.id, r.slot); await ports.purge?.(exact.id, r.slot); moves.push({ kind: "loaded", slot: r.slot, partId: exact.id }); continue; }
-    await ports.ask({ slot: r.slot, type: r.type, color: r.color, why: "tray", candidates: found });
-    moves.push({ kind: "asked", slot: r.slot, candidates: found.length });
+    // A person said which spool this is: the printer's colour setting is not a sensor and never unloads it.
+    // The answer binds until the slot reads empty or its material changes.
+    // The external holder keeps the last setting with nothing on it: any CHANGE of its setting ends an answer, and a
+    // reading there never loads a spool by itself, even with one exact match (it asks).
+    const ext = r.source === "ext";
+    const said = standing.get(r.slot);
+    if (said) {
+      if (!ext && answerHolds(said, here?.partId, r.type)) continue;
+      await ports.release?.(r.slot);
+    }
+    if (here && agrees(here, r)) { await ports.closeQuestion?.(r.slot, "matched"); continue; }
+    // What was in the slot is not what the tray says now. Colour, material and name are never an identity (two
+    // spools can look the same), so nothing is taken off, loaded or purged on a guess: the person is asked, and the
+    // spool they chose stays until they answer. (An identity the printer reads from the spool itself, matched to one
+    // spool record, is the only thing that could move one; no spool record carries one yet.)
+    const all = await ports.candidates(r.type, r.color);
+    const found = rankCandidates({ type: r.type, color: r.color }, all, thisMachine);
+    const offered = rankForQuestion({ type: r.type, color: r.color }, all, thisMachine, r.source.startsWith("ams") ? r.slot : null);
+    await ports.ask({ slot: r.slot, type: r.type, color: r.color, why: "tray", candidates: offered, colorMatched: found.length > 0 });
+    moves.push({ kind: "asked", slot: r.slot, candidates: offered.length });
   }
   await ports.remember([...readings]);
+  await ports.settle?.();
   return moves;
 }
 
@@ -118,8 +206,9 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
  *  the spool, else its filament type (the instance-of link), as the print
  *  check reads them. */
 export async function spoolCandidates(orgId: string): Promise<Candidate[]> {
-  const page = await platform().entities.listAll(orgId, THING_KIND, { filter: { instance: "filament" } }, { role: "owner" } as never).catch(() => null);
-  const spools = (page?.items ?? []).filter((e) => !e.instance || e.instance === "filament");
+  // A named instance is its own kind (`<instance>:item`); the base kind lists nothing of it.
+  const page = await platform().entities.listAll(orgId, SPOOL_INSTANCE_KIND, {}, { role: "owner" } as never).catch(() => null);
+  const spools = page?.items ?? [];
   if (!spools.length) return [];
   const links = await platform().pairings.findBySources({ orgId, sourceKind: THING_KIND, sourceIds: spools.map((s) => s.id), targetKind: THING_KIND, relationshipKind: "instance-of" }).catch(() => []);
   const typeOf = new Map(links.map((l) => [l.sourceId, l.targetId]));
@@ -142,16 +231,27 @@ export async function spoolCandidates(orgId: string): Promise<Candidate[]> {
       gramsLeft: stock.unit === "g" ? left : null,
       opened: typeof when === "string" || when instanceof Date ? new Date(when as string).toISOString() : null,
       onMachine: null,
+      assetId: typeof s.fields.asset_id === "number" ? s.fields.asset_id : Number.isFinite(Number(s.fields.asset_id)) && s.fields.asset_id != null ? Number(s.fields.asset_id) : null,
+      image: typeof s.fields.image_path === "string" && s.fields.image_path ? s.fields.image_path : null,
+      upc: typeof md.upc === "string" && md.upc.trim() ? md.upc.trim() : null,
+      fullG: Number(md.initial_g) > 0 ? Number(md.initial_g) : null,
     };
   });
 }
 
 /** Which of these are loaded on a printer (any), so a free spool is preferred. */
-async function placeOn(orgId: string, list: Candidate[]): Promise<Candidate[]> {
+export async function placeOn(orgId: string, list: Candidate[]): Promise<Candidate[]> {
   const out: Candidate[] = [];
+  const names = new Map<string, string | null>();
   for (const c of list) {
     const home = await platform().placement.containerOf({ orgId, containee: { kind: THING_KIND, id: c.id } }).catch(() => null);
-    out.push({ ...c, onMachine: home?.kind === MACHINE_KIND ? home.id : null });
+    let where: string | null = null;
+    if (home) {
+      const key = `${home.kind}:${home.id}`;
+      if (!names.has(key)) names.set(key, (await platform().entities.lookup(orgId, home.kind, home.id).catch(() => null))?.title ?? null);
+      where = names.get(key) ?? null;
+    }
+    out.push({ ...c, onMachine: home?.kind === MACHINE_KIND ? home.id : null, where });
   }
   return out;
 }
@@ -161,15 +261,15 @@ const VIA = "followed the printer's own reading";
 export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, machineId: string): FollowPorts {
   return {
     async previous() {
-      const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color"]).where("connection_id", "=", connId).where("serial", "=", serial).execute();
-      return new Map(rows.map((r) => [r.slot, { type: r.tray_type, color: r.tray_color }]));
+      const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color", "present"]).where("connection_id", "=", connId).where("serial", "=", serial).execute();
+      return new Map(rows.map((r) => [r.slot, { type: r.tray_type, color: r.tray_color, present: r.present }]));
     },
     async remember(readings) {
       for (const r of readings) {
-        await db.insertInto("digifab_tray_readings").values({ connection_id: connId, serial, slot: r.slot, tray_type: r.type, tray_color: r.color })
+        await db.insertInto("digifab_tray_readings").values({ connection_id: connId, serial, slot: r.slot, tray_type: r.type, tray_color: r.color, present: r.present ?? null })
           .onConflict((oc) => oc.columns(["connection_id", "serial", "slot"]).doUpdateSet({
-            tray_type: r.type, tray_color: r.color,
-            changed_at: sql<Date>`case when digifab_tray_readings.tray_type is not distinct from ${r.type} and digifab_tray_readings.tray_color is not distinct from ${r.color} then digifab_tray_readings.changed_at else now() end`,
+            tray_type: r.type, tray_color: r.color, present: r.present ?? null,
+            changed_at: sql<Date>`case when digifab_tray_readings.tray_type is not distinct from ${r.type} and digifab_tray_readings.tray_color is not distinct from ${r.color} and digifab_tray_readings.present is not distinct from ${r.present ?? null} then digifab_tray_readings.changed_at else now() end`,
           })).execute();
       }
     },
@@ -192,41 +292,88 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
     async candidates() {
       return placeOn(orgId, await spoolCandidates(orgId));
     },
-    ask: (q) => askOwner(orgId, machineId, q),
+    ask: async (q) => {
+      // A tray with something in it and no type asks at once (nothing is still changing); a changing colour waits to settle.
+      if (q.undefinedTray) await askNow(db, orgId, machineId, q);
+      else await askAbout(db, machineId, q.slot, { type: q.type, color: q.color });
+    },
+    standing: () => standingAnswers(db, machineId),
+    release: (slot) => releaseAnswer(db, machineId, slot),
+    closeQuestion: (slot, how) => closeOpen(db, machineId, slot, how),
+    settle: async () => { await sendSettledQuestions(db, orgId, machineId); },
     purge: (partId, slot) => purgeOnLoad(db, orgId, machineId, partId, slot),
   };
 }
 
-const colorWords = (hex: string | null) => (hex ? ` ${hex}` : "");
+/** The colour as a person says it ("white"), never as a code. */
+const colourName = (value: string | null) => nameColour(value);
 
-/** Tell the people who hear about this kind. One tap loads a candidate. */
-export async function askOwner(orgId: string, machineId: string, q: Question): Promise<void> {
+/** The page a person answers on: it already knows the printer and the slot. */
+export const slotQuestionPath = (machineId: string, slot: string) => `/station/printer/${machineId}/slot/${slot}`;
+
+/** What the card says, in honest words: the colour is the printer's setting, never its eyes. */
+export function questionWords(p: { printer: string; slot: string; type: string; color: string | null; colorMatched: boolean; candidates: number; why: "tray" | "print" }): { message: string; heading: string; body: string } {
+  const colour = colourName(p.color);
+  const what = [colour, p.type].filter(Boolean).join(" ");
+  if (!p.type) {
+    const h = `Something was loaded in ${p.printer} slot ${p.slot}. What is it?`;
+    const b = "The printer has not been told what it is. Open this and say which spool: scan its barcode, photograph its label, or pick it. Or set it on the printer and Cobblr finds it.";
+    return { message: h, heading: h, body: b };
+  }
+  const heading = `Which spool is on ${p.printer} slot ${p.slot}?`;
+  const lead = p.why === "print" ? `${p.printer} printed in ${what}, and slot ${p.slot} says otherwise.` : `${p.printer} slot ${p.slot} now says ${what}.`;
+  const reading = p.candidates === 0
+    ? `Cobblr has no ${p.type} spool to offer. You can add it from a scan or a photo of its label.`
+    : p.colorMatched || !p.color
+      ? "Open this and say which one it is: scan its barcode, photograph its label, or pick it."
+      : `The printer is set to ${colour}, which matches none of your spools. The colour is a setting on the printer, not something it sees. Open this and say which one is on it: scan its barcode, photograph its label, or pick it.`;
+  const body = `${lead} ${reading}`;
+  return { message: `${heading} ${body}`, heading, body };
+}
+
+/** The spools a question is about, ranked, with when each was last on this printer. */
+async function offeredFor(db: Kysely<DigifabDB>, orgId: string, machineId: string, reading: { type: string; color: string | null } | null, slot: string | null = null): Promise<{ offered: Candidate[]; colorMatched: boolean }> {
+  const here = await lastLoadedHere(db, machineId);
+  const slots = await lastLoadedSlots(db, machineId);
+  const all = (await placeOn(orgId, await spoolCandidates(orgId))).map((c) => ({ ...c, lastHere: here.get(c.id) ?? null, lastSlot: slots.get(c.id) ?? null }));
+  if (!reading) return { offered: rankRecent(all, machineId), colorMatched: false };
+  const offered = rankForQuestion(reading, all, machineId, slot && (await isAmsSlot(db, machineId, slot)) ? slot : null);
+  return { offered, colorMatched: rankCandidates(reading, all, machineId).length > 0 };
+}
+
+/** Tell the people who hear about this kind, ONCE per question: the card opens the page that
+ *  asks. Its one button is "Not now"; answering anywhere closes every copy. */
+async function sendCard(orgId: string, machineId: string, questionId: string, q: Question): Promise<void> {
   const machine = await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null);
-  const printer = machine?.title || "A printer";
-  const what = `${q.type}${colorWords(q.color)}`;
-  const link = await platform().entities.recordAddressForEntity(orgId, MACHINE_KIND, machineId).catch(() => undefined);
-  const lead = q.why === "print" ? `${printer} printed in ${what}, and slot ${q.slot} says otherwise.` : `${printer} slot ${q.slot} now holds ${what}.`;
-  const shown = q.candidates.slice(0, 4);
-  const message = !q.candidates.length
-    ? `${lead} Cobblr has no spool like that. Add one in Filament, then load it on the printer.`
-    : `${lead} Which spool is it?`;
+  const words = questionWords({ printer: machine?.title || "A printer", slot: q.slot, type: q.type, color: q.color, colorMatched: q.colorMatched, candidates: q.candidates.length, why: q.why });
   const members = await platform().notifications.audienceFor(orgId, "digifab.filament.choose").catch(() => [] as string[]);
-  const key = `loaded-ask:${machineId}:${q.slot}:${what}:${q.candidates.map((c) => c.id).join(",")}`;
   await Promise.all(members.map((userId) => platform().notifications.dispatch({
-    orgId, userId, eventType: "digifab.filament.choose", message, module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
-    idempotencyKey: `${key}:${userId}`,
-    link_url: link ?? NOTIFICATION_INBOX_PATH,
-    ...(shown.length ? {
-      actions: shown.map((c, i) => ({
-        id: `load-${i}`,
-        label: `${c.name}${c.gramsLeft != null ? ` (${Math.round(c.gramsLeft)} g)` : ""}`,
-        short: c.name,
-        action: "digifab:load-on-printer",
-        args: { machine_id: machineId, part_id: c.id, slot: q.slot },
-        style: i === 0 ? ("primary" as const) : ("secondary" as const),
-      })),
-    } : {}),
+    orgId, userId, eventType: "digifab.filament.choose", message: words.message, card: { heading: words.heading, body: words.body },
+    module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
+    idempotencyKey: `slot-question:${questionId}:${userId}`,
+    link_url: slotQuestionPath(machineId, q.slot),
+    actions: [{ id: "not-now", label: "Not now", action: SKIP_ACTION, args: { question_id: questionId, machine_id: machineId, slot: q.slot }, style: "secondary" as const }],
   }).catch(() => {})));
+}
+
+export const SKIP_ACTION = "digifab:leave-slot-question";
+
+/** The cards of every question whose reading has stood still. */
+export async function sendSettledQuestions(db: Kysely<DigifabDB>, orgId: string, machineId: string): Promise<number> {
+  const due: OpenQuestion[] = await claimSettled(db, machineId);
+  for (const d of due) {
+    const { offered, colorMatched } = await offeredFor(db, orgId, machineId, d.type ? { type: d.type, color: d.color } : null, d.slot);
+    await sendCard(orgId, machineId, d.id, { slot: d.slot, type: d.type ?? "", color: d.color, why: "tray", candidates: offered, colorMatched, undefinedTray: !d.type });
+  }
+  return due.length;
+}
+
+/** A print whose file named another filament: asked at once (the print is the
+ *  reason, not a tray that might still be changing), still one question per slot. */
+export async function askNow(db: Kysely<DigifabDB>, orgId: string, machineId: string, q: Question): Promise<void> {
+  const open = await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color });
+  const claimed = await db.updateTable("digifab_slot_questions").set({ asked_at: new Date() }).where("id", "=", open.id).where("asked_at", "is", null).returning("id").executeTakeFirst();
+  if (claimed) await sendCard(orgId, machineId, open.id, q);
 }
 
 /** Follow one printer's report. A printer with no machine link is not followed. */

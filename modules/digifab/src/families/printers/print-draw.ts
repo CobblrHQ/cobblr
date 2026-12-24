@@ -22,7 +22,7 @@ import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { loadedSpoolsForMachine } from "./api/printing-profiles.js";
-import { agrees, askOwner, spoolCandidates, rankCandidates } from "./filament-follow.js";
+import { agrees, askNow, spoolCandidates, rankCandidates, rankForQuestion } from "./filament-follow.js";
 
 const THING_KIND = "inventory:part";
 export const PRINT_SOURCE = "digifab:print";
@@ -256,8 +256,8 @@ export function tenantDrawPorts(db: Kysely<DigifabDB>, orgId: string, connId: st
       return result.ok ? { ok: true } : { ok: false, skipped: result.skipped, error: result.error };
     },
     async ask(machineId, m) {
-      const found = rankCandidates({ type: m.type, color: m.color }, await spoolCandidates(orgId), machineId);
-      await askOwner(orgId, machineId, { slot: m.slot, type: m.type, color: m.color, why: "print", candidates: found });
+      const all = await spoolCandidates(orgId);
+      await askNow(db, orgId, machineId, { slot: m.slot, type: m.type, color: m.color, why: "print", candidates: rankForQuestion({ type: m.type, color: m.color }, all, machineId), colorMatched: rankCandidates({ type: m.type, color: m.color }, all, machineId).length > 0 });
     },
     primeGrams: async (machineId) => (await purgeSettings(db, machineId)).prime_g,
     takePrime: (partId, grams, key) => takeOffSpool(orgId, partId, grams, "prime", "Prime line", `${connId}:${serial}:${key}`),

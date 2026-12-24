@@ -32,6 +32,8 @@ function worth(base: Counts | undefined, rows: ReadonlyArray<Counts>): string | 
   return text ? `${text} in stock${left.length ? `, not counting ${left.join(", ")}` : ""}` : null;
 }
 
+const listOf = (name: string) => (name === "inventory" ? "/inventory" : `/instances/${encodeURIComponent(name)}`);
+
 function InventoryDashboardWidget({ slug, getToken }: DashboardWidgetProps) {
   const base = useQuery({
     queryKey: ["dash-inv-base", slug],
@@ -60,6 +62,8 @@ function InventoryDashboardWidget({ slug, getToken }: DashboardWidgetProps) {
   const low = (base.data?.low ?? 0) + rows.reduce((n, r) => n + r.low, 0);
   const out = (base.data?.out ?? 0) + rows.reduce((n, r) => n + (r.out ?? 0), 0);
   const biggest = [...rows].sort((a, b) => b.total - a.total)[0];
+  // The number opens what it counted, so only where one list holds all of it.
+  const outIn = [{ name: "inventory", out: base.data?.out ?? 0 }, ...rows].filter((r) => (r.out ?? 0) > 0);
   return <DashboardTile
     to={(base.data?.total ?? 0) > 0 || !biggest ? "/inventory" : `/instances/${encodeURIComponent(biggest.name)}`}
     icon={Package} label="inventory" primary={ready ? total : "…"}
@@ -67,6 +71,7 @@ function InventoryDashboardWidget({ slug, getToken }: DashboardWidgetProps) {
     secondary={failed ? "Couldn't load totals" : !ready ? "Loading totals" : low > 0 || out > 0
       ? <span className="text-ember-600 dark:text-ember-500">{shortOf(low, out)}</span>
       : [rows.length > 0 ? rows.map((r) => r.label).join(" · ") : "all stocked", worth(base.data, rows)].filter(Boolean).join(" · ")}
+    secondaryTo={ready && low === 0 && outIn.length === 1 ? `${listOf(outIn[0]!.name)}?out_of_stock=1` : undefined}
   />;
 }
 
@@ -124,7 +129,8 @@ function PlainInstanceTile({ slug, getToken, instance }: DashboardWidgetProps) {
   if (!instance) return null;
   const d = q.isError ? undefined : q.data;
   return <DashboardTile
-    to={isDefault ? "/inventory" : `/instances/${encodeURIComponent(name)}`}
+    to={listOf(name)}
+    secondaryTo={d && d.low === 0 && (d.out ?? 0) > 0 ? `${listOf(name)}?out_of_stock=1` : undefined}
     icon={Package} label={instance.display_name} primary={d?.total ?? "…"}
     empty={!!d && d.total === 0} attention={!!d && (d.low > 0 || (d.out ?? 0) > 0)}
     secondary={q.isError ? "Couldn't load totals" : !d ? "Loading totals" : d.low > 0 || (d.out ?? 0) > 0

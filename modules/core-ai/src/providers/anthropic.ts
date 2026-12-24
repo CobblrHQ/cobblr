@@ -31,7 +31,7 @@ export function register(): void {
     label: "Anthropic (Claude)",
     company: "Anthropic",
     describeCredentials: () => ({
-      api_key: { label: "API key (usually starts with sk-ant-)", secret: true },
+      api_key: { label: "API key (usually starts with sk-ant-)", secret: true, starts_with: ["sk-ant-"] },
     }),
     // Paid, so it sits below the two free options rather than above them.
     rank: 30,
@@ -348,6 +348,7 @@ export async function callAnthropic(args: {
           "x-api-key": apiKey,
           "anthropic-version": "2023-06-01",
         },
+        model: String(b.model),
         body: JSON.stringify(b),
       }),
     );

@@ -16,6 +16,7 @@ import { EMPTY_SCOPE, VISIBILITY_NONE, type VisibilityDef } from "@cobblr/platfo
 import { api, type PublicPageItem } from "../lib/api";
 import { ScopeEditor } from "./ShareWhatEditor";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const DETAIL: Array<{ key: "prices" | "private_notes" | "places"; label: string }> = [
   { key: "prices", label: "Prices" },
@@ -188,8 +189,7 @@ function PublicPageRow({ slug, page, onEdit }: { slug: string; page: PublicPageI
                     aria-label={copied === l.id ? "Copied" : "Copy link"}
                     title={copied === l.id ? "Copied" : "Copy link"}
                     onClick={async () => {
-                      await navigator.clipboard?.writeText(url).catch(() => undefined);
-                      setCopied(l.id);
+                      if (await copySaying(toast, url, null)) setCopied(l.id);
                     }}
                   >
                     {copied === l.id ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}

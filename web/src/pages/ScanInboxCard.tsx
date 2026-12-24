@@ -121,6 +121,8 @@ import { matchParentType, readField } from "../lib/parent-type-match";
 import { isRerunInFlight } from "./scan-status";
 import { baseKind } from "./scanFileAll";
 import { resolveInstanceForFiling } from "./scanInstall";
+import { clearFilingFailure, noteFilingFailure, useFilingFailure } from "../lib/filingFailures";
+import { FilingFailed } from "./FilingFailed";
 import { cleanCandidates, quickFileRow } from "./scanQuickFile";
 import { creatorOf, seriesOf } from "../components/ScanSeriesBanner";
 import { looksLikeContainer, nextBinName } from "./scanContainer";
@@ -680,6 +682,7 @@ export function InboxCard({
       });
     },
     onMutate: (k) => {
+      clearFilingFailure(item.id);
       const previous = destKey;
       setDestKey(k);
       return { previous };
@@ -1024,7 +1027,12 @@ export function InboxCard({
     !!topCand?.heuristic && !!cardAiStatus?.available && item.status === "pending";
   // Whether the pill offers Add or Review is ScanCardCommit's call, from the
   // contract's readiness rule; the mutation is only what Add runs.
+  // Why the last try to file this row did not (its own button's or the
+  // session's), said on the card with the row's working destination under it.
+  const filingFailure = useFilingFailure(item.id);
+  const filingFailed = filingFailure && item.status === "pending" ? <FilingFailed reason={filingFailure} /> : null;
   const quickConfirm = useMutation({
+    onMutate: () => clearFilingFailure(item.id),
     // The same one tap the scan sheet offers (scanQuickFile.ts): install the
     // table on the way if needed, then file with the scan's values as-is.
     mutationFn: async () => {
@@ -1042,7 +1050,14 @@ export function InboxCard({
         void qc.invalidateQueries({ queryKey: ["instances", activeSlug] });
       }
     },
-    onError: (e) => toast.error(errorSentence(e)),
+    onError: (e) => {
+      noteFilingFailure(item.id, errorSentence(e));
+      // The row is judged against the workspace on every read, so reading it
+      // again is what puts a button that works under the reason.
+      void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) });
+      void qc.invalidateQueries({ queryKey: ["instances", activeSlug] });
+      void qc.invalidateQueries({ queryKey: ["scan-menu", activeSlug] });
+    },
   });
   // "+1 more": the resolver said this is another of a thing the workspace
   // counts, and named the record. Filed through the attach endpoint, the
@@ -2546,7 +2561,7 @@ export function InboxCard({
                 }
               : null
           }
-          reason={rowState.sentence ?? rowState.action.title ?? null}
+          reason={(item.status === "pending" && filingFailure) || (rowState.sentence ?? rowState.action.title ?? null)}
           ranOut={ranOutRow.offered ? { busy: ranOutRow.pending, onRun: ranOutRow.run } : null}
           fixing={stationFixing}
           onFix={() => setStationFixing(true)}
@@ -2701,6 +2716,7 @@ export function InboxCard({
           tracked:
             item.status === "pending" ? (
               <>
+                {filingFailed}
                 <SamePictureOffer slug={activeSlug} itemId={item.id} />
                 <TrackedMatchBanner item={item} locationId={item.target_location_id} stamped={restockMatch} />
               </>
@@ -2828,6 +2844,7 @@ export function InboxCard({
             warning={phoneRowWarning}
             extra={
               <>
+                {filingFailed}
                 <AllergenPills
                   contains={(item.suggested_metadata as { allergens?: unknown } | null)?.allergens}
                   mayContain={(item.suggested_metadata as { traces?: unknown } | null)?.traces}
@@ -2933,6 +2950,7 @@ export function InboxCard({
           : "rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 overflow-hidden"
       }
     >
+      {filingFailed}
       {/* ── collapsed header row (click = expand) ───────────────────── */}
       <div
         className="flex items-stretch cursor-pointer"
@@ -5504,7 +5522,11 @@ function ConfirmForm({
     },
     onError: (e) => {
       if (e instanceof ApiError && e.code === PAST_SHELF_LIFE) offerGone([item.id]);
-      else toast.error(errorSentence(e));
+      else {
+        toast.error(errorSentence(e));
+        void qc.invalidateQueries({ queryKey: ["instances", activeSlug] });
+        void qc.invalidateQueries({ queryKey: ["scan-menu", activeSlug] });
+      }
     },
   });
 

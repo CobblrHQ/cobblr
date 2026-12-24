@@ -15,6 +15,7 @@
 import { open } from "node:fs/promises";
 import unzipper from "unzipper";
 import { zipOnDisk } from "@cobblr/platform-contract/zip-on-disk";
+import { readZipEntryCapped } from "@cobblr/platform-contract/zip-capped";
 import { zipSync } from "fflate";
 
 const SCAN_BYTES = 512 * 1024;
@@ -25,8 +26,8 @@ const KEPT_MAX_BYTES = 32 * 1024 * 1024;
 
 const KEEP = /(?:\.png$|(?:^|\/)metadata\/slice_info\.config$)/i;
 
-export async function plateView(path: string, filename: string): Promise<Buffer> {
-  if (/\.3mf$/i.test(filename)) return threeMfView(path);
+export async function plateView(path: string, filename: string, entryMax = ENTRY_MAX_BYTES): Promise<Buffer> {
+  if (/\.3mf$/i.test(filename)) return threeMfView(path, entryMax);
   if (/\.(lbrn2|goo)$/i.test(filename)) {
     const file = await open(path, "r");
     try { const head = Buffer.alloc(SCAN_BYTES); const { bytesRead } = await file.read(head, 0, head.length, 0); return head.subarray(0, bytesRead); }
@@ -55,7 +56,7 @@ async function gcodeView(path: string): Promise<Buffer> {
   }
 }
 
-async function threeMfView(path: string): Promise<Buffer> {
+async function threeMfView(path: string, entryMax: number): Promise<Buffer> {
   const zip = await zipOnDisk(path);
   try {
     const dir = await unzipper.Open.custom(zip.source);
@@ -63,8 +64,9 @@ async function threeMfView(path: string): Promise<Buffer> {
     let total = 0;
     for (const f of dir.files) {
       if (f.type !== "File" || !KEEP.test(f.path)) continue;
-      if (f.uncompressedSize > ENTRY_MAX_BYTES || total + f.uncompressedSize > KEPT_MAX_BYTES) continue;
-      const bytes = await f.buffer();
+      if (f.uncompressedSize > entryMax || total + f.uncompressedSize > KEPT_MAX_BYTES) continue;
+      // The check above is on what the zip says; this stops an entry that says less than it is.
+      const bytes = await readZipEntryCapped(f, Math.min(entryMax, KEPT_MAX_BYTES - total));
       total += bytes.length;
       kept[f.path] = bytes;
     }

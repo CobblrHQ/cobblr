@@ -88,7 +88,7 @@ export interface FeedPorts {
 }
 
 // ── the current picture ──────────────────────────────────────────────────────
-const current = new Map<string, { jpeg: Buffer; at: number }>();
+const current = new Map<string, { jpeg: Buffer; at: number; print?: FeedPrint; printKey?: string }>();
 const refKey = (connId: string, deviceId: string) => `${connId}:${deviceId}`;
 
 /** The picture the feed took last, if it is recent. A reader that wants "a picture now" (a rule that fires,
@@ -96,6 +96,15 @@ const refKey = (connId: string, deviceId: string) => `${connId}:${deviceId}`;
 export function currentPicture(connId: string, deviceId: string, maxAgeMs = CURRENT_MS): Buffer | null {
   const c = current.get(refKey(connId, deviceId));
   return c && Date.now() - c.at <= maxAgeMs ? c.jpeg : null;
+}
+/** The last picture the feed kept for a printer, however old, with when it was taken. */
+export function lastKeptPicture(connId: string, deviceId: string): { jpeg: Buffer; at: Date; print?: FeedPrint; printKey?: string } | null {
+  const c = current.get(refKey(connId, deviceId));
+  return c ? { ...c, at: new Date(c.at) } : null;
+}
+/** A picture a reader took itself (a rule's fresh one) is the current picture too, so the bell and the next reader use the same one. */
+export function rememberPicture(connId: string, deviceId: string, jpeg: Buffer): void {
+  current.set(refKey(connId, deviceId), { jpeg, at: Date.now() });
 }
 export function forgetCurrentPictures(): void {
   current.clear();
@@ -146,8 +155,6 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
     await saveFeed(db, connId, deviceId, { print_key: printKey, last_state: nextState, watch_until: null, updated_at: now });
     return { next: null, delivered: [], took: false, ended: "no-reader" };
   }
-  const shortest = Math.min(...wants.values());
-
   // Each reader is due on its own pace; the feed looks at the shortest.
   const delivered = (row?.delivered ?? {}) as Record<string, string>;
   const due = [...wants].filter(([id, every]) => !delivered[id] || now.getTime() - new Date(delivered[id]!).getTime() >= every * 1000 - 1000).map(([id]) => id);
@@ -160,7 +167,7 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
     if (jpeg && jpeg.length) {
       took = true;
       pictures += 1;
-      current.set(refKey(connId, deviceId), { jpeg, at: now.getTime() });
+      current.set(refKey(connId, deviceId), { jpeg, at: now.getTime(), print, printKey: printKey! });
       const job = await ports.cobblrJob(db, connId, deviceId).catch(() => null);
       const picture: Picture = { orgId, connId, deviceId, jpeg, takenAt: now, print, printKey: printKey!, cobblrJobId: job?.id ?? null };
       for (const id of due) {
@@ -174,16 +181,22 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
       }
     }
   }
+  // What a reader has just seen can make it want the next one sooner (a picture that looks bad).
+  for (const id of given) {
+    const every = await readers.get(id)!.wantsEvery(db, orgId, connId, deviceId, print).catch(() => null);
+    if (every != null && every > 0) wants.set(id, Math.max(MIN_LOOK_SEC, every));
+  }
+  const next = Math.min(...wants.values());
 
   await saveFeed(db, connId, deviceId, {
     print_key: printKey,
     last_state: nextState,
-    watch_until: new Date(now.getTime() + shortest * 1000 + GRACE_MS),
+    watch_until: new Date(now.getTime() + next * 1000 + GRACE_MS),
     ...(took ? { last_picture_at: now, pictures } : {}),
     delivered: JSON.stringify(delivered) as never,
     updated_at: now,
   });
-  return { next: shortest, delivered: given, took, ended: null };
+  return { next, delivered: given, took, ended: null };
 }
 
 async function saveFeed(db: Kysely<DigifabDB>, connId: string, deviceId: string, patch: Updateable<DigifabCameraFeedTable>): Promise<void> {

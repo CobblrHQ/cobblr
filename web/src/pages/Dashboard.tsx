@@ -39,6 +39,7 @@ import { TidySuggestionCard } from "../components/TidySuggestionCard";
 import { MembersBorrowCard } from "../components/MembersBorrowCard";
 import { StartRequestCard } from "../components/StartRequestCard";
 import { ReadFirstCard } from "../components/ReadFirstCard";
+import { SecurityCard } from "../components/SecurityCard";
 import { composeAttention } from "../lib/attention-cards";
 import { DatedCard } from "../components/DatedCard";
 import { DiscordReminderOffer } from "../components/DiscordReminderOffer";
@@ -241,6 +242,7 @@ function DashboardBody() {
 
       {/* The cockpit (redesign B2): what needs me TODAY, derived from the
           trackers' own field semantics. Renders nothing when nothing needs you. */}
+      <SecurityCard />
       <AttentionFeed slug={activeSlug} />
 
       {/* The two scanner CTAs share a row so they cost ONE band of vertical space,
@@ -1899,7 +1901,9 @@ export function pinnedViewGroupCounts(
   rows: GroupableRow[],
   groupBy: string,
   areaOf: (locationId: string | null | undefined) => string | null,
+  groups?: Array<{ keys: Array<string | null>; count: number }>,
 ): Array<[string, number]> {
+  if (groups) return groups.filter((g) => g.keys.length === 1).map((g): [string, number] => [g.keys[0] ?? "", g.count]).sort((a, b) => b[1] - a[1]);
   return [...groupRows(rows, groupBy, areaOf)]
     .map(([key, rs]): [string, number] => [key === NO_GROUP ? "" : key, rs.length])
     .sort((a, b) => b[1] - a[1]);
@@ -1940,8 +1944,8 @@ function PinnedView({
   // STATE ("functional/building") as if it were the tube type (reported 2026-07-10).
   const areaOf = useAreaResolver(isGrouped && groupBy === LOCATION_GROUP_KEY);
   const groupCounts = useMemo<Array<[string, number]>>(
-    () => (isGrouped && groupBy ? pinnedViewGroupCounts(allItems, groupBy, areaOf) : []),
-    [isGrouped, groupBy, allItems, areaOf],
+    () => (isGrouped && groupBy ? pinnedViewGroupCounts(allItems, groupBy, areaOf, data.groups) : []),
+    [isGrouped, groupBy, allItems, areaOf, data.groups],
   );
   const showDistribution = shouldShowDistribution(isGrouped, groupCounts);
   // A readable label for the grouping field, for the "nothing set yet" hint.
@@ -2063,7 +2067,7 @@ function PinnedView({
                 {setGroups.map(([label, n]) => (
                   <div key={label} className="min-w-0">
                     <div className="flex items-baseline gap-1.5">
-                      <span className="text-sm text-content dark:text-mortar-100 capitalize truncate">{label}</span>
+                      <span className="text-sm text-content dark:text-mortar-100 truncate">{label}</span>
                       <span className="font-mono text-xs text-faint tabular-nums">{n}</span>
                     </div>
                     <div className="mt-1 h-1 rounded-full bg-subtle dark:bg-slate-800 overflow-hidden" style={{ width: "5rem" }}>

@@ -1,3 +1,4 @@
+import { readStockCount } from "@cobblr/platform-contract/stock-count";
 // Decide where an understood sheet goes and what importing it would do, down
 // to the row, without writing anything. Pure: an understood sheet and a
 // picture of the workspace in, a plan out. The same plan is what the dry run
@@ -132,6 +133,7 @@ export interface RecordPlan {
   /** Everything the record will carry, by destination. */
   fields: Record<string, unknown>;
   qty?: number | null;
+  approximate_qty?: number | null;
   unit?: string | null;
   location_path?: string[];
   category?: string | null;
@@ -853,26 +855,41 @@ export function planSheet(input: PlanInput): SheetPlan {
   }
   const grouped = new Set([...groupOf.values()].flatMap((rows) => rows.slice(1)));
 
+  /** Rows whose count is blank: a new record is not counted yet. */
+  const uncounted = new Set<RecordPlan>();
   const records: RecordPlan[] = importing.filter((r) => !grouped.has(r.row)).map((r) => {
     const problems: string[] = [];
     const rec: RecordPlan = { row: r.row, action: "create", name: "", fields: {}, problems };
     columns.forEach((c) => {
-      const v = r.values[c.column] ?? null;
+      const v = c.dest.to === "quantity" && r.texts ? r.texts[c.column]?.trim() || null : r.values[c.column] ?? null;
+      if (c.dest.to === "quantity" && v === null && target.counts) {
+        rec.qty = 0;
+        rec.approximate_qty = 0;
+        uncounted.add(rec);
+      }
       if (v === null || c.dest.to === "skip") return;
       switch (c.dest.to) {
         case "name":
           rec.name = display(v);
           break;
-        case "quantity":
-          if (typeof v === "number") rec.qty = v;
-          else if (typeof v === "object" && !Array.isArray(v)) {
-            rec.qty = v.amount;
-            if (v.unit) rec.unit = v.unit;
-          } else {
-            problems.push(`${c.header}: "${display(v)}" is not a count`);
+        case "quantity": {
+          const text = typeof v === "object" && !Array.isArray(v) ? String(v.amount) : display(v);
+          const measured = parseQuantity(text);
+          const read = readStockCount(measured ? String(measured.amount) : text);
+          if (measured?.unit) rec.unit = measured.unit;
+          // Only a stock count can be a guess, or not counted; a machine's quantity is a number or left alone.
+          if (target.counts) {
+            rec.qty = read.estimate || read.count === null ? 0 : read.count;
+            rec.approximate_qty = read.estimate ? read.count : read.count === null ? 0 : null;
+          } else if (read.count !== null && !read.estimate) rec.qty = read.count;
+          if (typeof v === "object" && !Array.isArray(v) && v.unit) rec.unit = v.unit;
+          if (read.count === null || (read.estimate && !target.counts)) {
+            rec.fields.qty_as_written = text;
+            problems.push(`${c.header}: "${text}" kept in How many (as written); not counted`);
             c.misfits++;
           }
           break;
+        }
         case "location": {
           const path = splitPath(display(v));
           if (!path.length) break;
@@ -980,9 +997,15 @@ export function planSheet(input: PlanInput): SheetPlan {
     for (const field of readOnlyFields) delete rec.fields[field];
     if (!match) continue;
     rec.existing_id = match.id;
+    // A blank count says nothing about a thing that has one.
+    if (uncounted.has(rec)) {
+      delete rec.qty;
+      delete rec.approximate_qty;
+    }
     const changes: FieldChange[] = [];
     if (!same(match.name, rec.name)) changes.push({ field: "name", from: match.name, to: rec.name });
     for (const [k, v] of Object.entries(rec.fields)) if (!same(match.values[k], v)) changes.push({ field: k, from: match.values[k] ?? null, to: v });
+    if (rec.approximate_qty !== undefined && !same(match.values.approximate_qty, rec.approximate_qty)) changes.push({ field: "approximate_qty", from: match.values.approximate_qty ?? null, to: rec.approximate_qty });
     if (rec.qty != null && !same(match.values.qty, rec.qty)) changes.push({ field: "qty", from: match.values.qty ?? null, to: rec.qty });
     if (rec.location_path && !same(match.values.location_name, rec.location_path[rec.location_path.length - 1])) {
       changes.push({ field: "location", from: match.values.location_name ?? null, to: rec.location_path.join(" / ") });
@@ -998,6 +1021,7 @@ export function planSheet(input: PlanInput): SheetPlan {
   const fields_to_create = columns
     .map((c) => c.dest)
     .filter((d): d is Extract<Destination, { to: "new-field" }> => d.to === "new-field");
+  if (records.some((r) => r.fields.qty_as_written != null)) fields_to_create.push({ to: "new-field", field: "qty_as_written", label: "How many (as written)", type: "text" });
   // A misfit kept as text, or a price's words kept beside it, needs somewhere to live.
   for (const c of columns) {
     if ((c.dest.to === "field" || c.dest.to === "new-field") && (c.misfits > 0 || (c.as_written ?? 0) > 0)) {

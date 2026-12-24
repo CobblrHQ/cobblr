@@ -58,7 +58,7 @@ async function settlePaidOrder(db: Kysely<SalesDB>, orgId: string, orderId: stri
       return true;
     }
     await platform().activity.transaction(orgId, db, async (trx, log) => {
-      const row = await trx.insertInto("sales_payments").values({ order_id: orderId, amount: money.gross, method: "other", paid_on: order.paid_day, created_by: null }).returning("id").executeTakeFirstOrThrow();
+      const row = await trx.insertInto("sales_payments").values({ order_id: orderId, amount: money.gross, method: "other", paid_on: order.paid_day, created_by: null, tax_counted: true }).returning("id").executeTakeFirstOrThrow();
       await orderHappened(trx, orgId, orderId, { kind: "payment", detail: { payment_id: row.id, amount: money.gross, method: "other", paid_on: order.paid_day, recorded_from_paid_mark: true }, by_user: null }, [], log);
     });
     return true;

@@ -30,6 +30,7 @@
 // 3.6"), and a family's latest counts the model it redirects to as served,
 // so latest means what actually answers.
 
+import { createHash } from "node:crypto";
 import { modelLabelOf, modelChoicesFor, newestOfFamily, versionText, resolveListedModel, isFloatingModel, servedModelDiffers, type AiListedModel, type AiModelCatalog, type AiModelRedirects } from "@cobblr/platform-contract/ai-models";
 import { likeEscape, type AiCapability, type AiReportedModels } from "@cobblr/platform-contract";
 import { getTenantDb } from "../db/tenant.js";
@@ -50,7 +51,12 @@ export interface ModelListing {
   listed: AiListedModel[];
   /** Why the last ask failed, when it did. */
   error?: string;
+  /** Which credentials were refused, hashed: a replaced key is asked at once,
+   *  never told for minutes what its predecessor was told (#10072). */
+  refusedFor?: string;
 }
+
+const hashOf = (credentials: Record<string, unknown>): string => createHash("sha256").update(JSON.stringify(credentials)).digest("hex");
 
 let now = () => Date.now();
 // per connection: requested id -> the id a call was answered by; loaded once per process from core_ai_model_state, set and cleared by noteServedModel
@@ -166,7 +172,7 @@ function readListing(key: string, catalog: AiModelCatalog, credentials: Record<s
     } catch (err) {
       const error = redact((err as Error)?.message ?? String(err), credentials);
       const prev = listings.get(key);
-      entry = prev?.live ? { ...prev, checkedAt: now(), error } : { checkedAt: now(), live: false, listed: [...catalog.fallback], error };
+      entry = prev?.live ? { ...prev, checkedAt: now(), error, refusedFor: hashOf(credentials) } : { checkedAt: now(), live: false, listed: [...catalog.fallback], error, refusedFor: hashOf(credentials) };
     }
     listings.set(key, entry);
     return entry;
@@ -183,7 +189,8 @@ export async function listingFor(
   credentials: Record<string, unknown>,
   opts: { maxAgeMs: number; fresh?: boolean; background?: boolean },
 ): Promise<ModelListing> {
-  const hit = listings.get(key);
+  const kept = listings.get(key);
+  const hit = kept?.refusedFor && kept.refusedFor !== hashOf(credentials) ? undefined : kept;
   const limit = hit?.error ? LISTING_RETRY_MS : opts.maxAgeMs;
   if (hit && !opts.fresh && now() - hit.checkedAt <= limit) return hit;
   if (hit && opts.background && !opts.fresh) {

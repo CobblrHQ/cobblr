@@ -265,6 +265,9 @@ export interface SpoolmanConnection {
   label: string;
   base_url: string;
   last_sync_status: string | null;
+  authority?: "spoolman" | "cobblr";
+  auto_read?: boolean;
+  reading?: { read_at?: string | null; down_since?: string | null; reason?: string | null };
 }
 
 export interface ImportRow {
@@ -284,6 +287,8 @@ export interface ImportRow {
 }
 
 export interface ImportResponse {
+  reading?: { delimiter: string; number_style: string; example: string | null };
+  source_headers?: string[];
   rows: ImportRow[];
   errors: { row_number: number; message: string }[];
   detected_headers: Record<string, string | null>;
@@ -337,6 +342,7 @@ export interface PartListQuery {
   location_id?: string;
   state?: "active" | "draft" | "needs_review";
   low_stock?: boolean;
+  out_of_stock?: boolean;
   /** Leave out rows with nothing on hand (all installed, or none left). */
   hide_unavailable?: boolean;
   show_archived?: boolean;
@@ -371,6 +377,7 @@ function partListParams(q: PartListQuery): URLSearchParams {
   if (q.category_id) params.set("category_id", q.category_id);
   if (q.location_id) params.set("location_id", q.location_id);
   if (q.state) params.set("state", q.state);
+  if (q.out_of_stock) params.set("out_of_stock", "1");
   if (q.low_stock) params.set("low_stock", "1");
   if (q.show_archived) params.set("show_archived", "1");
   if (q.archived_only) params.set("archived_only", "1");
@@ -684,8 +691,10 @@ export class InventoryApi {
   importFilamentType = (catalog_id: string) => this.request<{ id: string }>("POST", "/filament-catalog", { catalog_id });
 
   // ── Spoolman: when present, it's the tracker; we pull a spool's remaining in. ──
-  listSpoolman = () => this.request<{ items: SpoolmanConnection[] }>("GET", "/spoolman/connections");
-  createSpoolman = (b: { label: string; base_url: string; api_key?: string }) =>
+  listSpoolman = () => this.request<{ items: SpoolmanConnection[]; own_network: boolean }>("GET", "/spoolman/connections");
+  setSpoolmanAutoRead = (id: string, auto_read: boolean) =>
+    this.request<{ ok: boolean }>("PATCH", `/spoolman/connections/${id}`, { auto_read });
+  createSpoolman = (b: { label: string; base_url: string; api_key?: string; instance?: string; authority?: "spoolman" | "cobblr" }) =>
     this.request<SpoolmanConnection>("POST", "/spoolman/connections", b);
   deleteSpoolman = (id: string) => this.request<void>("DELETE", `/spoolman/connections/${id}`);
   syncSpoolman = (connection_id: string, instance?: string, authority?: "spoolman" | "cobblr") =>
@@ -844,6 +853,10 @@ export class InventoryApi {
     default_category_id?: string | null;
     default_location_id?: string | null;
     make_categories?: boolean;
+    delimiter?: "," | ";" | "\t";
+    number_style?: "decimal-dot" | "decimal-comma";
+    mapping?: Record<string, number | null>;
+    duplicates?: "add" | "skip";
   }) =>
     // Through partsBase, so a Bookshelf's Import lands on the bookshelf.
     this.partsRequest<ImportResponse>("POST", "/import", b);

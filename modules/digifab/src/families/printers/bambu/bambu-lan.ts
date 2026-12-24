@@ -7,6 +7,9 @@ import { platform } from "@cobblr/platform-contract";
 import { buildEdgeRelay } from "../../../jobs-core.js";
 import { EdgeAdapterDriver } from "../../../drivers/edge-adapter.js";
 import type { MachineDriver } from "../../../drivers/types.js";
+import type { Kysely } from "kysely";
+import type { DigifabDB } from "../../../db.js";
+import { readReportedAddress } from "./reported-address.js";
 
 /** Per-printer transport mode: all cloud / prefer LAN (cloud fallback) / LAN only
  *  (cloud off, accept losing cloud-only history). Default = prefer_lan once LAN
@@ -52,8 +55,30 @@ export async function bambuLanDriverFor(orgId: string, connectionRef: string, de
  *  what its camera needs, whatever mode its telemetry and control run in: "all cloud" keeps a print's
  *  files and controls off the LAN, it does not take the printer's camera from the shop's own pictures. */
 export async function bambuCameraDriverFor(orgId: string, connectionRef: string, deviceId: string): Promise<MachineDriver | null> {
-  const lan = await bambuLanAccessFor(orgId, connectionRef, deviceId);
+  const { lan } = await bambuCameraAccess(orgId, connectionRef, deviceId);
   return lan ? buildBambuLanDriver(orgId, deviceId, lan) : null;
+}
+
+/** What a Bambu printer's camera can be taken with, and what it still lacks (#10043). A LAN address and access code a
+ *  person typed always win. Without them, the camera uses the access code the linked account already holds for the printer
+ *  and the address the printer last reported. This never changes how the printer is driven: it is read for the camera only,
+ *  and it never reads the LAN mode. */
+export async function bambuCameraAccess(orgId: string, connectionRef: string, deviceId: string): Promise<{ lan: BambuLan | null; hasCode: boolean; hasAddress: boolean }> {
+  const none = { lan: null, hasCode: false, hasAddress: false };
+  const conn = await platform().devices.connections().getInternal(orgId, connectionRef);
+  if (!conn || conn.type !== "bambu" || !conn.credentials_enc) return none;
+  const creds = await platform().integrations.decryptCredentials(orgId, conn.credentials_enc);
+  const typed = parseBambuLan(creds)[deviceId];
+  if (typed?.host && typed?.access_code) return { lan: typed, hasCode: true, hasAddress: true };
+  const devices = Array.isArray(creds.devices) ? (creds.devices as Array<Record<string, unknown>>) : [];
+  const account = devices.find((d) => d?.serial === deviceId);
+  const code = typed?.access_code || (typeof account?.accessCode === "string" ? account.accessCode : "");
+  let host = typed?.host || "";
+  if (!host) {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+    host = (await readReportedAddress(db, conn.id, deviceId).catch(() => null)) ?? "";
+  }
+  return { lan: host && code ? { host, access_code: code } : null, hasCode: !!code, hasAddress: !!host };
 }
 
 /** The host and access code stored for a printer on a Bambu connection, in whatever mode, or null. */

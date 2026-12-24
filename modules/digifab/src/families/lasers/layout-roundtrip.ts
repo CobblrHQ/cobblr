@@ -20,11 +20,30 @@ export function exportLayout(design:Design,sheet:LayoutSheet,format:"svg"|"dxf"|
  return pairs.map(([c,v])=>`${c}\n${v}`).join("\n")+"\n";
 }
 type Imported = { id?:number; paths:Design["paths"] };
+/** Matching compares every new shape with every other, so a file brings back no more than this. */
+const MAX_SHAPES = 5000;
+const tooMany = () => new Error(`Bring back at most ${MAX_SHAPES} shapes at a time. Join lines into shapes, or bring back one sheet at a time.`);
+/** Adds to a part's paths in place: copying the list for each shape takes the square of the shapes. */
+function gather(grouped: Map<string, Design["paths"]>, key: string, paths: Design["paths"]): void {
+ let list = grouped.get(key);
+ if (!list) { if (grouped.size >= MAX_SHAPES) throw tooMany(); grouped.set(key, list = []); }
+ for (const path of paths) list.push(path);
+}
+/** The nearest and the next nearest, which is all a tie needs. */
+function nearest<T>(items: T[], distance: (item: T) => number): [{ item: T; distance: number } | undefined, { item: T; distance: number } | undefined] {
+ let first: { item: T; distance: number } | undefined, second: { item: T; distance: number } | undefined;
+ for (const item of items) {
+  const next = { item, distance: distance(item) };
+  if (!first || next.distance < first.distance) { second = first; first = next; }
+  else if (!second || next.distance < second.distance) second = next;
+ }
+ return [first, second];
+}
 function svgParts(content:string,stored:Map<number,Design>):Imported[] {
  const groups=new Set<string>();const parser=new SaxesParser();
  parser.on("opentag",tag=>{const a=tag.attributes as Record<string,string>,id=/^cobblr-(?:part-)?(\d+)$/.exec(a.id??"")?.[1]??a["data-part-id"];if(id){if(groups.has(id))throw new Error("A part ID appears more than once. Keep one object group per part.");groups.add(id);}});parser.write(content).close();
  const grouped=new Map<string,Design["paths"]>();let extra=0;
- parseSvg(content,(paths,id)=>{const key=id??`extra-${extra++}`;grouped.set(key,[...(grouped.get(key)??[]),...paths]);},true,id=>stored.get(Number(id))?.paths);
+ parseSvg(content,(paths,id)=>{const key=id??`extra-${extra++}`;gather(grouped,key,paths);},true,id=>stored.get(Number(id))?.paths);
  return [...grouped].map(([id,paths])=>({...( /^\d+$/.test(id)?{id:Number(id)}:{}),paths}));
 }
 function dxfParts(content:string):Imported[] {
@@ -49,7 +68,7 @@ function dxfParts(content:string):Imported[] {
   const minX=Math.min(x,...xs),minY=Math.min(y,...ys);
   const shift=(p:Point):Point=>({x:p.x+minX,y:p.y+minY});
   const paths=design.paths.map(p=>({...p,points:p.points.map(shift)}));
-  grouped.set(id,[...(grouped.get(id)??[]),...paths]);i=j-1;
+  gather(grouped,id,paths);i=j-1;
  }
  return [...grouped].map(([id,paths])=>({...( /^\d+$/.test(id)?{id:Number(id)}:{}),paths}));
 }
@@ -73,7 +92,7 @@ function lightburnParts(content:string):Imported[] {
   const points=vertices.map(p=>({...tx(p),...(p.c0?{c0:tx(p.c0)}:{}),...(p.c1?{c1:tx(p.c1)}:{})}));
   if(primitives.some((m,i)=>Number(m[2])!==i||Number(m[3])!==(i+1)%points.length))throw new Error("Simplify disconnected LightBurn paths before bringing them back.");
   const path={layer:shape.layer,points,closed:primitives.length===points.length,curves:primitives.map(m=>m[1]==="B")};
-  grouped.set(shape.id,[...(grouped.get(shape.id)??[]),path]);shape=null;
+  gather(grouped,shape.id,[path]);shape=null;
  });
  parser.write(content).close();return [...grouped].map(([id,paths])=>({...( /^\d+$/.test(id)?{id:Number(id)}:{}),paths}));
 }
@@ -91,17 +110,19 @@ export function importLayout(design:Design,sheets:LayoutSheet[],state:LayoutAdju
  const keys=new Map([...expected,...anonymous].map(candidate=>[candidate.fingerprint,fingerprintKey(candidate.fingerprint)]));
  const distance=(a:Point,b:Point)=>Math.hypot(a.x-b.x,a.y-b.y);
  // Mutual nearest positions prevent file order from deciding between identical copies.
+ const taken=new Set(matched.map(p=>p.id));
  let progress=true;
  while(progress){progress=false;for(const candidate of anonymous.filter(c=>c.item.id==null)){
-  const choices=expected.filter(c=>!matched.some(item=>item.id===c.part.number)&&keys.get(c.fingerprint)===keys.get(candidate.fingerprint)).map(c=>({...c,distance:distance(c.fingerprint.position,candidate.fingerprint.position)})).sort((a,b)=>a.distance-b.distance);
-  const best=choices[0];if(!best||(choices[1]&&Math.abs(choices[1].distance-best.distance)<1e-4))continue;
-  const competitors=anonymous.filter(c=>c.item.id==null&&keys.get(c.fingerprint)===keys.get(best.fingerprint)).map(c=>({c,distance:distance(c.fingerprint.position,best.fingerprint.position)})).sort((a,b)=>a.distance-b.distance);
-  if(competitors[0]?.c!==candidate||(competitors[1]&&Math.abs(competitors[1].distance-best.distance)<1e-4))continue;
+  const [choice,nextChoice]=nearest(expected.filter(c=>!taken.has(c.part.number)&&keys.get(c.fingerprint)===keys.get(candidate.fingerprint)),c=>distance(c.fingerprint.position,candidate.fingerprint.position));
+  if(!choice||(nextChoice&&Math.abs(nextChoice.distance-choice.distance)<1e-4))continue;
+  const best=choice.item;
+  const [rival,nextRival]=nearest(anonymous.filter(c=>c.item.id==null&&keys.get(c.fingerprint)===keys.get(best.fingerprint)),c=>distance(c.fingerprint.position,best.fingerprint.position));
+  if(rival?.item!==candidate||(nextRival&&Math.abs(nextRival.distance-rival.distance)<1e-4))continue;
   const from=best.fingerprint,to=candidate.fingerprint,angle=to.angle-from.angle,c=Math.cos(angle),s=Math.sin(angle),dx=to.offset.x-from.offset.x,dy=to.offset.y-from.offset.y;
   const x=to.position.x-c*from.position.x+s*from.position.y+Math.cos(to.angle)*dx-Math.sin(to.angle)*dy;
   const y=to.position.y-s*from.position.x-c*from.position.y+Math.sin(to.angle)*dx+Math.cos(to.angle)*dy;
   candidate.item.paths=transformPaths(stored.get(best.part.number)!.paths,`matrix(${c} ${s} ${-s} ${c} ${x} ${y})`);
-  candidate.item.id=best.part.number;matched.push(candidate.item);progress=true;
+  candidate.item.id=best.part.number;matched.push(candidate.item);taken.add(best.part.number);progress=true;
  }}
  const unmatched=imported.filter(p=>p.id==null||!ids.has(p.id));
  const names=unmatched.map((p,i)=>p.id!=null?`Part ${p.id}`:`Shape ${i+1}`);
@@ -110,8 +131,9 @@ export function importLayout(design:Design,sheets:LayoutSheet[],state:LayoutAdju
   unmatched[index]!.id=id;matched.push(unmatched[index]!);
  }
  const missing=[...ids].filter(id=>!matched.some(p=>p.id===id));
- const remaining=unmatched.filter(p=>!matched.includes(p));
- const remainingNames=names.filter((_,i)=>remaining.includes(unmatched[i]!));
+ const placed=new Set(matched);
+ const remaining=unmatched.filter(p=>!placed.has(p));
+ const remainingNames=names.filter((_,i)=>!placed.has(unmatched[i]!));
  if((remaining.length||missing.length)&&extras==="review")return {unmatched:remainingNames,...(missing.length?{missing}:{})};
  if(missing.length)throw new Error(`The file is missing ${countOf(missing.length,"requested part")}. Assign the new or changed shapes to missing parts before applying it.`);
  const next=structuredClone(sheets),target=next.find(s=>s.id===sheetId)!;

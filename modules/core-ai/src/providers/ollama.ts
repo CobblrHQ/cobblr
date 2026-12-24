@@ -122,8 +122,12 @@ export function register(): void {
             "Pull a model that can read images, and one that can run actions. In a terminal: " +
             "ollama pull qwen2.5vl && ollama pull qwen3:14b",
         },
-        { text: "Make sure Ollama is reachable from Cobblr. On the same machine that is http://localhost:11434; in Docker it is usually http://ollama:11434." },
-        { text: "Put that address below and save. No key is needed." },
+        {
+          text:
+            "Let Ollama answer other computers: start it with OLLAMA_HOST=0.0.0.0. " +
+            "It listens only to its own machine until then, and the app runs in a container, which counts as another one.",
+        },
+        { text: "Put that machine's address on your network below, such as http://192.168.1.50:11434, and save. Not localhost: from here that is the app's own container. No key is needed." },
       ],
       caveat:
         "A local model is usually less accurate at identifying products than a hosted one, " +
@@ -132,7 +136,7 @@ export function register(): void {
     },
     describeCredentials: () => ({
       base_url: {
-        label: "Ollama base URL (e.g. http://ollama:11434)",
+        label: "Ollama address (e.g. http://192.168.1.50:11434)",
         secret: false,
       },
       bearer_token: {

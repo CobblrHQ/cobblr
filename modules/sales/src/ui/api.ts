@@ -111,6 +111,7 @@ export interface OrderMoneyView {
   returned_value: number;
   refunded: number;
   paid_amount: number;
+  tax_taken_as_paid?: number;
   kept: number;
   refund_due: number;
   net_total: number;

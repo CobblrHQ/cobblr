@@ -645,12 +645,25 @@ export interface CombineSuggestion {
 }
 
 const DIFFERENT_KEY = "not_same_as";
+const DESCRIBING_COLUMNS = ["category_id", "manufacturer", "model_number", "unit"] as const;
+const said = (v: unknown): string | null => (typeof v === "string" ? v.trim().toLowerCase() || null : typeof v === "number" || typeof v === "boolean" ? String(v) : null);
+
+/** Nothing one record says about the thing is denied by the other. A field only
+ *  one of them fills, its photo, its words and what is counted at a place do
+ *  not make it another thing. */
+export function sameDescription(a: Record<string, unknown>, b: Record<string, unknown>): boolean {
+  const agree = (x: unknown, y: unknown) => said(x) === null || said(y) === null || said(x) === said(y);
+  if (!DESCRIBING_COLUMNS.every((key) => agree(a[key], b[key]))) return false;
+  const [ma, mb] = [a, b].map((r) => identityMetadata(coerceMetadata(r.metadata)));
+  return Object.keys(ma!).every((key) => key === DIFFERENT_KEY || agree(ma![key], mb![key]));
+}
+
 const normName = (n: string) => n.trim().toLowerCase().replace(/\s+/g, " ");
 
 export async function combineSuggestions(c: HoldingsCtx, forId?: string): Promise<CombineSuggestion[]> {
   const rows = await c.db
     .selectFrom("inventory_parts")
-    .select(["id", "name", "location_id", "qty", "metadata"])
+    .selectAll()
     .where("instance", "=", c.instance)
     .where("archived", "=", false)
     .limit(5000)
@@ -684,6 +697,7 @@ export async function combineSuggestions(c: HoldingsCtx, forId?: string): Promis
     for (const members of by.values()) {
       const fresh = members.filter((m) => !used.has(m.id));
       if (fresh.length < 2) continue;
+      if (fresh.some((a) => fresh.some((b) => !sameDescription(a, b)))) continue;
       if (forId && !fresh.some((m) => m.id === forId || (families.get(m.id) ?? []).includes(forId))) continue;
       // Every place distinct, and no pair somebody called different.
       const seen = new Set<string>();

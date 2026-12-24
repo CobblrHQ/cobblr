@@ -18,9 +18,9 @@ import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { TEMPLATE_KIND, asTemplate, postToPrinterChannel, printerSubject } from "./discord-template.js";
 import { printerTraits, scopeMatches, type PrinterTraits } from "./print-rule-scope.js";
-import { keepPost } from "./print-rule-posts.js";
-import { currentPicture, type CameraReader } from "./camera/camera-feed.js";
-import { takeCameraPicture } from "./camera/take-picture.js";
+import { keepPost, noticeOutsidePost } from "./print-rule-posts.js";
+import { currentPicture, rememberPicture, type CameraReader } from "./camera/camera-feed.js";
+import { takeCameraPictureOrWhy } from "./camera/take-picture.js";
 
 export type Cadence = { type: "percent" | "minutes" | "layers"; every: number };
 export type RuleEvents = { started?: boolean; progress?: boolean; completed?: boolean; failed?: boolean };
@@ -54,7 +54,7 @@ async function runSteps(orgId: string, connectionId: string, serial: string, ste
 //    field blank, so it works with zero setup. {{param}} list is in buildParams. ──
 export const DEFAULT_TITLE = "{{printer}} · Print {{event}}";
 export const DEFAULT_BODY =
-  "**{{model}}**\nProgress · {{percent}}\nRemaining · {{remaining}}\nElapsed · {{elapsed}}";
+  "**{{model}}**\nProgress · {{percent}}\nRemaining · {{remaining}}\nElapsed · {{elapsed}}\nReason · {{reason}}";
 
 const COLOR: Record<PrintEvent, number> = {
   started: 0x5865f2, // blurple
@@ -105,6 +105,16 @@ export interface PrintFacts {
   total_layers: number | null;
   nozzle: number | null;
   bed: number | null;
+  /** Why a failed print failed, in the printer's own words, when it says. */
+  reason?: string | null;
+}
+
+/** "Print started" is the new print's own numbers or none: a printer's last report of the print before still
+ *  reads 100% and no time left for a moment after the next begins, and that is not this print. PURE. */
+export function settleFacts(f: PrintFacts): PrintFacts {
+  if (f.event !== "started") return f;
+  const looksOver = (f.percent != null && f.percent >= 100) || f.remaining_min === 0 || (f.layer != null && f.total_layers != null && f.total_layers > 0 && f.layer >= f.total_layers);
+  return looksOver ? { ...f, percent: null, remaining_min: null, elapsed_min: null, layer: null, total_layers: null } : f;
 }
 
 export function buildParams(f: PrintFacts): Record<string, string> {
@@ -119,6 +129,7 @@ export function buildParams(f: PrintFacts): Record<string, string> {
     total_layers: f.total_layers != null ? String(f.total_layers) : "",
     nozzle: f.nozzle != null ? `${Math.round(f.nozzle)}°` : "",
     bed: f.bed != null ? `${Math.round(f.bed)}°` : "",
+    reason: f.reason ?? "",
   };
   // {{eta}} = wall-clock finish time, server TZ.
   if (f.remaining_min != null && f.remaining_min >= 0) {
@@ -194,17 +205,23 @@ export function cadenceDue(
   return false;
 }
 
-/** Best-effort live camera frame for a printer: the one the camera feed just took (so a rule's photo and the
- *  failure watch's reading are the same picture, and the camera is asked once), else one picture from the
- *  printer's camera, whichever way it is reached (a Bambu on the cloud only still has one). */
-async function grabPhoto(orgId: string, connectionId: string, serial: string): Promise<Buffer | null> {
-  const shared = currentPicture(connectionId, serial);
-  if (shared) return shared;
+/** A picture older than this is not "when it happens": the head may have moved off the bed since. */
+const FRESH_PICTURE_MS = 15_000;
+
+/** The picture a post carries: the one the camera feed took a moment ago (so a rule's photo and the failure
+ *  watch's reading are the same picture, and the camera is asked once), else one taken now through the one
+ *  camera path there is, whichever way it is reached (a Bambu on the cloud only still has one). When there is
+ *  none, the reason. A rule's own photo choice is enough: the camera watch is a different question. */
+async function grabPhoto(orgId: string, connectionId: string, serial: string): Promise<{ photo: Buffer | null; why: string | null }> {
+  const shared = currentPicture(connectionId, serial, FRESH_PICTURE_MS);
+  if (shared) return { photo: shared, why: null };
   try {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
-    return await takeCameraPicture(db, orgId, connectionId, serial);
-  } catch {
-    return null;
+    const got = await takeCameraPictureOrWhy(db, orgId, connectionId, serial);
+    if (got.jpeg) rememberPicture(connectionId, serial, got.jpeg);
+    return got.jpeg ? { photo: got.jpeg, why: null } : { photo: null, why: got.why };
+  } catch (e) {
+    return { photo: null, why: `the camera could not be asked (${(e as Error).message.slice(0, 80)})` };
   }
 }
 
@@ -218,19 +235,26 @@ export async function fireRule(
   message: RuleMessage,
   facts: PrintFacts,
   hooks?: RuleHooks,
-  keep?: (post: { title: string; body: string; photo: Buffer | null }) => Promise<void>,
+  keep?: (post: { title: string; body: string; photo: Buffer | null }) => Promise<unknown>,
+  notePicture?: (why: string | null) => Promise<void>,
 ): Promise<void> {
   // PRE hook (e.g. chamber light on + settle) runs BEFORE the photo is grabbed.
   if (hooks?.pre?.length) await runSteps(orgId, connectionId, serial, hooks.pre);
   const params = buildParams(facts);
+  const wantsPhoto = message.photo !== false;
+  const got = wantsPhoto ? await grabPhoto(orgId, connectionId, serial) : { photo: null, why: null };
+  const photo = got.photo;
+  const noPicture = got.why ? `No picture: ${got.why}` : "";
+  if (wantsPhoto) await notePicture?.(got.why).catch(() => {});
   const title = renderTemplate(message.title || DEFAULT_TITLE, params);
-  const body = renderTemplate(message.body || DEFAULT_BODY, params);
+  // A body the person wrote without {{reason}} still says why a print failed.
+  const reasonLine = facts.event === "failed" && facts.reason && message.body && !/\{\{\s*reason\s*\}\}/.test(message.body) ? `Reason · ${facts.reason}` : "";
+  const body = [renderTemplate(message.body || DEFAULT_BODY, params), reasonLine, noPicture].filter(Boolean).join("\n");
   // Discord reads the embed's description as markdown: what the printer or the
   // file supplied (a model called P1P1_0.4n_0.10mm_PETG.3mf) is escaped there;
   // the template's own **bold** is the person's and stays. The copy kept in
   // Cobblr is the plain `body`.
-  const discordBody = renderTemplate(message.body || DEFAULT_BODY, params, escapeDiscord);
-  const photo = message.photo !== false ? await grabPhoto(orgId, connectionId, serial) : null;
+  const discordBody = [renderTemplate(message.body || DEFAULT_BODY, params, escapeDiscord), escapeDiscord(reasonLine), escapeDiscord(noPicture)].filter(Boolean).join("\n");
 
   if (channelKind === "discord_bot") {
     // PAID tier — delivered by the cloud overlay's managed Cobblr bot. Open core
@@ -275,6 +299,13 @@ export async function fireRule(
   if (hooks?.post?.length) await runSteps(orgId, connectionId, serial, hooks.post);
 }
 
+/** Say on the rule why its last picture could not be taken, or clear it once one was. Written only when it changes. */
+async function notePictureError(db: Kysely<DigifabDB>, ruleId: string, why: string | null): Promise<void> {
+  const row = await db.selectFrom("digifab_print_rules").select("last_picture_error").where("id", "=", ruleId).executeTakeFirst();
+  if (!row || (row.last_picture_error ?? null) === why) return;
+  await db.updateTable("digifab_print_rules").set({ last_picture_error: why, last_picture_error_at: why ? new Date() : null }).where("id", "=", ruleId).execute();
+}
+
 const PRINTING = new Set(["printing", "paused"]);
 
 /**
@@ -315,6 +346,7 @@ export interface RuleTelemetry {
   nozzle: number | null;
   bed: number | null;
   jobKey: string | null; // identifies the current print session
+  reason?: string | null; // why a failed print failed, when the printer says
 }
 
 /** Evaluate every print-update rule that covers this printer against one telemetry
@@ -350,7 +382,7 @@ export async function evaluatePrintRules(
     t.percent != null && t.percent > 0 && t.percent < 100 && t.remaining_min != null
       ? (t.remaining_min * t.percent) / (100 - t.percent)
       : null;
-  const facts: PrintFacts = {
+  const facts: PrintFacts = settleFacts({
     printer: t.deviceName,
     model: t.model,
     event: ev,
@@ -361,7 +393,8 @@ export async function evaluatePrintRules(
     total_layers: t.total_layers,
     nozzle: t.nozzle,
     bed: t.bed,
-  };
+    reason: ev === "failed" ? (t.reason ?? null) : null,
+  });
 
   let traits: PrinterTraits | null = null;
   for (const r of rules) {
@@ -449,8 +482,12 @@ export async function evaluatePrintRules(
       // Fire DETACHED — the pre/post hook delays (light settle, etc.) must
       // never block the telemetry poll.
       const hooks: RuleHooks = { pre: (r.pre_actions ?? []) as RuleStep[], post: (r.post_actions ?? []) as RuleStep[] };
-      const keep = (post: { title: string; body: string; photo: Buffer | null }) => keepPost(db, orgId, { ruleId: r.rule_id, connectionId, serial, event: ev, channel: r.channel_label ?? null, ...post });
-      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, hooks, keep).catch(() => {});
+      const keep = async (post: { title: string; body: string; photo: Buffer | null }) => {
+        const photoFileId = await keepPost(db, orgId, { ruleId: r.rule_id, connectionId, serial, event: ev, channel: r.channel_label ?? null, ...post });
+        await noticeOutsidePost(db, orgId, { connectionId, serial, event: ev, title: post.title, photoFileId, printKey: t.jobKey });
+      };
+      const notePicture = (why: string | null) => notePictureError(db, r.rule_id, why);
+      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, hooks, keep, notePicture).catch(() => {});
     } catch {
       /* one rule/channel failing never breaks the poll */
     }
@@ -571,7 +608,7 @@ export const PRINT_UPDATE_READER_ID = "print-updates";
 /** A rule's photo is the feed's current picture; a minute old is fresh enough for a progress post. */
 export const PRINT_UPDATE_PICTURE_SEC = 60;
 
-/** Does an enabled rule with a photo cover this printer? */
+/** Does an enabled rule with a photo cover this printer, however it names its printers (all, one, a tag, a family)? */
 async function photoRuleCovers(db: Kysely<DigifabDB>, connId: string, deviceId: string): Promise<boolean> {
   const rules = await db
     .selectFrom("digifab_print_rules as r")
@@ -582,7 +619,13 @@ async function photoRuleCovers(db: Kysely<DigifabDB>, connId: string, deviceId: 
     .execute()
     .catch(() => []);
   const me = `${connId}:${deviceId}`;
-  return rules.some((r) => (r.scope_type === "all" || (r.scope_type === "printer" && r.scope_value === me)) && ((r.message ?? {}) as RuleMessage).photo !== false);
+  let traits: PrinterTraits | null = null;
+  for (const r of rules) {
+    if (((r.message ?? {}) as RuleMessage).photo === false) continue;
+    if (r.scope_type === "tag" || r.scope_type === "family") traits ??= await printerTraits(db, connId, deviceId);
+    if (scopeMatches(r.scope_type, r.scope_value, me, traits ?? { tags: [], family: [] })) return true;
+  }
+  return false;
 }
 
 /** The print-update rules as the feed's second reader. They want a picture while a rule that posts a photo

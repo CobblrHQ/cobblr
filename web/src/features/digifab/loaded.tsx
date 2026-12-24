@@ -18,6 +18,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, NumberInput, readNumber, SearchInput, useFieldDraft, useToast, useRunAction, WorkspaceLink } from "@cobblr/platform-web";
 import { api, type DigifabLoaded, type PlatformEntityKind, type PlatformResolvedEntity } from "../../lib/api";
 import { resolveScannedThing, useScanTarget, type ScannedThing } from "../../lib/scanTarget";
+import { Swatch } from "../../components/SpoolSwatches";
 import { ScanOneSheet } from "../../components/ScanOneSheet";
 import type { EntityDetailPanelCtx } from "../../panels/types";
 import { errorSentence } from "@cobblr/platform-web";
@@ -216,8 +217,19 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
                 </>
               )}
               {says.get(slot) && (
-                <span className="basis-full pl-[4.25rem] text-[11px] text-muted dark:text-slate-400" data-testid="loaded-printer-says">
-                  {says.get(slot)!.type ? `The printer says: ${says.get(slot)!.type}${says.get(slot)!.color ? ` ${says.get(slot)!.color}` : ""}` : "The printer says: empty"}
+                <span className="flex basis-full flex-wrap items-center gap-x-2 pl-[4.25rem] text-[11px] text-muted dark:text-slate-400" data-testid="loaded-printer-says">
+                  {says.get(slot)!.type ? (
+                    <>
+                      <Swatch color={says.get(slot)!.color} size={14} />
+                      <span>{`The printer says: ${[says.get(slot)!.color_name, says.get(slot)!.type].filter(Boolean).join(" ")}`}</span>
+                      {says.get(slot)!.color && <span className="text-[10px] opacity-70">{says.get(slot)!.color}</span>}
+                    </>
+                  ) : says.get(slot)!.present ? "The printer has something here but has not been told what it is" : "The printer says: empty"}
+                  {!t && (says.get(slot)!.type || says.get(slot)!.present) ? (
+                    <WorkspaceLink className="inline-flex min-h-11 items-center rounded border border-accent px-3 font-semibold text-accent" slug={slug} to={`${stationPath}/slot/${slot}`} data-testid="loaded-which-spool">Which spool is this?</WorkspaceLink>
+                  ) : says.get(slot)!.type ? (
+                    <WorkspaceLink className="text-accent" slug={slug} to={`${stationPath}/slot/${slot}`}>Say which spool</WorkspaceLink>
+                  ) : null}
                 </span>
               )}
             </li>

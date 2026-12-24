@@ -183,7 +183,7 @@ const RuleBody = z.object({
   enabled: z.boolean().default(true),
 });
 
-const RULE_COLS = ["id", "label", "scope_type", "scope_value", "channel_id", "events", "cadence", "cap_minutes", "message", "pre_actions", "post_actions", "enabled", "created_at"] as const;
+const RULE_COLS = ["id", "label", "scope_type", "scope_value", "channel_id", "events", "cadence", "cap_minutes", "message", "pre_actions", "post_actions", "enabled", "last_picture_error", "last_picture_error_at", "created_at"] as const;
 
 printRulesRouter.get(
   "/rules",

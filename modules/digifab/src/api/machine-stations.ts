@@ -6,6 +6,7 @@ import { stationTokenHash } from "../laser-station.js";
 import { tenantDb, tenantContext, sessionUser, type DigifabDB } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import type { Kysely } from "kysely";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 const Target = z.object({ machine_kind: z.string().min(3).max(120), machine_id: z.string().uuid(), purpose: z.enum(["placement", "reflow", "inspection"]) });
 export function registerMachineStationVerifier() {
   platform().devices.registerStationVerifier(async (orgId, request) => {
@@ -33,5 +34,6 @@ machineStationsRouter.post("/", asyncHandler(async (req, res) => {
     await log({ orgId, userId: sessionUser(req)?.id ?? null, action: "station_created", ref: { module: "digifab", entityType: "station", entityId: row.id }, diff: { label: row.label, purpose: p.purpose } });
     return row;
   });
+  answerIsNotKept(res);
   res.status(201).json({ ...row, token });
 }));

@@ -11,6 +11,7 @@ import { BellRing, Moon, Smartphone } from "lucide-react";
 import { Modal, relativeTime, useConfirm, useToast } from "@cobblr/platform-web";
 import { api, type MePushSettings, type NotificationPriority } from "../lib/api";
 import { dismissInstall } from "../lib/install-app";
+import { needsHttpsSentence } from "../lib/push-device";
 import { usePushHere } from "../lib/usePushHere";
 import { InstallWalkBody } from "./InstallWalk";
 import { PushHandoffPrompt } from "./PushHandoffPrompt";
@@ -69,6 +70,11 @@ export function PushNotificationsCard() {
       {/* This device. */}
       {q.isLoading ? (
         <div className="text-sm text-faint">Checking…</div>
+      ) : readiness.kind === "needs-https" ? (
+        <p className="text-sm text-muted dark:text-slate-400" data-testid="push-needs-https">
+          {needsHttpsSentence()} Whoever runs this server can add one:{" "}
+          <a href="https://docs.cobblr.xyz/self-hosting/install/#turn-on-https" target="_blank" rel="noreferrer" className="text-accent hover:underline">Turn on HTTPS</a>.
+        </p>
       ) : readiness.kind === "install-first" ? (
         <div className="rounded-md border border-line dark:border-slate-700 bg-subtle dark:bg-slate-800/50 p-3 text-sm space-y-2" data-testid="push-install-first">
           <p className="text-content dark:text-mortar-200">

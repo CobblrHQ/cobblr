@@ -30,7 +30,7 @@ import { expiredSandboxesQuery, reapCutoff } from "./try-sandbox-query.js";
 import { hashToken } from "./try-sandbox-token.js";
 import { mintSandboxToken } from "./try-sandbox-token.js";
 import { hashPassword } from "../auth/password.js";
-import { signSession } from "../auth/jwt.js";
+import { signSignInSession } from "../auth/jwt.js";
 import * as activity from "./activity.js";
 
 /** The activity row that marks the moment a sandbox became somebody's. The
@@ -344,7 +344,7 @@ export async function redeemSandboxToken(plain: string): Promise<RedeemResult> {
 
   return {
     ok: true,
-    sessionToken: await signSession(row.user_id),
+    sessionToken: await signSignInSession(row.user_id),
     slug: row.slug,
     expiresAt: new Date(row.expires_at),
   };
@@ -532,6 +532,14 @@ export async function keptSandboxForUser(
   if (!row) return null;
   if (row.email.endsWith(`@${SANDBOX_EMAIL_DOMAIN}`)) return null;
   return { orgId: row.org_id, email: row.email };
+}
+
+/** Whether this kept sandbox's owner has a password of their own. They start
+ *  with a hash of random bytes and working sandbox links; choosing a password,
+ *  here or from a reset email, closes the links. */
+export async function keptPasswordWasChosen(userId: string): Promise<boolean> {
+  const open = await meta.selectFrom("try_sandbox_tokens").select("user_id").where("user_id", "=", userId).where("revoked_at", "is", null).executeTakeFirst();
+  return !open;
 }
 
 /** Give a kept sandbox's owner a password. They were provisioned with a hash

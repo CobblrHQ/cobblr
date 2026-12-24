@@ -1,3 +1,4 @@
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import { DESIGN_OUTPUT_SCHEMA } from "@cobblr/platform-contract/ai-output-schemas";
 import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 // Authoring routes — the copy-paste value loop (Phase 1, zero inference).
@@ -366,14 +367,17 @@ async function runBuild(
         text = r.text;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        const noAi = msg.includes("no provider") || msg.includes("not entitled") || msg.includes("not available");
+        // Said from the refusal's code: which "no AI" it is, or what the
+        // provider answered, never its JSON (#10072).
+        const said = aiFailureSaid(e);
+        console.error(`[core-authoring] build ${draftId} could not ask the AI: ${msg}`);
         await db
           .updateTable("core_authoring_drafts")
           .set({
             status: "failed",
             validation: jsonb({
               valid: false,
-              errors: [{ path: "", code: noAi ? "no_ai_provider" : "ai_error", message: msg }],
+              errors: [{ path: "", code: said?.noAi ? "no_ai_provider" : "ai_error", message: said?.message ?? msg }],
             }) as never,
             updated_at: new Date(),
           })

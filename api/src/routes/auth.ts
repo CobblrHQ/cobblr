@@ -39,7 +39,7 @@ import { productName } from "../platform/product-name.js";
 // A throwaway hash, computed once, so the "no such user / inactive" login
 // path spends the same ~bcrypt time as a real password check — otherwise the
 // timing difference leaks which emails are registered. (Audit 2026-06-26 P2.)
-import { signSession } from "../auth/jwt.js";
+import { signSignInSession } from "../auth/jwt.js";
 import { loadSessionUser } from "../auth/session-user.js";
 import { listMembershipsForUser } from "../platform/memberships.js";
 import {
@@ -314,7 +314,9 @@ export async function provisionOrgForUser(
   return { orgId, slug, dbName, provisioned };
 }
 
-export async function buildAuthResponse(userId: string): Promise<AuthResponse> {
+/** `signedInAt` defaults to now, for a door that just took a credential; one
+ *  that carries an earlier sign-in over passes it, or null for none. */
+export async function buildAuthResponse(userId: string, signedInAt: number | null = Date.now() / 1000): Promise<AuthResponse> {
   // Shared with GET /me. The two used to select their own columns and drifted:
   // /me carried the account preferences and this did not, so signing in landed
   // you in the wrong theme until you refreshed.
@@ -322,7 +324,7 @@ export async function buildAuthResponse(userId: string): Promise<AuthResponse> {
 
   const orgs = await listMembershipsForUser(userId);
 
-  const token = await signSession(userId);
+  const token = await signSignInSession(userId, signedInAt);
   return {
     token,
     user: {
@@ -1256,6 +1258,7 @@ import { vapidKeys } from "../platform/push-keys.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 import { devMode } from "../platform/dev-mode.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 /** True when this instance has its Web Push key pair, false when it has none,
  *  null when the answer could not be read (said in the log, never a false). */
@@ -1721,6 +1724,8 @@ authRouter.post("/password/reset", async (req, res, next) => {
       return;
     }
     announceSignInsEnded(row.user_id);
+    // A kept sandbox's links close once its owner has a password.
+    await revokeSandboxLinksForUser(row.user_id);
 
     const firstOrg = await meta
       .selectFrom("org_memberships")
@@ -2007,7 +2012,8 @@ authRouter.post("/pair/start", requireAuth, async (req, res, next) => {
       res.status(403).json({ error: { code: "not_a_member", message: "You're not a member of that workspace." } });
       return;
     }
-    res.json(await mintPairCode(req, { userId, orgSlug, ttlMs: PAIR_CODE_TTL_MS }));
+    answerIsNotKept(res);
+    res.json(await mintPairCode(req, { userId, orgSlug, signedInAt: req.session!.signed_in_at, ttlMs: PAIR_CODE_TTL_MS }));
   } catch (err) {
     next(err);
   }
@@ -2067,7 +2073,7 @@ authRouter.post("/pair/claim", async (req, res, next) => {
       .where("claimed_at", "is", null)
       .where("revoked_at", "is", null)
       .where("expires_at", ">", now)
-      .returning(["user_id", "org_slug", "minted_by"])
+      .returning(["user_id", "org_slug", "minted_by", "signed_in_at"])
       .executeTakeFirst();
     if (!claimed) {
       res.status(410).json({ error: { code: "pair_code_unusable", message: "Pair code expired or already claimed" } });
@@ -2112,7 +2118,9 @@ authRouter.post("/pair/claim", async (req, res, next) => {
         .where("id", "=", user.id)
         .execute();
     }
-    const out = await buildAuthResponse(claimed.user_id);
+    // The phone is signed in as recently as whoever made the code; a code made
+    // for somebody else is nobody's recent sign-in.
+    const out = await buildAuthResponse(claimed.user_id, !claimed.minted_by && claimed.signed_in_at ? claimed.signed_in_at.getTime() / 1000 : null);
     // Audit the login (best-effort — never block the claim on logging).
     // DETACHED: the audit row of a sign-in; the sign-in itself is complete without it
     void activity

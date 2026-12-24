@@ -1,3 +1,4 @@
+import { byName, nameValue } from "@cobblr/platform-contract/name-order";
 // The ONE compile of a generic list query (filter, where, sort) onto
 // inventory_parts, shared by the entity list resolver and the module's own
 // list route.
@@ -42,12 +43,11 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
  *  serial was found by the list and not by Search (#7929). */
 const PART_SEARCH_TEXT = columnSet<InventoryDB["inventory_parts"]>()(["name", "description", "manufacturer", "notes", "serial_number", "model_number", "state", "unit"]);
 
-/** A search that is a number. HomeBox's `#NNN` asks for that asset number
- *  alone; a bare number may be one too, or the number in a name, a barcode or
- *  a model ("Gloves M 563543"), so it finds either (#5445). */
-export function assetNumberSearch(raw: string): { n: number; only: boolean } | null {
-  const m = raw.match(/^(#)?\s*0*(\d+)\s*$/);
-  return m ? { n: Number(m[2]), only: m[1] === "#" } : null;
+/** A search that is a record's number. It searches the text as well: #8 is a
+ *  record and a screw size. */
+export function assetNumberSearch(raw: string): { n: number } | null {
+  const m = raw.match(/^#?\s*0*(\d+)\s*$/);
+  return m ? { n: Number(m[1]) } : null;
 }
 
 /** Apply a search `q` the one way every door does: textSearchWhere over the
@@ -64,7 +64,6 @@ export function applyPartSearch<Q extends PartsQuery>(
   const t = opts.table ?? "inventory_parts";
   const assetId = sql.ref(`${t}.asset_id`);
   const asset = assetNumberSearch(text);
-  if (asset?.only) return qIn.where(sql<boolean>`${assetId} = ${asset.n}`) as Q;
   return qIn.where((eb) => {
     const found = textSearchWhere(eb, text, { unreadable: opts.unreadable, text: [...PART_SEARCH_TEXT].map((c) => `${t}.${c}`), json: [`${t}.metadata`], readings: `${t}.measures` });
     return asset ? eb.or([sql<boolean>`${assetId} = ${asset.n}`, found]) : found;
@@ -226,6 +225,13 @@ export function applyPartFilters<Q extends PartsQuery>(
   return q as Q;
 }
 
+/** The record whose number was searched for comes first, before any other
+ *  order. Apart from the search itself, which a count also uses. */
+export function exactNumberFirst<Q extends PartsQuery>(q: Q, raw: string | undefined, table = "inventory_parts"): Q {
+  const asset = assetNumberSearch(raw?.trim() ?? "");
+  return asset ? (q.orderBy(sql`case when ${sql.ref(`${table}.asset_id`)} = ${asset.n} then 0 else 1 end`) as Q) : q;
+}
+
 /** Apply a sort spec (`["-expires_on", "name"]`). Native columns order
  *  directly. Any other name is one of the table's own fields and orders by
  *  its metadata value: a JSON number numerically, anything else as text (an
@@ -241,7 +247,7 @@ export function applyPartSort<Q extends PartsQuery>(qIn: Q, sort: string[] | und
     .map((s) => s.trim())
     .filter((s) => s && !NATIVE_SORTABLE.has(s.replace(/^-/, "")))
     .map((s) => ({ col: s.replace(/^-/, ""), dir: s.startsWith("-") ? ("desc" as const) : ("asc" as const) }));
-  if (native.length === 0 && own.length === 0) return q.orderBy(sql.ref(`${t}.name`), "asc") as Q;
+  if (native.length === 0 && own.length === 0) return q.orderBy(byName(`${t}.name`), "asc") as Q;
   // Keep the spec's own order across the two kinds of column.
   for (const raw of sort ?? []) {
     const s = raw.trim();
@@ -249,7 +255,7 @@ export function applyPartSort<Q extends PartsQuery>(qIn: Q, sort: string[] | und
     const col = s.replace(/^-/, "");
     const dir = s.startsWith("-") ? "desc" : "asc";
     if (NATIVE_SORTABLE.has(col)) {
-      q = q.orderBy(sql.ref(`${t}.${col}`), dir);
+      q = q.orderBy(col === "name" ? byName(`${t}.${col}`) : sql.ref(`${t}.${col}`), dir);
     } else if (own.some((o) => o.col === col)) {
       // NULLS LAST in both directions: an unset field is "no answer", not the
       // smallest or largest one.
@@ -257,7 +263,7 @@ export function applyPartSort<Q extends PartsQuery>(qIn: Q, sort: string[] | und
       // reading of a text one: 100 nF before 1 µF, not "1µF" before "100nF".
       q = q
         .orderBy(measuredValueSql(t, col), sql.raw(`${dir} nulls last`))
-        .orderBy(sql`${meta} ->> ${col}`, sql.raw(`${dir} nulls last`));
+        .orderBy(nameValue(sql<string>`${meta} ->> ${col}`), sql.raw(`${dir} nulls last`));
     }
   }
   return q as Q;

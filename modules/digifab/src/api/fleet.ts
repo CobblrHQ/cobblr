@@ -35,10 +35,10 @@ import { tenantDb, tenantContext, sessionUser } from "../db.js";
 import { asyncHandler, requireRole } from "./util.js";
 import { putSnapshot, getSnapshot, freshSnapshotKeys } from "../snapshot-store.js";
 import { managerName, buildDriverById, runControlWithCloudFallback, recordJobOutcome } from "../jobs-core.js";
-import { familyOutcome } from "../core/families.js";
+import { familyOneGrab, familyOutcome } from "../core/families.js";
 import { ReviewRequired } from "../drivers/job-review.js";
 import { openObservedPrints, outsidePrintOf, isPrintingNow } from "../outside-print.js";
-import { familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess, familyFleetCameras } from "../core/families.js";
+import { unwatchedOnStart, familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess, familyFleetCameras } from "../core/families.js";
 import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
@@ -902,7 +902,8 @@ fleetRouter.post(
     if (!r.ok && r.code === "bed_not_clear") return void res.status(409).json({ error: { code: "bed_not_clear", message: r.message } });
     if (!r.ok && r.code === "start_unknown") return void res.status(202).json({ start_unknown: true, error: { code: "start_unknown", message: CHECK_PRINTER_NOTE } });
     if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.result.detail ?? "the printer didn't accept the print" } });
-    res.json({ ok: true, ref: r.result.ref });
+    const unwatched = await unwatchedOnStart(db, tenantContext(req).org.id, key.connectionId, key.deviceId);
+    res.json({ ok: true, ref: r.result.ref, unwatched });
   }),
 );
 
@@ -922,6 +923,18 @@ fleetRouter.put(
     res.status(r.status).json(r.body);
   }),
 );
+// AI-REACH: exempt — stores a printer's camera access (an access code is a credential a person types, never an
+// assistant); the form that asks for it names every printer at once
+fleetRouter.put(
+  "/:connectionId/:deviceId/camera-access",
+  asyncHandler(async (req, res) => {
+    if (!requireRole(req, res, "owner", "admin")) return;
+    const own = familyDeviceLan();
+    if (!own) return void res.status(400).json({ error: { code: "not_bambu", message: "camera access is for Bambu connections" } });
+    const r = await own.writeCamera(tenantContext(req).org.id, req.params.connectionId!, req.params.deviceId!, req.body);
+    res.status(r.status).json(r.body);
+  }),
+);
 // AI-REACH: exempt — deletes a printer's stored LAN access code for good; no
 // undo can bring a secret back
 fleetRouter.delete(
@@ -936,6 +949,7 @@ fleetRouter.delete(
   }),
 );
 
+// AI-ACTION: digifab:read-camera-picture
 // GET …/camera — one JPEG frame from the printer's LAN camera: over the bridge
 // (Bambu A1/P1 chamber camera), or, for any other device, fetched by the server
 // from the camera address saved for it (a snapshot URL or an MJPEG stream), so a
@@ -968,7 +982,7 @@ fleetRouter.get(
     }
     const driver = source.driver;
     let jpeg: Buffer | null;
-    try { jpeg = await driver.getCameraFrame!(); }
+    try { jpeg = await familyOneGrab(`${req.params.connectionId}:${req.params.deviceId}`, () => driver.getCameraFrame!()); }
     catch (e) { if (!(e instanceof DriverSaid)) throw e; return void res.json({ available: false, code: "camera_unreachable", reason: CAMERA_UNREACHABLE }); }
     if (!jpeg || jpeg.length === 0) return void res.json({ available: false, code: "camera_failed", reason: "Couldn't grab a camera frame" });
     // A manager's snapshot can be a PNG (PrusaLink's is).

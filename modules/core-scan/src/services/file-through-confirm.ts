@@ -18,6 +18,7 @@ import { displayName } from "@cobblr/platform-contract/display-identity";
 import { filedQuantityOf, isOwnCopy } from "./filed-quantity.js";
 import type { ScanResolverTable } from "@cobblr/platform-contract/scan-triage";
 import { filingDestination, type DestinationRow } from "./destination.js";
+import { listIsMissing, type LiveTable } from "./resolve-offers.js";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { refusalOf } from "@cobblr/platform-contract/self-call-refusal";
 
@@ -58,8 +59,10 @@ export interface FilingDoor {
 
 class Removed extends Error {}
 
-/** The instance a bundle's table lives under once installed, memoised per
- *  bundle for one request. `null` instance = the bundle skins the default. */
+/** Where a bundle's list lives once installed, memoised per list for one
+ *  request: a bundle can make several, and a pack of resistors and a tested
+ *  board filed together are two answers from one app (#10073). `null` instance
+ *  = the bundle skins the default. */
 export class BundleInstaller {
   private readonly done = new Map<string, { ok: true; instance: string | null } | { ok: false; reason: string }>();
   /** Bundles this request actually installed on the way (not ones already there). */
@@ -71,8 +74,9 @@ export class BundleInstaller {
     return this.door.canInstall;
   }
 
-  async instanceFor(bundleId: string, label: string): Promise<{ ok: true; instance: string | null } | { ok: false; reason: string }> {
-    const memo = this.done.get(bundleId);
+  async instanceFor(bundleId: string, label: string, list: string | null = null): Promise<{ ok: true; instance: string | null } | { ok: false; reason: string }> {
+    const memoKey = `${bundleId}::${list ?? ""}`;
+    const memo = this.done.get(memoKey);
     if (memo) return memo;
     let out: { ok: true; instance: string | null } | { ok: false; reason: string };
     if (!this.door.canInstall) {
@@ -84,7 +88,7 @@ export class BundleInstaller {
           headers: this.door.authHeaders,
           // Filing implies this install; it never brings back an app the
           // workspace removed (the route answers bundle_removed).
-          body: JSON.stringify({ bundle_external_id: bundleId, item_ids: [], unless_removed: true }),
+          body: JSON.stringify({ bundle_external_id: bundleId, item_ids: [], unless_removed: true, ...(list ? { instance: list } : {}) }),
         });
         if (r.status === 409) {
           const e = (await r.json().catch(() => ({}))) as { error?: { code?: string; message?: string } };
@@ -99,7 +103,7 @@ export class BundleInstaller {
         out = { ok: false, reason: err instanceof Removed ? `goes to ${label}, which was removed from this workspace; install it again to file here` : `could not install ${label}: ${(err as Error).message}` };
       }
     }
-    this.done.set(bundleId, out);
+    this.done.set(memoKey, out);
     return out;
   }
 
@@ -139,8 +143,21 @@ export class BundleInstaller {
 }
 
 /** Why a filing cannot reach its table, and what would: `remedy` is what a
- *  person who may not install could ask for. */
-export type TableRefusal = { ok: false; reason: string; remedy?: { kind: "install" | "module"; key: string } };
+ *  person who may not install could ask for. `missing`: the list is not in this
+ *  workspace and nothing on the row would make it. */
+export type TableRefusal = { ok: false; reason: string; remedy?: { kind: "install" | "module"; key: string }; missing?: true };
+
+const orList = (names: string[]): string => {
+  const few = names.slice(0, 4);
+  const rest = names.length - few.length;
+  return rest ? `${few.join(", ")} or ${rest} more` : few.length > 1 ? `${few.slice(0, -1).join(", ")} or ${few.at(-1)}` : few[0]!;
+};
+
+/** A list that is not in this workspace, in words, with the ones that are. */
+export function listNotHere(label: string | null | undefined, module: string, live: ReadonlyArray<LiveTable>, so: string): string {
+  const here = live.filter((t) => t.module === module).map((t) => t.label);
+  return `${label ? `${label} is` : "That list is"} not in this workspace, so ${so}. ${here.length ? `You can pick ${orList(here)}.` : "Pick another list."}`;
+}
 
 /** The table a filing into (module, instance) lands in, with the flagship
  *  app behind it installed first when the workspace does not have it yet.
@@ -158,17 +175,24 @@ export async function tableForFiling(
   installer: BundleInstaller,
   candidates: readonly FilingCandidate[],
   want: { module: string; instance: string | null },
-  live: ReadonlyArray<{ module: string; instance: string | null }>,
+  live: ReadonlyArray<LiveTable>,
 ): Promise<{ ok: true; instance: string | null } | TableRefusal> {
   if (live.some((t) => t.module === want.module && (t.instance ?? null) === want.instance)) return { ok: true, instance: want.instance };
   const offer =
     candidates.find((c) => c.bundle_external_id && c.module === want.module && (c.instance ?? null) === want.instance) ??
     (want.instance ? candidates.find((c) => c.bundle_external_id && c.instance === want.instance) : undefined);
   if (offer?.bundle_external_id) {
-    const got = await installer.instanceFor(offer.bundle_external_id, offer.label ?? offer.bundle_external_id);
+    const got = await installer.instanceFor(offer.bundle_external_id, offer.label ?? offer.bundle_external_id, offer.instance ?? null);
     // Only a person who may not install has something to ask for; a failed
     // or refused install (an app the workspace removed) is said as it is.
     return got.ok ? got : installer.mayInstall ? got : { ...got, remedy: { kind: "install", key: offer.bundle_external_id } };
+  }
+  // A named list nobody here has, and nothing on the row would make: said now,
+  // with what is here, never sent on to a create that answers with the list's
+  // internal name (#10073).
+  if (listIsMissing(want, live as LiveTable[])) {
+    const said = candidates.find((c) => c.module === want.module && (c.instance ?? null) === want.instance)?.label;
+    return { ok: false, missing: true, reason: listNotHere(said, want.module, live, "nothing was added") };
   }
   // No bundle offers it, but the table's app may simply be off here: the
   // same missing table, turned on for someone who may, asked for by
@@ -216,7 +240,7 @@ export async function fileThroughConfirm(
   let instance = cand.instance ?? undefined;
   const bundleId = cand.bundle_external_id ?? null;
   if (bundleId) {
-    const got = await installer.instanceFor(bundleId, cand.label ?? bundleId);
+    const got = await installer.instanceFor(bundleId, cand.label ?? bundleId, cand.instance ?? null);
     if (!got.ok) return { ok: false, item_id: row.id, name: displayName(row), reason: got.reason };
     instance = got.instance ?? undefined;
   }

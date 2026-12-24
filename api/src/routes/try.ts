@@ -26,9 +26,11 @@ import { captchaEnabled, captchaSiteKey, captchaVerdict } from "../platform/capt
 import { tryFailure } from "./try-error-page.js";
 import { startSandbox } from "./try-sandbox-start.js";
 import { hashPassword } from "../auth/password.js";
-import { signSession } from "../auth/jwt.js";
+import { signSignInSession } from "../auth/jwt.js";
+import { ownProofRefusal } from "../auth/own-proof.js";
 import {
   keepSandbox,
+  keptPasswordWasChosen,
   keptSandboxForUser,
   ownSandboxForUser,
   sandboxDecisionMs,
@@ -60,6 +62,7 @@ import { trackProductEvent } from "../platform/product-events.js";
 import { goneHtml } from "./try-gone-page.js";
 import { KEPT_TRIALS_PER_ADDRESS, consumeKeepJoin, requestKeepJoin } from "../platform/try-keep-join.js";
 import { replayAccountWrite } from "../platform/request-replays.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 /** Not an error: a pooled sandbox was filled before it was handed over, so the
  *  seed step is skipped rather than run a second time and double everything. */
@@ -323,7 +326,7 @@ tryRouter.post(
         return;
       }
       console.log(`[try-sandbox] a sandbox joined an existing account as ${r.slug}`);
-      res.json({ ok: true, token: await signSession(r.accountUserId), slug: r.slug, expires_at: r.expiresAt.toISOString() });
+      res.json({ ok: true, token: await signSignInSession(r.accountUserId), slug: r.slug, expires_at: r.expiresAt.toISOString() });
     } catch (err) {
       next(err);
     }
@@ -383,7 +386,7 @@ tryRouter.post(
   },
 );
 
-const SetPasswordBody = z.object({ password: z.string().min(8).max(200) });
+const SetPasswordBody = z.object({ password: z.string().min(8).max(200), current_password: z.string().max(200).optional() });
 
 // POST /try/set-password
 // AI-REACH: chooses the account's password. Self-only credential write, the
@@ -408,8 +411,17 @@ tryRouter.post(
         res.status(400).json({ error: { code: "not_kept", message: "Keep the workspace first." } });
         return;
       }
+      // With nothing set yet there is nothing to present. After that a new
+      // password needs the current one or a sign-in just made.
+      if (await keptPasswordWasChosen(req.session!.id)) {
+        const refusal = await ownProofRefusal(req.session!, parsed.data.current_password);
+        if (refusal) {
+          res.status(refusal.status).json({ error: { code: refusal.code, message: refusal.message } });
+          return;
+        }
+      }
       await setKeptSandboxPassword(req.session!.id, await hashPassword(parsed.data.password));
-      const token = await signSession(req.session!.id);
+      const token = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null);
       console.log(`[try-sandbox] password set for org ${kept.orgId}; sandbox links closed`);
       res.json({ ok: true, token, email: kept.email });
       return;
@@ -500,6 +512,7 @@ tryRouter.post(
       // `emailed: false` is not a failure of the export - the file exists and
       // the link is returned, so the modal can show it rather than pretending an
       // inbox has something in it.
+      answerIsNotKept(res);
       res.json({ ok: true, emailed: sent, link, continue_url: bringUrl(link), expires_at: made.expiresAt.toISOString(), days });
       return;
     } catch (err) {

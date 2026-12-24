@@ -30,6 +30,8 @@ export interface ScanCandidateLike {
   category?: string;
   /** How a non-AI candidate earned its route (see ScanCandidate.basis). */
   basis?: "noun" | "keywords" | "fallback";
+  /** The app that makes this list, when the workspace does not have it yet. */
+  bundle_external_id?: string | null;
 }
 export interface ScanItemLike {
   id: string;
@@ -119,7 +121,7 @@ export function destinationCandidateOf(it: ScanItemLike, viewer: ScanRowStateCon
   const d = scanRowState(it, viewer).destination;
   if (!d) return null;
   const own = (it.suggested_candidates ?? []).find((c) => c.module === d.module && (c.instance ?? null) === (d.instance ?? null));
-  return own ?? { module: d.module, instance: d.instance, ...(d.kind ? { kind: d.kind } : {}), fields: {} };
+  return own ?? { module: d.module, instance: d.instance, ...(d.kind ? { kind: d.kind } : {}), ...(d.bundle_external_id ? { bundle_external_id: d.bundle_external_id } : {}), fields: {} };
 }
 
 /** The confirm endpoint's target_kind is the module's BASE kind (the instance,

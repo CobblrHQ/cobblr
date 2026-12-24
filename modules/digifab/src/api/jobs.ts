@@ -1,4 +1,4 @@
-import { familyControlling, requireFamilyProcess } from "../core/families.js";
+import { familyControlling, requireFamilyProcess, unwatchedOnStart } from "../core/families.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { stopLargePrint } from "../large-format/service.js";
 // /api/v1/orgs/:slug/modules/digifab/jobs —
@@ -361,7 +361,7 @@ jobsRouter.post(
       if (r.code === "start_unknown") return void res.status(202).json({ status: "sent", start_unknown: true, error: { code: r.code, message: r.message } });
       return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
     }
-    res.json({ status: r.status, remote_job_id: r.remoteJobId, placement: r.placement, uploaded_bytes: r.uploadedBytes });
+    res.json({ status: r.status, remote_job_id: r.remoteJobId, placement: r.placement, uploaded_bytes: r.uploadedBytes, unwatched: r.unwatched });
   }),
 );
 
@@ -390,7 +390,10 @@ export async function sendAndWatch(db: Parameters<typeof sendJob>[0], orgId: str
     return { ok: false as const, code: r.code, message };
   }
   if (r.shouldPoll) await enqueuePoll(orgId, jobId);
-  return r;
+  // A print nobody watches says so in the answer (#10032).
+  const sent = await db.selectFrom("digifab_jobs").select(["connection_id", "target_device"]).where("id", "=", jobId).executeTakeFirst().catch(() => null);
+  const unwatched = sent?.connection_id && sent.target_device ? await unwatchedOnStart(db, orgId, sent.connection_id, sent.target_device, { knownPrinterOnly: true }) : null;
+  return { ...r, unwatched };
 }
 
 /** digifab:send: the action that starts a machine. Declared `effect:
@@ -405,7 +408,7 @@ export function registerSendAction(): void {
     const approved = JobApprovalSchema.safeParse(a.approval);
     const r = await sendAndWatch(db, ctx.orgId, jobId, approved.success ? approved.data : undefined);
     if (!r.ok) return { ok: false, error: r.message, code: r.code };
-    return { ok: true, job_id: jobId, status: r.status, remote_job_id: r.remoteJobId };
+    return { ok: true, job_id: jobId, status: r.status, remote_job_id: r.remoteJobId, ...(r.unwatched ? { unwatched: r.unwatched, summary: r.unwatched } : {}) };
   });
 }
 

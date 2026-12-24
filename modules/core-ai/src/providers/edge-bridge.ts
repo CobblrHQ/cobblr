@@ -20,7 +20,8 @@
 // edge target (a local Ollama uses it literally; the claude bridge maps it to a
 // Claude tier), so override it via capability defaults to match your device.
 
-import { EdgeOffline, platform, type AiCapability, type EdgeRequest, type EdgeResponse } from "@cobblr/platform-contract";
+import { EdgeOffline, platform, type AiCapability, type AiConnectionTest, type AiProviderDef, type EdgeRequest, type EdgeResponse } from "@cobblr/platform-contract";
+import type { ProviderReason } from "@cobblr/platform-contract/provider-reason";
 import { IDENTIFY_PROMPT, measurementContext, visionPromptFor } from "./identify-prompt.js";
 import { rankImagesPromptFor } from "./rank-images-prompt.js";
 import { toolsOf, turnsOf, openAiToolsOf, ollamaMessagesOf, parseOllamaToolCalls, bridgeUsage } from "./tool-wire.js";
@@ -178,6 +179,186 @@ function channelKeyOf(credentials: Record<string, unknown>): string {
   return k;
 }
 
+/** One POST to whatever answers in the bridge's Ollama shape. */
+export type BridgePost = (path: string, body: unknown) => Promise<Record<string, unknown>>;
+
+/** The adapter for a Claude bridge, whatever carries the request to it: the
+ *  edge channel here, the compose network for the helper (claude-helper.ts). */
+export function bridgeInvoke(postOf: (ctx: Parameters<AiProviderDef["invoke"]>[0]) => BridgePost): AiProviderDef["invoke"] {
+  return async (ctx) => {
+    const post = postOf(ctx);
+    switch (ctx.capability) {
+      case "embed-text": {
+        const input = String(ctx.input.text ?? "");
+        const body = await post("/api/embeddings", {
+          model: ctx.model,
+          prompt: input,
+        });
+        const embedding = (body as { embedding?: number[] }).embedding ?? [];
+        return { result: { vector: embedding }, cost_cents: 0, served_model: servedModelOf(body.model) };
+      }
+      // The builder sends a conversation like chat does (no tools), and reads
+      // the answer the same way.
+      case "design-workspace":
+      case "chat":
+      case "plan-changes": {
+        // Ollama dialect over the tunnel (see tool-wire.ts). Tool defs ride
+        // along when supplied; a bridge target that ignores/lacks tools just
+        // answers text — the chat loop treats that as a plain reply (graceful
+        // degrade until the bridge's OpenAI-v1 migration).
+        const messages = ollamaMessagesOf(turnsOf(ctx.input)) as Array<Record<string, unknown>>;
+        const system = typeof ctx.input.system === "string" ? ctx.input.system : undefined;
+        const toolDefs = toolsOf(ctx.input);
+        const req: Record<string, unknown> = {
+          model: ctx.model,
+          stream: false,
+          messages: system ? [{ role: "system", content: system }, ...messages] : messages,
+        };
+        if (toolDefs) req.tools = openAiToolsOf(toolDefs);
+        // The caller's shape (#5790), for the Ollama behind the bridge.
+        const chatSchema = (ctx.input as Record<string, unknown>).output_schema;
+        if (chatSchema && typeof chatSchema === "object") req.format = chatSchema;
+        // MCP tool relay: forward the per-request grant so the local claude
+        // bridge (behind the edge agent) can read this workspace via MCP. A
+        // real local Ollama ignores this unknown field. Rides verbatim through
+        // the edge relay + the AI-relay agent (both forward the body as-is).
+        const mcpRelay = (ctx.input as Record<string, unknown>).mcp;
+        if (mcpRelay && typeof mcpRelay === "object") req.mcp = mcpRelay;
+        let body: Record<string, unknown>;
+        try {
+          body = await post("/api/chat", req);
+        } catch (err) {
+          // A 4xx that names tools = the local target rejects the field —
+          // retry once without them rather than failing the turn.
+          if (toolDefs && /tool/i.test((err as Error)?.message ?? "")) {
+            delete req.tools;
+            body = await post("/api/chat", req);
+          } else {
+            throw err;
+          }
+        }
+        const m =
+          (body as {
+            message?: {
+              role?: string;
+              content?: string;
+              tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }>;
+            };
+          }).message ?? {};
+        const calls = parseOllamaToolCalls(m);
+        return {
+          result: {
+            role: m.role ?? "assistant",
+            content: m.content ?? "",
+            ...(calls ? { tool_calls: calls } : {}),
+          },
+          ...bridgeUsage(body),
+          cost_cents: 0,
+          served_model: servedModelOf(body.model),
+        };
+      }
+      case "summarise": {
+        const text = String(ctx.input.text ?? "");
+        const lengthHint = String(ctx.input.lengthHint ?? "3 sentences");
+        const body = await post("/api/chat", {
+          model: ctx.model,
+          stream: false,
+          messages: [
+            {
+              role: "system",
+              content: `Summarise the user's text in ${lengthHint}. Output plain prose, no preamble.`,
+            },
+            { role: "user", content: text },
+          ],
+        });
+        const content = (body as { message?: { content?: string } }).message?.content ?? "";
+        return { result: { text: content }, cost_cents: 0, served_model: servedModelOf(body.model) };
+      }
+      case "classify-image":
+      case "extract-text":
+      case "split-image":
+      case "identify-glance":
+      case "document-read":
+      case "identify-image":
+      case "rank-images":
+      case "match-to-catalog": {
+        // Apply the SAME canonical prompt the OpenAI/Anthropic adapters use for
+        // each image capability — the caller (e.g. identifyImage) passes only
+        // image_b64, NOT a prompt, so a "Describe this." fallback returned prose
+        // the caller's JSON.parse choked on ("no vision provider configured").
+        const labels = Array.isArray(ctx.input.labels) ? (ctx.input.labels as string[]) : [];
+        const prompt =
+          typeof ctx.input.prompt === "string" && ctx.input.prompt.trim()
+            ? ctx.input.prompt
+            : (ctx.capability === "identify-image" || ctx.capability === "document-read" || ctx.capability === "split-image" || ctx.capability === "identify-glance")
+              ? visionPromptFor(ctx.capability, ctx.input)
+              : ctx.capability === "rank-images"
+                ? rankImagesPromptFor(ctx.input)
+              : ctx.capability === "extract-text"
+                ? "Read all text from the image. Return the text only."
+                : ctx.capability === "classify-image"
+                  ? `Classify this image with one of the supplied labels.${labels.length ? `\n\nAllowed labels: ${labels.join(", ")}` : ""}`
+                  : ctx.capability === "match-to-catalog"
+                    ? `Match the user entity to the best catalog candidate. Reply with JSON ` +
+                      `{"matches":[{"candidate_id":string,"confidence":number}]} (desc, top 3).\n\n` +
+                      `User entity:\n${JSON.stringify(ctx.input.user_entity ?? {}, null, 2)}\n\n` +
+                      `Candidates:\n${JSON.stringify(ctx.input.candidates ?? [], null, 2)}`
+                    : "Describe this.";
+        const imageB64 = typeof ctx.input.image_b64 === "string" ? ctx.input.image_b64 : null;
+        const msg: Record<string, unknown> = { role: "user", content: prompt };
+        if (imageB64) msg.images = [imageB64];
+        const body = await post("/api/chat", {
+          model: ctx.model,
+          stream: false,
+          // The caller's shape when it gave one (#5790), else as before.
+          format: ((ctx.input as Record<string, unknown>).output_schema as Record<string, unknown> | undefined) ?? (ctx.capability === "extract-text" ? undefined : "json"),
+          messages: [msg],
+        });
+        const content = (body as { message?: { content?: string } }).message?.content ?? "";
+        return { result: { text: content }, cost_cents: 0, served_model: servedModelOf(body.model) };
+      }
+      default:
+        throw new Error(`edge bridge: capability ${ctx.capability} not implemented`);
+    }
+  };
+}
+
+/** A connection test that means it: a real reply, then a picture whose colour
+ *  only a run that looked at it can name. */
+export async function bridgeTest(
+  post: (body: Record<string, unknown>) => Promise<Record<string, unknown>>,
+  model: string,
+  refusal: (err: unknown) => { reason: ProviderReason; error: string },
+): Promise<AiConnectionTest> {
+  let said = "";
+  try {
+    const body = await post({
+      model,
+      stream: false,
+      messages: [{ role: "user", content: "Reply with the single word OK." }],
+    });
+    said = (body as { message?: { content?: string } }).message?.content ?? "";
+  } catch (err) {
+    return { ok: false, ...refusal(err) };
+  }
+  if (!said.trim()) return { ok: false, reason: "unknown", error: "The bridge answered with nothing." };
+  // A known picture: a bridge whose backend drops the image answers the
+  // question anyway, from nothing, so only naming the colour counts.
+  let photos: { read: boolean; said?: string };
+  try {
+    const body = await post({
+      model,
+      stream: false,
+      messages: [{ role: "user", content: "What colour is this square? Answer with one word.", images: [RED_SQUARE_PNG] }],
+    });
+    const answer = (body as { message?: { content?: string } }).message?.content ?? "";
+    photos = /\bred\b/i.test(answer) ? { read: true } : { read: false, said: answer.trim() };
+  } catch (err) {
+    photos = { read: false, said: (err as Error).message };
+  }
+  return { ok: true, models: [model], model, photos };
+}
+
 export function register(): void {
   platform().ai.registerProvider({
     id: EDGE_BRIDGE_ID,
@@ -223,142 +404,10 @@ export function register(): void {
     // capabilities) joins the cache key — so editing a prompt actually invalidates
     // the replies generated by the old one. See prompt-fingerprint.ts.
     promptFingerprint,
-    invoke: async (ctx) => {
+    invoke: bridgeInvoke((ctx) => {
       const channelKey = channelKeyOf(ctx.credentials);
-      switch (ctx.capability) {
-        case "embed-text": {
-          const input = String(ctx.input.text ?? "");
-          const body = await edgePost(channelKey, "/api/embeddings", {
-            model: ctx.model,
-            prompt: input,
-          });
-          const embedding = (body as { embedding?: number[] }).embedding ?? [];
-          return { result: { vector: embedding }, cost_cents: 0, served_model: servedModelOf(body.model) };
-        }
-        // The builder sends a conversation like chat does (no tools), and reads
-        // the answer the same way.
-        case "design-workspace":
-        case "chat":
-        case "plan-changes": {
-          // Ollama dialect over the tunnel (see tool-wire.ts). Tool defs ride
-          // along when supplied; a bridge target that ignores/lacks tools just
-          // answers text — the chat loop treats that as a plain reply (graceful
-          // degrade until the bridge's OpenAI-v1 migration).
-          const messages = ollamaMessagesOf(turnsOf(ctx.input)) as Array<Record<string, unknown>>;
-          const system = typeof ctx.input.system === "string" ? ctx.input.system : undefined;
-          const toolDefs = toolsOf(ctx.input);
-          const req: Record<string, unknown> = {
-            model: ctx.model,
-            stream: false,
-            messages: system ? [{ role: "system", content: system }, ...messages] : messages,
-          };
-          if (toolDefs) req.tools = openAiToolsOf(toolDefs);
-          // The caller's shape (#5790), for the Ollama behind the bridge.
-          const chatSchema = (ctx.input as Record<string, unknown>).output_schema;
-          if (chatSchema && typeof chatSchema === "object") req.format = chatSchema;
-          // MCP tool relay: forward the per-request grant so the local claude
-          // bridge (behind the edge agent) can read this workspace via MCP. A
-          // real local Ollama ignores this unknown field. Rides verbatim through
-          // the edge relay + the AI-relay agent (both forward the body as-is).
-          const mcpRelay = (ctx.input as Record<string, unknown>).mcp;
-          if (mcpRelay && typeof mcpRelay === "object") req.mcp = mcpRelay;
-          let body: Record<string, unknown>;
-          try {
-            body = await edgePost(channelKey, "/api/chat", req);
-          } catch (err) {
-            // A 4xx that names tools = the local target rejects the field —
-            // retry once without them rather than failing the turn.
-            if (toolDefs && /tool/i.test((err as Error)?.message ?? "")) {
-              delete req.tools;
-              body = await edgePost(channelKey, "/api/chat", req);
-            } else {
-              throw err;
-            }
-          }
-          const m =
-            (body as {
-              message?: {
-                role?: string;
-                content?: string;
-                tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }>;
-              };
-            }).message ?? {};
-          const calls = parseOllamaToolCalls(m);
-          return {
-            result: {
-              role: m.role ?? "assistant",
-              content: m.content ?? "",
-              ...(calls ? { tool_calls: calls } : {}),
-            },
-            ...bridgeUsage(body),
-            cost_cents: 0,
-            served_model: servedModelOf(body.model),
-          };
-        }
-        case "summarise": {
-          const text = String(ctx.input.text ?? "");
-          const lengthHint = String(ctx.input.lengthHint ?? "3 sentences");
-          const body = await edgePost(channelKey, "/api/chat", {
-            model: ctx.model,
-            stream: false,
-            messages: [
-              {
-                role: "system",
-                content: `Summarise the user's text in ${lengthHint}. Output plain prose, no preamble.`,
-              },
-              { role: "user", content: text },
-            ],
-          });
-          const content = (body as { message?: { content?: string } }).message?.content ?? "";
-          return { result: { text: content }, cost_cents: 0, served_model: servedModelOf(body.model) };
-        }
-        case "classify-image":
-        case "extract-text":
-        case "split-image":
-        case "identify-glance":
-        case "document-read":
-        case "identify-image":
-        case "rank-images":
-        case "match-to-catalog": {
-          // Apply the SAME canonical prompt the OpenAI/Anthropic adapters use for
-          // each image capability — the caller (e.g. identifyImage) passes only
-          // image_b64, NOT a prompt, so a "Describe this." fallback returned prose
-          // the caller's JSON.parse choked on ("no vision provider configured").
-          const labels = Array.isArray(ctx.input.labels) ? (ctx.input.labels as string[]) : [];
-          const prompt =
-            typeof ctx.input.prompt === "string" && ctx.input.prompt.trim()
-              ? ctx.input.prompt
-              : (ctx.capability === "identify-image" || ctx.capability === "document-read" || ctx.capability === "split-image" || ctx.capability === "identify-glance")
-                ? visionPromptFor(ctx.capability, ctx.input)
-                : ctx.capability === "rank-images"
-                  ? rankImagesPromptFor(ctx.input)
-                : ctx.capability === "extract-text"
-                  ? "Read all text from the image. Return the text only."
-                  : ctx.capability === "classify-image"
-                    ? `Classify this image with one of the supplied labels.${labels.length ? `\n\nAllowed labels: ${labels.join(", ")}` : ""}`
-                    : ctx.capability === "match-to-catalog"
-                      ? `Match the user entity to the best catalog candidate. Reply with JSON ` +
-                        `{"matches":[{"candidate_id":string,"confidence":number}]} (desc, top 3).\n\n` +
-                        `User entity:\n${JSON.stringify(ctx.input.user_entity ?? {}, null, 2)}\n\n` +
-                        `Candidates:\n${JSON.stringify(ctx.input.candidates ?? [], null, 2)}`
-                      : "Describe this.";
-          const imageB64 = typeof ctx.input.image_b64 === "string" ? ctx.input.image_b64 : null;
-          const msg: Record<string, unknown> = { role: "user", content: prompt };
-          if (imageB64) msg.images = [imageB64];
-          const body = await edgePost(channelKey, "/api/chat", {
-            model: ctx.model,
-            stream: false,
-            // The caller's shape when it gave one (#5790), else as before.
-            format: ((ctx.input as Record<string, unknown>).output_schema as Record<string, unknown> | undefined) ?? (ctx.capability === "extract-text" ? undefined : "json"),
-            messages: [msg],
-          });
-          const content = (body as { message?: { content?: string } }).message?.content ?? "";
-          return { result: { text: content }, cost_cents: 0, served_model: servedModelOf(body.model) };
-        }
-        default:
-          throw new Error(`edge bridge: capability ${ctx.capability} not implemented`);
-      }
-    },
+      return (path, body) => edgePost(channelKey, path, body);
+    }),
     // The channel is keyed by the connection's OWNER, which the test is
     // handed as __connection_user_id, so the test reaches the same bridge a
     // call would. It used to have none ("gets no workspace"), and every
@@ -371,36 +420,10 @@ export function register(): void {
         return { ok: false, reason: "unknown", error: (err as Error).message };
       }
       if (!(await platform().edge.hasChannel(channelKey).catch(() => false))) {
-        return { ok: false, reason: "unreachable", error: "The bridge is not connected right now. Start its agent, then test again." };
+        return { ok: false, reason: "unreachable", error: "The bridge is not connected right now. Start its agent, then test again.", own_words: true };
       }
       const model = typeof credentials.model === "string" && credentials.model.trim() ? credentials.model.trim() : (SUPPORTED.chat?.defaultModel ?? "sonnet");
-      let said = "";
-      try {
-        const body = await edgePost(channelKey, "/api/chat", {
-          model,
-          stream: false,
-          messages: [{ role: "user", content: "Reply with the single word OK." }],
-        });
-        said = (body as { message?: { content?: string } }).message?.content ?? "";
-      } catch (err) {
-        return { ok: false, reason: "unreachable", error: (err as Error).message };
-      }
-      if (!said.trim()) return { ok: false, reason: "unknown", error: "The bridge answered with nothing." };
-      // A known picture: a bridge whose backend drops the image answers the
-      // question anyway, from nothing, so only naming the colour counts.
-      let photos: { read: boolean; said?: string };
-      try {
-        const body = await edgePost(channelKey, "/api/chat", {
-          model,
-          stream: false,
-          messages: [{ role: "user", content: "What colour is this square? Answer with one word.", images: [RED_SQUARE_PNG] }],
-        });
-        const answer = (body as { message?: { content?: string } }).message?.content ?? "";
-        photos = /\bred\b/i.test(answer) ? { read: true } : { read: false, said: answer.trim() };
-      } catch (err) {
-        photos = { read: false, said: (err as Error).message };
-      }
-      return { ok: true, models: [model], model, photos };
+      return bridgeTest((body) => edgePost(channelKey, "/api/chat", body), model, (err) => ({ reason: "unreachable", error: (err as Error).message }));
     },
     // What the bridge's target reports (an Ollama-shaped /api/tags): a Claude
     // bridge answers sonnet, opus and haiku, a local Ollama what it pulled.

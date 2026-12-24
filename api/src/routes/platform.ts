@@ -758,6 +758,7 @@ function askerOf(req: Request): InvokeAsker {
     appEditKinds: req.session?.app_edit_kinds ?? [],
     tokenAccess: req.session?.token_access ?? null,
     tokenOrgId: req.session?.token_org_id ?? null,
+    byToken: req.session?.auth_method === "api_token",
     via: currentVia()?.kind ?? null,
   };
 }

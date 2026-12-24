@@ -1642,6 +1642,8 @@ export interface FeedbackTable {
   held_summary: string | null;
   /** The reporter message a resolve by an API token held back: `message` null = the default line. */
   held_reply: { message: string | null; status: "resolved" | "wontfix" } | null;
+  /** Replies an agent sent on the owner's go: the words, when, which token (migration 274). Operator only. */
+  owner_replies: Generated<Array<{ key: string; at: string; token: string; owner_go: string; message: string }>>;
   /** When the owner published the held summary and reply; null = not yet. */
   published_at: Date | null;
   /** Can anyone be reached about this item (20261004-197)? False for an
@@ -2683,6 +2685,8 @@ export interface AuthPairCodesTable {
   expires_at: Generated<Date>;
   claimed_at: Date | null;
   created_at: Generated<Date>;
+  /** When the person who made it had signed in; null for one made for somebody else. */
+  signed_in_at: Date | null;
   request_ip: string | null;
   request_ua: string | null;
   /** The admin who minted it for this member (#6692); null for a person's own code. */

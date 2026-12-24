@@ -19,6 +19,7 @@ import type { Kysely } from "kysely";
 import { tenantDb, tenantContext, type DigifabDB } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const edgeSharesRouter = Router({ mergeParams: true });
 
@@ -104,6 +105,7 @@ edgeSharesRouter.post(
       .executeTakeFirstOrThrow();
     // The token is returned ONCE; only its hash is stored. The web builds the
     // full /join-machines/<token> link.
+    answerIsNotKept(res);
     res.status(201).json({ id: row.id, token, owner_org: orgId, scope: row.scope, machine_count: picked.length, expires_at: row.expires_at });
   }),
 );

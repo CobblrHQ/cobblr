@@ -318,7 +318,7 @@ const EMBEDDED_DOCUMENT = /%PDF-|PK\x03\x04/;
  *  EXIF, XMP, an ICC profile and often a motion-photo video or HDR gain map
  *  after its end marker; refusing any of those made every phone photo
  *  personal (#5243, decision 40397). What decides is what they say. */
-function containerOf(bytes: Uint8Array, format: string | undefined): { walked: boolean; text: string; embedded: boolean } {
+export function containerOf(bytes: Uint8Array, format: string | undefined, textMax = 4 * 1024 * 1024): { walked: boolean; text: string; embedded: boolean } {
   const b = Buffer.from(bytes);
   let text = "";
   let embedded = false;
@@ -336,7 +336,7 @@ function containerOf(bytes: Uint8Array, format: string | undefined): { walked: b
         const data = b.subarray(at + 8, at + 8 + size);
         if (type === "zTXt") {
           const nul = data.indexOf(0);
-          try { read(Buffer.concat([data.subarray(0, Math.max(0, nul)), inflateSync(data.subarray(nul + 2))])); } catch { return { walked: false, text, embedded }; }
+          try { read(Buffer.concat([data.subarray(0, Math.max(0, nul)), inflateSync(data.subarray(nul + 2), { maxOutputLength: textMax })])); } catch { return { walked: false, text, embedded }; }
         } else read(data);
       }
       at += size + 12;

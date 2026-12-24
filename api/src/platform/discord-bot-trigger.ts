@@ -18,22 +18,27 @@ export interface DiscordResolvePoke {
   thread_id: string;
   /** What to post into the thread (the reporter-facing reply). */
   text: string;
+  /** Whether the ticket is closed. The bot marks the thread done and archives
+   *  it unless this is false, so a caller always says which it is. */
+  resolved: boolean;
 }
 
-export function pokeDiscordResolved(ref: DiscordResolvePoke): void {
-  if (!BOT_URL) return;
-  void (async () => {
-    try {
-      await fetch(`${BOT_URL.replace(/\/+$/, "")}/resolved`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(ref),
-        signal: AbortSignal.timeout(4000),
-      });
-    } catch {
-      /* the thread just won't get the auto-reply — not worth failing the resolve. */
-    }
-  })();
+/** False when the reply certainly did not leave: no bot, a bot that answered
+ *  with an error, or none listening. A bot that is only slow counts as handed
+ *  over, so a retry does not post the reply twice. Never throws. */
+export async function pokeDiscordResolved(ref: DiscordResolvePoke): Promise<boolean> {
+  if (!BOT_URL) return false;
+  try {
+    const r = await fetch(`${BOT_URL.replace(/\/+$/, "")}/resolved`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(ref),
+      signal: AbortSignal.timeout(4000),
+    });
+    return r.ok;
+  } catch (err) {
+    return (err as Error).name === "TimeoutError";
+  }
 }
 
 export interface DiscordDmResult {

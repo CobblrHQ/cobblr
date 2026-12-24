@@ -392,6 +392,7 @@ function recordFields(rec: RecordPlan, ws: WorkSheet): { top: Record<string, unk
   const metadata: Record<string, unknown> = {};
   if (ws.instance) top.instance = ws.instance;
   if (rec.qty != null) top.qty = rec.qty;
+  if (rec.approximate_qty !== undefined) top.approximate_qty = rec.approximate_qty;
   if (rec.unit) top.unit = rec.unit;
   for (const [k, v] of Object.entries(rec.fields)) {
     if (native.has(k)) top[k] = v;

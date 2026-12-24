@@ -46,11 +46,15 @@ services:
       COBBLR_SERVER_BRIDGE_ENABLED: ${COBBLR_SERVER_BRIDGE_ENABLED:-false}
       COBBLR_SERVER_BRIDGE_DIR: /var/cobblr/server-bridge/workspaces
       COBBLR_SERVER_BRIDGE_ORIGIN: http://127.0.0.1:${COBBLR_BRIDGE_API_PORT:-14000}
+      # Where the api writes the secret it shares with the claude-helper service.
+      COBBLR_CLAUDE_HELPER_DIR: /var/cobblr/claude-helper
+    networks: [default, claude-helper]
     # Only the host bridge reaches this loopback API port.
     ports: !override
       - "127.0.0.1:${COBBLR_BRIDGE_API_PORT:-14000}:4000"
     volumes:
       - ./data/server-bridge/workspaces:/var/cobblr/server-bridge/workspaces
+      - ./data/claude-helper:/var/cobblr/claude-helper
 
   web:
     # Caddy fronts the web container over the compose network; drop the host
@@ -78,6 +82,34 @@ services:
         condition: service_healthy
     healthcheck:
       disable: true
+    restart: unless-stopped
+
+  # ─── Claude subscription helper (opt in) ──────────────────────────────
+  # Answers Cobblr's AI with your own Claude plan, for your own instance only.
+  # Off unless asked for: put CLAUDE_CODE_OAUTH_TOKEN in .env and add `claude`
+  # to COMPOSE_PROFILES (or `docker compose --profile claude up -d`).
+  # No host port, and only the api shares its network. The token goes to this
+  # container alone. SELF_HOSTING.md, "AI with your Claude subscription"
+  claude-helper:
+    profiles: ["claude"]
+    build:
+      context: .
+      dockerfile: docker/claude-helper.Dockerfile
+    environment:
+      CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
+      # Empty: the version this Cobblr release pins.
+      CLAUDE_CODE_VERSION: ${CLAUDE_CODE_VERSION:-}
+    volumes:
+      # The secret the api writes, so that only it can ask. Nothing to type.
+      - ./data/claude-helper:/var/cobblr/claude-helper:ro
+      # Claude Code is downloaded from Anthropic into this on first start.
+      - claude-helper-cli:/opt/claude-cli
+    networks: [claude-helper]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    init: true
     restart: unless-stopped
 
   # ─── Caddy: automatic HTTPS in front of the app ──────────────────────
@@ -109,3 +141,11 @@ services:
       # volumes) so certs survive restarts and aren't re-requested.
       - ./data/caddy:/data
       - ./data/caddy-config:/config
+
+networks:
+  # The api and the helper only; the helper still reaches Anthropic through it.
+  claude-helper:
+
+volumes:
+  # The downloaded Claude Code. Safe to delete: it is downloaded again.
+  claude-helper-cli:

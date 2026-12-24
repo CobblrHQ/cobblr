@@ -19,6 +19,7 @@ import { Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, QueryError 
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import { useKindLabels } from "../lib/useKindLabels";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 /** What a surface shows, in the words the Publish form offers it by. */
 const SOURCE_WORDS: Record<string, string> = { view: "Saved view", collection: "Collection", app: "App" };
@@ -124,10 +125,7 @@ export function SurfacesPage() {
               <button
                 aria-label="Copy public URL"
                 onClick={() => {
-                  void navigator.clipboard.writeText(
-                    `${window.location.origin}/p/${s.token}`,
-                  );
-                  toast.success("Public URL copied");
+                  void copySaying(toast, `${window.location.origin}/p/${s.token}`, "Public URL copied");
                 }}
                 className="inline-flex h-[44px] w-[44px] items-center justify-center rounded text-faint hover:text-accent transition"
                 title="Copy public URL"
@@ -616,10 +614,7 @@ function CreateSurfaceModal({
               config: Object.keys(config).length > 0 ? config : undefined,
             });
             toast.success("Published");
-            void navigator.clipboard.writeText(
-              `${window.location.origin}/p/${created.token}`,
-            );
-            toast.info("Public URL copied to clipboard");
+            void copySaying(toast, `${window.location.origin}/p/${created.token}`, "Public URL copied to clipboard");
             onCreated();
           } catch (err) {
             const msg = errorSentence(err);

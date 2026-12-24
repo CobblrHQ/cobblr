@@ -18,3 +18,12 @@ export async function noteObservedEnd(db: Kysely<DigifabDB>, orgId: string, conn
   }
 }
 
+
+/** A printer began a print while an older one of its own was still open: the older one ended, however the printer last read.
+ *  Closes every open observed print of this printer and returns whether any was open. The caller records the new print and
+ *  moves the bed to it, so the bed, the history and the filament draw follow the right print. */
+export async function closeOpenObservedPrints(db: Kysely<DigifabDB>, connId: string, serial: string, how: "finished" | "failed", at: Date): Promise<number> {
+  const open = await db.selectFrom("digifab_observed_prints").select("id").where("connection_id", "=", connId).where("serial", "=", serial).where("status", "=", "printing").where("ended_at", "is", null).execute();
+  for (const o of open) await db.updateTable("digifab_observed_prints").set({ status: how === "failed" ? "failed" : "completed", ended_at: at }).where("id", "=", o.id).where("ended_at", "is", null).execute();
+  return open.length;
+}

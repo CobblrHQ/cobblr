@@ -38,6 +38,9 @@ export async function endSignIns(db: Kysely<MetaDB>, userId: string, at: Date, a
     await trx.updateTable("users").set({ ...alsoSet, tokens_valid_from: at }).where("id", "=", userId).execute();
     await trx.updateTable("auth_password_reset_tokens").set({ consumed_at: at }).where("user_id", "=", userId).where("consumed_at", "is", null).execute();
     if (user) await trx.updateTable("auth_magic_tokens").set({ consumed_at: at }).where("email", "=", user.email.toLowerCase()).where("consumed_at", "is", null).execute();
+    // A change of address still waiting to be confirmed. The link that undoes
+    // one already made stays: it is the owner's way back.
+    await trx.updateTable("auth_email_change_tokens").set({ consumed_at: at }).where("user_id", "=", userId).where("kind", "=", "confirm").where("consumed_at", "is", null).execute();
     await trx.updateTable("auth_pair_codes").set({ revoked_at: at }).where("user_id", "=", userId).where("claimed_at", "is", null).where("revoked_at", "is", null).execute();
   };
   if (db.isTransaction) await run(db);

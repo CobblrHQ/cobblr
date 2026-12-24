@@ -6,8 +6,12 @@
 // signed in can accept. (No SMTP yet — we don't need email-based
 // flow until later.)
 
+import { tellTheOtherOwner } from "../platform/tell-other-owner.js";
+import { refusedWithoutProof, signedInRecently } from "../auth/own-proof.js";
 import { productName } from "../platform/product-name.js";
 import { sendLimitRefusal } from "../platform/send-limits.js";
+import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
+import { ACCOUNT_ACTION_REFUSAL, isElevatedRole, isOwnSignIn } from "../auth/person-only.js";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
@@ -33,6 +37,7 @@ import { handOffThings, type HandOffResult } from "../platform/person-things.js"
 import { instantFromInput } from "@cobblr/platform-contract/day";
 import { withWorkspaceLock } from "../platform/workspace-lock.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const membersRouter = Router({ mergeParams: true });
 // /accept-invite/:token doesn't have a tenant slug in the path so it
@@ -130,6 +135,8 @@ membersRouter.patch("/:userId", requireAuth, withTenant, async (req, res, next) 
       res.status(400).json({ error: { code: "missing_id", message: "userId required" } });
       return;
     }
+    if (await refusedElevated(req, res, parsed.data.role)) return;
+    if (isElevatedRole(parsed.data.role) && parsed.data.role !== (await roleOf(req.tenant!.org.id, req.params.userId!)) && (await refusedWithoutProof(req, res))) return;
     // Can't grant a role above your own (audit H2). assertAdmin lets an admin
     // in, but an admin must not be able to set role:"owner" — on anyone,
     // including themselves — and so cross into the owner-only powers.
@@ -163,6 +170,8 @@ membersRouter.patch("/:userId", requireAuth, withTenant, async (req, res, next) 
       });
       return;
     }
+    const overAnOwner = target?.role === "owner" && parsed.data.role !== "owner";
+    if (overAnOwner && (await refusedOverAnOwner(req, res))) return;
     const orgId = req.tenant!.org.id;
     const outcome = await withOwnersLock(orgId, async () => {
       // Can't strip the last owner, counted under the lock.
@@ -183,12 +192,14 @@ membersRouter.patch("/:userId", requireAuth, withTenant, async (req, res, next) 
       });
       return;
     }
-    // Their open streams ask again what this role may still hear (#4115).
-    if (outcome !== "not_found") announceRoleChanged(orgId, userId);
     if (outcome === "not_found") {
       res.status(404).json({ error: { code: "not_found", message: "Member not found." } });
       return;
     }
+    // Their open streams ask again what this role may still hear (#4115).
+    announceRoleChanged(orgId, userId);
+    // Told after the change and outside the lock, so a slow send holds nothing.
+    if (overAnOwner && userId !== req.session!.id) await tellTheOtherOwner(req, userId, `changed your role from owner to ${parsed.data.role}`);
     const updated = outcome;
     await activity.log({
       orgId: req.tenant!.org.id,
@@ -235,6 +246,9 @@ membersRouter.delete("/:userId", requireAuth, withTenant, async (req, res, next)
       });
       return;
     }
+    // Leaving needs no proof; the last owner is still refused, under the lock.
+    const overAnOwner = target?.role === "owner" && !selfLeave;
+    if (overAnOwner && (await refusedOverAnOwner(req, res))) return;
     const orgId = req.tenant!.org.id;
     // ?hand_to=<person>: what they own goes to someone else on the People
     // list before they go. Without it their things stay theirs, named and
@@ -248,6 +262,9 @@ membersRouter.delete("/:userId", requireAuth, withTenant, async (req, res, next)
         const leaving = await personForUser(orgId, userId);
         const people = await listPeople(orgId);
         if (!leaving || !people.some((p) => p.id === handTo) || handTo === leaving) return { refused: "bad_hand_to" as const };
+      }
+      if (handTo && target) {
+        const leaving = (await personForUser(orgId, userId))!;
         handOff = await handOffThings(orgId, leaving, handTo);
       }
       const deleted = await meta
@@ -279,6 +296,7 @@ membersRouter.delete("/:userId", requireAuth, withTenant, async (req, res, next)
     // Every stream they hold open on this workspace closes now (#4115).
     announceMembershipEnded(orgId, userId);
     clearPeopleCache(req.tenant!.org.id);
+    if (overAnOwner) await tellTheOtherOwner(req, userId, "removed you as an owner");
     await activity.log({
       orgId: req.tenant!.org.id,
       ...(selfLeave ? { userId } : {}),
@@ -393,6 +411,8 @@ const InviteCreate = z
   .refine((v) => !(v.reusable && v.email), { message: "A join link is for anyone who has it, so it names no email." })
   .refine((v) => v.max_uses === undefined || v.reusable, { message: "Only a join link can be used more than once." })
   .refine((v) => !v.offer_on_labels || v.reusable, { message: "Only a join link can be offered from item labels." })
+  // A label is read by whoever holds the thing.
+  .refine((v) => !v.offer_on_labels || v.role !== "admin", { message: "An admin join link is not offered from item labels." })
   .refine((v) => !v.pace || v.reusable, { message: "Only a join link has a pace." });
 
 /** A wall QR's default: a burst guard, no total cap, no end date. */
@@ -420,6 +440,8 @@ membersRouter.post("/invites", requireAuth, withTenant, async (req, res, next) =
       });
       return;
     }
+    if (await refusedElevated(req, res, parsed.data.role)) return;
+    if (isElevatedRole(parsed.data.role) && (await refusedWithoutProof(req, res))) return;
     // Mail saying "join" to someone already in, whose accept then does nothing.
     if (parsed.data.email) {
       const member = await meta
@@ -492,6 +514,7 @@ membersRouter.post("/invites", requireAuth, withTenant, async (req, res, next) =
     // (every self-hosted one by default) minted a link, said nothing, and left
     // the admin believing the person had been emailed. The link is right there
     // to copy - the only thing missing was being told to.
+    answerIsNotKept(res);
     res.status(201).json({
       ...inserted,
       emailed: Boolean(parsed.data.email) && hasAuthEmailSender(),
@@ -527,13 +550,33 @@ membersRouter.get("/invites", requireAuth, withTenant, async (req, res, next) =>
           .orderBy("u.used_at", "desc")
           .execute()
       : [];
+    // A link's secret is shown to a person's own sign-in only, and an owner or
+    // admin link's only just after they signed in; otherwise POST .../link.
+    const own = await isPersonHere(req);
+    const recent = signedInRecently(req.session!.signed_in_at);
     res.json({
-      items: items.map((i) =>
+      items: items.map(({ token, ...rest }) => (own && (recent || !isElevatedRole(rest.role)) ? { token, ...rest } : rest)).map((i) =>
         i.reusable
           ? { ...i, joined: uses.filter((u) => u.invite_id === i.id).map((u) => ({ user_id: u.user_id, name: u.display_name || u.email, used_at: u.used_at })) }
           : i,
       ),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// An owner or admin invite's secret, for a caller who proves themselves.
+// AI-REACH: exempt: a join link's secret is read by a signed-in person only.
+// REPLAY: reads and makes nothing
+membersRouter.post("/invites/:id/link", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (!(await assertAdmin(req, res))) return;
+    const link = await meta.selectFrom("workspace_invites").select(["token", "role"]).where("id", "=", req.params.id!).where("org_id", "=", req.tenant!.org.id).where("revoked_at", "is", null).executeTakeFirst();
+    if (!link) return void res.status(404).json({ error: { code: "not_found", message: "Invite not found." } });
+    if (isElevatedRole(link.role) && (await refusedWithoutProof(req, res))) return;
+    answerIsNotKept(res);
+    res.json({ token: link.token });
   } catch (err) {
     next(err);
   }
@@ -577,6 +620,7 @@ membersRouter.delete("/invites/:id", requireAuth, withTenant, async (req, res, n
 membersRouter.post("/invites/:id/resume", requireAuth, withTenant, async (req, res, next) => {
   try {
     if (!(await assertAdmin(req, res))) return;
+    if (await refusedElevatedLink(req, res)) return;
     const row = await meta
       .updateTable("workspace_invites")
       .set({ paused_at: null, pace_since: new Date() })
@@ -596,7 +640,9 @@ membersRouter.post("/invites/:id/resume", requireAuth, withTenant, async (req, r
       action: "join_link_resumed",
       ref: { module: null, entityType: "invite", entityId: row.id },
     });
-    res.json(row);
+    const { token, ...shown } = row;
+    answerIsNotKept(res);
+    res.json((await isPersonHere(req)) ? row : shown);
   } catch (err) {
     next(err);
   }
@@ -605,6 +651,7 @@ membersRouter.post("/invites/:id/resume", requireAuth, withTenant, async (req, r
 membersRouter.post("/invites/:id/rotate", requireAuth, withTenant, async (req, res, next) => {
   try {
     if (!(await assertAdmin(req, res))) return;
+    if (await refusedElevatedLink(req, res)) return;
     const row = await meta
       .updateTable("workspace_invites")
       .set({ token: newInviteToken(), paused_at: null, pace_since: new Date() })
@@ -624,11 +671,37 @@ membersRouter.post("/invites/:id/rotate", requireAuth, withTenant, async (req, r
       action: "join_link_rotated",
       ref: { module: null, entityType: "invite", entityId: row.id },
     });
+    answerIsNotKept(res);
     res.json(row);
   } catch (err) {
     next(err);
   }
 });
+
+async function isPersonHere(req: import("express").Request): Promise<boolean> {
+  return isOwnSignIn(req.session!) && (await isAPersonsOwnAnswer(req));
+}
+
+/** Owner and admin roles are handed out by a person's own sign-in only. True
+ *  when the refusal has been sent. */
+async function refusedElevated(req: import("express").Request, res: import("express").Response, role: string): Promise<boolean> {
+  if (!isElevatedRole(role) || (await isPersonHere(req))) return false;
+  res.status(403).json({ error: { code: "needs_your_sign_in", message: ACCOUNT_ACTION_REFUSAL } });
+  return true;
+}
+
+/** Changing or removing somebody who is an owner now takes a person's own
+ *  sign-in and fresh proof. The owner is told once the change is made. */
+async function refusedOverAnOwner(req: import("express").Request, res: import("express").Response): Promise<boolean> {
+  return (await refusedElevated(req, res, "owner")) || (await refusedWithoutProof(req, res));
+}
+
+/** The same, for a join link already made. */
+async function refusedElevatedLink(req: import("express").Request, res: import("express").Response): Promise<boolean> {
+  const link = await meta.selectFrom("workspace_invites").select("role").where("id", "=", req.params.id!).where("org_id", "=", req.tenant!.org.id).executeTakeFirst();
+  if (!link || !isElevatedRole(link.role)) return false;
+  return (await refusedElevated(req, res, link.role)) || (await refusedWithoutProof(req, res));
+}
 
 // ── /invites/:token (no tenant context) ──────────────────────────
 

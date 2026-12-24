@@ -16,6 +16,7 @@ import { CommunityLinks, communityPlaceUrl } from "./CommunityLinks";
 import { environmentBlock, newIssueUrl, reportBody, type ReportInput, type ServerDiagnostics } from "../lib/bug-report";
 import { useAuth } from "../auth/AuthContext";
 import { resolveHandle } from "../auth/ActiveOrgContext";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 const TYPES = [
   { id: "bug", label: "🐛 Bug" },
@@ -194,11 +195,10 @@ export function FeedbackWidget({ asRow = false }: { asRow?: boolean } = {}) {
   const issuesBase = communityPlaceUrl(user, "issues") ?? undefined;
 
   async function copyReport() {
-    try {
-      await navigator.clipboard.writeText(reportBody(currentReport()));
+    if (await copyText(reportBody(currentReport()))) {
       setCopied(true);
       later.after("copied", 2500, () => setCopied(false));
-    } catch {
+    } else {
       setError("Couldn't reach the clipboard. Select the text below and copy it.");
     }
   }

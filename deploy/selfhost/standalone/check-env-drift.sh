@@ -69,6 +69,8 @@ for C in $CONTAINERS; do
 
     grep -q "^${KEY}=" "$TMP" || continue                     # container never got it
     HAVE=$(grep "^${KEY}=" "$TMP" | head -1 | cut -d= -f2-)
+    # The compose file empties this one everywhere but the Claude helper.
+    if [ "$KEY" = CLAUDE_CODE_OAUTH_TOKEN ] && [ -z "$HAVE" ]; then continue; fi
     CHECKED=$((CHECKED + 1))
 
     if [ "$HAVE" != "$WANT" ]; then

@@ -39,7 +39,7 @@ export function readZipEntry(buf: Buffer, match: (name: string) => boolean): Buf
       const start = localOff + 30 + lhNameLen + lhExtraLen;
       const data = buf.subarray(start, start + compSize);
       if (method === 0) return Buffer.from(data); // stored
-      if (method === 8) { try { return inflateRawSync(data); } catch { return null; } } // deflate
+      if (method === 8) { try { return inflateRawSync(data, { maxOutputLength: 8 * 1024 * 1024 }); } catch { return null; } } // deflate
       return null;
     }
     p += 46 + nameLen + extraLen + commentLen;
@@ -76,15 +76,16 @@ function extractGcodeThumb(buf: Buffer): Buffer | null {
   // some slicers repeat them at the end). Decoding the whole multi-MB file as
   // text would be wasteful.
   const head = buf.subarray(0, Math.min(buf.length, 512 * 1024)).toString("latin1");
-  const re = /;\s*thumbnail begin\s+\d+[xX]\d+\s+\d+([\s\S]*?);\s*thumbnail end/g;
   let best: Buffer | null = null;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(head))) {
-    const b64 = m[1]!.replace(/;/g, "").replace(/\s+/g, "");
-    try {
-      const png = Buffer.from(b64, "base64");
+  // Line by line: a search for the closing line from every opening one takes the square of the file.
+  let block: string[] | null = null;
+  for (const line of head.split("\n")) {
+    if (/;[ \t]{0,20}thumbnail begin[ \t]{1,20}\d{1,6}[xX]\d{1,6}[ \t]{1,20}\d/.test(line)) block = [];
+    else if (block && /;[ \t]{0,20}thumbnail end/.test(line)) {
+      const png = Buffer.from(block.join("").replace(/[;\s]/g, ""), "base64");
       if (png.length > 8 && png[0] === 0x89 && png[1] === 0x50 && (!best || png.length > best.length)) best = png;
-    } catch { /* skip a malformed block */ }
+      block = null;
+    } else block?.push(line);
   }
   return best;
 }
@@ -98,14 +99,14 @@ export interface ExtractedThumb {
 export function extractThumbnail(filename: string, bytes: Buffer): ExtractedThumb {
   const lower = filename.toLowerCase();
   if (lower.endsWith(".lbrn2")) {
-    const source = /<Thumbnail\b[^>]*\bSource=["']([A-Za-z0-9+/=\s]+)["']/i.exec(bytes.subarray(0, 512 * 1024).toString("utf8"))?.[1];
+    const source = /<Thumbnail\b[^<>]{0,1000}?\bSource=["']([A-Za-z0-9+/=\s]+)["']/i.exec(bytes.subarray(0, 512 * 1024).toString("utf8"))?.[1];
     const png = source ? Buffer.from(source.replace(/\s/g, ""), "base64") : null;
     return { png: png && png.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])) ? png : null, plateCount: 1 };
   }
   if (lower.endsWith(".3mf")) {
     const png =
       readZipEntry(bytes, (n) => /(?:^|\/)metadata\/plate_1\.png$/i.test(n)) ??
-      readZipEntry(bytes, (n) => /metadata\/.*\.png$/i.test(n)) ??
+      readZipEntry(bytes, (n) => n.toLowerCase().includes("metadata/") && /\.png$/i.test(n)) ??
       readZipEntry(bytes, (n) => /\.png$/i.test(n));
     return { png, plateCount: countPlates(bytes) };
   }

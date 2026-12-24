@@ -530,7 +530,7 @@ function ConnectionForm({
         toast.error(errorSentence(e));
         return;
       }
-      const anyway = await confirm(refusalDialog(refused, isEdit));
+      const anyway = await confirm(refusalDialog(refused, isEdit, !!provider?.credentials?.model));
       if (anyway) save.mutate(true);
     },
   });
@@ -617,6 +617,15 @@ function ConnectionForm({
         onChange={(k, v) => setCreds((m) => ({ ...m, [k]: v }))}
         scope={{ kind: "personal" }}
         providerId={providerId}
+        providers={providers}
+        onUseFor={
+          isEdit
+            ? undefined
+            : (owner, key) => {
+                setProviderId(owner.provider_id);
+                setCreds({ [owner.field]: key });
+              }
+        }
         selectClassName="w-full px-2 py-1.5 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900"
         hintFor={(k, v) => k === "transit" && v.startsWith("bridge") && <PersonalAgentHint />}
         noteFor={(k, d) =>

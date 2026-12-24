@@ -8,7 +8,9 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import { INVITABLE_ORG_ROLES } from "@cobblr/platform-contract/org-roles";
 import { SecretInput, useConfirm, useToast } from "@cobblr/platform-web";
+import { useOwnProof } from "./OwnProof";
 import { ApiError, api, type OidcGroupRole, type OidcProvider, type OidcProviderInput } from "../lib/api";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const input = "w-full px-2 py-1 text-sm border border-line dark:border-slate-700 rounded bg-surface dark:bg-slate-950";
 const label = "block text-xs text-muted mb-1";
@@ -38,20 +40,23 @@ export function SignInSettingsTab() {
   const refresh = () => void qc.invalidateQueries({ queryKey: ["super-admin", "sign-in"] });
   const err = (e: unknown, fallback: string) => toast.error(errorSentence(e, fallback));
 
+  const proof = useOwnProof();
   const save = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (current_password?: string) => {
       const { id, form } = editing!;
       // An empty secret box on an edit leaves the stored one alone.
       const body: Partial<OidcProviderInput> = { ...form };
       if (id && !form.client_secret) delete body.client_secret;
-      return id ? api.updateOidcProvider(id, body) : api.createOidcProvider(form);
+      return id ? api.updateOidcProvider(id, { ...body, current_password }) : api.createOidcProvider({ ...form, current_password });
     },
     onSuccess: () => {
       setEditing(null);
       refresh();
       toast.success("Saved.");
     },
-    onError: (e) => err(e, "Could not save the provider."),
+    onError: (e) => {
+      if (!proof.ask(e, (given) => save.mutate(given))) err(e, "Could not save the provider.");
+    },
   });
   const test = useMutation({
     mutationFn: (id: string) => api.testOidcProvider(id),
@@ -70,12 +75,14 @@ export function SignInSettingsTab() {
     onError: (e) => err(e, "Could not remove the provider."),
   });
   const password = useMutation({
-    mutationFn: (on: boolean) => api.setPasswordSignIn(on),
+    mutationFn: (v: { on: boolean; given?: string }) => api.setPasswordSignIn(v.on, v.given),
     onSuccess: (r) => {
       refresh();
       toast.success(r.password_signin ? "Password sign-in is on." : "Password sign-in is off. People sign in through your provider.");
     },
-    onError: (e) => err(e, "Could not change password sign-in."),
+    onError: (e, v) => {
+      if (!proof.ask(e, (given) => password.mutate({ on: v.on, given }))) err(e, "Could not change password sign-in.");
+    },
   });
 
   const d = q.data;
@@ -85,6 +92,7 @@ export function SignInSettingsTab() {
 
   return (
     <div className="space-y-6" data-testid="sign-in-settings">
+      {proof.prompt}
       <section className="space-y-2">
         <h2 className="text-sm font-semibold text-content">Your sign-in provider</h2>
         <p className="text-xs text-muted">
@@ -92,7 +100,7 @@ export function SignInSettingsTab() {
         </p>
         <div className="flex items-center gap-2">
           <code className="flex-1 min-w-0 truncate rounded bg-subtle px-2 py-1 text-xs">{d.redirect_uri}</code>
-          <button title="Copy the redirect URL" type="button" aria-label="Copy the redirect URL" onClick={() => void navigator.clipboard.writeText(d.redirect_uri).then(() => toast.success("Copied."))} className="shrink-0 text-muted hover:text-content">
+          <button title="Copy the redirect URL" type="button" aria-label="Copy the redirect URL" onClick={() => void copySaying(toast, d.redirect_uri, "Copied.")} className="shrink-0 text-muted hover:text-content">
             <Copy size={14} />
           </button>
         </div>
@@ -137,7 +145,7 @@ export function SignInSettingsTab() {
           className="space-y-3 rounded-md border border-line dark:border-slate-700 p-4"
           onSubmit={(e) => {
             e.preventDefault();
-            save.mutate();
+            save.mutate(undefined);
           }}
         >
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -215,7 +223,7 @@ export function SignInSettingsTab() {
           type="button"
           data-testid="password-sign-in-toggle"
           disabled={password.isPending}
-          onClick={() => password.mutate(!d.password_signin)}
+          onClick={() => password.mutate({ on: !d.password_signin })}
           className="rounded-md border border-line dark:border-slate-600 px-3 py-1 text-sm"
         >
           {d.password_signin ? "Turn password sign-in off" : "Turn password sign-in on"}

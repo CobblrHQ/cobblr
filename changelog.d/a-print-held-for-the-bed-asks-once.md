@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-21
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-25
 ---
 When your assistant tries to start a print and only the bed stands in the way, you now get one card, "Is the bed clear?", with Bed is clear, start it and Not now, and one press starts exactly that file.
 

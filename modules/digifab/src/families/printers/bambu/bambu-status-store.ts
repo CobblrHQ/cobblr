@@ -9,7 +9,7 @@ import type { DeviceTemps } from "../../../drivers/types.js";
 
 // Bambu pushes a heartbeat well inside a minute; 90s means a printer that's
 // genuinely gone (or a dropped pump) falls back to HTTP within ~1.5 min.
-const TTL_MS = 90_000;
+export const TTL_MS = 90_000;
 
 export interface BambuLiveStatus {
   state: string | null;

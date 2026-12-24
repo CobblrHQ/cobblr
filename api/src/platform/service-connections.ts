@@ -21,9 +21,13 @@
 
 import { productName } from "./product-name.js";
 import { createHash } from "node:crypto";
-import { EdgeOffline, EdgeTimeout, platform, type AiConnectionTest, type ConnectionProviderDef, type PreparedConnection } from "@cobblr/platform-contract";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { EdgeOffline, EdgeTimeout, platform, type AiConnectionTest, type EdgeFetchInit, type ConnectionProviderDef, type ConnectionTestContext, type PreparedConnection } from "@cobblr/platform-contract";
 import { SERVICE_KIND } from "@cobblr/platform-contract/connection-capability";
-import { edgeRouteKey, edgeTransit } from "@cobblr/platform-contract/edge-channel";
+import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
+import { edgeChannelKey, edgeRouteKey, edgeTransit } from "@cobblr/platform-contract/edge-channel";
 import { parseServiceKey, signServiceRequest, type ServiceKey } from "@cobblr/platform-contract/service-auth";
 import {
   ADAPTER_ADDRESS_KEY,
@@ -42,6 +46,9 @@ import { guardedFetch } from "./egress.js";
 import { listBuiltIns, type ServiceConnectionPort, type ServiceConnectionRef } from "./services.js";
 import { resolvePersonalProvider, rotateCredentialSecrets, storedCredentialById } from "./user-credentials.js";
 
+/** The most a picture or file may be when it rides a bridge from here. */
+const BRIDGE_FILE_MAX_BYTES = 8 * 1024 * 1024;
+
 /** One hop's budget. The job's length lives in the service; a hop is short. */
 const HOP_TIMEOUT_MS = 20_000;
 /** A manifest is a page of JSON; anything bigger is not one. */
@@ -54,6 +61,8 @@ export interface ServiceRoute {
   transit: string;
   /** The person whose bridge a bridge transit rides. */
   ownerUserId: string;
+  /** The workspace the hop is for: its bridge is the only other one ever tried after the owner's own. */
+  orgId?: string;
 }
 
 /** A stored service connection, read back for the kernel. */
@@ -92,6 +101,32 @@ export function normaliseBaseUrl(raw: unknown): string | null {
 
 type HopMethod = "GET" | "POST" | "PUT" | "HEAD" | "PATCH" | "DELETE";
 
+/** Whether a person owns or administers this workspace, so a bridge installed for it is theirs to send through. */
+async function runsWorkspace(userId: string, orgId: string): Promise<boolean> {
+  const row = await meta.selectFrom("org_memberships").select("org_id").where("user_id", "=", userId).where("org_id", "=", orgId).where("role", "in", [...ADMIN_TIER]).executeTakeFirst();
+  return row !== undefined;
+}
+
+/** One bridge hop for a connection: the owner's personal bridge first, then, when that one is not connected,
+ *  the bridge of the workspace this hop is for, if the owner runs it (a farm's bridge is installed on the
+ *  workspace, the way a printer reaches it). Never another workspace's: its bridge is on another network.
+ *  Offline on both is the first bridge's own sentence. */
+async function bridgeHop(route: ServiceRoute, bridge: string | null, init: EdgeFetchInit): Promise<Response> {
+  const own = edgeRouteKey({ ownerUserId: route.ownerUserId, orgId: route.orgId, bridge });
+  try {
+    return await platform().edge.fetch(own, init);
+  } catch (err) {
+    if (!(err instanceof EdgeOffline) || !route.ownerUserId || !route.orgId) throw err;
+    const key = edgeChannelKey(route.orgId, bridge);
+    if (key === own || !(await runsWorkspace(route.ownerUserId, route.orgId))) throw err;
+    try {
+      return await platform().edge.fetch(key, init);
+    } catch (next) {
+      throw next instanceof EdgeOffline ? err : next;
+    }
+  }
+}
+
 /** One hop to a service, signed when a key is given, direct or through the
  *  owner's bridge. The one door for a service request, so a Test and a job
  *  are signed and routed the same way. Direct is the SSRF-guarded fetch; a
@@ -113,9 +148,6 @@ export async function serviceFetch(
   },
 ): Promise<ServiceHop> {
   const payload: Uint8Array | string | undefined = req.raw ?? (req.body === undefined ? undefined : JSON.stringify(req.body));
-  if (req.raw !== undefined && typeof req.raw !== "string" && edgeTransit(route.transit).viaBridge) {
-    throw new Error("a file through a bridge travels on the bridge's file channel, which this server does not have yet");
-  }
   const headers: Record<string, string> = { accept: "application/json", ...(req.headers ?? {}) };
   if (req.raw === undefined && payload !== undefined) headers["content-type"] = "application/json";
   if (req.key) {
@@ -127,25 +159,40 @@ export async function serviceFetch(
   const timeoutMs = req.timeoutMs ?? HOP_TIMEOUT_MS;
   const started = Date.now();
   const { viaBridge, bridge } = edgeTransit(route.transit);
-  const res = viaBridge
-    ? // The platform's one bridge hop: held to the connection's origin, the
-      // poll-gap retry, offline and timeout told apart by type.
-      await platform().edge.fetch(edgeRouteKey({ ownerUserId: route.ownerUserId, bridge }), {
-        baseUrl: route.baseUrl,
-        path: req.path,
-        method: req.method,
-        headers,
-        ...(payload !== undefined ? { body: payload } : {}),
-        timeoutMs,
-      })
-    : // A person's own URL, so the SSRF guard applies. A personal connection
-      // has no workspace to widen the policy for, so it reads the instance's.
-      await guardedFetch("", `${route.baseUrl}${req.path}`, {
-        method: req.method,
-        headers,
-        ...(payload !== undefined ? { body: payload } : {}),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
+  const bytesThroughBridge = viaBridge && payload !== undefined && typeof payload !== "string";
+  if (bytesThroughBridge && payload.length > BRIDGE_FILE_MAX_BYTES) throw new Error(`a file through a bridge is at most ${BRIDGE_FILE_MAX_BYTES / (1024 * 1024)} MB here`);
+  // Bytes ride the bridge's file channel (sha256 checked on the bridge), never the JSON hop.
+  let staged: { dir: string; file: { path: string; sha256: string; size: number } } | null = null;
+  if (bytesThroughBridge) {
+    const dir = await mkdtemp(join(tmpdir(), "service-hop-"));
+    const path = join(dir, "body");
+    await writeFile(path, payload, { mode: 0o600 });
+    staged = { dir, file: { path, sha256: createHash("sha256").update(payload).digest("hex"), size: payload.length } };
+  }
+  let res: Response;
+  try {
+    res = viaBridge
+      ? // The platform's one bridge hop: held to the connection's origin, the
+        // poll-gap retry, offline and timeout told apart by type.
+        await bridgeHop(route, bridge, {
+          baseUrl: route.baseUrl,
+          path: req.path,
+          method: req.method,
+          headers,
+          ...(staged ? { bodyFile: staged.file } : payload !== undefined ? { body: payload } : {}),
+          timeoutMs,
+        })
+      : // A person's own URL, so the SSRF guard applies. A personal connection
+        // has no workspace to widen the policy for, so it reads the instance's.
+        await guardedFetch("", `${route.baseUrl}${req.path}`, {
+          method: req.method,
+          headers,
+          ...(payload !== undefined ? { body: payload } : {}),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+  } finally {
+    if (staged) await rm(staged.dir, { recursive: true, force: true }).catch(() => undefined);
+  }
   const bytes = new Uint8Array(await res.arrayBuffer());
   const outHeaders: Record<string, string> = {};
   res.headers.forEach((v, k) => {
@@ -227,10 +274,10 @@ async function cachedManifest(credentialId: string): Promise<{ manifest: Service
   return parsed.ok ? { manifest: parsed.manifest, manifestVersion: row.manifest_version } : null;
 }
 
-function routeOf(credentials: Record<string, unknown>, ownerUserId: string): ServiceRoute | null {
+function routeOf(credentials: Record<string, unknown>, ownerUserId: string, orgId: string | null = null): ServiceRoute | null {
   const baseUrl = normaliseBaseUrl(credentials.base_url);
   if (!baseUrl) return null;
-  return { baseUrl, transit: typeof credentials.transit === "string" ? credentials.transit : "", ownerUserId };
+  return { baseUrl, transit: typeof credentials.transit === "string" ? credentials.transit : "", ownerUserId, ...(orgId ? { orgId } : {}) };
 }
 
 const ownerOf = (credentials: Record<string, unknown>, fallback: string): string =>
@@ -252,8 +299,8 @@ export function manifestPreview(m: ServiceManifest, manifestVersion: string) {
 export type ServicePreview = ReturnType<typeof manifestPreview>;
 
 /** A connection being added or edited: where it is, what it is. */
-async function prepare(credentials: Record<string, unknown>, ctx: { userId: string; credentialId?: string }): Promise<PreparedConnection> {
-  const route = routeOf(credentials, ownerOf(credentials, ctx.userId));
+async function prepare(credentials: Record<string, unknown>, ctx: ConnectionTestContext): Promise<PreparedConnection> {
+  const route = routeOf(credentials, ownerOf(credentials, ctx.userId), ctx.orgId);
   if (!route) return { ok: false, status: 400, code: "invalid_address", message: "Where the service is: an address starting http:// or https://." };
   const read = await readManifest(route);
   if (!read.ok) return read;
@@ -274,8 +321,8 @@ async function prepare(credentials: Record<string, unknown>, ctx: { userId: stri
 
 /** The Test: re-read the manifest, then a signed GET <base_path>/health. The
  *  answer names the version and the time taken, or why it failed. */
-export async function testServiceConnection(credentials: Record<string, unknown>, ctx: { userId: string; credentialId?: string }): Promise<AiConnectionTest> {
-  const route = routeOf(credentials, ownerOf(credentials, ctx.userId));
+export async function testServiceConnection(credentials: Record<string, unknown>, ctx: ConnectionTestContext): Promise<AiConnectionTest> {
+  const route = routeOf(credentials, ownerOf(credentials, ctx.userId), ctx.orgId);
   if (!route) return { ok: false, reason: "unknown", error: "This connection has no address." };
   const key = typeof credentials.secret === "string" ? parseServiceKey(credentials.secret) : null;
   if (!key) return { ok: false, reason: "invalid_key", error: "This connection holds no key the service minted (<key id>.<secret>)." };
@@ -393,7 +440,7 @@ export function adapterProvider(a: ServiceAdapter): ConnectionProviderDef {
     // directly or through this person's bridge.
     testConnection: (credentials, ctx) => {
       const config = configOf(credentials);
-      const fetch = adapterFetchFor(config, ctx.userId);
+      const fetch = adapterFetchFor(config, ctx.userId, ctx.orgId ?? undefined);
       return a.test(config, { userId: ctx.userId, ...(fetch ? { fetch } : {}) });
     },
   };
@@ -523,15 +570,16 @@ async function adapterRef(credentialId: string, userId: string | null): Promise<
  *  through the SSRF guard or through the owner's bridge, by the config's
  *  transit. The adapter's own headers (its token) ride the request and are
  *  never logged here. Null when the config names no usable address. */
-export function adapterFetchFor(config: Record<string, string>, ownerUserId: string): AdapterFetch | null {
+export function adapterFetchFor(config: Record<string, string>, ownerUserId: string, orgId: string | undefined): AdapterFetch | null {
   const baseUrl = normaliseBaseUrl(config[ADAPTER_ADDRESS_KEY]);
   if (!baseUrl) return null;
-  const route: ServiceRoute = { baseUrl, transit: config[ADAPTER_TRANSIT_KEY] ?? "", ownerUserId };
+  const route: ServiceRoute = { baseUrl, transit: config[ADAPTER_TRANSIT_KEY] ?? "", ownerUserId, orgId };
   return async (req) => {
     const hop = await serviceFetch(route, {
       method: req.method ?? "GET",
       path: req.path.startsWith("/") ? req.path : `/${req.path}`,
       ...(req.body !== undefined ? { body: req.body } : {}),
+      ...(req.raw !== undefined ? { raw: req.raw } : {}),
       ...(req.headers ? { headers: req.headers } : {}),
       ...(req.timeoutMs ? { timeoutMs: req.timeoutMs } : {}),
     });
@@ -606,10 +654,10 @@ export function serviceConnectionPort(): ServicePort {
       }
       throw new Error("This connection changed or was removed. Reload it before refreshing credentials again.");
     },
-    adapterFetch: async (credentialId) => {
+    adapterFetch: async (credentialId, orgId) => {
       const row = await storedCredentialById(credentialId);
       if (!row || row.kind !== SERVICE_KIND || !row.provider_id.startsWith(ADAPTER_PREFIX)) return null;
-      return adapterFetchFor(configOf(row.credentials), row.user_id);
+      return adapterFetchFor(configOf(row.credentials), row.user_id, orgId);
     },
     holders: holdersOf,
     chainFor: async (orgId, userId, capability, opts) => {
@@ -627,7 +675,7 @@ export function serviceConnectionPort(): ServicePort {
       const base = c.manifest.api.base_path.replace(/\/+$/, "");
       const method = req.method.toUpperCase();
       if (method !== "GET" && method !== "POST" && method !== "PUT" && method !== "HEAD") throw new Error(`a service hop is GET, POST, PUT or HEAD, not ${method}`);
-      const hop = await serviceFetch(c, {
+      const hop = await serviceFetch({ ...c, orgId: req.orgId }, {
         method,
         path: `${base}${req.path}`,
         ...(req.body !== undefined ? { raw: req.body } : {}),

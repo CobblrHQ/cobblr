@@ -19,7 +19,7 @@ import { createAccount } from "../platform/accounts.js";
 import { sql } from "kysely";
 import { env } from "../env.js";
 import { hashPassword } from "../auth/password.js";
-import { signSession } from "../auth/jwt.js";
+import { signSignInSession } from "../auth/jwt.js";
 import { provisionOrgForUser } from "../routes/auth.js";
 import { enableModuleForOrg } from "../modules/enable.js";
 import { USER_SOURCE } from "../platform/bundle-claims.js";
@@ -248,7 +248,7 @@ export async function checkoutTestOrg(opts: { reserved?: boolean } = {}): Promis
   } catch (err) {
     console.warn(`[test-org-pool] user claims for ${row.slug} skipped:`, err);
   }
-  const token = await signSession(row.owner_user_id);
+  const token = await signSignInSession(row.owner_user_id);
   return { token, userId: row.owner_user_id, orgId: row.org_id, slug: row.slug };
 }
 

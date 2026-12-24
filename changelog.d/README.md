@@ -127,6 +127,9 @@ surface, then stamps `docs_published:`.
   same PR**. That is the point, because the docs stay fresh when they live in the
   diff. (The lint prints a nudge when your PR shares a scope with staged
   blurbs.)
+- `docs_hold: <why>` in the frontmatter keeps the staged docs back although the
+  code is live, for example while a container the text tells people to download
+  is not public. Delete the line to let the flush publish it.
 - `docs_published:` is stamped by the flush, so never write it by hand. After
   publish, doc corrections go straight to the target file.
 - **A feature that names a control ships the control.** If the entry or its

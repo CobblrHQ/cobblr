@@ -110,6 +110,7 @@ export function EdgeConnectField({
             </div>
           ) : (
             <div className="text-[11px] text-faint mt-1">
+              <HomeNetworkHint address={value.base_url} hosted={hosted} />
               A publicly reachable manager URL. For a printer on your own network, use <strong>Via edge bridge</strong>.
             </div>
           )}

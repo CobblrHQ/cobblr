@@ -34,7 +34,7 @@ import {
   type ScanInboxItem,
 } from "../lib/api";
 import { LocationTreePicker } from "./LocationTreePicker";
-import { resolveInstanceForFiling } from "../pages/scanInstall";
+import { installsForBatch } from "../pages/scanInstall";
 import { installToastLine } from "../lib/installSummary";
 import { organizeApplyToast } from "../lib/organizeApplyToast";
 import { useAiStatus, AiOffNotice } from "./AiStatusNotice";
@@ -528,26 +528,17 @@ export function SortingPlanView({
     // Which bundles these candidates need, installed ONCE before the loop.
     // This surface skipped the install and re-created the 2026-08-22 Groceries
     // failure: every line 404'd against a bundle nobody had installed.
-    const instanceByBundle = new Map<string, string | undefined>();
+    const installFor = installsForBatch(slug, (sum) => {
+      const line = installToastLine(sum);
+      if (line) toast.success(line);
+    });
     const together = [...first.ready, ...second.ready].map((r) => r.id);
     for (const it of [...first.ready, ...second.ready]) {
       const id = it.id;
       const cand = it.suggested_candidates![0]!;
       const bundleId = (cand as { bundle_external_id?: string }).bundle_external_id ?? null;
-      let instance = cand.instance ?? undefined;
-      if (bundleId) {
-        if (!instanceByBundle.has(bundleId)) {
-          instanceByBundle.set(
-            bundleId,
-            await resolveInstanceForFiling(slug, bundleId, cand.instance, (sum) => {
-              const line = installToastLine(sum);
-              if (line) toast.success(line);
-            }),
-          );
-        }
-        instance = instanceByBundle.get(bundleId);
-      }
       try {
+        const instance = bundleId ? await installFor(bundleId, cand.instance) : (cand.instance ?? undefined);
         await api.confirmScanItem(slug, it, {
           filed_with: together,
           target_module: cand.module,

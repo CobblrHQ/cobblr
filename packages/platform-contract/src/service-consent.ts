@@ -175,6 +175,9 @@ export interface ServiceConfirmTrigger {
   /** This trigger's label for `id` in this workspace, or null when `id` is
    *  not one of its things. */
   describe: (orgId: string, id: string) => Promise<string | null>;
+  /** Whether `id` has finished already: its event will not come again, so a
+   *  yes given after it starts the job now instead of waiting for nothing. */
+  finished: (orgId: string, id: string) => Promise<boolean>;
 }
 const confirmTriggers: ServiceConfirmTrigger[] = [];
 const onTrigger: Array<(t: ServiceConfirmTrigger) => void> = [];

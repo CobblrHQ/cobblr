@@ -69,6 +69,16 @@ export const TOKEN_SCOPES: TokenScopeDef[] = [
     ],
   },
   {
+    key: "printers:pictures",
+    label: "printer pictures",
+    description: "See the printers' latest pictures. Nothing else.",
+    offeredIn: "personal",
+    allow: [
+      ["GET", /^\/orgs\/[^/]+\/modules\/digifab\/fleet\/printers$/],
+      ["GET", /^\/orgs\/[^/]+\/modules\/digifab\/fleet\/[^/]+\/[^/]+\/picture$/],
+    ],
+  },
+  {
     key: "feedback:triage",
     label: "Feedback triage",
     description:
@@ -82,6 +92,13 @@ export const TOKEN_SCOPES: TokenScopeDef[] = [
       // Close several items at once with ONE combined reporter email/notif.
       ["POST", /^\/super-admin\/feedback\/batch-resolve$/],
     ],
+  },
+  {
+    key: "desktop:publish",
+    label: "Publish a desktop release",
+    description: "Publish a release to the desktop update feed (POST /desktop/publish). Nothing else.",
+    offeredIn: "operator",
+    allow: [["POST", /^\/desktop\/publish$/]],
   },
   {
     key: "ops:read",

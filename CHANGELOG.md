@@ -2,12 +2,52 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-24
+
+### Security
+- Passwords, codes and links are answered once and never kept for a repeat, wrong current passwords are limited everywhere one is asked, and some people are asked once to sign out everywhere.
+- Reading uploaded drawings, machine programs and designs is now bounded.
+
+### Features
+- Inventory imports gained number and separator choices, editable column mappings, full problem-row downloads and a choice for repeated rows.
+- Switched-off printers stopped asking for a camera address, and camera forms named the details needed.
+- Counts typed as `about 200`, `~50` or `-12` mean what they say, a length in inches is refused instead of saved wrong, and a spreadsheet's odd counts no longer become zero. Combine compares two records before it joins them and can be undone, sizes sort by their numbers, `#8` finds the screw size, and the out of stock number on the home page opens exactly those records.
+
+### Fixes
+- A yes to "after this job finishes" now works when the job has just finished. The next step starts at once instead of waiting for an end that has already passed.
+- The optional Claude subscription helper now downloads Claude Code from Anthropic on its first start; it is no longer part of our image, and another version is one line in `.env`
+- Menus that open from a button stay on a phone's screen, whatever your text size. With larger text, some grew past the edge, so the page slid sideways or a choice was cut off. The list's Import / export menu, the menu that picks a label printer, a pool's list of machines to add, the app switcher, the pin menu beside an action, a receipt's picture and the full name of a thing on a floor plan now keep themselves on the screen. A press outside or Escape closes them.
+- A print time of a day or more now keeps its days.
+- The States button on a machines list counts only the states its menu shows unticked, Gone lists every machine that is gone, and the menu stays on a phone's screen
+
 ## 2026-12-23
+
+### Security
+- Account actions are for a person's own sign-in.
+- Reading an uploaded print file is now bounded.
+
+### Features
+- Self-hosted Cobblr can use your own Claude subscription as its AI, through an optional extra container that is off unless you start it
+- A connected Spoolman now keeps spool weights current by itself, and the Filament list says when they may be old.
+
+### Improvements
+- Choose whether an assistant you connect may only look. Where you make its token (Connect an AI assistant), "Look only" now sits beside "Look and make changes". The page says which one the token has, and that the token decides it, not the Changes setting in the chat. On a server opened over plain http, the notifications page now says it needs https instead of sending you to another browser.
+- A Claude or OpenAI key added without naming a model is now tested with a model it really has. It used to be told that its model does not exist, and a connection saved that way is tested again by itself after the update.
 
 ### Fixes
 - A Duet on RepRapFirmware 3.6 is read again: it showed as unknown with no temperatures and failed its connection test.
+- A scan is only offered a list your workspace has. Some scans offered to add to a list from an app that was never turned on, such as Components, and adding them failed. Those scans now go to a list you have, or offer to turn the app on, and scans already waiting correct themselves after the update. When adding a scan fails, its card says why
+- The right AI is used at once when the first key was wrong, a connected AI that is switched off is named with a button to turn it on, and a key pasted into another provider's form is recognised and not sent
+- A connection that fails names the real reason. Typing `localhost` for a printer, a Spoolman or an Ollama now says, as you type, that it means the container the app runs in, and shows the address that would work. A printer that refuses its API key is no longer called unreachable. A Spoolman is only connected once it has answered. An AI account with no credit left says so and links its billing page, instead of telling you to wait.
 - A photo search the web turned away says so instead of "no images found", leaves a machine's "#2" out, and never sets another model's picture (a Simple Metal for a Simple Pro)
 - A stock card on a phone takes two lines, not a quarter of the screen. An item with a name, a quantity and a minimum is now its name and one line of figures. Empty places, categories and minimums take no space, "avail" shows only when it differs from the quantity, and "low" sits on the name's line. Every control on the list is a 44 px target.
+
+## 2026-12-22
+
+### Features
+- Print updates carry a fresh picture of the bed, and say why when they cannot. A print-update rule with a photo takes its own picture on every event (started, progress, finished, failed), whether or not you answered the camera-watch question, and a rule that covers printers by tag or family now gets its pictures too. If a picture cannot be taken, the message ends with one line ("No picture: the camera did not answer through the bridge") and the rule shows its last picture error to you and to the assistant. Print started no longer shows the print before it (100%, no time left), and Print failed gives the printer's own reason or "cancelled at the printer". A print that starts while an old outside print is still open now gets its own record, so the bed, the history and the filament follow the right print.
+- A print started from Cobblr says when nobody is watching it, printers that need an access code are asked for once, a detector at home is reached through your bridge, and a loose part is caught sooner without pausing a good print
+- A printer asks which spool is on a slot once, on a phone page of spool swatches, and remembers what you said.
 
 ## 2026-12-21
 

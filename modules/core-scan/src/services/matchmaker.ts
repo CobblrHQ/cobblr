@@ -23,7 +23,7 @@ import { fallbackHint, type AiFallback } from "@cobblr/platform-contract/scan-fa
 import { classifyAiFailure } from "@cobblr/platform-contract/ai-refusal";
 import { providerReasonOf } from "@cobblr/platform-contract/provider-reason";
 import { stripPlaceFields } from "./place-fields.js";
-import { liveTableForOffer } from "./resolve-offers.js";
+import { liveTableForOffer, type OfferedTable } from "./resolve-offers.js";
 import { sharedRead } from "./shared-menu-read.js";
 import { normaliseCategory, isJunkCategory } from "@cobblr/platform-contract/category-reconcile";
 import { makeLexicalScorer, type FitTable, type LexicalEvidence } from "@cobblr/platform-contract/table-fit";
@@ -624,6 +624,14 @@ const sharedBundleMenu = sharedRead(menuReadKey, async ({ baseUrl, slug, token }
   const body = (await res.json()) as { items?: ScanMenuEntry[] };
   return Array.isArray(body.items) ? body.items : [];
 });
+
+/** The lists an app the workspace could turn on would make, for saying what a
+ *  row whose list is not here could still have (resolve-offers.ts). Empty when
+ *  the catalog cannot be read: such a row then only loses the offer. */
+export async function offeredTables(baseUrl: string, slug: string, token: string, orgId: string): Promise<OfferedTable[]> {
+  const items = await sharedBundleMenu({ baseUrl, slug, token, orgId }).catch(() => null);
+  return (items ?? []).flatMap((e) => (e.bundle_external_id ? [{ module: e.module, instance: e.instance, kind: e.kind, label: e.label, bundle_external_id: e.bundle_external_id }] : []));
+}
 
 /**
  * Capture-first merged menu. Returns the user's LIVE instances when the

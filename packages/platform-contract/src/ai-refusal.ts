@@ -13,6 +13,8 @@ import type { AiFallback } from "./scan-fallback.js";
 export const AI_REFUSAL_CODES = [
   /** No provider anywhere for this call: none configured, not installed, or none with the capability. */
   "no_provider",
+  /** A connection that could serve it is here, and somebody switched it off. */
+  "switched_off",
   /** AI is off for the whole instance (COBBLR_AI_ENABLED=false). */
   "operator_disabled",
   /** The workspace turned shared AI off. */
@@ -44,6 +46,8 @@ export class AiRefusalError extends Error {
   readonly providerId: string | undefined;
   readonly providerLabel: string | undefined;
   readonly model: string | undefined;
+  /** On switched_off: the connection itself, so a screen can turn it on. */
+  readonly connectionId: string | undefined;
   /** Every provider asked before this one gave up, oldest first, when the
    *  router fell back across providers (#3819). */
   readonly attempts: ReadonlyArray<AiAttempt> | undefined;
@@ -57,6 +61,7 @@ export class AiRefusalError extends Error {
     this.providerId = detail?.providerId;
     this.providerLabel = detail?.providerLabel;
     this.model = detail?.model;
+    this.connectionId = detail?.connectionId;
     this.attempts = detail?.attempts;
   }
 }
@@ -79,6 +84,7 @@ export interface AiRefusalDetail {
   providerId?: string;
   providerLabel?: string;
   model?: string;
+  connectionId?: string;
   attempts?: ReadonlyArray<AiAttempt>;
 }
 
@@ -108,6 +114,7 @@ export function classifyAiFailure(err: unknown, opts: { hadUser: boolean }): AiF
   if (code) {
     switch (code) {
       case "no_provider":
+      case "switched_off":
       case "operator_disabled":
       case "workspace_disabled":
       case "replay_only":

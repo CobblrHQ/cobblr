@@ -313,6 +313,7 @@ export function AiPage() {
       {editing && defByPid.get(editing.provider_id) && (
         <ProviderEditModal
           provider={editing}
+          catalogue={catalogueQ.data?.items ?? []}
           def={defByPid.get(editing.provider_id)!}
           onClose={() => setEditing(null)}
         />
@@ -478,9 +479,11 @@ function ProviderAddModal({
       // so this reads what came back rather than guessing) — otherwise adding
       // one silently repoints every AI call in the workspace and the toast that
       // said "added" was the only notice anybody got.
-      const isOn = (created as { enabled?: boolean } | undefined)?.enabled !== false;
-      const t = verificationToast((created as { verification?: ConnectionVerification } | undefined)?.verification, "added");
-      toast[t.kind](isOn ? t.message : `${t.message} It is switched off; turn it on when you want the workspace to use it.`);
+      const isOn = created.enabled !== false;
+      const t = verificationToast(created.verification, "added");
+      const over = created.took_over_from ?? [];
+      const using = over.length ? ` It is used here from now on: ${over.join(" and ")} failed its test.` : "";
+      toast[t.kind](isOn ? `${t.message}${using}` : `${t.message} It is switched off; turn it on when you want the workspace to use it.`);
     },
     onError: async (e) => {
       const refused = keyRefusedBy(e);
@@ -488,7 +491,7 @@ function ProviderAddModal({
         toast.error(errorSentence(e));
         return;
       }
-      const anyway = await confirm(refusalDialog(refused, false));
+      const anyway = await confirm(refusalDialog(refused, false, !!picked?.credentials.model));
       if (anyway) createM.mutate(true);
     },
   });
@@ -543,6 +546,11 @@ function ProviderAddModal({
             onChange={(k, v) => setCreds({ ...creds, [k]: v })}
             scope={{ kind: "workspace", slug: activeSlug }}
             providerId={picked.id}
+            providers={catalogue}
+            onUseFor={(owner, key) => {
+              setPickedId(owner.provider_id);
+              setCreds({ [owner.field]: key });
+            }}
             hintFor={(k, v) => k === "transit" && v.startsWith("bridge") && <WorkspaceBridgeHint />}
           />}
         <div>
@@ -574,10 +582,12 @@ function ProviderAddModal({
 
 function ProviderEditModal({
   provider,
+  catalogue,
   def,
   onClose,
 }: {
   provider: AiProvider;
+  catalogue: AiProviderDef[];
   def: AiProviderDef;
   onClose: () => void;
 }) {
@@ -615,7 +625,7 @@ function ProviderEditModal({
         toast.error(errorSentence(e));
         return;
       }
-      const anyway = await confirm(refusalDialog(refused, true));
+      const anyway = await confirm(refusalDialog(refused, true, !!def.credentials.model));
       if (anyway) saveM.mutate(true);
     },
   });
@@ -658,6 +668,7 @@ function ProviderEditModal({
             onChange={(k, v) => setCreds({ ...creds, [k]: v })}
             scope={{ kind: "workspace", slug: activeSlug }}
             providerId={def.id}
+            providers={catalogue}
             hintFor={(k, v) => k === "transit" && v.startsWith("bridge") && <WorkspaceBridgeHint />}
           />}
         <div className="flex justify-end gap-2 pt-2">
@@ -1006,6 +1017,8 @@ function AiAvailabilityBanner({ onAdd }: { onAdd?: () => void }) {
         ? "An operator has turned AI off for this whole server."
         : status.reason === "not_entitled"
           ? `${NO_AI_HERE}.`
+          : status.reason === "switched_off"
+            ? `${status.connection ?? "An AI"} is connected and switched off. Press Enable beside it below to use it.`
           : status.reason === "not_shared"
             ? `AI here is ${status.kept_by ?? "someone else"}'s own connection, and answers only their calls. They can share it with the workspace from their account, or you can connect your own.`
           : "Everything else still works: scanning files things by keyword, and nothing " +

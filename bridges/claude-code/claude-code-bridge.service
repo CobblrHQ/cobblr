@@ -1,0 +1,32 @@
+# claude-code-bridge — subscription-backed AI for a self-hosted Cobblr.
+# Install (as the user whose `claude` login should power the bridge):
+#   sudo cp claude-code-bridge.service /etc/systemd/system/
+#   sudo systemctl edit claude-code-bridge   # set User= and the env you need
+#   sudo systemctl enable --now claude-code-bridge
+#
+# Install the `claude` CLI with the NATIVE build (`claude install`) as that SAME
+# user — NOT a root `sudo npm i -g @anthropic-ai/claude-code`. A root-owned global
+# binary can't be written by the non-root User= below, so claude's auto-updater
+# EACCES-fails silently and the CLI rots stale. The native build lives under the
+# user's ~/.local/bin and updates itself; `/health` shows the running version.
+[Unit]
+Description=claude-code-bridge (Ollama/OpenAI-compatible endpoint over the claude CLI)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# MUST run as the user whose ~/.claude holds the subscription login.
+User=REPLACE_ME
+ExecStart=/usr/bin/env node /opt/cobblr/bridges/claude-code/bridge.mjs
+Restart=on-failure
+RestartSec=5
+Environment=BRIDGE_PORT=8766
+# Recommended: bearer auth via a 600-mode token file, not a literal in this unit.
+#   EnvironmentFile=/home/REPLACE_ME/.config/claude-code-bridge/env
+# where that file contains e.g.  BRIDGE_TOKEN=...
+# Other knobs: BRIDGE_MODEL (default sonnet), BRIDGE_CONCURRENCY (2),
+# BRIDGE_TIMEOUT_MS (120000), BRIDGE_CACHE_TTL_MS (900000),
+# BRIDGE_MCP_RELAY_URL (Ask Cobb relay), BRIDGE_MCP_CONFIG_PATH (static MCP).
+
+[Install]
+WantedBy=multi-user.target

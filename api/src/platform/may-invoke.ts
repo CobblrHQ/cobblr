@@ -10,6 +10,7 @@
 // and the door cannot disagree. The guard drives both for every role
 // (api/tests/an-action-offered-is-an-action-allowed.test.ts).
 
+import { ACCOUNT_ACTION_REFUSAL } from "../auth/person-only.js";
 import { serviceMovesAMachine } from "@cobblr/platform-contract/service-consent";
 import { effectNeedsAPerson } from "@cobblr/platform-contract/action-consent";
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
@@ -42,6 +43,8 @@ export interface InvokeAsker {
   appEditKinds?: readonly string[];
   /** A personal token that may change only records. */
   tokenAccess?: string | null;
+  /** A token is asking, not the person's own sign-in. */
+  byToken?: boolean;
   /** The one workspace this token is held to, if it is. */
   tokenOrgId?: string | null;
   /** The door this request arrived through (assistant, mcp, ...). */
@@ -105,6 +108,8 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
   if (asker.tokenAccess === "change" && actionChangesWorkspace(actionId)) return refuse(403, { code: "token_access", message: accessMessage("change") });
   // A token held to one workspace never reaches past it: this ends the person's tokens everywhere.
   if (asker.tokenOrgId && actionId === "platform:end-my-api-tokens") return refuse(403, { code: "token_workspace_only", message: "This token reaches one workspace, and ending a person's API tokens reaches all of them. Use your account or a token with no workspace." });
+  // Tokens are an account's: only the person's own sign-in ends them.
+  if (asker.byToken && actionId === "platform:end-my-api-tokens") return refuse(403, { code: "needs_your_sign_in", message: ACCOUNT_ACTION_REFUSAL });
   // What only a person does is refused to every assistant door, confirmed or not.
   if (askedByAnAssistant(asker)) {
     const human = humanOnlyRefusal(actionId, args);

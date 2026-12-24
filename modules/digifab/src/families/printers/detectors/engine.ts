@@ -6,7 +6,7 @@
 import { machineFetch } from "../../../drivers/machine-fetch.js";
 import type { DetectorManifest } from "./manifest.js";
 import { resolveReading, extractRaw, meetsMinVersion } from "./manifest.js";
-import type { DetectorContext } from "./types.js";
+import type { DetectorContext, DetectorWire } from "./types.js";
 
 /** A camera as reported by an external detector's listCameras (the import list). */
 export interface DetectorCamera {
@@ -55,6 +55,9 @@ export function buildMirrorConfig(config: Record<string, string>, ctx: MirrorCon
 
 const TIMEOUT_MS = 15_000;
 
+/** A detector connection: its address and key, and the wire it is reached by when it is not direct. */
+type Conn = { baseUrl: string; apiKey: string | null; wire?: DetectorWire | undefined };
+
 function authHeaders(m: DetectorManifest, apiKey: string | null): Record<string, string> {
   const a = m.auth;
   if (!a || !apiKey) return {};
@@ -65,7 +68,48 @@ function fillPath(template: string, vars: Record<string, string>): string {
   return template.replace(/\{(\w+)\}/g, (_, k) => encodeURIComponent(vars[k] ?? ""));
 }
 
-async function fetchJson(method: string, url: string, init: RequestInit): Promise<unknown> {
+/** The body of one detector call: nothing, the picture as it is, or a multipart form. */
+type CallBody = { kind: "raw"; bytes: Uint8Array } | { kind: "form"; field: string; bytes: Uint8Array } | { kind: "json"; value: unknown } | undefined;
+
+/** Where a call goes: straight from this server, or through the wire a connection chose (a bridge). */
+interface Reach {
+  baseUrl: string;
+  wire?: DetectorWire | undefined;
+}
+
+function multipart(field: string, bytes: Uint8Array): { body: Uint8Array; contentType: string } {
+  const boundary = `----cobblr${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`;
+  const head = new TextEncoder().encode(`--${boundary}\r\nContent-Disposition: form-data; name="${field}"; filename="frame.jpg"\r\nContent-Type: image/jpeg\r\n\r\n`);
+  const tail = new TextEncoder().encode(`\r\n--${boundary}--\r\n`);
+  const out = new Uint8Array(head.length + bytes.length + tail.length);
+  out.set(head, 0);
+  out.set(bytes, head.length);
+  out.set(tail, head.length + bytes.length);
+  return { body: out, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+async function fetchJson(reach: Reach, method: string, path: string, headers: Record<string, string>, body?: CallBody, rawType = "image/jpeg"): Promise<unknown> {
+  if (reach.wire) {
+    let sent: { bytes: Uint8Array; contentType: string } | undefined;
+    if (body?.kind === "raw") sent = { bytes: body.bytes, contentType: rawType };
+    else if (body?.kind === "json") sent = { bytes: new TextEncoder().encode(JSON.stringify(body.value)), contentType: "application/json" };
+    else if (body?.kind === "form") {
+      const m = multipart(body.field, body.bytes);
+      sent = { bytes: m.body, contentType: m.contentType };
+    }
+    const res = await reach.wire({ method, path, headers, timeoutMs: TIMEOUT_MS, ...(sent ? { body: sent } : {}) });
+    if (res.status < 200 || res.status >= 300) throw new Error(`${method} ${path} → ${res.status}`);
+    return res.json;
+  }
+  const url = reach.baseUrl.replace(/\/+$/, "") + path;
+  let init: RequestInit = { headers };
+  if (body?.kind === "raw") init = { headers: { ...headers, "content-type": rawType }, body: new Uint8Array(body.bytes) };
+  else if (body?.kind === "json") init = { headers, body: JSON.stringify(body.value) };
+  else if (body?.kind === "form") {
+    const form = new FormData();
+    form.append(body.field, new Blob([new Uint8Array(body.bytes)], { type: "image/jpeg" }), "frame.jpg");
+    init = { headers, body: form };
+  }
   const res = await machineFetch(url, { ...init, method, signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!res.ok) throw new Error(`${method} ${url} → ${res.status}`);
   return res.status === 204 ? null : res.json().catch(() => null);
@@ -75,7 +119,7 @@ async function fetchJson(method: string, url: string, init: RequestInit): Promis
  *  treats a throw as "no reading" and moves on). */
 export async function runDetectorManifest(m: DetectorManifest, ctx: DetectorContext): Promise<{ probability: number } | null> {
   if (!ctx.connection) return null;
-  const base = ctx.connection.baseUrl.replace(/\/+$/, "");
+  const reach: Reach = { baseUrl: ctx.connection.baseUrl, wire: ctx.connection.wire };
   const headers = authHeaders(m, ctx.connection.apiKey);
 
   if (m.shape === "frame-scorer" && m.detect) {
@@ -85,24 +129,16 @@ export async function runDetectorManifest(m: DetectorManifest, ctx: DetectorCont
       // The detector fetches the frame itself — it must be able to reach this URL
       // (a LAN camera, or a snapshot endpoint). No configured URL → no reading.
       if (!ctx.cameraUrl) return null;
-      const url = base + fillPath(d.path, { frameUrl: ctx.cameraUrl });
-      data = await fetchJson(d.method, url, { headers });
+      data = await fetchJson(reach, d.method, fillPath(d.path, { frameUrl: ctx.cameraUrl }), headers);
     } else {
       // We POST the JPEG bytes — works for any frame source, including a relayed
       // snapshot the detector couldn't otherwise reach.
       const frame = await ctx.grabFrame();
       if (!frame) return null;
-      const url = base + d.path;
-      if (d.bodyType === "raw") {
-        data = await fetchJson(d.method, url, {
-          headers: { ...headers, "content-type": d.contentType ?? "image/jpeg" },
-          body: new Uint8Array(frame),
-        });
-      } else {
-        const form = new FormData();
-        form.append(d.bodyField ?? "file", new Blob([new Uint8Array(frame)], { type: "image/jpeg" }), "frame.jpg");
-        data = await fetchJson(d.method, url, { headers, body: form });
-      }
+      const bytes = new Uint8Array(frame);
+      data = d.bodyType === "raw"
+        ? await fetchJson(reach, d.method, d.path, headers, { kind: "raw", bytes }, d.contentType ?? "image/jpeg")
+        : await fetchJson(reach, d.method, d.path, headers, { kind: "form", field: d.bodyField ?? "file", bytes });
     }
     const p = resolveReading(d, data);
     return p == null ? null : { probability: p };
@@ -110,8 +146,7 @@ export async function runDetectorManifest(m: DetectorManifest, ctx: DetectorCont
 
   if (m.shape === "camera-watcher" && m.status) {
     if (!ctx.cameraId) return null; // needs a device→camera mapping
-    const url = base + fillPath(m.status.path, { deviceCam: ctx.cameraId });
-    const data = await fetchJson(m.status.method, url, { headers });
+    const data = await fetchJson(reach, m.status.method, fillPath(m.status.path, { deviceCam: ctx.cameraId }), headers);
     const p = resolveReading(m.status, data);
     return p == null ? null : { probability: p };
   }
@@ -124,12 +159,11 @@ export async function runDetectorManifest(m: DetectorManifest, ctx: DetectorCont
  *  manifest declares no listCameras. */
 export async function listDetectorCameras(
   m: DetectorManifest,
-  conn: { baseUrl: string; apiKey: string | null },
+  conn: Conn,
 ): Promise<DetectorCamera[]> {
   if (!m.listCameras) return [];
   const spec = m.listCameras;
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  const data = await fetchJson(spec.method, base + spec.path, { headers: authHeaders(m, conn.apiKey) });
+  const data = await fetchJson(conn, spec.method, spec.path, authHeaders(m, conn.apiKey));
   const arr = spec.arrayPath ? extractRaw(spec.arrayPath, data)[0] : data;
   const rows = Array.isArray(arr) ? arr : [];
   const out: DetectorCamera[] = [];
@@ -151,14 +185,12 @@ export async function listDetectorCameras(
   return out;
 }
 
-type Conn = { baseUrl: string; apiKey: string | null };
 
 /** List the provider types + config schemas a printer can be registered under. */
 export async function listDetectorProviders(m: DetectorManifest, conn: Conn): Promise<DetectorProvider[]> {
   if (!m.listProviders) return [];
   const spec = m.listProviders;
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  const data = await fetchJson(spec.method, base + spec.path, { headers: authHeaders(m, conn.apiKey) });
+  const data = await fetchJson(conn, spec.method, spec.path, authHeaders(m, conn.apiKey));
   const arr = spec.arrayPath ? extractRaw(spec.arrayPath, data)[0] : data;
   const rows = Array.isArray(arr) ? arr : [];
   const out: DetectorProvider[] = [];
@@ -179,29 +211,20 @@ export async function listDetectorProviders(m: DetectorManifest, conn: Conn): Pr
 /** Register a printer with the service (caller supplies the body). Returns raw. */
 export async function createDetectorPrinter(m: DetectorManifest, conn: Conn, body: unknown): Promise<unknown> {
   if (!m.createPrinter) throw new Error("this detector can't register printers");
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  return fetchJson(m.createPrinter.method, base + m.createPrinter.path, {
-    headers: { ...authHeaders(m, conn.apiKey), "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return fetchJson(conn, m.createPrinter.method, m.createPrinter.path, { ...authHeaders(m, conn.apiKey), "content-type": "application/json" }, { kind: "json", value: body });
 }
 
 /** Bind a monitor (camera + printer) so the service actually watches. */
 export async function createDetectorMonitor(m: DetectorManifest, conn: Conn, body: unknown): Promise<unknown> {
   if (!m.createMonitor) throw new Error("this detector can't create monitors");
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  return fetchJson(m.createMonitor.method, base + m.createMonitor.path, {
-    headers: { ...authHeaders(m, conn.apiKey), "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return fetchJson(conn, m.createMonitor.method, m.createMonitor.path, { ...authHeaders(m, conn.apiKey), "content-type": "application/json" }, { kind: "json", value: body });
 }
 
 /** List the service's printers with their live print state. */
 export async function listDetectorPrinters(m: DetectorManifest, conn: Conn): Promise<DetectorPrinter[]> {
   if (!m.listPrinters) return [];
   const spec = m.listPrinters;
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  const data = await fetchJson(spec.method, base + spec.path, { headers: authHeaders(m, conn.apiKey) });
+  const data = await fetchJson(conn, spec.method, spec.path, authHeaders(m, conn.apiKey));
   const arr = spec.arrayPath ? extractRaw(spec.arrayPath, data)[0] : data;
   const rows = Array.isArray(arr) ? arr : [];
   const out: DetectorPrinter[] = [];
@@ -230,8 +253,7 @@ export async function listDetectorPrinters(m: DetectorManifest, conn: Conn): Pro
  *  declares no `serviceVersion` or the read fails. */
 export async function getDetectorVersion(m: DetectorManifest, conn: Conn): Promise<string | null> {
   if (!m.serviceVersion) return null;
-  const base = conn.baseUrl.replace(/\/+$/, "");
-  const data = await fetchJson(m.serviceVersion.method, base + m.serviceVersion.path, { headers: authHeaders(m, conn.apiKey) });
+  const data = await fetchJson(conn, m.serviceVersion.method, m.serviceVersion.path, authHeaders(m, conn.apiKey));
   const v = extractRaw(m.serviceVersion.extract, data)[0];
   return v == null ? null : String(v);
 }
@@ -243,17 +265,24 @@ export async function testDetectorManifest(
   m: DetectorManifest,
   baseUrl: string,
   apiKey: string | null,
+  wire?: DetectorWire,
 ): Promise<{ ok: boolean; detail?: string; version?: string | null; compatible?: boolean }> {
   const base = baseUrl.replace(/\/+$/, "");
   const headers = authHeaders(m, apiKey);
-  const path = m.health ? base + m.health.path : base + "/";
+  const path = m.health ? m.health.path : "/";
   const method = m.health?.method ?? "GET";
   let ok: boolean;
   let detail: string | undefined;
   try {
-    const res = await machineFetch(path, { method, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    ok = res.ok;
-    detail = res.ok ? undefined : `status ${res.status}`;
+    if (wire) {
+      const res = await wire({ method, path, headers, timeoutMs: TIMEOUT_MS });
+      ok = res.status >= 200 && res.status < 300;
+      detail = ok ? undefined : `status ${res.status}`;
+    } else {
+      const res = await machineFetch(base + path, { method, headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+      ok = res.ok;
+      detail = res.ok ? undefined : `status ${res.status}`;
+    }
   } catch (e) {
     return { ok: false, detail: (e as Error).message };
   }
@@ -262,7 +291,7 @@ export async function testDetectorManifest(
   let compatible: boolean | undefined;
   if (m.serviceVersion) {
     try {
-      version = await getDetectorVersion(m, { baseUrl, apiKey });
+      version = await getDetectorVersion(m, { baseUrl, apiKey, wire });
     } catch {
       version = null;
     }

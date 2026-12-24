@@ -15,6 +15,7 @@ import { CHECK_PRINTER_NOTE } from "../start-outcome.js";
 import { personMarksBedClear } from "../bed-person.js";
 import { freshReadingOf } from "./bed-actions.js";
 import { devicesOf } from "./link-device-action.js";
+import { unwatchedOnStart } from "../core/families.js";
 
 type Dev = Pick<RemoteDevice, "id" | "name">;
 
@@ -70,6 +71,8 @@ export function registerPrintFromCardAction(): void {
     if (!sent.ok && sent.code === "start_unknown") return { ok: false, error: `${CHECK_PRINTER_NOTE} The bed stays marked as printing until you say which.` };
     if (!sent.ok && sent.code === "bed_not_clear") return forTheBed(sent.message);
     if (!sent.ok) return { ok: false, error: sent.result.detail ?? "The start was not sent." };
-    return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } };
+    // A print nobody watches says so, in the answer and in the notice that follows it (#10032).
+    const unwatched = await unwatchedOnStart(db, ctx.orgId, connection.id, picked.device.id);
+    return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})${unwatched ? ` ${unwatched}` : ""}`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file, ...(unwatched ? { unwatched } : {}) } };
   });
 }

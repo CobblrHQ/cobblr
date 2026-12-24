@@ -10,13 +10,14 @@
 
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import type { BuiltInServiceDef } from "@cobblr/platform-contract/services";
+import { ADAPTER_TRANSIT_PROPERTY, type BuiltInServiceDef } from "@cobblr/platform-contract/services";
 import type { DigifabDB } from "../../../db.js";
 import { cameraUrlFor, detectorBaseContext } from "../failure-detect.js";
 import { BUILTINS } from "./builtins.generated.js";
 import { testDetectorManifest } from "./engine.js";
 import { runDetector } from "./registry.js";
 import { INSPECT_PRINT } from "./services.js";
+import { detectorWireFor, isPrivateAddress, viaBridge } from "./bridge-wire.js";
 import type { DetectorPackage } from "./types.js";
 
 /** An external detector package's built-in id. */
@@ -37,14 +38,19 @@ export function detectorAdapter(pkg: DetectorPackage): BuiltInServiceDef {
         properties: {
           base_url: { type: "string", title: "Address", format: "uri", description: `Where ${pkg.name} answers, e.g. http://192.168.1.20:8000` },
           api_key: { type: "string", title: "API key", writeOnly: true, description: "Only if the service asks for one." },
+          transit: ADAPTER_TRANSIT_PROPERTY,
         },
         required: ["base_url"],
       },
-      async test(config) {
+      async test(config, ctx) {
         if (!pkg.manifest) return { ok: false, reason: "unknown", error: `${pkg.name} has no way to be checked in this build` };
-        const r = await testDetectorManifest(pkg.manifest, config.base_url ?? "", config.api_key || null);
+        const baseUrl = config.base_url ?? "";
+        // The Test goes the way a reading will: through the bridge when the connection says so.
+        const wire = detectorWireFor(config, baseUrl, ctx.fetch);
+        const r = await testDetectorManifest(pkg.manifest, baseUrl, config.api_key || null, wire);
         if (r.ok) return { ok: true, ...(r.version ? { note: `${pkg.name} ${r.version}` } : {}) };
-        return { ok: false, reason: /401|403|unauthor|forbidden/i.test(r.detail ?? "") ? "invalid_key" : "unreachable", ...(r.detail ? { error: r.detail } : {}) };
+        const detail = /not allowed|egress/i.test(r.detail ?? "") && !viaBridge(config) && isPrivateAddress(baseUrl) ? `${r.detail} A detector on your home network is reached by choosing "Through my bridge".` : r.detail;
+        return { ok: false, reason: /401|403|unauthor|forbidden/i.test(detail ?? "") ? "invalid_key" : "unreachable", ...(detail ? { error: detail } : {}) };
       },
     },
     async run(ctx) {
@@ -65,7 +71,11 @@ export function detectorAdapter(pkg: DetectorPackage): BuiltInServiceDef {
       const map = ((settings?.config as { camera_map?: Record<string, string> } | undefined)?.camera_map) ?? {};
       const r = await runDetector(pkg, {
         ...base,
-        connection: { baseUrl, apiKey: ctx.config?.api_key || null },
+        connection: {
+          baseUrl,
+          apiKey: ctx.config?.api_key || null,
+          wire: detectorWireFor(ctx.config, baseUrl, ctx.fetch),
+        },
         cameraId: map[`${connId}:${deviceId}`] ?? null,
       });
       return { output: { probability: r ? r.probability : null, source: "detector" } };

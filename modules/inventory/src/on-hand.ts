@@ -27,8 +27,8 @@ export const UNIT_OF_KEY = "unit_of";
 
 // The pure rules live in stock-derived.ts, which the UI imports too (this
 // file reaches the database and must stay out of the browser bundle).
-import { onHandCount, isLowStock, type OpenUnit, type OpenUnitsSummary } from "./stock-derived.js";
-export { onHandCount, isLowStock, type OpenUnit, type OpenUnitsSummary };
+import { onHandCount, isLowStock, isOutOfStock, type OpenUnit, type OpenUnitsSummary } from "./stock-derived.js";
+export { onHandCount, isLowStock, isOutOfStock, type OpenUnit, type OpenUnitsSummary };
 
 /** The model an open unit belongs to, or null for a record that is not a
  *  unit of anything. */

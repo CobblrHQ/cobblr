@@ -26,7 +26,7 @@ export function registerPrintUpdateActions(): void {
     const channels = await db.selectFrom("digifab_channels").select(["id", "label", "kind", "enabled"]).orderBy("created_at", "asc").execute();
     const rules = await db
       .selectFrom("digifab_print_rules")
-      .select(["id", "label", "scope_type", "scope_value", "channel_id", "events", "cadence", "cap_minutes", "message", "enabled"])
+      .select(["id", "label", "scope_type", "scope_value", "channel_id", "events", "cadence", "cap_minutes", "message", "enabled", "last_picture_error", "last_picture_error_at"])
       .orderBy("created_at", "asc")
       .execute();
     const label = new Map(channels.map((c) => [c.id, c.label]));
@@ -34,6 +34,7 @@ export function registerPrintUpdateActions(): void {
       id: r.id, label: r.label, covers: describeScope(r.scope_type, r.scope_value), scope_type: r.scope_type, scope_value: r.scope_value,
       channel: label.get(r.channel_id) ?? null, events: r.events, cadence: r.cadence, cap_minutes: r.cap_minutes,
       photo: (r.message as { photo?: boolean } | null)?.photo !== false, enabled: r.enabled,
+      last_picture_error: r.last_picture_error ?? null, last_picture_error_at: r.last_picture_error_at ?? null,
     }));
     return {
       ok: true,

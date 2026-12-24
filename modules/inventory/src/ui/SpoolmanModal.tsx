@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Modal, useCan, useRoleAtLeast, useToast, QueryError } from "@cobblr/platform-web";
 import { useInventory } from "./context";
 import { errorSentence } from "@cobblr/platform-web";
+import { isOwnAddress, ownAddressSentence } from "@cobblr/platform-contract/address-reach";
 
 export function SpoolmanModal({
   instance,
@@ -26,15 +27,22 @@ export function SpoolmanModal({
   const items = conns.data?.items ?? [];
   const invalidate = () => void qc.invalidateQueries({ queryKey: ["spoolman-connections"] });
 
+  const hosted = conns.data?.own_network === false;
+  const maySwitch = useCan("inventory:set-connected-stock-auto-read");
+  const autoRead = useMutation({
+    mutationFn: (v: { id: string; on: boolean }) => api.setSpoolmanAutoRead(v.id, v.on),
+    onSuccess: invalidate,
+    onError: (e) => toast.error(errorSentence(e)),
+  });
   const create = useMutation({
-    mutationFn: () => api.createSpoolman({ label: label.trim(), base_url: baseUrl.trim(), api_key: apiKey.trim() || undefined }),
+    mutationFn: () => api.createSpoolman({ label: label.trim(), base_url: baseUrl.trim(), api_key: apiKey.trim() || undefined, instance, authority: authority || undefined }),
     onSuccess: () => {
       setBaseUrl("");
       setApiKey("");
       toast.success("Spoolman connected");
       invalidate();
     },
-    onError: (e) => toast.error(errorSentence(e)),
+    onError: (e) => toast.error(errorSentence(e), { duration: 12_000 }),
   });
   const sync = useMutation({
     mutationFn: (id: string) => api.syncSpoolman(id, instance, authority || undefined),
@@ -69,7 +77,7 @@ export function SpoolmanModal({
           </select>
         </label>
         {items.map((c) => (
-          <div key={c.id} className="flex items-center gap-2 rounded border border-line dark:border-slate-700 p-2">
+          <div key={c.id} className="flex flex-wrap items-center gap-2 rounded border border-line dark:border-slate-700 p-2">
             <div className="flex-1 min-w-0">
               <div className="text-sm font-medium text-content dark:text-mortar-100 truncate">{c.label}</div>
               <div className="text-[11px] font-mono text-faint truncate">{c.base_url}</div>
@@ -84,6 +92,10 @@ export function SpoolmanModal({
             {mayConnect && <button disabled={del.isPending} onClick={() => del.mutate(c.id)} className="text-[11px] text-faint hover:text-ember-500 px-1">
               Remove
             </button>}
+            {maySwitch && <label className="basis-full flex items-center gap-2 min-h-11 text-sm">
+              <input type="checkbox" checked={!!c.auto_read} disabled={autoRead.isPending} onChange={(e) => autoRead.mutate({ id: c.id, on: e.target.checked })} />
+              Read it automatically, about once a minute
+            </label>}
           </div>
         ))}
         {conns.isError && <QueryError what="Spoolman connections" onRetry={() => void conns.refetch()} />}
@@ -97,8 +109,14 @@ export function SpoolmanModal({
             }}
             className="space-y-2"
           >
+            <p className="text-[13px] text-content dark:text-mortar-200" data-testid="spoolman-reach">
+              {hosted
+                ? "This Cobblr is hosted on the internet, so it cannot reach a Spoolman on your home or shop network (an address like 192.168.x.x or spoolman.local). Use a Spoolman that has a public https address, or run Cobblr yourself on the same network as Spoolman."
+                : "Cobblr connects to Spoolman from the computer Cobblr runs on, so an address on your own network works."}
+            </p>
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Label" className={field} />
-            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://spoolman.local:7912" className={field} />
+            <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://192.168.1.50:7912" aria-label="Spoolman's address" className={field} />
+            {isOwnAddress(baseUrl) && <p className="text-[11px] text-amber-700 dark:text-amber-400" data-testid="own-address-hint">{ownAddressSentence(baseUrl)}</p>}
             <input value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="API key (optional)" className={field} />
             <button
               type="submit"

@@ -15,11 +15,19 @@
 // Buildless subpath: node resolves this file as-is, so no runtime import of a
 // sibling (the exports map is the only door).
 
+import { ownAddressSentence } from "@cobblr/platform-contract/address-reach";
+
 export const PROVIDER_REASONS = [
   /** The provider rejected the credential itself. */
   "invalid_key",
   /** The provider accepted the credential and refused the call for a limit: per-minute, per-day, or the plan's. */
   "quota",
+  /** The account behind the key has no credit. Never "quota": waiting does not
+   *  bring money (#10079). */
+  "no_credit",
+  /** The connection's address is localhost, which from here is the app's own
+   *  container (#10076). */
+  "own_address",
   /** The provider does not serve the model this connection names. */
   "model_unavailable",
   /** The call never got an answer: a refused connection, a timeout, no route. */
@@ -77,7 +85,7 @@ export function refuseCutOff(provider: string, stoppedAtLimit: boolean, ctx: { c
 /** Reasons that say nothing about the request itself, only about this
  *  provider right now: another provider may well answer. A refusal of the
  *  content ("unknown" covers a malformed or refused request) is not one. */
-export const REASONS_ANOTHER_PROVIDER_MAY_ANSWER: readonly ProviderReason[] = ["busy", "slow", "unreachable", "quota", "invalid_key", "model_unavailable", "wrong_shape", "cut_off"];
+export const REASONS_ANOTHER_PROVIDER_MAY_ANSWER: readonly ProviderReason[] = ["busy", "slow", "unreachable", "quota", "no_credit", "own_address", "invalid_key", "model_unavailable", "wrong_shape", "cut_off"];
 
 /** The reason on an error, or null for one that carries none (a ProviderError,
  *  or a refusal the router built from one). */
@@ -93,6 +101,10 @@ export function providerReasonOf(err: unknown): ProviderReason | null {
  *  not a bad key unless the body says so: a malformed request is "unknown". */
 export function reasonFromResponse(status: number, body: string): ProviderReason {
   const b = body || "";
+  // Before the key and the quota: OpenAI sends it as a 429, Anthropic as a 400,
+  // OpenRouter and DeepSeek as a 402. Google's 429 also says "check your plan
+  // and billing details" for a free tier that refills, so those words are not it.
+  if (status === 402 || /insufficient_quota|billing_hard_limit|billing_not_active|credit balance is too low/i.test(b)) return "no_credit";
   // "API key not valid" (generateContent), "Please pass a valid API key" (the
   // compat models list), "Incorrect API key provided" (OpenAI): the words
   // differ by endpoint, the meaning does not.
@@ -106,6 +118,8 @@ export function reasonFromResponse(status: number, body: string): ProviderReason
 
 /** The reason for a call that never got an answer. */
 export function reasonFromTransportError(err: unknown): ProviderReason {
+  const known = providerReasonOf(err);
+  if (known) return known;
   if (err instanceof Error && err.name === "SlowAnswerError") return "slow";
   const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
   if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|aborted|timeout|timed out|did not answer within|network/i.test(msg)) return "unreachable";
@@ -131,11 +145,22 @@ export function redactSecrets(text: string, secrets: ReadonlyArray<unknown>): st
   return out;
 }
 
-export type CredentialDoor = "personal" | "workspace";
+/** Where the credential is: on the person's account, on the workspace's AI
+ *  page, or still in the form it is being typed into. */
+export type CredentialDoor = "personal" | "workspace" | "form";
 
 /** A provider's id, as the router carries it: lowercase words joined by
  *  hyphens or underscores, no spaces. Never a name a person reads. */
 export const PROVIDER_ID = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/;
+
+/** Where credit is bought, for the providers that sell it. By id or by label:
+ *  a caller names the provider either way. */
+function billingPageOf(provider: string): string | null {
+  if (/anthropic|claude/i.test(provider)) return "console.anthropic.com/settings/billing";
+  if (/openrouter/i.test(provider)) return "openrouter.ai/settings/credits";
+  if (/openai(?!.?compat)/i.test(provider)) return "platform.openai.com/settings/organization/billing";
+  return null;
+}
 
 /** Where to go to fix the key, by the door it came through. */
 function whereToFix(door: CredentialDoor | undefined): string {
@@ -166,14 +191,28 @@ export function providerSentence(
   // A provider's id ("google-ai-studio") is never said to a person: the
   // caller names it by its label, or the sentence says "your AI provider"
   // (#8738: "google-ai-studio could not answer" in Cobb's panel).
-  const who = opts.provider && !PROVIDER_ID.test(opts.provider) ? opts.provider : "your AI provider";
+  const named = !!opts.provider && !PROVIDER_ID.test(opts.provider);
+  const who = named ? opts.provider : "your AI provider";
+  // In the form the key was typed into, the way to fix it is right there:
+  // nobody is sent to another page (#10071).
+  if (opts.door === "form") {
+    if (reason === "invalid_key") return `${named ? who : "The provider"} did not accept this key. Check that all of it was copied, or make a new one.`;
+    if (reason === "model_unavailable") return `The key works, but ${named ? who : "the provider"} does not offer it the model ${opts.model ? `${opts.model}` : "this connection asks for"}.`;
+    if (reason === "unknown") return `${named ? who : "The provider"} could not answer. Try again.`;
+  }
   switch (reason) {
     case "invalid_key":
-      return `This ${who} key is not valid. Replace it under ${whereToFix(opts.door)}. Nothing was changed.`;
+      return `${named ? `This ${who} key` : "The key for your AI provider"} is not valid. Replace it under ${whereToFix(opts.door)}. Nothing was changed.`;
     case "quota": {
       const wait = opts.retryAfterSec ? tryAgainIn(opts.retryAfterSec) : "Try again in a minute, or tomorrow if the day's allowance is spent.";
       return `${who} has refused this call for its usage limit. ${wait} Nothing was changed.`;
     }
+    case "no_credit": {
+      const page = billingPageOf(opts.provider);
+      return `The account behind this ${who} key has no credit. Add some on its billing page${page ? ` (${page})` : ""}, then try again. Nothing was changed.`;
+    }
+    case "own_address":
+      return `The address set for ${who} is this app itself: ${ownAddressSentence("http://localhost:11434")} Change it under ${whereToFix(opts.door)}. Nothing was changed.`;
     case "model_unavailable":
       return `${who} does not serve the model this connection names${opts.model ? ` (${opts.model})` : ""}. Pick another under ${whereToFix(opts.door)}. Nothing was changed.`;
     case "unreachable":
@@ -204,6 +243,10 @@ export function whyItDidNotAnswer(reason: string): string {
       return "could not be reached";
     case "quota":
       return "hit its usage limit";
+    case "no_credit":
+      return "has no credit left";
+    case "own_address":
+      return "is set to an address that is this app itself";
     case "invalid_key":
       return "refused its key";
     case "model_unavailable":

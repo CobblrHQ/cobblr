@@ -1,3 +1,4 @@
+import { compareNames } from "@cobblr/platform-contract/name-compare";
 // The one rule for reading a value off a saved-view row, and for the group key
 // built from it. Shared by the generic table and Kanban renderers and by every
 // cell, caption and chart formatter in ViewsPage, so the two readings cannot
@@ -113,7 +114,7 @@ export function orderedGroups<R>(buckets: Map<string, R[]>, declared?: readonly 
     else rest.push([key, rows]);
   }
   out.push(...inChoice.entries());
-  out.push(...rest.sort(([a], [b]) => a.localeCompare(b)));
+  out.push(...rest.sort(([a], [b]) => compareNames(a, b)));
   if (none) out.push([NO_GROUP, none]);
   return out;
 }

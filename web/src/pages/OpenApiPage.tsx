@@ -12,6 +12,7 @@ import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import { FEED_SCROLL_PAGE_INNER } from "../lib/feed";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 interface OpenApiSpec {
   openapi: string;
   info: { title: string; version: string; description?: string };
@@ -62,8 +63,7 @@ export function OpenApiPage() {
           </span>
         <button
               onClick={() => {
-                void navigator.clipboard.writeText(JSON.stringify(spec, null, 2));
-                toast.success("Spec copied to clipboard");
+                void copySaying(toast, JSON.stringify(spec, null, 2), "Spec copied to clipboard");
               }}
               className="inline-flex items-center gap-2 px-3 py-1.5 text-sm rounded text-content dark:text-slate-300 hover:bg-subtle dark:hover:bg-slate-800"
             >

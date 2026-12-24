@@ -21,6 +21,7 @@ import { RegistryItemModal, type RegistryItem } from "../components/RegistryItem
 import { FieldPack, LabeledField, changeWorkspaceShape, downloadBlob, fieldNeed, Modal, useConfirm, useToast, usePageTitle, SearchInput } from "@cobblr/platform-web";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 // Third-party source index URLs (the HACS "add a custom repository" list).
 // Instance-wide persistence is a small follow-up; for now they live in the
@@ -815,8 +816,7 @@ function ExportBundleModal({
 
   function copy() {
     if (!json) return;
-    void navigator.clipboard.writeText(json);
-    toast.success("Bundle JSON copied to clipboard");
+    void copySaying(toast, json, "Bundle JSON copied to clipboard");
   }
 
   return (

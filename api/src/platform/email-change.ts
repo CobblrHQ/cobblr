@@ -34,7 +34,8 @@ import { withArticle } from "@cobblr/platform-contract/plural";
 import { createHash, randomBytes } from "node:crypto";
 import { meta } from "../db/meta.js";
 import { announceSignInsEnded, endSignIns } from "./sign-ins-ended.js";
-import { verifyPassword } from "../auth/password.js";
+import { checkCurrentPassword } from "../auth/own-proof.js";
+import { signedInRecently } from "../auth/own-proof.js";
 import { sendAuthEmail } from "./hosted-seams.js";
 import { blockDisposableEnabled, isDisposableEmail } from "./disposable-emails.js";
 import { productName } from "./product-name.js";
@@ -43,7 +44,6 @@ import { devMode } from "./dev-mode.js";
 const CONFIRM_HOURS = 24;
 const REVERT_DAYS = 7;
 /** An account with no password proves it is the person by a sign-in this recent. */
-const RECENT_SIGN_IN_SEC = 10 * 60;
 /** Asks per account per hour: enough for a typo or two, not a flood. */
 const ASKS_PER_HOUR = 5;
 
@@ -66,6 +66,7 @@ const devToken = (emailed: boolean, plain: string) => (!emailed && devMode() ? p
 
 export type ChangeRefusal =
   | { code: "bad_current_password"; status: 403; message: string }
+  | { code: "too_many_tries"; status: 429; message: string }
   | { code: "needs_you"; status: 403; message: string }
   | { code: "sign_in_again"; status: 403; message: string }
   | { code: "too_many"; status: 429; message: string }
@@ -98,8 +99,8 @@ async function addressTaken(email: string, exceptUser: string): Promise<boolean>
  *  or something standing in for them. */
 export interface Asker {
   auth_method: "session" | "api_token";
-  /** The session's issue time in seconds; null for an API token. */
-  issued_at?: number | null;
+  /** When the person signed in, in seconds; null when the session does not say. */
+  signed_in_at?: number | null;
   /** Set while the request is a View as through a share. */
   share_view?: unknown;
   app_scope?: string | null;
@@ -128,10 +129,11 @@ export async function requestEmailChange(
   if (user.password_hash.length === 0) {
     // No password to re-check (a magic-link account): a sign-in this recent
     // is the proof, the way a fresh link from their own mailbox is.
-    const fresh = typeof asker.issued_at === "number" && Date.now() / 1000 - asker.issued_at <= RECENT_SIGN_IN_SEC;
+    const fresh = signedInRecently(asker.signed_in_at);
     if (!fresh) return refuse("sign_in_again", 403, "To change your address, sign in again with a link to it first, then change it within 10 minutes.");
-  } else if (!currentPassword || !(await verifyPassword(currentPassword, user.password_hash))) {
-    return refuse("bad_current_password", 403, "Current password is incorrect.");
+  } else {
+    const refused = await checkCurrentPassword(userId, user.password_hash, currentPassword);
+    if (refused) return refuse(refused.code as "bad_current_password" | "too_many_tries", refused.status, refused.message);
   }
   const recent = await meta
     .selectFrom("auth_email_change_tokens")

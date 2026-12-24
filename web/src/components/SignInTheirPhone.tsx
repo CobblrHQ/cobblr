@@ -5,21 +5,23 @@
 // alone; the server says so in a sentence otherwise.
 import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
-import { Code, Modal } from "@cobblr/platform-web";
+import { Code, Modal, PasswordInput } from "@cobblr/platform-web";
 import { api } from "../lib/api";
 
-type Phase = "minting" | "showing" | "claimed" | "over";
+type Phase = "minting" | "proving" | "showing" | "claimed" | "over";
 
 export function SignInTheirPhone({ slug, member, onClose }: { slug: string; member: { id: string; name: string }; onClose: () => void }) {
   const [phase, setPhase] = useState<Phase>("minting");
   const [info, setInfo] = useState<{ code: string; claim_url: string; expires_at: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [typed, setTyped] = useState("");
+  const [password, setPassword] = useState<string | undefined>(undefined);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    api.adminPhoneCode(slug, member.id)
+    api.adminPhoneCode(slug, member.id, password)
       .then((r) => {
         if (cancelled) return;
         setInfo(r);
@@ -27,13 +29,16 @@ export function SignInTheirPhone({ slug, member, onClose }: { slug: string; memb
       })
       .catch((e: unknown) => {
         if (cancelled) return;
+        // Signed in too long ago: ask for their own password.
+        const code = (e as { code?: string }).code;
+        if (code === "password_needed" || code === "bad_current_password") return setPhase("proving");
         setError(errorSentence(e, "Couldn't make a sign-in code."));
         setPhase("over");
       });
     return () => {
       cancelled = true;
     };
-  }, [slug, member.id]);
+  }, [slug, member.id, password]);
 
   useEffect(() => {
     if (!info || !canvasRef.current) return;
@@ -76,6 +81,23 @@ export function SignInTheirPhone({ slug, member, onClose }: { slug: string; memb
   return (
     <Modal open onClose={() => void cancel()} title={`Sign in ${member.name}'s phone`} size="sm">
       <div className="space-y-3">
+        {phase === "proving" && (
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!typed) return;
+              setPhase("minting");
+              setPassword(typed);
+            }}
+          >
+            <p className="text-sm text-muted">Give your password, or sign out and sign in again and do this within 10 minutes.</p>
+            <PasswordInput autoComplete="current-password" aria-label="Your password" value={typed} onChange={(e) => setTyped(e.target.value)} />
+            <button type="submit" className="rounded bg-accent px-3 py-1.5 text-sm text-white disabled:opacity-50" disabled={!typed}>
+              Make the code
+            </button>
+          </form>
+        )}
         {phase === "minting" && <p className="text-sm text-muted">Making a code…</p>}
         {phase === "showing" && info && (
           <>

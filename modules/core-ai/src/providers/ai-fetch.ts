@@ -10,6 +10,7 @@
 
 import type { AiCallDeadline } from "@cobblr/platform-contract";
 import { AI_CALL_TIMEOUT_MS } from "@cobblr/platform-contract";
+import { refuseOurOwnModelName } from "@cobblr/platform-contract/ai-models";
 import { providerError, reasonFromTransportError, redactSecrets } from "@cobblr/platform-contract/provider-reason";
 
 export interface AiResponse {
@@ -25,7 +26,6 @@ export async function aiFetch(
   init: {
     method?: string;
     headers?: Record<string, string>;
-    body?: string;
     deadline?: AiCallDeadline;
     /** Each chunk of a streamed body as it arrives. The first-byte bound is
      *  only held for a streamed call: an unstreamed one sends nothing until
@@ -33,8 +33,15 @@ export async function aiFetch(
     onChunk?: (text: string) => void;
     /** Credential values to blank out of any message. */
     secrets?: ReadonlyArray<unknown>;
-  },
+  } & (
+    | { body?: undefined }
+    /** A request with a body names its model beside it, so no adapter can
+     *  send one without it being checked. */
+    | { body: string; model: string }
+  ),
 ): Promise<AiResponse> {
+  // Before anything leaves: a family's "latest" is our own name (#10072).
+  if (init.body !== undefined) refuseOurOwnModelName(provider, init.model);
   const wholeMs = init.deadline?.wholeMs ?? AI_CALL_TIMEOUT_MS;
   const firstByteMs = init.onChunk && init.deadline?.firstByteMs && init.deadline.firstByteMs < wholeMs ? init.deadline.firstByteMs : undefined;
   const host = new URL(url).host;

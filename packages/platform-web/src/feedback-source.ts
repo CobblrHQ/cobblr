@@ -38,6 +38,8 @@ export interface FeedbackSourceItem {
    *  item nobody has replied to (or one replied to before we recorded it). */
   reply_delivery?: Partial<Record<"in_app" | "email" | "discord_dm", string>> | null;
   attachments: Array<{ file_id: string; name?: string; content_type?: string }>;
+  /** Replies an agent sent on the owner's go, with the owner's words. */
+  owner_replies?: Array<{ at: string; token: string; owner_go: string; message: string }>;
   /** Can anyone be reached about this item? False for an anonymous sandbox
    *  guest with no contact address; absent (an older host) reads as reachable. */
   reachable?: boolean;

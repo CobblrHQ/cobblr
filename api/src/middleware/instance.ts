@@ -49,7 +49,7 @@ export async function resolveInstance(
     const inst = await getInstance(orgId, name);
     if (!inst) {
       res.status(404).json({
-        error: { code: "instance_not_found", message: `No instance '${name}' in this workspace.` },
+        error: { code: "instance_not_found", message: "That list is not in this workspace. It may have been removed or renamed; pick another list.", details: { instance: name } },
       });
       return;
     }

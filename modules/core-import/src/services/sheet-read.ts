@@ -9,6 +9,7 @@
 // the columns under a group header would have no header at all.
 
 import { unguardCsvText } from "@cobblr/platform-contract/csv";
+import { zipUnpacksWithin } from "@cobblr/platform-contract/zip-capped";
 import * as XLSX from "xlsx";
 
 export type CellValue = string | number | boolean | Date;
@@ -32,6 +33,8 @@ export interface RawSheet {
 export const MAX_ROWS_PER_SHEET = 20_000;
 export const MAX_COLUMNS = 200;
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+/** An .xlsx or .ods is a zip: what it may unpack to. */
+export const MAX_UNPACKED_BYTES = 200 * 1024 * 1024;
 
 export type SheetFormat = "xlsx" | "xls" | "ods" | "csv" | "tsv";
 
@@ -117,13 +120,16 @@ function cellOf(c: XLSX.CellObject | undefined): Cell | null {
   return { v: typeof v === "string" ? v.trim() : v, text };
 }
 
-export function readWorkbook(buf: Uint8Array, filename: string): RawSheet[] {
+export function readWorkbook(buf: Uint8Array, filename: string, unpackedMax = MAX_UNPACKED_BYTES): RawSheet[] {
   const format = formatOf(filename);
   if (!format) {
     throw new SheetReadError("unsupported", "That file isn't a spreadsheet. Use .xlsx, .xls, .ods, .csv or .tsv.");
   }
   if (buf.byteLength > MAX_FILE_BYTES) {
     throw new SheetReadError("too-big", `That file is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+  }
+  if (!zipUnpacksWithin(buf, unpackedMax)) {
+    throw new SheetReadError("too-big", `That file unpacks to more than ${MAX_UNPACKED_BYTES / 1024 / 1024} MB, or is damaged.`);
   }
   let wb: XLSX.WorkBook;
   try {

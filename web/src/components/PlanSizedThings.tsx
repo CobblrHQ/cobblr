@@ -12,7 +12,7 @@ import { ownSize } from "@cobblr/platform-contract/plan-clearance";
 import { useMemo, useRef, useState } from "react";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCan } from "../lib/can";
-import { EntityPhoto, Modal, changeWorkspaceShape, useImageSrc, useToast, stillAsking } from "@cobblr/platform-web";
+import { AnchoredPopover, EntityPhoto, Modal, changeWorkspaceShape, useImageSrc, useToast, stillAsking } from "@cobblr/platform-web";
 import { fieldScopeSentinel } from "@cobblr/platform-contract";
 import { fieldKindOf } from "@cobblr/platform-contract/kind-label";
 import { OUTER_SIZE_FIELD, OUTER_SIZE_ROLE, parseOuterSize, type OuterSize } from "@cobblr/platform-contract/outer-size";
@@ -225,6 +225,7 @@ export function SizedThingBox({
   // A finger has no hover: its first tap shows the whole name, the next opens.
   const pointer = useRef("mouse");
   const [peek, setPeek] = useState(false);
+  const box = useRef<HTMLButtonElement>(null);
   const pxW = planPx > 0 ? (r.w_mm / bound.w_mm) * planPx : 100;
   const pxH = planPx > 0 ? (r.d_mm / bound.w_mm) * planPx : 100;
   const bad = colliding || thing.overhang || thing.tooTall || (shelf ? !shelf.row.fits && r.x_mm + r.w_mm > shelf.shelfRect.x_mm + shelf.shelfRect.w_mm : false);
@@ -294,6 +295,7 @@ export function SizedThingBox({
 
   return (
     <button
+      ref={box}
       type="button"
       data-sized-thing={thing.id}
       data-size-mm={`${thing.size.w_mm}x${thing.size.d_mm}${thing.size.h_mm ? `x${thing.size.h_mm}` : ""}`}
@@ -309,10 +311,12 @@ export function SizedThingBox({
           setPeek(true);
           return;
         }
+        // Its name is a layer: left up, it would lie over the page the tap opens.
+        setPeek(false);
         onOpen();
       }}
       onBlur={() => setPeek(false)}
-      className={`absolute ${peek ? "overflow-visible" : "overflow-hidden"} rounded-[3px] border text-left text-[10px] leading-tight px-1 py-0.5 text-content dark:text-slate-100
+      className={`absolute overflow-hidden rounded-[3px] border text-left text-[10px] leading-tight px-1 py-0.5 text-content dark:text-slate-100
         ${bad ? "border-ember-500 bg-ember-50 dark:bg-ember-950" : "border-cobble-500/80 dark:border-cobble-400/70 bg-cobble-100 dark:bg-cobble-900"}
         ${canDrag && shelf ? "cursor-grab touch-none" : "cursor-pointer hover:border-accent"}`}
       style={{
@@ -330,12 +334,16 @@ export function SizedThingBox({
         </span>
       )}
       {peek && (
-        <span
+        <AnchoredPopover
+          anchor={box}
+          over
+          kind="look"
+          onClose={() => setPeek(false)}
           data-thing-peek=""
-          className="absolute left-0 top-0 z-30 w-max max-w-[16rem] whitespace-normal rounded bg-surface dark:bg-slate-800 px-1.5 py-1 text-[11px] text-content dark:text-slate-100 shadow-md"
+          className="w-max max-w-[16rem] whitespace-normal rounded bg-surface dark:bg-slate-800 px-1.5 py-1 text-[11px] text-content dark:text-slate-100 shadow-md"
         >
           {thing.name}
-        </span>
+        </AnchoredPopover>
       )}
     </button>
   );

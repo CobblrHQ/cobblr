@@ -1,6 +1,7 @@
 // Whether a printer's loaded material can take a job: its material, colour,
 // chosen spool and grams, slot by slot (the farm asks through core/printing.ts
 // FamilyPrinting.materialRefusal before it gives a printer a job).
+import { nameColour } from "@cobblr/platform-contract/colour";
 import type { LoadedSpool, PrinterMaterial } from "../../core/printing.js";
 import { gramsByTool, planDraw } from "./loaded-spools.js";
 import { sameColour } from "./pick-printer.js";
@@ -21,12 +22,12 @@ export function printerMaterialRefusal(job: PrinterMaterial, loaded: LoadedSpool
    spool.grams_left !== null && (needed > 0 ? spool.grams_left >= needed : spool.grams_left > 0);
  };
  const color = job.color_by_tool?.find(Boolean);
- const need = `${color ? `${color} ` : ""}${material || "the chosen spool"}`;
+ const need = `${color ? `${nameColour(color)} ` : ""}${material || "the chosen spool"}`;
  const refusal = `Waiting for material: load ${grams ? `at least ${grams} g of ` : ""}${need}.`;
  const slotRefusal = (slot: string, tool: number, needed: number) => {
   const type = job.material_by_tool?.[tool] || material || "the chosen spool";
   const color = job.color_by_tool?.[tool];
-  return `Waiting for material: slot ${slot} needs at least ${needed} g of ${color ? `${color} ` : ""}${type}.`;
+  return `Waiting for material: slot ${slot} needs at least ${needed} g of ${color ? `${nameColour(color)} ` : ""}${type}.`;
  };
  const slotted = loaded.filter(spool => spool.slot);
  if (job.material_part_id) return slotted.some(spool => matches(spool, tools?.findIndex(g => g > 0) ?? 0, grams)) ? null : refusal;

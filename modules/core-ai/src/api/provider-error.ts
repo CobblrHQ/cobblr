@@ -67,6 +67,12 @@ export function humanizeProviderError(error: string, detail?: ProviderFailureDet
   }
   const isProvider = PROVIDER_PREFIX.test(error);
   const raw = error.replace(PROVIDER_PREFIX, "");
+  // The Claude helper's adapter already said what happened and what to do.
+  const helper = /^claude-helper: ([\s\S]+)$/.exec(raw)?.[1];
+  if (helper) {
+    const code = detail?.reason === "quota" ? "session_limit" : detail?.reason === "invalid_key" ? "unauthorized" : detail?.reason === "model_unavailable" ? "model_missing" : "unavailable";
+    return { code, message: helper, ...(detail?.retryAfterSec ? { retryAfterSec: detail.retryAfterSec } : {}) };
+  }
   const who = detail?.provider ?? providerName(raw);
   const status = raw.match(/\b(\d{3})\b/)?.[1];
   const retryAfterSec = detail?.retryAfterSec ?? retryAfterFrom(raw);
@@ -83,6 +89,8 @@ export function humanizeProviderError(error: string, detail?: ProviderFailureDet
       case "model_unavailable":
         return { code: "model_missing", message };
       case "unreachable":
+      case "no_credit":
+      case "own_address":
         return { code: "unavailable", message };
       case "unknown":
         break; // the prose may still know a session limit; read on

@@ -7,9 +7,11 @@
 // are write-only — never returned (the list shows which keys are set, not their
 // values).
 
+import { anothersKey, anothersKeyRefusal } from "@cobblr/platform-contract/ai-keys";
+import { connectionTestSaid } from "@cobblr/platform-contract/ai-verify";
 import { createApprovalRequest, decideApprovalRequest, withdrawApprovalRequest } from "../platform/approvals.js";
 import { productName } from "../platform/product-name.js";
-import { Router } from "express";
+import { Router, type Request, type Response } from "express";
 import { platform } from "@cobblr/platform-contract";
 import { z } from "zod";
 import { meta } from "../db/meta.js";
@@ -45,6 +47,16 @@ export const workspaceAiSharesRouter = Router({ mergeParams: true });
 const RouteMode = z.enum(["my-calls", "workspace-default"]);
 const RouteScope = z.enum(["sole_member", "owner", "all_mine", "explicit"]);
 const Route = z.object({ org_id: z.string().uuid(), mode: RouteMode });
+
+/** A key that is recognisably another provider's is not tested, not saved and
+ *  not sent, confirmed or not (#10071). */
+function refusedAsAnothersKey(res: Response, providerId: string, credentials: Record<string, unknown>): boolean {
+  const providers = connectionProviders.listProviders();
+  const owner = anothersKey(providers, providerId, credentials);
+  if (!owner) return false;
+  res.status(409).json(anothersKeyRefusal(owner, providers.find((p) => p.id === providerId)?.label ?? providerId));
+  return true;
+}
 
 const CreateBody = z.object({
   provider_id: z.string().min(1).max(80),
@@ -234,6 +246,21 @@ connectionsRouter.get("/me/connections/catalogue", requireAuth, (_req, res) => {
   });
 });
 
+/** The workspace the person is testing from, as their page names it, if they belong to it: its bridge may be
+ *  tried after their own (service-connections holds that to a workspace they run). */
+async function testingWorkspace(req: Request): Promise<string | null> {
+  const slug: unknown = (req.body as { testing_workspace?: unknown } | undefined)?.testing_workspace;
+  if (typeof slug !== "string" || !slug) return null;
+  const row = await meta
+    .selectFrom("orgs")
+    .innerJoin("org_memberships", "org_memberships.org_id", "orgs.id")
+    .select("orgs.id")
+    .where("orgs.slug", "=", slug)
+    .where("org_memberships.user_id", "=", req.session!.id)
+    .executeTakeFirst();
+  return row?.id ?? null;
+}
+
 // Check credentials someone has just typed, WITHOUT saving them.
 //
 // The personal twin of the workspace route (core-ai providers /test-credentials).
@@ -262,7 +289,8 @@ connectionsRouter.post("/me/connections/test", requireAuth, async (req, res) => 
   // The personal routing context, so a bridge-transit provider resolves to THIS
   // user's edge agent rather than failing for want of an org.
   const kind = parsed.data.kind ?? connectionProviders.getProvider(parsed.data.provider_id)?.kind ?? null;
-  res.json(await connectionProviders.testConnection(parsed.data.provider_id, kind, parsed.data.credentials, { userId: req.session!.id }));
+  const result = await connectionProviders.testConnection(parsed.data.provider_id, kind, parsed.data.credentials, { userId: req.session!.id, orgId: await testingWorkspace(req) });
+  res.json(kind === "ai-provider" ? connectionTestSaid(result, "form") : result);
 });
 
 // What a connection would be, before it is saved: a service's name, version
@@ -282,7 +310,7 @@ connectionsRouter.post("/me/connections/preview", requireAuth, async (req, res, 
       res.status(400).json({ error: { code: "no_preview", message: "This kind of connection has nothing to read before it is saved." } });
       return;
     }
-    const prepared = await provider.prepare(parsed.data.credentials, { userId: req.session!.id });
+    const prepared = await provider.prepare(parsed.data.credentials, { userId: req.session!.id, orgId: await testingWorkspace(req) });
     if (!prepared.ok) {
       res.status(prepared.status).json({ error: { code: prepared.code, message: prepared.message, ...(prepared.details !== undefined ? { details: prepared.details } : {}) } });
       return;
@@ -342,7 +370,7 @@ connectionsRouter.post("/me/connections", requireAuth, replayAccountWrite, async
     // A kind that stores something other than what was typed (a service:
     // its manifest's own id, read from the address) makes it here, and a
     // manifest that does not validate stops the save naming the field.
-    const prepared = provider.prepare ? await provider.prepare(parsed.data.credentials, { userId: req.session!.id }) : null;
+    const prepared = provider.prepare ? await provider.prepare(parsed.data.credentials, { userId: req.session!.id, orgId: await testingWorkspace(req) }) : null;
     if (prepared && !prepared.ok) {
       res.status(prepared.status).json({ error: { code: prepared.code, message: prepared.message, ...(prepared.details !== undefined ? { details: prepared.details } : {}) } });
       return;
@@ -353,7 +381,8 @@ connectionsRouter.post("/me/connections", requireAuth, replayAccountWrite, async
     // rejected key is not saved unless the person says so, and then it is
     // saved as unverified, not as ready.
     // Always probed, even with no key: a bridge has none and is still testable.
-    let verification = await probeConnection(providerId, provider.kind, credentials, req.session!.id);
+    if (refusedAsAnothersKey(res, providerId, credentials)) return;
+    let verification = await probeConnection(providerId, provider.kind, credentials, req.session!.id, await testingWorkspace(req), undefined, "form");
     if (verification?.state === "invalid" && !parsed.data.confirm_unverified) {
       res.status(409).json(unverifiedRefusal(verification));
       return;
@@ -416,7 +445,7 @@ connectionsRouter.patch("/me/connections/:id", requireAuth, async (req, res, nex
     // address that now serves a different service is a different connection.
     const kindDef = stored ? connectionProviders.providerFor(stored.provider_id, stored.kind) : null;
     const merged = stored && parsed.data.credentials !== undefined ? { ...stored.credentials, ...parsed.data.credentials } : null;
-    const prepared = merged && kindDef?.prepare ? await kindDef.prepare(merged, { userId: req.session!.id, credentialId: id }) : null;
+    const prepared = merged && kindDef?.prepare ? await kindDef.prepare(merged, { userId: req.session!.id, orgId: await testingWorkspace(req), credentialId: id }) : null;
     if (prepared && !prepared.ok) {
       res.status(prepared.status).json({ error: { code: prepared.code, message: prepared.message, ...(prepared.details !== undefined ? { details: prepared.details } : {}) } });
       return;
@@ -428,8 +457,9 @@ connectionsRouter.patch("/me/connections/:id", requireAuth, async (req, res, nex
     // An edit re-probes only a key: a bridge's settings are no key, and a
     // bridge that is offline while its setting changes must not be refused
     // for it. Its Test button, and its return, re-check it.
+    if (stored && parsed.data.credentials !== undefined && refusedAsAnothersKey(res, stored.provider_id, parsed.data.credentials)) return;
     let verification =
-      stored && merged && carriesCredentials(merged) ? await probeConnection(stored.provider_id, stored.kind, prepared?.credentials ?? merged, req.session!.id, id) : null;
+      stored && merged && carriesCredentials(merged) ? await probeConnection(stored.provider_id, stored.kind, prepared?.credentials ?? merged, req.session!.id, await testingWorkspace(req), id, "form") : null;
     // A rejected key is always refused until confirmed; an unsettled one only
     // when it would displace a key that VERIFIED. A row never verified takes
     // the new state as it is.
@@ -467,7 +497,7 @@ connectionsRouter.patch("/me/connections/:id", requireAuth, async (req, res, nex
 connectionsRouter.post("/me/connections/:id/test", requireAuth, async (req, res, next) => {
   try {
     const id = req.params.id;
-    const verification = id ? await testStoredConnection(req.session!.id, id) : null;
+    const verification = id ? await testStoredConnection(req.session!.id, id, await testingWorkspace(req)) : null;
     if (!verification) {
       res.status(404).json({ error: { code: "not_found", message: "Connection not found." } });
       return;

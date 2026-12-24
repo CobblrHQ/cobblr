@@ -207,6 +207,15 @@ export function browserOffline(): boolean {
   return typeof navigator !== "undefined" && navigator.onLine === false;
 }
 
+/** A write that hands out a role or a sign-in: done while the person is there,
+ *  or not at all. */
+const HANDS_OUT = /\/orgs\/[^/]+\/(?:admin\/users|members|people\/[^/]+\/invite)(?:[/?]|$)|\/(?:me\/oidc|me\/signup-invites|auth\/pair|super-admin\/sign-in|super-admin\/signup-invites|super-admin\/waitlist)(?:[/?]|$)/;
+
+const SECRET_NAME = /password|passphrase|secret|private_?key|api_?key|access_?code|(^|_)token$/i;
+function carriesASecret(v: unknown): boolean {
+  return !!v && typeof v === "object" && Object.entries(v).some(([k, x]) => (SECRET_NAME.test(k) && typeof x === "string" && x !== "") || carriesASecret(x));
+}
+
 /** Keep a write the browser could not send because it is offline. `body` is
  *  the request's body as JSON text, or undefined; anything else (a file, a
  *  form) cannot be kept, and leaving the page then asks first. Two keyless
@@ -214,7 +223,7 @@ export function browserOffline(): boolean {
  *  have landed; edits with keys wait one by one. Says whether it was kept. */
 export function keepWaitingWrite(method: string, path: string, body: BodyInit | null | undefined, authorization: string | null | undefined, editedFromHeader?: string | null, opts: { key?: string; orphan?: boolean; sending?: boolean } = {}): boolean {
   const m = method.toUpperCase();
-  if (!WRITES.has(m) || (m === "POST" && ASKS.test(path))) return false;
+  if (!WRITES.has(m) || (m === "POST" && ASKS.test(path)) || HANDS_OUT.test(path)) return false;
   let parsed: unknown;
   if (body != null) {
     if (typeof body !== "string") return false;
@@ -224,6 +233,8 @@ export function keepWaitingWrite(method: string, path: string, body: BodyInit | 
       return false;
     }
   }
+  // A password or another secret is never written to the device.
+  if (carriesASecret(parsed)) return false;
   const who = writerOf(authorization);
   const list = read();
   const editedFrom = pastOwnWrites(list, who, path, decodeEditedFrom(editedFromHeader) ?? undefined, opts.key);

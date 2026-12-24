@@ -7,7 +7,7 @@ import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { fieldCurrency } from "@cobblr/platform-contract/money";
 import { orderTotal } from "../invoice.js";
-import { invoiceTaxRates, moneyOfOrders, orderMoney, recordReturn, undoReturn } from "../returns.js";
+import { beforeTax, invoiceTaxRates, moneyOfOrders, orderMoney, recordReturn, undoReturn } from "../returns.js";
 import { recordPayment, syncPaid, undoPayment } from "../payments.js";
 import { heldByOthers, holdOrder, releaseHold, undoHold } from "../holds.js";
 import { accountingCsv, MoneyFileRefused, summarise } from "../summary.js";
@@ -277,7 +277,7 @@ ordersRouter.get(
     const returns = await db.selectFrom("sales_returns").selectAll().where("order_id", "=", order.id).orderBy("created_at").execute();
     const shop = await platform().money.currency(tenantContext(req).org.id);
     const payments = await db.selectFrom("sales_payments").selectAll().where("order_id", "=", order.id).orderBy("paid_on").orderBy("created_at").execute();
-    const money = orderMoney(order, items, returns.map((r) => Number(r.refund_amount ?? 0)), shop, payments.map((p) => Number(p.amount)), (await invoiceTaxRates(db, [order.id])).get(order.id) ?? 0);
+    const money = orderMoney(order, items, returns.map((r) => Number(r.refund_amount ?? 0)), shop, payments.map((p) => Number(p.amount)), (await invoiceTaxRates(db, [order.id])).get(order.id) ?? 0, beforeTax(payments));
     const parcels = await listParcels(db, order.id);
     const inParcels = await parcelledByLine(db, order.id);
     const parcelledItems = items.map((it) => ({ ...it, qty_in_parcels: inParcels.get(it.id) ?? 0 }));

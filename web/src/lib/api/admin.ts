@@ -333,12 +333,12 @@ export const adminApi = {
     ),
   /** Super admin → Sign-in. */
   signInSettings: () => request<SignInSettings>("GET", "/super-admin/sign-in"),
-  createOidcProvider: (body: OidcProviderInput) => request<OidcProvider>("POST", "/super-admin/sign-in/providers", body),
-  updateOidcProvider: (id: string, body: Partial<OidcProviderInput>) => request<OidcProvider>("PATCH", `/super-admin/sign-in/providers/${id}`, body),
+  createOidcProvider: (body: OidcProviderInput & { current_password?: string }) => request<OidcProvider>("POST", "/super-admin/sign-in/providers", body),
+  updateOidcProvider: (id: string, body: Partial<OidcProviderInput> & { current_password?: string }) => request<OidcProvider>("PATCH", `/super-admin/sign-in/providers/${id}`, body),
   deleteOidcProvider: (id: string) => request<{ ok: true }>("DELETE", `/super-admin/sign-in/providers/${id}`),
   testOidcProvider: (id: string) =>
     request<{ ok: true; issuer: string; scopes: string[]; claims: string[]; end_session: boolean } | { ok: false; message: string }>("POST", `/super-admin/sign-in/providers/${id}/test`, {}),
-  setPasswordSignIn: (on: boolean) => request<{ password_signin: boolean }>("PUT", "/super-admin/sign-in/password", { on }),
+  setPasswordSignIn: (on: boolean, current_password?: string) => request<{ password_signin: boolean }>("PUT", "/super-admin/sign-in/password", { on, current_password }),
 
   provisionDemo: (body: { email: string; name: string; expiresInDays: number; unlock: string[]; blueprint?: unknown }) =>
     request<{ slug: string }>("POST", "/super-admin/demos", body),

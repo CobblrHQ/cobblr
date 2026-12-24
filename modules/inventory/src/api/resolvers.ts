@@ -11,7 +11,7 @@ import { placeNames } from "@cobblr/platform-contract";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { platform, type EntityListQuery, type FilterPredicate, type ResolvedEntity } from "@cobblr/platform-contract";
 import { type InventoryDB } from "../db.js";
-import { applyPartFilters, applyPartSearch, applyPartSort } from "./part-query.js";
+import { applyPartFilters, exactNumberFirst, applyPartSearch, applyPartSort } from "./part-query.js";
 import { readsValues, refreshMeasureReadings } from "../measure-readings.js";
 import { resolveDetailPath } from "@cobblr/platform-contract/instance-detail";
 import type { Remaining } from "@cobblr/platform-contract/consumption-gauge";
@@ -92,7 +92,7 @@ export function registerInventoryResolvers(): void {
     q = applyPartSearch(q, query.q, { unreadable: query.unreadable });
     const unapplied: FilterPredicate[] = [];
     q = applyPartFilters(q, query, { unapplied });
-    const sortedQ = applyPartSort(q, query.sort);
+    const sortedQ = applyPartSort(exactNumberFirst(q, query.q), query.sort);
     const assigned = sql<number>`coalesce((select sum(a.qty) from inventory_allocations a where a.part_id = inventory_parts.id and a.status = 'reserved'), 0)`;
     const groupedQ = query.group_plan ? sortedQ.select([
       assigned.as("assigned_qty"),

@@ -13,5 +13,5 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "bas
 export function compareNames(a: string | null | undefined, b: string | null | undefined): number {
   if (a == null || a === "") return b == null || b === "" ? 0 : 1;
   if (b == null || b === "") return -1;
-  return collator.compare(a, b);
+  return collator.compare(a.replace(/\s+/g, ""), b.replace(/\s+/g, ""));
 }

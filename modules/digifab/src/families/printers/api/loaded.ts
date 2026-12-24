@@ -6,6 +6,9 @@
 //   POST /loaded/:machineId/load       { part_id, slot? } the spool goes in; the
 //                                      one it replaces goes back to its shelf
 //   POST /loaded/:machineId/unload     { slot }         back to its shelf
+//   GET  /loaded/:machineId/slot/:slot       the question a slot asks: what the printer says,
+//                                            the spools it could be, what is on it now
+//   POST /loaded/:machineId/slot/:slot/find  { code }  a label, a sharpie number, a barcode or words
 
 import { refuseIfLent, requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
@@ -14,7 +17,12 @@ import { platform } from "@cobblr/platform-contract";
 import { asyncHandler, badBody, requireRole } from "../../../api/util.js";
 import { sessionUser, tenantContext, tenantDb } from "../../../db.js";
 import { loadedOn, MACHINE_KIND } from "../loaded-spools.js";
+import { nameColour } from "@cobblr/platform-contract/colour";
 import { purgeSettings } from "../purge-prime.js";
+import { placeOn, questionWords, rankForQuestion, rankCandidates, rankRecent, spoolCandidates } from "../filament-follow.js";
+import { isAmsSlot, lastLoadedHere, lastLoadedSlots, openFor, readingFor, recordAnswer } from "../slot-questions.js";
+import { labelWordsOf, matchSpools, readLabelWords, spoolsForLabel, spoolView } from "../spool-lookup.js";
+import { ITEMS_OUTPUT_SCHEMA } from "@cobblr/platform-contract/ai-output-schemas";
 
 export const loadedRouter = Router({ mergeParams: true });
 
@@ -27,12 +35,12 @@ async function slotsOf(db: ReturnType<typeof tenantDb>, machineId: string): Prom
 }
 
 /** What the printer's own trays last said, by slot (families/printers/filament-follow.ts keeps it). */
-async function printerSays(db: ReturnType<typeof tenantDb>, machineId: string): Promise<Array<{ slot: string; type: string | null; color: string | null }>> {
+async function printerSays(db: ReturnType<typeof tenantDb>, machineId: string): Promise<Array<{ slot: string; type: string | null; color: string | null; color_name: string | null; present: boolean }>> {
   const links = await db.selectFrom("digifab_device_links").select(["connection_id", "remote_device_id"]).where("machine_id", "=", machineId).execute();
   if (!links.length) return [];
-  const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color"])
+  const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color", "present"])
     .where((eb) => eb.or(links.map((l) => eb.and([eb("connection_id", "=", l.connection_id), eb("serial", "=", l.remote_device_id)])))).execute();
-  return rows.map((r) => ({ slot: r.slot, type: r.tray_type, color: r.tray_color })).sort((a, b) => Number(a.slot) - Number(b.slot));
+  return rows.map((r) => ({ slot: r.slot, type: r.tray_type, color: r.tray_color, color_name: nameColour(r.tray_color), present: !!r.tray_type || r.present === true })).sort((a, b) => Number(a.slot) - Number(b.slot));
 }
 
 async function view(orgId: string, db: ReturnType<typeof tenantDb>, machineId: string) {
@@ -52,6 +60,107 @@ loadedRouter.get(
   "/:machineId",
   asyncHandler(async (req, res) => {
     res.json(await view(tenantContext(req).org.id, tenantDb(req), String(req.params.machineId)));
+  }),
+);
+
+async function question(orgId: string, db: ReturnType<typeof tenantDb>, machineId: string, slot: string) {
+  const machine = await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null);
+  if (!machine) return null;
+  const slots = await slotsOf(db, machineId);
+  const reading = await readingFor(db, machineId, slot);
+  const open = await openFor(db, machineId, slot);
+  const loaded = (await loadedOn(orgId, machineId)).find((l) => l.slot === slot);
+  const here = await lastLoadedHere(db, machineId);
+  const lastSlots = await lastLoadedSlots(db, machineId);
+  const all = (await placeOn(orgId, await spoolCandidates(orgId))).map((c) => ({ ...c, lastHere: here.get(c.id) ?? null, lastSlot: lastSlots.get(c.id) ?? null }));
+  const tray = reading?.type ? { type: reading.type, color: reading.color } : null;
+  // Every spool, the likely ones first: same material (colour never rules one out), else the ones last on this printer, then the most recently used.
+  const likely = tray ? rankForQuestion(tray, all, machineId, (await isAmsSlot(db, machineId, slot)) ? slot : null) : [];
+  const rest = rankRecent(all.filter((c) => !likely.some((l) => l.id === c.id)), machineId);
+  const offered = [...likely, ...rest];
+  const colorMatched = tray ? rankCandidates(tray, all, machineId).length > 0 : false;
+  const undefinedTray = !tray && reading?.present === true;
+  const words = tray
+    ? questionWords({ printer: machine.title, slot, type: tray.type, color: tray.color, colorMatched, candidates: likely.length, why: "tray" })
+    : undefinedTray ? questionWords({ printer: machine.title, slot, type: "", color: null, colorMatched: false, candidates: offered.length, why: "tray" }) : null;
+  return {
+    machine: { id: machineId, title: machine.title },
+    slot,
+    slots,
+    printer_says: reading ? { type: reading.type, color: reading.color, color_name: nameColour(reading.color) } : null,
+    tray: tray ? "defined" : undefinedTray ? "undefined" : reading ? "empty" : "unknown",
+    open: !!open,
+    heading: `What's on ${machine.title}, slot ${slot}?`,
+    heading_words: words?.heading ?? null,
+    words: words?.body ?? `${machine.title} does not say what is in slot ${slot}. Say which spool it is.`,
+    color_matched: colorMatched,
+    now: loaded ? spoolView(all.find((c) => c.id === loaded.partId) ?? { id: loaded.partId, name: "(removed)", material: null, color: null, state: null, gramsLeft: null, opened: null, onMachine: machineId }) : null,
+    candidates: offered.slice(0, 80).map(spoolView),
+    more: Math.max(0, offered.length - 80),
+  };
+}
+
+loadedRouter.get(
+  "/:machineId/slot/:slot",
+  asyncHandler(async (req, res) => {
+    const slot = String(req.params.slot);
+    if (!/^\d{1,2}$/.test(slot)) { res.status(400).json({ error: { code: "bad_slot", message: "A slot is a number." } }); return; }
+    const out = await question(tenantContext(req).org.id, tenantDb(req), String(req.params.machineId), slot);
+    if (!out) { res.status(404).json({ error: { code: "no_printer", message: "That printer is not here." } }); return; }
+    res.json(out);
+  }),
+);
+
+const Find = z.object({ code: z.string().min(1).max(200) });
+
+// AI-REACH: exempt (a read that finds a spool by its label or number; the assistant's own door is cobblr_search_records)
+loadedRouter.post(
+  "/:machineId/slot/:slot/find",
+  asyncHandler(async (req, res) => {
+    const parsed = Find.safeParse(req.body ?? {});
+    if (!parsed.success) return badBody(res, parsed.error);
+    const orgId = tenantContext(req).org.id;
+    const machineId = String(req.params.machineId);
+    const here = await lastLoadedHere(tenantDb(req), machineId);
+    const all = (await placeOn(orgId, await spoolCandidates(orgId))).map((c) => ({ ...c, lastHere: here.get(c.id) ?? null }));
+    const found = matchSpools(all, parsed.data.code);
+    res.json({ by: found.by, matches: found.spools.map(spoolView) });
+  }),
+);
+
+const ReadLabel = z.object({ file_id: z.string().uuid() });
+const LABEL_PROMPT =
+  "This photo shows the label of ONE spool of filament. Copy the words printed on the label, one line or phrase per entry: the brand, " +
+  "what it is, its material and colour as printed. Do not guess at words you cannot read, and do not describe the photo.\n\n" +
+  'Reply with ONLY a JSON object: {"items": [{"name": <a line of printed words>}]}.';
+
+// AI-REACH: exempt (reads a photo the person just took, for the page that asks which spool is on a slot; the assistant sees pictures itself)
+loadedRouter.post(
+  "/:machineId/slot/:slot/read-label",
+  asyncHandler(async (req, res) => {
+    const parsed = ReadLabel.safeParse(req.body ?? {});
+    if (!parsed.success) return badBody(res, parsed.error);
+    const orgId = tenantContext(req).org.id;
+    const file = (await platform().files.read(orgId, parsed.data.file_id, "medium")) ?? (await platform().files.read(orgId, parsed.data.file_id, "original"));
+    if (!file) { res.status(404).json({ error: { code: "no_photo", message: "That photo could not be read. Take it again." } }); return; }
+    let answer: string;
+    try {
+      const r = await platform().ai.invoke({
+        orgId, capability: "split-image",
+        input: { output_schema: ITEMS_OUTPUT_SCHEMA, image_b64: Buffer.from(file.bytes).toString("base64"), image_media_type: file.mimeType, prompt: LABEL_PROMPT },
+        source: { kind: "digifab:slot-label", id: parsed.data.file_id }, userId: sessionUser(req)?.id ?? null,
+        noAi: { byHand: "scan the barcode, or add the spool by material and colour" },
+      });
+      answer = r.text;
+    } catch {
+      res.json({ ai: false, words: "", material: null, color: null, color_name: null, maker: null, matches: [] });
+      return;
+    }
+    const words = labelWordsOf(answer);
+    const read = readLabelWords(words);
+    const here = await lastLoadedHere(tenantDb(req), String(req.params.machineId));
+    const all = (await placeOn(orgId, await spoolCandidates(orgId))).map((c) => ({ ...c, lastHere: here.get(c.id) ?? null }));
+    res.json({ ai: true, words, material: read.material, color: read.color, color_name: read.colorName, maker: read.maker, matches: spoolsForLabel(all, read).map(spoolView) });
   }),
 );
 
@@ -128,6 +237,7 @@ loadedRouter.post(
         placedBy: sessionUser(req)?.id ?? null,
         via: VIA,
       });
+      await recordAnswer(db, machineId, slot, parsed.data.part_id).catch(() => {});
       const back = done?.displaced ?? [];
       const out = await view(orgId, db, machineId);
       const returned = back.length ? await platform().entities.lookupMany(orgId, back.map((b) => ({ kind: b.kind, id: b.id }))) : [];

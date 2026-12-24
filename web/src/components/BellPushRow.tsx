@@ -38,7 +38,7 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
   const [walking, setWalking] = useState(false);
   if (q.isLoading || !q.data) return null;
   // Off, an offer that was put away or that this device cannot take says nothing.
-  if (!here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported")) return null;
+  if (!here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported" || readiness.kind === "needs-https")) return null;
   const state: "on" | "install-first" | "denied" | "failed" | "offer" = here ? "on" : readiness.kind === "install-first" ? "install-first" : readiness.kind === "denied" ? "denied" : failure ? "failed" : "offer";
 
   const dismiss = (

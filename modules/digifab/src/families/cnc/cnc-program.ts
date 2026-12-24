@@ -15,7 +15,7 @@ const sweep = (from:number,to:number,cw:boolean) => angle(cw?from-to:to-from)||t
 
 export function parseCncProgram(code: string, rapidFeed = 3000): CncProgram {
  if (code.length>5_000_000 || !code.trim() || !finite(rapidFeed) || rapidFeed<=0) throw new Error("Choose a posted CNC program smaller than 5 MB and a positive rapid feed.");
- const source=code.split(/\r?\n/); if(source.length>100_000) throw new Error("Split this program into files of at most 100000 lines.");
+ const source=code.split(/\r\n|[\r\n\u2028\u2029]/); if(source.length>100_000) throw new Error("Split this program into files of at most 100000 lines.");
  const uncommented=source.map(line=>line.replace(/\([^()]*\)/g,"").replace(/;.*$/,""));
  const units=new Set(uncommented.flatMap(line=>[...line.matchAll(/G\s*(20|21)(?![\d.])/gi)].map(m=>m[1])));
  if(units.size!==1) throw new Error("Post this program in one explicit unit system, G20 or G21.");
@@ -25,11 +25,11 @@ export function parseCncProgram(code: string, rapidFeed = 3000): CncProgram {
  for(const line of source) {
   const comments=[...line.matchAll(/\(([^()]*)\)|;(.+)$/g)].map(m=>m[1]??m[2]??"");
   for(const text of comments) {
-   const n=/\bT(?:ool\s*[:=#]?\s*T?)?\s*(\d+)\b/i.exec(text);
+   const n=/\bT(?:ool(?:\s*[:=#])?(?:\s*T)?)?\s*(\d+)\b/i.exec(text);
    if(!n)continue;
    const tool=getTool(Number(n[1])),d=/\b(?:DIAMETER|DIAM|DIA|D)(?:\s*[:=]\s*|\s+)([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s*\/\s*\d+)?)\s*(mm|in(?:ch(?:es)?)?|\")?/i.exec(text);
    if(d) { const fraction=d[1]!.split("/").map(Number);const diameter=(fraction[0]!/(fraction[1]??1))*(d[2]?d[2].toLowerCase()==="mm"?1:25.4:scale);if(!finite(diameter)||diameter<=0) throw new Error("The posted tool diameter must be positive.");if(tool.diameter!==null&&Math.abs(tool.diameter-diameter)>0.001)throw new Error("A tool number has conflicting posted diameters.");tool.diameter=diameter; }
-   const description=text.replace(/^.*?\bT(?:ool\s*[:=#]?\s*T?)?\s*\d+\b\s*/i,"").replace(/\b(?:DIAMETER|DIAM|DIA|D)(?:\s*[:=]\s*|\s+)[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s*\/\s*\d+)?\s*(?:mm|in(?:ch(?:es)?)?|\")?/gi,"").replace(/\b(?:CR|ZMIN)\s*=\s*-?[\d.]+/gi,"").replace(/^[\s:,-]+|[\s:,-]+$/g,"");
+   const description=text.replace(/^.*?\bT(?:ool(?:\s*[:=#])?(?:\s*T)?)?\s*\d+\b\s*/i,"").replace(/\b(?:DIAMETER|DIAM|DIA|D)(?:\s*[:=]\s*|\s+)[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:\s*\/\s*\d+)?\s*(?:mm|in(?:ch(?:es)?)?|\")?/gi,"").replace(/\b(?:CR|ZMIN)\s*=\s*-?[\d.]+/gi,"").replace(/^[\s:,-]+|(?<![\s:,-])[\s:,-]+$/g,"");
    if(description)tool.description=description.slice(0,200);
   }
  }
@@ -110,7 +110,8 @@ export function parseCncProgram(code: string, rapidFeed = 3000): CncProgram {
  }
  if(!axes.every(k=>finite(bounds.min[k])&&finite(bounds.max[k]))||!active)throw new Error("This posted program contains no bounded tool motion.");
  if([...toolMap.values()].some(t=>!finite(t.estimatedSeconds)))throw new Error("The posted feed produces an invalid runtime estimate.");
- const tools=[...toolMap.values()].filter(t=>steps.some(s=>s.tool===t.number));
+ const used=new Set(steps.map(s=>s.tool));
+ const tools=[...toolMap.values()].filter(t=>used.has(t.number));
  return {version:1,bounds,tools,estimatedSeconds:tools.reduce((sum,t)=>sum+t.estimatedSeconds,0),steps};
 }
 

@@ -69,7 +69,7 @@ export async function recordPayment(db: Kysely<SalesDB>, orgId: string, userId: 
     const method = input.method?.trim().slice(0, 40) || "other";
     const row = await db
       .insertInto("sales_payments")
-      .values({ order_id: orderId, amount: roundMoneyAmount(amount, before.currency), method, paid_on, created_by: userId })
+      .values({ order_id: orderId, amount: roundMoneyAmount(amount, before.currency), method, paid_on, created_by: userId, tax_counted: true })
       .returning(["id"])
       .executeTakeFirstOrThrow();
     const money = (await syncPaid(db, orderId, shopCurrency))!;
@@ -84,7 +84,7 @@ export async function undoPayment(db: Kysely<SalesDB>, orgId: string, userId: st
     const p = await db.selectFrom("sales_payments").selectAll().where("id", "=", paymentId).where("order_id", "=", orderId).executeTakeFirst();
     if (!p) return { ok: false, code: "not_found", message: "That payment is not here any more." };
     const before = await moneyOf(db, orderId, shopCurrency);
-    if (before && before.paid_amount - Number(p.amount) + 1e-9 < before.refunded) {
+    if (before && before.paid_amount - before.tax_taken_as_paid - Number(p.amount) + 1e-9 < before.refunded) {
       return { ok: false, code: "refunded", message: "A refund was recorded against what was paid, so this payment can't be taken back. Nothing was changed." };
     }
     await db.deleteFrom("sales_payments").where("id", "=", paymentId).execute();

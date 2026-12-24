@@ -8,7 +8,7 @@ import { IDEMPOTENCY_KEY, asAPersonsWrite, browserOffline, sendWaitingWrites, ty
 import { ApiError, getToken } from "./api";
 import { request } from "./api/client";
 import { EDITED_FROM_HEADER, encodeEditedFrom } from "@cobblr/platform-contract/edited-from";
-import { answerEndsTheWrite } from "@cobblr/platform-contract/write-answers";
+import { answerEndsTheWrite, ASKS_FOR_PROOF } from "@cobblr/platform-contract/write-answers";
 
 export const WAITING_MUTATIONS = {
   networkMode: "offlineFirst",
@@ -50,7 +50,7 @@ export const SENDING_A_WAITING_WRITE = "x-cobblr-waited";
  *  keeps an answer for a key by the same rule (write-answers.ts), so the next
  *  try is asked again, never answered "wait" from memory. */
 export function refusesTheChange(e: unknown): e is ApiError {
-  return e instanceof ApiError && e.status >= 400 && answerEndsTheWrite(e.status, e.code, e.retryAfterSec !== null);
+  return e instanceof ApiError && e.status >= 400 && (ASKS_FOR_PROOF.has(e.code) || answerEndsTheWrite(e.status, e.code, e.retryAfterSec !== null));
 }
 
 /** Send what an earlier page left waiting, as the signed-in person. */

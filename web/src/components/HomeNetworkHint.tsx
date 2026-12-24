@@ -12,7 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { Router } from "lucide-react";
-import { addressReach, needsBridge } from "@cobblr/platform-contract/address-reach";
+import { addressReach, isOwnAddress, needsBridge, ownAddressSentence } from "@cobblr/platform-contract/address-reach";
 
 /**
  * `throughBridge`: the form already sends this address through a bridge (the
@@ -36,6 +36,11 @@ export function HomeNetworkHint({
     queryFn: () => api.listEdgeBridges(activeSlug),
     enabled: home && !!activeSlug,
   });
+  // On a self-hosted box the address that cannot work is the app's own (#10077).
+  // Through a bridge, localhost is the bridge's machine and is right.
+  if (!hosted && !throughBridge && isOwnAddress(address)) {
+    return <p data-testid="own-address-hint" className="text-[11px] text-amber-700 dark:text-amber-400">{ownAddressSentence(address)}</p>;
+  }
   if (!home) return null;
   // "Through your bridge" is only true once there is one.
   const noBridgeYet = bridges.isSuccess && (bridges.data?.bridges ?? []).length === 0;

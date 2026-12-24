@@ -156,11 +156,11 @@ export interface ServiceConnectionPort {
   updateSecrets?(credentialId: string, group: string, expected: Readonly<Record<string, string>>, patch: Readonly<Record<string, string>>): Promise<void>;
   /** One signed hop, direct or through the owner's bridge. `path` is under
    *  the manifest's api.base_path. */
-  fetch(credentialId: string, req: { method: string; path: string; body?: Uint8Array | string; headers?: Record<string, string> }): Promise<ServiceHopResponse>;
+  fetch(credentialId: string, req: { orgId: string; method: string; path: string; body?: Uint8Array | string; headers?: Record<string, string> }): Promise<ServiceHopResponse>;
   /** An adapter connection's way to its program (its base_url, direct or
    *  through its owner's bridge), handed to the built-in as `ctx.fetch`.
    *  Null when the row is gone or is not an adapter's. */
-  adapterFetch?(credentialId: string): Promise<AdapterFetch | null>;
+  adapterFetch?(credentialId: string, orgId: string): Promise<AdapterFetch | null>;
   /** Every connection that answers a capability in this workspace, with its
    *  owner and whether it is shared (PlatformServices.connectionsFor). */
   holders?(orgId: string, capability: string): Promise<ServiceConnectionHolder[]>;
@@ -367,7 +367,7 @@ async function runEphemeral(orgId: string, def: BuiltInServiceDef, input: unknow
   try {
     // An adapter reads on the settings of the connection it was routed to,
     // exactly as its job would; a reading is no reason to run without them.
-    const adapter = def.connection ? await adapterContext(def, connectionId) : {};
+    const adapter = def.connection ? await adapterContext(orgId, def, connectionId) : {};
     if (adapter === null) throw new Error(`the ${def.connection!.title} connection this was sent to is no longer here`);
     const result = await def.run({ orgId, jobId: id, input, files: {}, progress: async () => {}, ...adapter });
     const check = validateAgainst(def.capability.output_schema, undefined, result.output);
@@ -705,7 +705,7 @@ async function runBuiltIn(orgId: string, row: JobsTable): Promise<void> {
   const def = builtIns.get(row.built_in ?? "");
   if (!def) return finish(orgId, row, "failed", { error: failure("internal", "that built-in service is no longer here") });
   // An adapter runs on the settings of the connection the job was sent to.
-  const adapter = def.connection ? await adapterContext(def, row.connection_id) : {};
+  const adapter = def.connection ? await adapterContext(orgId, def, row.connection_id) : {};
   if (adapter === null) return finish(orgId, row, "failed", { error: failure("internal", `the ${def.connection!.title} connection this job was sent to is no longer here`) });
   const db = await tdb(orgId);
   const files = await db.selectFrom("core_services_job_files").select(["name", "file_id"]).where("job_id", "=", row.id).where("direction", "=", "in").execute();
@@ -739,12 +739,12 @@ async function runBuiltIn(orgId: string, row: JobsTable): Promise<void> {
 
 /** What an adapter runs with: its connection's settings and its one way to
  *  its program. Null when that connection is gone. */
-async function adapterContext(def: BuiltInServiceDef, connectionId: string | null): Promise<Pick<BuiltInServiceContext, "config" | "connectionId" | "fetch" | "updateSecrets"> | null> {
+async function adapterContext(orgId: string, def: BuiltInServiceDef, connectionId: string | null): Promise<Pick<BuiltInServiceContext, "config" | "connectionId" | "fetch" | "updateSecrets"> | null> {
   if (!def.connection || !connectionId || !port?.configFor) return null;
   const connectionPort = port;
   const config = await connectionPort.configFor!(connectionId);
   if (!config) return null;
-  const fetch = connectionPort.adapterFetch ? await connectionPort.adapterFetch(connectionId) : null;
+  const fetch = connectionPort.adapterFetch ? await connectionPort.adapterFetch(connectionId, orgId) : null;
   let expected = { ...config };
   const updateSecrets = connectionPort.updateSecrets ? async (patch: Readonly<Record<string, string>>) => {
     const next = { ...patch };
@@ -787,9 +787,9 @@ async function submitRemote(orgId: string, row: JobsTable, conn: ServiceConnecti
       return null;
     }
     const hash = f.sha256 ?? sha256(bytes.bytes);
-    const head = await port!.fetch(conn.credentialId, { method: "HEAD", path: `/blobs/${hash}` });
+    const head = await port!.fetch(conn.credentialId, { orgId, method: "HEAD", path: `/blobs/${hash}` });
     if (head.status !== 200) {
-      const put = await port!.fetch(conn.credentialId, { method: "PUT", path: `/blobs/${hash}`, body: bytes.bytes, headers: { "content-type": "application/octet-stream" } });
+      const put = await port!.fetch(conn.credentialId, { orgId, method: "PUT", path: `/blobs/${hash}`, body: bytes.bytes, headers: { "content-type": "application/octet-stream" } });
       if (put.status !== 200 && put.status !== 201) {
         const e = hopError(put);
         if (e.retryable) throw new RetryableHop(e);
@@ -800,7 +800,7 @@ async function submitRemote(orgId: string, row: JobsTable, conn: ServiceConnecti
     wire[f.name] = { sha256: hash, name: bytes.filename, type: bytes.mimeType };
   }
   const body: ServiceSubmitBody = { capability: row.capability, capability_version: row.capability_version, idempotency_key: `cobblr:${row.idempotency_key}`, input: row.input, files: wire };
-  const res = await port!.fetch(conn.credentialId, { method: "POST", path: "/jobs", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
+  const res = await port!.fetch(conn.credentialId, { orgId, method: "POST", path: "/jobs", body: JSON.stringify(body), headers: { "content-type": "application/json" } });
   if (res.status !== 202 && res.status !== 200) {
     const e = hopError(res);
     if (e.retryable) throw new RetryableHop(e);
@@ -861,7 +861,7 @@ async function step(orgId: string, jobId: string, attempt: number, gen?: number)
       const r = await submitRemote(orgId, row, conn);
       return r?.next ?? null;
     }
-    const res = await port.fetch(conn.credentialId, { method: "GET", path: `/jobs/${encodeURIComponent(row.remote_job_id)}` });
+    const res = await port.fetch(conn.credentialId, { orgId, method: "GET", path: `/jobs/${encodeURIComponent(row.remote_job_id)}` });
     if (res.status !== 200) throw new RetryableHop(hopError(res));
     const job = parseBody<RemoteServiceJob>(res);
     if (!job) throw new RetryableHop(failure("internal", "the service's answer was not JSON", true));
@@ -920,7 +920,7 @@ async function absorb(orgId: string, row: JobsTable, conn: ServiceConnectionRef,
     }
     const outs: Array<{ name: string; fileId: string; sha256: string }> = [];
     for (const [name, f] of Object.entries(job.files ?? {})) {
-      const res = await port!.fetch(conn.credentialId, { method: "GET", path: `/blobs/${f.sha256}` });
+      const res = await port!.fetch(conn.credentialId, { orgId, method: "GET", path: `/blobs/${f.sha256}` });
       if (res.status !== 200) throw new RetryableHop(hopError(res));
       if (sha256(res.body) !== f.sha256) {
         await finish(orgId, row, "failed", { ...common, error: failure("hash_mismatch", `the "${name}" file did not match the hash the service gave`) });
@@ -967,7 +967,7 @@ async function keepNeedsFiles(orgId: string, row: JobsTable, conn: ServiceConnec
       files[name] = { ...f, file_id: before.file_id };
       continue;
     }
-    const res = await port!.fetch(conn.credentialId, { method: "GET", path: `/blobs/${f.sha256}` });
+    const res = await port!.fetch(conn.credentialId, { orgId, method: "GET", path: `/blobs/${f.sha256}` });
     if (res.status !== 200 || sha256(res.body) !== f.sha256) {
       files[name] = { ...f };
       continue;
@@ -1010,7 +1010,7 @@ export async function handOn(orgId: string, jobId: string, why: string): Promise
   const effect = here?.decl.effect ?? "physical";
   if (nextRoute && !row.pinned && effect === "none" && row.attempt < SERVICE_MAX_HANDOFFS) {
     if (row.connection_id && row.remote_job_id && port) {
-      await port.fetch(row.connection_id, { method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
+      await port.fetch(row.connection_id, { orgId, method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
     }
     const next = await update(
       orgId,
@@ -1037,7 +1037,7 @@ export async function handOn(orgId: string, jobId: string, why: string): Promise
   // Acting in the world: stop watching, but never tell the service to stop a
   // thing a person may be standing next to.
   if (effect === "none" && row.connection_id && row.remote_job_id && port) {
-    await port.fetch(row.connection_id, { method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
+    await port.fetch(row.connection_id, { orgId, method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
   }
   const reason =
     effect === "none"
@@ -1229,7 +1229,7 @@ async function answer(orgId: string, jobId: string, input: unknown, _userId: str
     if (!check.ok) throw new ServiceRefusal("invalid_input", `the answer does not fit: ${check.errors.join("; ")}`);
   }
   if (!row.connection_id || !row.remote_job_id || !port) throw new ServiceRefusal("bad_request", "this job cannot take an answer");
-  const res = await port.fetch(row.connection_id, { method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/input`, body: JSON.stringify({ input }), headers: { "content-type": "application/json" } });
+  const res = await port.fetch(row.connection_id, { orgId, method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/input`, body: JSON.stringify({ input }), headers: { "content-type": "application/json" } });
   if (res.status !== 202 && res.status !== 200) throw new ServiceRefusal("bad_request", hopError(res).message);
   const next = await update(orgId, row.id, { status: "running", needs: null }, { gen: row.attempt, live: true });
   if (!next) throw new ServiceRefusal("bad_request", "this job has moved on");
@@ -1243,7 +1243,7 @@ async function cancel(orgId: string, jobId: string, _userId: string | null): Pro
   if (!row) throw new ServiceRefusal("bad_request", "no such job");
   if (TERMINAL_JOB_STATUSES.has(row.status)) return;
   if (row.connection_id && row.remote_job_id && port) {
-    await port.fetch(row.connection_id, { method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
+    await port.fetch(row.connection_id, { orgId, method: "POST", path: `/jobs/${encodeURIComponent(row.remote_job_id)}/cancel` }).catch(() => null);
   }
   await finish(orgId, row, "cancelled", { error: failure("x-cancelled", "cancelled") });
 }
@@ -1293,7 +1293,7 @@ export async function capabilityDetail(orgId: string, userId: string | null, cap
   const endpoint = route.decl.options_endpoint!;
   const path = endpoint.startsWith(base) ? endpoint.slice(base.length) || "/" : endpoint;
   try {
-    const res = await port.fetch(route.connection.credentialId, { method: "GET", path });
+    const res = await port.fetch(route.connection.credentialId, { orgId, method: "GET", path });
     const options = res.status === 200 ? parseBody<unknown>(res) : null;
     if (options != null) optionsCache.set(key, { at: Date.now(), options });
     return { ...view, options };

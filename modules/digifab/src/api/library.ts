@@ -15,6 +15,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { extractThumbnail, isLibraryFile } from "../library/extract-thumbnail.js";
 import { extractPlateMetadata } from "../library/extract-metadata.js";
 import { plateView } from "../library/plate-view.js";
+import { UnpackedTooLarge } from "@cobblr/platform-contract/zip-capped";
 import { LaserMaterialSchema } from "../laser-material.js";
 
 export const libraryRouter = Router({ mergeParams: true });
@@ -48,12 +49,14 @@ libraryRouter.post(
     if (!isLibraryFile(file.originalname)) {
       return void res.status(400).json({ error: { code: "bad_type", message: "Upload a .3mf, .gcode, .goo, .nc, .tap, SVG, DXF, AI, PDF, PNG, JPEG or .lbrn2 file." } });
     }
-    const stored = await platform().files.write(orgId, { path: file.path, size: file.size, sha256: file.sha256 }, { filename: file.originalname, mimeType: file.mimetype || "application/octet-stream" });
+    // What the extractors read, taken from the file on disk (never read whole).
+    const view = await plateView(file.path, file.originalname).catch((e: unknown) => (e instanceof UnpackedTooLarge ? e : Buffer.alloc(0)));
+    if (view instanceof UnpackedTooLarge) return void res.status(413).json({ error: { code: view.code, message: view.message } });
+
+  const stored = await platform().files.write(orgId, { path: file.path, size: file.size, sha256: file.sha256 }, { filename: file.originalname, mimeType: file.mimetype || "application/octet-stream" });
     if (!stored) return void res.status(500).json({ error: { code: "store_failed", message: "File storage is unavailable." } });
 
-    // What the extractors read, taken from the file on disk (never read whole).
-    const view = await plateView(file.path, file.originalname).catch(() => Buffer.alloc(0));
-    // Pull the slicer thumbnail; store it as its own small image (best-effort).
+  // Pull the slicer thumbnail; store it as its own small image (best-effort).
     let thumbId: string | null = null;
     let plateCount = 1;
     try {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { isMaskedSecret } from "@cobblr/platform-contract/secret-field";
 import { SecretInput } from "./PasswordInput";
 import { usePlatformWeb } from "./context";
+import { copyText } from "./copy-text";
 
 export function SecretField({ value, field, kind, recordId, onCommit }: {
   value: unknown;
@@ -49,8 +50,10 @@ export function SecretField({ value, field, kind, recordId, onCommit }: {
       const result = await api.revealSecretField(orgSlug, recordKind, id, fieldName, operation);
       if (current !== generation.current) return;
       if (operation === "copy") {
-        await navigator.clipboard.writeText(result.value);
-        if (current === generation.current) setCopied(true);
+        const done = await copyText(result.value);
+        if (current !== generation.current) return;
+        if (done) setCopied(true);
+        else setError("Could not copy this value. Press Reveal and copy it yourself.");
       } else setShown(result.value);
     } catch {
       if (current !== generation.current) return;

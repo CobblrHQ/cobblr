@@ -48,7 +48,44 @@ export interface DigifabLoaded {
   /** What the printer itself says each tray holds (a Bambu's report), by slot; empty for a printer that does not say. */
   /** Grams a load purges and a print primes, for this printer. */
   purge?: { purge_g: number; prime_g: number };
-  printer_says?: Array<{ slot: string; type: string | null; color: string | null }>;
+  printer_says?: Array<{ slot: string; type: string | null; color: string | null; color_name?: string | null; present?: boolean }>;
+}
+
+/** One spool as a slot's question shows it: what tells identical spools apart. */
+export interface SlotSpool {
+  id: string;
+  name: string;
+  material: string | null;
+  color: string | null;
+  state: string | null;
+  /** The spool's own photo, when it has one. */
+  image_path: string | null;
+  grams_left: number | null;
+  full_g: number | null;
+  opened: string | null;
+  /** The number to write on the spool with a marker. */
+  asset_id: number | null;
+  upc: string | null;
+  where: string | null;
+  on_machine: string | null;
+  last_here: string | null;
+}
+
+/** "Which spool is on <printer> slot <n>?" as its page reads it. */
+export interface SlotQuestion {
+  machine: { id: string; title: string };
+  slot: string;
+  slots: number;
+  printer_says: { type: string | null; color: string | null; color_name?: string | null } | null;
+  /** empty, something in it that the printer was not told about (undefined), a defined material, or the printer does not say. */
+  tray: "defined" | "undefined" | "empty" | "unknown";
+  open: boolean;
+  heading: string;
+  words: string;
+  color_matched: boolean;
+  now: SlotSpool | null;
+  candidates: SlotSpool[];
+  more: number;
 }
 
 export interface DigifabFailureConfig {
@@ -696,9 +733,15 @@ export interface DigifabCameraWatch {
   watching: boolean; why: string; printer_switch: boolean | null; label: string;
   detector: { kind: "edge" | "llm" | "detector" | "auto"; label: string };
   taking_pictures: boolean; last_picture_at: string | null;
+  /** Always present while the printer is watched: when its last picture was taken, or since when it has had none and why. */
+  picture?: { state: "taken"; at: string } | { state: "none"; since: string; why: string };
 }
 /** The workspace's standing on watching cameras: what a printer with no choice gets, and whether it was asked. */
-export interface DigifabCameraWatchStanding { default: boolean | null; detection_on: boolean; prompt: { pending: boolean; question: string } }
+export interface DigifabCameraWatchStanding {
+  default: boolean | null; detection_on: boolean; prompt: { pending: boolean; question: string };
+  /** Every printer whose camera waits for its LAN address and access code, named in one sentence. Never a code. */
+  access_needed?: { sentence: string; printers: Array<{ connection_id: string; device_id: string; name: string; lacks?: "code" | "address" | "both" }> } | null;
+}
 
 export interface FabricationFloor {
  jobs: Array<{ id: string; connection_id: string | null; target_device: string | null; target_pool: string | null; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; eta_sec: number | null; blocked: string | null }>;
@@ -844,6 +887,17 @@ export const digifabApi = {
       `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/load`,
       { part_id: partId, ...(slot ? { slot } : {}) },
     ),
+  digifabSlotQuestion: (slug: string, machineId: string, slot: string) =>
+    request<SlotQuestion>("GET", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slot/${encodeURIComponent(slot)}`),
+  /** A label's code, the number written on a spool, a barcode or a few words: the spools it could be. */
+  digifabFindSpool: (slug: string, machineId: string, slot: string, code: string) =>
+    request<{ by: "number" | "barcode" | "words"; matches: SlotSpool[] }>("POST", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slot/${encodeURIComponent(slot)}/find`, { code }),
+  /** "It's a new one": a spool of filament in the Filament list, then it is loaded. */
+  digifabNewSpool: (slug: string, body: { name: string; image_path?: string; qty?: number; unit?: string; metadata: Record<string, unknown> }) =>
+    request<{ id: string }>("POST", `/orgs/${slug}/instances/filament/items`, body),
+  /** A label photo with no barcode: what the workspace's AI reads off it, and the spools it could be. ai false: none connected. */
+  digifabReadLabel: (slug: string, machineId: string, slot: string, fileId: string) =>
+    request<{ ai: boolean; words: string; material: string | null; color: string | null; color_name: string | null; maker: string | null; matches: SlotSpool[] }>("POST", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slot/${encodeURIComponent(slot)}/read-label`, { file_id: fileId }),
   digifabUnload: (slug: string, machineId: string, slot: string) =>
     request<DigifabLoaded & { to: { id: string; title?: string } | null }>("POST", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/unload`, { slot }),
   // ── Timelapses ────────────────────────────────────────────────────────────
@@ -906,7 +960,7 @@ export const digifabApi = {
       `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/files${refresh ? "?refresh=1" : ""}`,
     ),
   printDigifabFile: (slug: string, connId: string, deviceId: string, name: string, bedClear?: boolean) =>
-    request<{ ok: boolean; ref?: string }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name, ...(bedClear ? { bed_clear: true } : {}) }),
+    request<{ ok: boolean; ref?: string; unwatched?: string | null }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name, ...(bedClear ? { bed_clear: true } : {}) }),
   getDigifabFileInfo: (slug: string, connId: string, deviceId: string, name: string) =>
     request<{ info: DigifabFileInfo | null; cached: boolean; stale?: boolean }>(
       "GET",
@@ -920,6 +974,8 @@ export const digifabApi = {
     `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/camera`,
   setBambuLan: (slug: string, connId: string, deviceId: string, body: { host?: string; access_code?: string; mode?: "cloud" | "prefer_lan" | "lan_only" }) =>
     request<{ ok: boolean; host: string; mode: string }>("PUT", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/lan`, body),
+  setBambuCameraAccess: (slug: string, connId: string, deviceId: string, body: { host?: string; access_code?: string }) =>
+    request<{ ok: boolean }>("PUT", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/camera-access`, body),
   clearBambuLan: (slug: string, connId: string, deviceId: string) =>
     request<{ ok: boolean }>("DELETE", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/lan`),
   // ── Print-update rules: channels (destinations) + rules ──
@@ -1274,7 +1330,7 @@ export const digifabApi = {
   confirmLaserSheet: (slug: string, connectionId: string, deviceId: string, jobId: string, sheetId: string, stationToken: string) =>
     request<{ id: string; name: string }>("POST", `/orgs/${slug}/modules/digifab/stations/${connectionId}/${encodeURIComponent(deviceId)}/confirm`, { job_id: jobId, sheet_id: sheetId, station_token: stationToken }),
   sendDigifabJob: (slug: string, id: string, approval?: Pick<DigifabJobReview, "fileId" | "projectHash"> & { stationToken?: string; sheetId?: string; cnc?: import("@cobblr/platform-contract/cnc").CncApproval; cutterChecks?: {media_loaded:true;blade_depth_set:true;native_offset_zero:true;test_cut_checked:true;origin_checked:true} }) =>
-    request<{ status: string; remote_job_id: string | null; placement: unknown; uploaded_bytes?: number }>(
+    request<{ status: string; remote_job_id: string | null; placement: unknown; uploaded_bytes?: number; unwatched?: string | null }>(
       "POST",
       `/orgs/${slug}/modules/digifab/jobs/${id}/send`,
       approval ? { approval } : {},

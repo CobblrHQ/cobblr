@@ -22,7 +22,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, Plus, ScanLine, LogOut, LayoutDashboard, LayoutGrid, ChevronDown } from "lucide-react";
 import { MarkdownText, sendUpload } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
-import { useRunAction, undoStepsOf, AskBeforeRun, type Asking, EntityActionsBar, EntityThumb, usePageTitle, useToast, OverlayLayer, BackdropLayer } from "@cobblr/platform-web";
+import { useRunAction, undoStepsOf, AskBeforeRun, type Asking, EntityActionsBar, EntityThumb, usePageTitle, useToast, OverlayLayer, AnchoredPopover } from "@cobblr/platform-web";
 import { NewPartDialog, InventoryProvider } from "@cobblr/inventory/ui";
 import { api, getToken, type AppBlock, type AppTheme, type WorkspaceApp } from "../lib/api";
 import { frameDocUrl } from "../lib/frame-doc";
@@ -293,19 +293,24 @@ export function AppCodeNotice({ slug, appSlug, app, theme, onChanged }: { slug: 
  *  auto-land). Styles to the app's theme when one is set. */
 function AppSwitcher({ slug, currentSlug, theme }: { slug: string; currentSlug: string; theme?: AppTheme | null }) {
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
   const apps = useQuery({ queryKey: ["portal-apps", slug], queryFn: () => api.listApps(slug) });
   const others = (apps.data?.items ?? []).filter((a) => a.slug !== currentSlug);
   if (others.length === 0) return null;
   const menuStyle: React.CSSProperties | undefined = theme
-    ? { background: "var(--app-surface)", borderColor: "var(--app-border)", color: "var(--app-text)", borderRadius: "var(--app-radius)" }
+    ? // The menu is drawn at the end of the page, outside the app's own wrapper, so it carries the theme's colours and font itself.
+      { ...themeWrapperStyle(theme), background: "var(--app-surface)", borderColor: "var(--app-border)", color: "var(--app-text)", borderRadius: "var(--app-radius)" }
     : undefined;
   const menuClass = theme
-    ? "absolute right-0 mt-1 z-10 min-w-[11rem] border py-1 text-sm shadow-lg"
-    : "absolute right-0 mt-1 z-10 min-w-[11rem] rounded-lg border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 py-1 text-sm shadow-lg";
+    ? "w-max min-w-[11rem] border py-1 text-sm shadow-lg"
+    : "w-max min-w-[11rem] rounded-lg border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 py-1 text-sm shadow-lg";
   return (
-    <div className="relative">
+    <div>
       <button
+        ref={trigger}
         type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="inline-flex items-center gap-1 hover:opacity-80 transition"
         style={mutedStyle(theme)}
@@ -315,9 +320,7 @@ function AppSwitcher({ slug, currentSlug, theme }: { slug: string; currentSlug: 
         <LayoutGrid size={13} /> <span className="hidden sm:inline">Apps</span> <ChevronDown size={11} />
       </button>
       {open && (
-        <>
-          <BackdropLayer className="z-0" onClick={() => setOpen(false)} />
-          <div className={menuClass} style={menuStyle}>
+          <AnchoredPopover anchor={trigger} align="right" onClose={() => setOpen(false)} aria-label="Apps" className={menuClass} style={menuStyle}>
             {others.map((a) => (
               <Link
                 key={a.slug}
@@ -336,8 +339,7 @@ function AppSwitcher({ slug, currentSlug, theme }: { slug: string; currentSlug: 
             >
               All apps…
             </Link>
-          </div>
-        </>
+          </AnchoredPopover>
       )}
     </div>
   );

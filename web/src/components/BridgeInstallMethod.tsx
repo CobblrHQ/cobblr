@@ -12,6 +12,7 @@ import { desktopBridgeAction } from "../lib/desktop-bridge";
 import { api } from "../lib/api";
 import { SegmentedChoice, useToast } from "@cobblr/platform-web";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const lbl = "block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1";
 
@@ -104,7 +105,7 @@ export function BridgeInstallMethod({
               </div>
               {method !== "desktop" && <div className="flex items-center justify-between">
                 <span className="text-[11px] text-muted">Run this on the computer that will be the bridge:</span>
-                <button type="button" onClick={() => { void navigator.clipboard?.writeText(oneLine); toast.success("Copied"); }} className="text-[10px] text-accent hover:underline">
+                <button type="button" onClick={() => { void copySaying(toast, oneLine, "Copied"); }} className="text-[10px] text-accent hover:underline">
                   Copy
                 </button>
               </div>}
@@ -130,7 +131,7 @@ export function BridgeInstallMethod({
                     { value: "compose", label: "compose" },
                   ]}
                 />
-                <button type="button" onClick={() => { void navigator.clipboard?.writeText(snippet); toast.success("Copied"); }} className="text-[10px] text-accent hover:underline">
+                <button type="button" onClick={() => { void copySaying(toast, snippet, "Copied"); }} className="text-[10px] text-accent hover:underline">
                   Copy
                 </button>
               </div>

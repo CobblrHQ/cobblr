@@ -5,7 +5,10 @@ import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
 import { readFailureConfig } from "../failure-detect.js";
 import { ownedDeviceRefs } from "../detectors/owned.js";
-import { cameraLabel, readCameraFindings } from "./find-camera.js";
+import { addressRequestsReady, printerInContact } from "./address-wait.js";
+import { ADDRESS_NEEDED_NOTE, cameraLabel, readCameraFindings } from "./find-camera.js";
+import { askFor, printersNeedingAccess } from "./camera-access-ask.js";
+import { pictureStatus } from "./picture-status.js";
 import { detectorSaid, printerWatchSwitches, watchState } from "./camera-watch.js";
 
 export const CAMERA_WATCH_QUESTION = "Watch every printer's camera for failures";
@@ -20,8 +23,10 @@ export async function cameraFleetFields(db: Kysely<DigifabDB>): Promise<(connect
     db.selectFrom("digifab_camera_feed").select(["connection_id", "device_id", "watch_until", "last_picture_at"]).execute(),
   ]);
   const detector = cfg.detector_id ? await db.selectFrom("digifab_detectors").select("label").where("id", "=", cfg.detector_id).executeTakeFirst() : null;
+  const cameraSince = new Map((await db.selectFrom("digifab_printer_cameras").select(["connection_id", "device_id", "created_at"]).execute()).map((r) => [`${r.connection_id}:${r.device_id}`, r.created_at]));
   const lastSource = new Map(watchRows.map((r) => [`${r.connection_id}:${r.device_id}`, r.last_source]));
   const feedOf = new Map(feeds.map((r) => [`${r.connection_id}:${r.device_id}`, r]));
+  const ready = await addressRequestsReady(db);
   const now = Date.now();
   return (connectionId, deviceId) => {
     const key = `${connectionId}:${deviceId}`;
@@ -33,7 +38,7 @@ export async function cameraFleetFields(db: Kysely<DigifabDB>): Promise<(connect
         state: finding?.state ?? "unknown",
         via_bridge: finding?.via_bridge ?? false,
         source: finding?.source ?? null,
-        note: finding?.note ?? "",
+        note: finding?.note === ADDRESS_NEEDED_NOTE && !ready.has(key) ? (printerInContact(connectionId, deviceId, now) ? "Waiting for the printer to report its address. Its camera is found automatically." : "Switched off. Its camera is found when it is next on.") : finding?.note ?? "",
         label: cameraLabel(finding),
         checked_at: finding?.checked_at ?? null,
       },
@@ -42,6 +47,8 @@ export async function cameraFleetFields(db: Kysely<DigifabDB>): Promise<(connect
         detector: detectorSaid(cfg.backend, detector?.label ?? null, lastSource.get(key) ?? null),
         taking_pictures: !!feed?.watch_until && new Date(feed.watch_until).getTime() > now,
         last_picture_at: feed?.last_picture_at ?? null,
+        // Never silent: a watched printer says when its last picture was taken, or since when it has had none and why.
+        ...(watch.watching ? { picture: pictureStatus({ lastPictureAt: feed?.last_picture_at ?? null, knownSince: cameraSince.get(key) ?? new Date(now), camera: finding ? { state: finding.state, note: finding.note } : null, feedSeen: !!feed }) } : {}),
       },
     };
   };
@@ -50,11 +57,14 @@ export async function cameraFleetFields(db: Kysely<DigifabDB>): Promise<(connect
 /** The workspace's standing: what a printer with no choice gets, and whether it has been asked. */
 export async function cameraFloorFields(db: Kysely<DigifabDB>): Promise<Record<string, unknown>> {
   const cfg = await readFailureConfig(db);
+  const waiting = await printersNeedingAccess(db);
   return {
     camera_watch: {
       default: cfg.camera_watch_default,
       detection_on: cfg.enabled,
       prompt: { pending: cfg.camera_watch_default === null, question: CAMERA_WATCH_QUESTION },
+      // Every printer whose camera waits for its access code, in one request. Names and ids only: a code is typed in the form, by a person.
+      access_needed: waiting.length ? { sentence: askFor(waiting), printers: waiting.map(({ connection_id, device_id, name, lacks }) => ({ connection_id, device_id, name, lacks })) } : null,
     },
   };
 }

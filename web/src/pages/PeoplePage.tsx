@@ -12,6 +12,7 @@ import { Mail, Package, UserPlus } from "lucide-react";
 import { useToast, usePageTitle } from "@cobblr/platform-web";
 import { api, type WorkspacePerson } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { copySaying, copyText } from "@cobblr/platform-web/copy-text";
 
 export function PeoplePage() {
   usePageTitle("People");
@@ -153,16 +154,12 @@ function Row({
       setInviting(false);
       onChanged?.();
       const link = `${window.location.origin}/invite/${inv.token}`;
-      try {
-        await navigator.clipboard.writeText(link);
-      } catch {
-        /* the toast still says what to do */
+      if (inv.emailed) {
+        await copyText(link);
+        toast.success(`Invite emailed to ${email.trim()}. When ${person.name} joins, everything that is theirs stays theirs.`);
+      } else {
+        await copySaying(toast, link, `Invite link copied. Send it to ${person.name}; when they join, everything that is theirs stays theirs.`);
       }
-      toast.success(
-        inv.emailed
-          ? `Invite emailed to ${email.trim()}. When ${person.name} joins, everything that is theirs stays theirs.`
-          : `Invite link copied. Send it to ${person.name}; when they join, everything that is theirs stays theirs.`,
-      );
     },
     onError: (e) => toast.error(errorSentence(e, "Couldn't make the invite.")),
   });

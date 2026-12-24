@@ -22,6 +22,7 @@ import { CONFLICT_POLICIES, type ConflictPolicy } from "@cobblr/platform-contrac
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { installedSyncConnectors, resolveSyncConnector } from "../sync/resolve.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const syncRouter = Router({ mergeParams: true });
 
@@ -206,6 +207,7 @@ syncRouter.post(
       .execute();
 
     void platform().events.emit("core-integrations.connector.created", { orgId: ctx.org.id, connectorId: conn.connector_id });
+    answerIsNotKept(res);
     res.status(201).json({ ...conn, webhook_path: `/api/v1/integrations/sync/${token}/webhook` });
   }),
 );

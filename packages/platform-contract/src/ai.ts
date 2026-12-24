@@ -184,6 +184,10 @@ export function aiJobOf(capability: AiCapability): (typeof AI_JOBS)[number] {
 export interface AiCredentialField {
   label: string;
   secret: boolean;
+  /** How this provider's own keys start ("sk-ant-"), when it is known: what
+   *  recognises a key pasted into another provider's form (ai-keys.ts). Not a
+   *  rule about what this field accepts. */
+  starts_with?: string[];
   choices?: Array<{ value: string; label: string }>;
 }
 
@@ -364,6 +368,9 @@ export interface AiProviderDef {
    *  2026-08-15: the assistant's whole tool surface was dark on the managed
    *  bridge, and it read like a plausible refusal rather than a fault.) */
   relaysToolsViaMcp?: boolean;
+  /** Only for an instance its own owner runs: a hosted server neither lists it
+   *  nor runs a call on it, whatever a saved connection says. */
+  selfHostedOnly?: boolean;
   /** Its connection test shows it a known picture (AiConnectionTest.photos),
    *  because whether its backend looks at an image is in doubt (a bridge to an
    *  agent). Until that test has run, the AI page says "not checked with a
@@ -490,6 +497,9 @@ export type AiReportedModels =
 
 export interface AiConnectionTest extends ConnectionTestOutcome {
   error?: string;
+  /** `error` is already the sentence a person reads (what happened, what to
+   *  do): it is not replaced by the general one for the reason. */
+  own_words?: boolean;
   /** Why it failed, as the provider said it (provider-reason.ts): a bad key,
    *  a quota, a missing model, or a provider that did not answer. */
   reason?: import("./provider-reason.js").ProviderReason;
@@ -506,6 +516,8 @@ export interface AiConnectionTest extends ConnectionTestOutcome {
   provider_said?: string;
   /** The provider, as the screen names it. */
   provider?: string;
+  /** The key is recognisably another provider's, so it was not sent (ai-keys.ts). */
+  belongs_to?: import("@cobblr/platform-contract/ai-keys").KeyOwner;
   /** Said instead of a verdict when the provider implements no test at all. */
   note?: string;
   /** A provider that can be handed an image but whose backend may or may not

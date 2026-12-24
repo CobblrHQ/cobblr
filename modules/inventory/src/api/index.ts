@@ -36,6 +36,7 @@ import { registerPlacementConsumption } from "./placement-consumption.js";
 import { sheetRouter, sheetSearchRouter, registerSheetActions } from "./sheets.js";
 import { materialRouter, materialCostRouter, registerMaterialActions } from "./material.js";
 import { spoolmanRouter, registerSpoolmanWriteBack } from "./spoolman.js";
+import { registerSpoolmanReading } from "./spoolman-reading.js";
 import { registerInventoryResolvers } from "./resolvers.js";
 import { registerInventoryActionHandlers } from "./action-handlers.js";
 import { registerInventoryComputedContext } from "./computed-context.js";
@@ -59,6 +60,7 @@ registerAssemblyFinish();
 registerPackageReceiving();
 registerPlacementConsumption();
 registerSpoolmanWriteBack();
+registerSpoolmanReading();
 registerListRestock();
 registerHoldingActions();
 // "What's still here?": take stock of a place, the rest marked gone, one Undo.

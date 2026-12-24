@@ -29,6 +29,7 @@ import { PickToLight, useUnits } from "@cobblr/platform-web";
 import type { LineAvailability } from "../availability.js";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
 import { errorSentence } from "@cobblr/platform-web";
+import { copyText } from "@cobblr/platform-web/copy-text";
 
 export const navItems = [{ label: "Sales", path: "/sales", icon: ShoppingCart }];
 
@@ -989,12 +990,8 @@ export function ShipDialog({ api, orderId, onClose, onShipped }: { api: SalesApi
   });
   const copy = async () => {
     if (!p) return;
-    try {
-      await navigator.clipboard.writeText(`${p.notice.subject}\n\n${p.notice.text}`);
-      toast.success("Copied the message");
-    } catch {
-      toast.error("Could not copy. Select the text and copy it instead.");
-    }
+    if (await copyText(`${p.notice.subject}\n\n${p.notice.text}`)) toast.success("Copied the message");
+    else toast.error("Could not copy. Select the text and copy it instead.");
   };
 
   return (

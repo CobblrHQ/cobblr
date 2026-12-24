@@ -1,3 +1,4 @@
+import { readStockCount } from "@cobblr/platform-contract/stock-count";
 // CSV bulk import: paste, preview, commit.
 //
 // Preview and commit are one plan (planImport): the same reading, the same
@@ -15,9 +16,12 @@
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { platform, type DefinedField } from "@cobblr/platform-contract";
-import { parseCsv, unguardCsvText } from "@cobblr/platform-contract/csv";
+import { parseCsv, unguardCsvText, detectCsvDelimiter } from "@cobblr/platform-contract/csv";
+import { parseMeasure, measureUnitCode } from "@cobblr/platform-contract/measure";
+import { BUILTIN_UNITS, resolveUnitIn, convertBetween } from "@cobblr/platform-contract/unit-figure";
 import { castFieldValue } from "@cobblr/platform-contract/field-values";
 import { fieldCurrency } from "@cobblr/platform-contract/money";
+import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { recordName } from "@cobblr/platform-contract/record-name";
 import { instanceOf, instanceQtyUnit, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { PartCreate } from "./part-fields.js";
@@ -27,6 +31,10 @@ import { freeSlug } from "./category-writer.js";
 export const importRouter = Router({ mergeParams: true });
 
 const ImportBody = z.object({
+  delimiter: optionalField(z.enum([",", ";", "\t"])),
+  number_style: optionalField(z.enum(["decimal-dot", "decimal-comma"])),
+  mapping: z.record(z.number().int().min(0).nullable()).optional(),
+  duplicates: z.enum(["add", "skip"]).default("add"),
   csv: z.string().min(1).max(10 * 1024 * 1024), // 10 MB cap, ~200k rows
   dry_run: z.boolean().default(false),
   // Default category/location to apply when the CSV doesn't specify
@@ -76,6 +84,8 @@ export interface ParsedRow {
 }
 
 export interface ImportPlan {
+  reading?: { delimiter: string; number_style: string; example: string | null };
+  source_headers?: string[];
   rows: ParsedRow[];
   /** Rows the import leaves out, each with every reason. */
   errors: { row_number: number; message: string }[];
@@ -139,14 +149,14 @@ function detectHeaders(rawHeaders: string[], claimed: Set<number>): Record<strin
 
 /** Which CSV column carries each of the table's own fields. The export writes
  *  the field NAME as the header; a hand-made file may use the label instead,
- *  so both match, case-insensitively. A native column never doubles as an own
- *  field: those are claimed first. */
+ *  so both match, case-insensitively. Own fields are claimed first. */
 function detectOwnFields(rawHeaders: string[], fields: DefinedField[], claimed: Set<number>): Array<{ field: DefinedField; idx: number }> {
   const norm = rawHeaders.map((h) => h.toLowerCase().trim());
   const out: Array<{ field: DefinedField; idx: number }> = [];
   for (const field of fields) {
     const wants = [field.name.toLowerCase(), field.display_label.toLowerCase()];
-    const idx = norm.findIndex((h, i) => !claimed.has(i) && wants.includes(h));
+    const exact = norm.findIndex((h, i) => !claimed.has(i) && h === wants[0]);
+    const idx = exact >= 0 ? exact : norm.findIndex((h, i) => !claimed.has(i) && h === wants[1] && !fields.some((f) => f.name.toLowerCase() === h));
     if (idx >= 0) {
       out.push({ field, idx });
       claimed.add(idx);
@@ -160,18 +170,22 @@ function detectOwnFields(rawHeaders: string[], fields: DefinedField[], claimed: 
 /** A cell as text, or a reason it is not the column's type. */
 type Read<T> = { ok: true; value: T | undefined } | { ok: false; reason: string };
 
-function asNumber(raw: string): number | null {
-  // Currency signs and thousands separators are how a spreadsheet shows a
-  // number; anything else left over means it is not one.
-  const cleaned = raw.replace(/[$€£¥]/g, "").replace(/,(?=\d{3}(\D|$))/g, "").trim();
-  if (cleaned === "") return null;
+export type ImportOptions = { delimiter?: "," | ";" | "\t"; number_style?: "decimal-dot" | "decimal-comma"; mapping?: Record<string, number | null>; hidden_native?: string[] };
+
+function asNumber(raw: string, style: string): number | null {
+  let cleaned = raw.replace(/[$€£¥]/g, "").trim();
+  if (style === "decimal-comma" && !/^[+-]?(?:\d+|\d{1,3}(?:\.\d{3})+)(?:,\d+)?(?:[eE][+-]?\d+)?$/.test(cleaned)) return null;
+  if (style !== "decimal-comma" && cleaned.includes(",") && !/^[+-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?$/.test(cleaned)) return null;
+  if (style === "decimal-comma") cleaned = cleaned.replace(/\./g, "").replace(",", ".");
+  else cleaned = cleaned.replace(/,/g, "");
+  if (!/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(cleaned)) return null;
   const n = Number(cleaned);
   return Number.isFinite(n) ? n : null;
 }
 
-function readNumber(raw: string | undefined, label: string): Read<number> {
+function readNumber(raw: string | undefined, label: string, style = "decimal-dot"): Read<number> {
   if (raw === undefined) return { ok: true, value: undefined };
-  const n = asNumber(raw);
+  const n = asNumber(raw, style);
   return n === null ? { ok: false, reason: `${label} "${raw}" is not a number` } : { ok: true, value: n };
 }
 
@@ -196,9 +210,16 @@ function readDay(raw: string | undefined, label: string): Read<string> {
  *  yes/no that does not read as one is a reason, never a guess; everything
  *  else is cast the way every other door stores it ("4k7" in a measure
  *  field is 4700 Ω, a date is a day). */
-function readOwn(field: DefinedField, raw: string | undefined): Read<unknown> {
+function readOwn(field: DefinedField, raw: string | undefined, style: string): Read<unknown> {
   if (raw === undefined) return { ok: true, value: undefined };
-  if (field.type === "number") return readNumber(raw, field.display_label);
+  if (field.type === "number") {
+    const plain = readNumber(raw, field.display_label, style);
+    if (plain.ok || !field.unit) return plain;
+    const measured = parseMeasure(raw, { unit: field.unit });
+    const target = measureUnitCode(field.unit);
+    const value = measured && (measured.unit === target ? measured.value : convertBetween(measured.value, resolveUnitIn(measured.unit, BUILTIN_UNITS), resolveUnitIn(target, BUILTIN_UNITS)));
+    return value != null ? { ok: true, value } : { ok: false, reason: `${field.display_label} "${raw}" is not a length or number in ${field.unit}` };
+  }
   if (field.type === "boolean") return readBool(raw, field.display_label);
   return { ok: true, value: castFieldValue(field.type, raw, field.unit ?? null) };
 }
@@ -221,10 +242,11 @@ function refusalOf(issue: z.ZodIssue, written: Record<string, string | undefined
 
 /** Read a CSV into the rows an import would make and the rows it would not,
  *  with every reason. Pure: names are resolved after (resolveNames). */
-export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPlan {
+export function planCsv(text: string, ownFields: DefinedField[] = [], options: ImportOptions = {}): ImportPlan {
+  const delimiter = options.delimiter ?? detectCsvDelimiter(text);
   let grid: string[][];
   try {
-    grid = parseCsv(text.replace(/^﻿/, ""), { strict: true });
+    grid = parseCsv(text.replace(/^﻿/, ""), { strict: true, delimiter });
   } catch (e) {
     return { rows: [], errors: [{ row_number: 0, message: (e as Error).message }], detected_headers: {}, unread_columns: [] };
   }
@@ -234,8 +256,34 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
 
   const headers = records[0]!.cells;
   const claimed = new Set<number>();
-  const colIdx = detectHeaders(headers, claimed);
   const ownCols = detectOwnFields(headers, ownFields, claimed);
+  const colIdx = detectHeaders(headers, claimed);
+  for (const hidden of options.hidden_native ?? []) {
+    const key = hidden === "category_id" ? "category" : hidden === "location_id" ? "location" : hidden;
+    const idx = colIdx[key];
+    if (idx !== undefined && headers[idx]?.toLowerCase() !== key) { delete colIdx[key]; claimed.delete(idx); }
+  }
+  for (const [key, idx] of Object.entries(options.mapping ?? {})) {
+    const own = ownFields.find((f) => f.name === key);
+    if (own) {
+      const previous = ownCols.findIndex((c) => c.field.name === key);
+      if (previous >= 0) ownCols.splice(previous, 1);
+      if (idx != null && idx < headers.length) ownCols.push({ field: own, idx });
+    } else if (key in COLUMNS) {
+      delete colIdx[key];
+      if (idx != null && idx < headers.length) colIdx[key] = idx;
+    }
+  }
+  claimed.clear();
+  Object.values(colIdx).forEach((i) => claimed.add(i));
+  ownCols.forEach((c) => claimed.add(c.idx));
+  const numericIndices = [...["qty", "approximate_qty", "cost", "min_qty"].flatMap((k) => colIdx[k] === undefined ? [] : [colIdx[k]!]), ...ownCols.filter((c) => c.field.type === "number").map((c) => c.idx)];
+  const numeric = records.slice(1).flatMap((r) => numericIndices.map((i) => r.cells[i] ?? ""));
+  const comma = numeric.some((v) => /^(?:[$€£¥])?\d{1,3}(?:\.\d{3})*,\d+$/.test(v) && (!/^\d{1,3},\d{3}$/.test(v) || /^0,/.test(v))) || numeric.some((v) => /^\d+,\d+$/.test(v) && !/^[1-9]\d{0,2},\d{3}$/.test(v));
+  const dot = numeric.some((v) => /\d,\d{3}\.\d|,\d{3},\d{3}/.test(v));
+  const style = options.number_style ?? (comma && !dot ? "decimal-comma" : "decimal-dot");
+  const example = numeric.find((v) => /,/.test(v)) ?? null;
+  const reading = { delimiter, number_style: style, example: example ? `${example} = ${asNumber(example, style) ?? "unreadable"}` : null };
 
   const detected_headers: Record<string, string | null> = {};
   for (const field of Object.keys(COLUMNS)) {
@@ -244,7 +292,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
   }
   // The table's own fields show in the preview beside the native ones, so a
   // person can see that "author" was recognised before committing.
-  for (const { field, idx } of ownCols) detected_headers[field.name] = headers[idx] ?? null;
+  for (const field of ownFields) detected_headers[field.name] = headers[ownCols.find((c) => c.field.name === field.name)?.idx ?? -1] ?? null;
 
   const unread_columns = headers.flatMap((h, i) =>
     claimed.has(i) || h === "" ? [] : [{ header: h, reason: IDENTITY_COLUMNS[h.toLowerCase()] ?? "no field of this table is called that" }],
@@ -255,7 +303,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
       rows: [],
       errors: [{ row_number: 1, message: "No 'name' column detected — couldn't find one of: " + COLUMNS.name!.headers.join(", ") }],
       detected_headers,
-      unread_columns,
+      unread_columns, reading, source_headers: headers,
     };
   }
 
@@ -273,7 +321,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
       continue;
     }
 
-    const reasons: string[] = [];
+    const reasons: string[] = comma && dot && !options.number_style ? ["Conflicting number styles; choose how to read numbers before importing"] : [];
     const take = <T>(r: Read<T>): T | undefined => {
       if (r.ok) return r.value;
       reasons.push(r.reason);
@@ -281,18 +329,19 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
     };
     const metadata: Record<string, unknown> = {};
     for (const { field, idx } of ownCols) {
-      const v = take(readOwn(field, cells[idx] === "" ? undefined : cells[idx]));
+      const v = take(readOwn(field, cells[idx] === "" ? undefined : cells[idx], style));
       if (v !== undefined) metadata[field.name] = v;
     }
     const written: Record<string, string | undefined> = Object.fromEntries(Object.keys(COLUMNS).map((k) => [k, get(k)]));
+    const count = readStockCount(get("qty") ?? "", style === "decimal-comma" ? "de" : "en");
     const candidate = {
       name,
       description: get("description"),
-      qty: take(readNumber(get("qty"), COLUMNS.qty!.label)),
-      approximate_qty: take(readNumber(get("approximate_qty"), COLUMNS.approximate_qty!.label)),
+      qty: count.count !== null ? count.estimate ? 0 : count.count : take(readNumber(get("qty"), COLUMNS.qty!.label, style)),
+      approximate_qty: get("approximate_qty") ? take(readNumber(get("approximate_qty"), COLUMNS.approximate_qty!.label, style)) : count.estimate ? count.count : undefined,
       unit: get("unit"),
-      cost: take(readNumber(get("cost"), COLUMNS.cost!.label)),
-      min_qty: take(readNumber(get("min_qty"), COLUMNS.min_qty!.label)),
+      cost: take(readNumber(get("cost"), COLUMNS.cost!.label, style)),
+      min_qty: take(readNumber(get("min_qty"), COLUMNS.min_qty!.label, style)),
       manufacturer: get("manufacturer"),
       notes: get("notes"),
       state: get("state")?.toLowerCase().replace(/[\s-]+/g, "_"),
@@ -341,10 +390,22 @@ export function planCsv(text: string, ownFields: DefinedField[] = []): ImportPla
       barcode: get("barcode")?.replace(/[\s-]/g, "") || null,
       metadata,
       row_number,
-      warnings: [],
+      warnings: colIdx.qty !== undefined && !get("qty") && !get("approximate_qty") ? ["No count given, will be 0"] : [],
     });
   }
-  return { rows, errors, detected_headers, unread_columns };
+  return { rows, errors, detected_headers, unread_columns, reading, source_headers: headers };
+}
+
+export function flagDuplicates(rows: ParsedRow[], existing: ReadonlyArray<{ name: string; metadata: unknown }>, fields: DefinedField[], choice: "add" | "skip"): ParsedRow[] {
+  const signature = (name: string, metadata: unknown) => JSON.stringify([name, fields.map((f) => (metadata as Record<string, unknown> | null)?.[f.name] ?? null)]);
+  const seen = new Set(existing.map((r) => signature(r.name, r.metadata)));
+  return rows.filter((r) => {
+    const key = signature(r.name, r.metadata);
+    const duplicate = seen.has(key);
+    seen.add(key);
+    if (duplicate) r.warnings.push(`"${r.name}" is already in the table or earlier in this file`);
+    return !duplicate || choice === "add";
+  });
 }
 
 class PlacesUnreadable extends Error {
@@ -383,19 +444,36 @@ export async function resolveNames(req: Request, plan: ImportPlan, defaults: { c
   // through the platform resolver, never a direct SELECT.
   const locsResult = await platform().entities.listAll(ctx.org.id, "core-locations:location", {}, undefined, { cap: 20_000 });
   if (!locsResult.complete) throw new PlacesUnreadable();
-  const locByName = new Map<string, string>();
-  for (const loc of locsResult.items) {
-    const name = String(loc.title ?? "").toLowerCase();
-    if (name) locByName.set(name, loc.id);
+  const locByName = new Map<string, Array<{ id: string; path: string }>>();
+  const locations = locsResult.items;
+  const locById = new Map(locations.map((l) => [l.id, l]));
+  const pathOf = (id: string, seen = new Set<string>()): string => {
+    const loc = locById.get(id);
+    if (!loc || seen.has(id)) return "";
+    seen.add(id);
+    const parent = loc.fields?.parent_id;
+    const prefix = typeof parent === "string" ? pathOf(parent, seen) : "";
+    return [prefix, String(loc.title ?? "")].filter(Boolean).join(" > ");
+  };
+  for (const loc of locations) {
+    const path = pathOf(loc.id);
+    for (const key of new Set([String(loc.title ?? "").toLowerCase(), path.toLowerCase()])) {
+      locByName.set(key, [...(locByName.get(key) ?? []), { id: loc.id, path }]);
+    }
   }
   const instead = (fallback: string | null | undefined) => (fallback ? "the default you chose is used" : "it is left without one");
   return plan.rows.map((row) => {
     const category_id = row.category_name ? (catByName.get(row.category_name.toLowerCase()) ?? null) : null;
     const new_category = row.category_name && !category_id && makeCategories ? row.category_name.trim() : undefined;
     if (row.category_name && !category_id && !new_category) row.warnings.push(`No category is called "${row.category_name}", so ${instead(defaults.category)}`);
-    const location_id = row.location_name ? (locByName.get(row.location_name.toLowerCase()) ?? null) : null;
-    if (row.location_name && !location_id) row.warnings.push(`No place is called "${row.location_name}", so ${instead(defaults.location)}`);
-    return { category_id: category_id ?? (new_category ? null : defaults.category ?? null), location_id: location_id ?? defaults.location ?? null, ...(new_category ? { new_category } : {}) };
+    // As written first: a place may be called "Nuts/bolts" itself.
+    const written = row.location_name?.toLowerCase().trim();
+    const matches = written ? locByName.get(written) ?? locByName.get(written.split(/\s*[>/]\s*/).join(" > ")) ?? [] : [];
+    const ambiguous = matches.length > 1;
+    const location_id = matches.length === 1 ? matches[0]!.id : null;
+    if (ambiguous) row.warnings.push(`Place "${row.location_name}" matches ${matches.map((m) => m.path).join(", ")}; it is left without a place`);
+    if (row.location_name && !location_id && !ambiguous) row.warnings.push(`No place is called "${row.location_name}", so ${instead(defaults.location)}`);
+    return { category_id: category_id ?? (new_category ? null : defaults.category ?? null), location_id: ambiguous ? null : location_id ?? defaults.location ?? null, ...(new_category ? { new_category } : {}) };
   });
 }
 
@@ -418,7 +496,10 @@ importRouter.post(
     const kind = instance === "inventory" ? "inventory:part" : `${instance}:item`;
     const ctx = tenantContext(req);
     const ownFields = await platform().entities.fieldsFor(ctx.org.id, kind);
-    const plan = planCsv(parsed.data.csv, ownFields);
+    const hidden_native = await platform().fields.hiddenNative({ orgId: ctx.org.id, kind });
+    const plan = planCsv(parsed.data.csv, ownFields, { mapping: parsed.data.mapping, delimiter: parsed.data.delimiter ?? undefined, number_style: parsed.data.number_style ?? undefined, hidden_native });
+    const existing = await tenantDb(req).selectFrom("inventory_parts").select(["name", "metadata"]).where("instance", "=", instance).execute();
+    plan.rows = flagDuplicates(plan.rows, existing, ownFields, parsed.data.duplicates);
     let resolved: Resolved[];
     try {
       resolved = await resolveNames(req, plan, { category: parsed.data.default_category_id, location: parsed.data.default_location_id }, parsed.data.make_categories);
@@ -430,7 +511,7 @@ importRouter.post(
     // The categories the import makes, said before it does: the preview showed
     // a category on every row and then dropped them all (#8870).
     const new_categories = categoriesToMake(resolved.map((r) => ({ category_name: r.new_category })), new Set());
-    const answer = { rows: plan.rows, errors: plan.errors, detected_headers: plan.detected_headers, unread_columns: plan.unread_columns, new_categories };
+    const answer = { reading: plan.reading, source_headers: plan.source_headers, rows: plan.rows, errors: plan.errors, detected_headers: plan.detected_headers, unread_columns: plan.unread_columns, new_categories };
 
     if (parsed.data.dry_run || plan.rows.length === 0) {
       res.json({ ...answer, committed: 0 });

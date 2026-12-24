@@ -2,6 +2,7 @@
 // sign-in providers, linked or not (#4492). Linking happens here, signed in,
 // because being signed in is the proof the provider account is yours: a
 // matching email address never links one on its own.
+import { useOwnProof } from "./OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,10 +22,14 @@ export function LinkedSignInsSection() {
     params.delete("linked");
     window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
   }, [toast]);
+  const proof = useOwnProof();
   const link = useMutation({
-    mutationFn: (slug: string) => api.linkOidc(slug),
+    mutationFn: (v: { slug: string; password?: string }) => api.linkOidc(v.slug, v.password),
     onSuccess: (r) => window.location.assign(r.url),
-    onError: (e) => toast.error(errorSentence(e, "Could not start linking.")),
+    onError: (e, v) => {
+      if (proof.ask(e, (password) => link.mutate({ slug: v.slug, password }))) return;
+      toast.error(errorSentence(e, "Could not start linking."));
+    },
   });
   const unlink = useMutation({
     mutationFn: (slug: string) => api.unlinkOidc(slug),
@@ -55,7 +60,7 @@ export function LinkedSignInsSection() {
                 type="button"
                 data-testid="link-sign-in"
                 disabled={link.isPending}
-                onClick={() => link.mutate(p.slug)}
+                onClick={() => link.mutate({ slug: p.slug })}
                 className="shrink-0 text-xs font-medium text-accent hover:underline"
               >
                 Link
@@ -64,6 +69,7 @@ export function LinkedSignInsSection() {
           </li>
         ))}
       </ul>
+      {proof.prompt}
     </div>
   );
 }

@@ -2,6 +2,7 @@ import { RecordRunsContext } from "./record-runs";
 import { useEscapeToClose } from "./useEscapeToClose";
 import { createPortal } from "react-dom";
 import { BackdropLayer, PopoverLayer } from "./fixed-layers";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { groupRecordActions } from "@cobblr/platform-contract/action-groups";
 import { RecordActionProvider, RecordActionItem, RecordActionSlot, useRecordActionContributions, useShownInMenu, type RecordActionDescriptor } from "./RecordActionContributions";
 import { Modal } from "./Modal";
@@ -121,10 +122,7 @@ export function EntityActionsBar({ entityKind, entityId, entityLabel, className,
     <div key={item.id} className={primary ? "flex items-center gap-1" : "rounded-lg p-2 hover:bg-subtle"}>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1"><RecordActionSlot id={item.id} inMenu={!primary} /></div>
-        {api.setRecordActionPin && <details className="relative shrink-0">
-          <summary className="cursor-pointer list-none rounded px-2 py-1 text-muted" aria-label={`Options for ${item.label}`}>⋯</summary>
-          <button type="button" className="absolute right-0 z-10 w-36 rounded-lg border border-line bg-surface p-2 text-left text-xs shadow-lg" onClick={() => void pin(item, !primary)}>{primary ? "Unpin from the bar" : "Pin to the bar"}</button>
-        </details>}
+        {api.setRecordActionPin && <PinMenu label={item.label} pinned={primary} onPin={() => void pin(item, !primary)} />}
       </div>
       {!primary && item.description && <p className="mt-1 text-xs text-muted">{firstActionSentence(item.description)}</p>}
     </div>
@@ -167,6 +165,22 @@ export function EntityActionsBar({ entityKind, entityId, entityLabel, className,
       </div>
     </RecordActionProvider>
     </RecordRunsContext.Provider>
+  );
+}
+
+/** The ⋯ beside an action: pin it to the bar, or take it off. */
+function PinMenu({ label, pinned, onPin }: { label: string; pinned: boolean; onPin: () => void }) {
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <button ref={trigger} type="button" aria-label={`Options for ${label}`} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)} className="shrink-0 rounded px-2 py-1 text-muted">⋯</button>
+      {open && (
+        <AnchoredPopover anchor={trigger} align="right" onClose={() => setOpen(false)} aria-label={`Pin ${label}`} className="w-36 rounded-lg border border-line bg-surface text-xs shadow-lg">
+          <button type="button" className="block w-full p-2 text-left" onClick={() => { setOpen(false); onPin(); }}>{pinned ? "Unpin from the bar" : "Pin to the bar"}</button>
+        </AnchoredPopover>
+      )}
+    </>
   );
 }
 

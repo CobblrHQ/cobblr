@@ -15,6 +15,7 @@
 // the same single-image plumbing every provider adapter already has, instead of
 // multi-image support that three of the five lacked.
 
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import { platform } from "@cobblr/platform-contract";
 import { providerReasonOf, providerSentence, type ProviderReason } from "@cobblr/platform-contract/provider-reason";
 import { guardedImageFetch, isUnusablePictureUrl } from "./enrich.js";
@@ -192,8 +193,7 @@ export function rankFailureSentence(f: RankFailed): string {
  *  not entitled, AI disabled for the instance) is a configuration answer; any
  *  other failure keeps the provider's own reason when it gave one. */
 export function rankFailureOf(err: unknown): RankFailed {
-  const msg = (err as Error)?.message ?? String(err);
-  if (/no provider|not entitled|disabled for this instance/i.test(msg)) return { error: "no-provider" };
+  if (aiFailureSaid(err)?.noAi) return { error: "no-provider" };
   const aiReason = providerReasonOf(err);
   const e = err as { provider?: unknown; retryAfterSec?: unknown } | null;
   return {

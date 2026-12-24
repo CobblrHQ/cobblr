@@ -28,6 +28,7 @@ import { platform } from "@cobblr/platform-contract";
 // The dangerous/private split is the ONE canonical rule in the contract, so
 // this driver's copy cannot drift from the kernel's (audit B2).
 import { isDangerousIp, isPrivateIp } from "@cobblr/platform-contract/private-ip";
+import { isOwnAddress, ownAddressSentence } from "@cobblr/platform-contract/address-reach";
 export { isDangerousIp, isPrivateIp };
 
 /** Throw if `raw` isn't an http(s) URL safe for a server-side fetch to a
@@ -43,12 +44,13 @@ export async function assertSafePrinterUrl(raw: string): Promise<void> {
   if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("only http(s) URLs are allowed");
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (host === "localhost" || host === "ip6-localhost" || host.endsWith(".localhost")) {
-    throw new Error("loopback host is not allowed");
+    throw new Error(platform().ai.getEndpointPolicy() === "strict" ? "loopback host is not allowed" : ownAddressSentence(raw));
   }
   const strict = platform().ai.getEndpointPolicy() === "strict";
   const blocked = (ip: string) => (strict ? isPrivateIp(ip) : isDangerousIp(ip));
 
   if (isIP(host)) {
+    if (blocked(host) && !strict && isOwnAddress(raw)) throw new Error(ownAddressSentence(raw));
     if (blocked(host)) throw new Error(`address ${host} is not allowed (${strict ? "strict" : "lan"} egress policy)`);
     return;
   }

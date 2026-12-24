@@ -32,7 +32,8 @@ export function effectiveState(rowState: BedState | null, attentionReason: strin
 
 export type BedEvent =
   | { kind: "start"; printRef: string }
-  | { kind: "observed_start"; printRef: string }
+  /** `supersede`: the printer itself reads printing a different print than the one on record, so the bed follows it. */
+  | { kind: "observed_start"; printRef: string; supersede?: boolean }
   | { kind: "print_ended"; printRef: string | null; startedAt: Date | null }
   | { kind: "mark_clear" }
   | { kind: "withdraw_start"; printRef: string };
@@ -47,6 +48,7 @@ export function decideBed(cur: BedNow, ev: BedEvent): BedDecision {
     case "start":
       return cur.state === "clear" ? { applied: true, next: "printing", why: "the bed was clear" } : keep(cur.state === "printing" ? "another print is on the bed" : "the bed needs clearing");
     case "observed_start":
+      if (ev.supersede) return { applied: true, next: "printing", why: "the printer began another print than the one on record" };
       return cur.state === "clear" ? { applied: true, next: "printing", why: "a print started that Cobblr did not start" } : keep(cur.state === "printing" ? "a print is already on the bed" : "the bed needs clearing");
     case "print_ended": {
       if (cur.state === "needs_clearing") return keep("the bed already needs clearing");
@@ -158,10 +160,10 @@ export async function withdrawStart(db: Db, key: BedKey, printRef: string, _refu
 }
 
 /** A print Cobblr did not start began on the printer (from its screen, the slicer). It goes through the same states. */
-export async function observedPrintStarted(db: Db, key: BedKey, observedId: string): Promise<BedDecision> {
+export async function observedPrintStarted(db: Db, key: BedKey, observedId: string, opts: { supersede?: boolean } = {}): Promise<BedDecision> {
   return inTx(db, async (trx) => {
     const cur = await lockBed(trx, key);
-    const d = decideBed(cur, { kind: "observed_start", printRef: observedId });
+    const d = decideBed(cur, { kind: "observed_start", printRef: observedId, supersede: opts.supersede });
     if (d.applied) {
       await trx.updateTable("digifab_bed_state")
         .set({ state: "printing", print_ref: observedId, print_kind: "observed", ended_how: null, sub_status: null, confirmed_by: null, confirmed_by_user: null, confirmed_via: null, picture_urls: json([]), state_since: nowOf(), updated_at: nowOf() })

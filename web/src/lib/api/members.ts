@@ -97,7 +97,8 @@ export interface WorkspaceInvite {
   id: string;
   org_id: string;
   invited_by_user: string;
-  token: string;
+  /** Left out of the list for an owner or admin invite after ten minutes. */
+  token?: string;
   invited_email: string | null;
   role: OrgMembership["role"];
   expires_at: string | null;
@@ -125,18 +126,21 @@ export const membersApi = {
       "GET",
       `/orgs/${slug}/members`,
     ),
-  updateMemberRole: (slug: string, userId: string, role: OrgMembership["role"]) =>
-    request<WorkspaceMember>("PATCH", `/orgs/${slug}/members/${userId}`, { role }),
+  updateMemberRole: (slug: string, userId: string, role: OrgMembership["role"], current_password?: string) =>
+    request<WorkspaceMember>("PATCH", `/orgs/${slug}/members/${userId}`, { role, current_password }),
   /** `handTo`: a People-list entry who gets what the leaving member owns. */
-  removeMember: (slug: string, userId: string, handTo?: string) =>
+  removeMember: (slug: string, userId: string, handTo?: string, current_password?: string) =>
     request<{ moved: number; kept: Array<{ kind: string; id: string; title: string }> } | void>(
       "DELETE",
       `/orgs/${slug}/members/${userId}${handTo ? `?hand_to=${encodeURIComponent(handTo)}` : ""}`,
+      current_password ? { current_password } : undefined,
     ),
   /** Turn a paused join link back on. */
-  resumeJoinLink: (slug: string, id: string) => request<WorkspaceInvite>("POST", `/orgs/${slug}/members/invites/${id}/resume`),
+  resumeJoinLink: (slug: string, id: string, current_password?: string) => request<WorkspaceInvite>("POST", `/orgs/${slug}/members/invites/${id}/resume`, { current_password }),
   /** A new code for a join link: the old QR stops working. */
-  rotateJoinLink: (slug: string, id: string) => request<WorkspaceInvite>("POST", `/orgs/${slug}/members/invites/${id}/rotate`),
+  rotateJoinLink: (slug: string, id: string, current_password?: string) => request<WorkspaceInvite>("POST", `/orgs/${slug}/members/invites/${id}/rotate`, { current_password }),
+  /** An owner or admin invite's secret, which the list leaves out. */
+  inviteLink: (slug: string, id: string, current_password?: string) => request<{ token: string }>("POST", `/orgs/${slug}/members/invites/${id}/link`, { current_password }),
   listInvites: (slug: string, includeAll = false) =>
     request<{ items: WorkspaceInvite[] }>(
       "GET",
@@ -151,6 +155,7 @@ export const membersApi = {
       reusable?: boolean;
       max_uses?: number;
       offer_on_labels?: boolean;
+      current_password?: string;
       /** Joins allowed per period before the link pauses; null for none. */
       pace?: { limit: number; period: "day" | "week" | "month" | "year" } | null;
     },
@@ -191,7 +196,7 @@ export const membersApi = {
   // regen later.
   adminCreateUser: (
     slug: string,
-    body: { email?: string; username?: string; display_name: string; role: OrgRoleName },
+    body: { email?: string; username?: string; display_name: string; role: OrgRoleName; current_password?: string },
   ) =>
     request<{
       user: { id: string; email: string | null; username?: string | null; display_name: string; role: string; must_reset_password: boolean };
@@ -199,19 +204,19 @@ export const membersApi = {
       instructions: string;
     }>("POST", `/orgs/${slug}/admin/users`, body),
   /** A QR that signs this member's phone in as them (#6692): single use, ten minutes. */
-  adminPhoneCode: (slug: string, user_id: string) =>
+  adminPhoneCode: (slug: string, user_id: string, current_password?: string) =>
     request<{ code: string; expires_at: string; claim_url: string; claim_options: { label: string; url: string }[]; for: string }>(
       "POST",
       `/orgs/${slug}/admin/users/pair-code`,
-      { user_id },
+      { user_id, ...(current_password ? { current_password } : {}) },
     ),
   adminCancelPhoneCode: (slug: string, user_id: string) =>
     request<{ revoked: number }>("POST", `/orgs/${slug}/admin/users/pair-code/revoke`, { user_id }),
-  adminRegenPassword: (slug: string, user_id: string) =>
+  adminRegenPassword: (slug: string, user_id: string, current_password?: string) =>
     request<{ temp_password: string; instructions: string }>(
       "POST",
       `/orgs/${slug}/admin/users/regen-password`,
-      { user_id },
+      { user_id, ...(current_password ? { current_password } : {}) },
     ),
 
   // Custom roles (S2): workspace-defined named bundles of

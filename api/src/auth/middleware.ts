@@ -16,6 +16,7 @@ import { TokenRefused, verifySession } from "./jwt.js";
 import { errors as joseErrors } from "jose";
 import { resolveApiToken } from "./api-tokens.js";
 import { tokenAccessAllows, type TokenAccess } from "./token-access.js";
+import { ACCOUNT_ACTION_REFUSAL, isAccountAction, isOwnSignIn } from "./person-only.js";
 import { isStationQrScope, isStationScope, tokenScopeAllows } from "./scopes.js";
 import { isStationCrewScope, stationAddressOfScope } from "@cobblr/platform-contract/station-screen";
 import { stationHasCrew } from "../platform/station-crews.js";
@@ -82,6 +83,11 @@ export interface SessionUser {
    *  change to how the person signs in, with no password to re-check, asks
    *  for a sign-in this recent (platform/email-change.ts). */
   issued_at?: number | null;
+  /** When the person signed in (seconds), kept across re-mints; null when the
+   *  session does not say. The one field "signed in recently" reads. */
+  signed_in_at?: number | null;
+  /** A session the server made for itself on somebody's behalf. */
+  on_behalf?: boolean;
   /** The account's title format (the contract's TitleFormat), or null. */
   title_pref?: string | null;
   /** Set when an assistant makes this request through a door with no way to
@@ -411,6 +417,8 @@ export async function requireAuth(
     let tokenName: string | null = null;
     let tokenGrant: { access: TokenAccess | null; orgId: string | null; orgSlug: string | null; expiresAt: string | null } | null = null;
     let tokenIssuedAt: number | null = null; // JWT iat (seconds), session/app only
+    let signedInAt: number | null = null;
+    let onBehalf = false;
     if (token.startsWith("cbt_")) {
       const resolved = await resolveApiToken(token);
       if (resolved) {
@@ -438,6 +446,8 @@ export async function requireAuth(
       const claims = await verifySession(token);
       userId = claims.sub;
       tokenIssuedAt = typeof claims.iat === "number" ? claims.iat : null;
+      signedInAt = claims.sat ?? null;
+      onBehalf = claims.obo === true;
       if (typeof claims.aud === "string" && claims.aud.startsWith("app:")) {
         appScope = claims.aud.slice("app:".length);
         appEditKinds = claims.edits ?? [];
@@ -598,6 +608,8 @@ export async function requireAuth(
       token_expires_at: tokenGrant?.expiresAt ?? null,
       must_reset_password: user.must_reset_password,
       issued_at: tokenIssuedAt,
+      signed_in_at: signedInAt,
+      on_behalf: onBehalf,
       // How a titled work's title reads for this person: served rows are
       // composed with it (core-scan's withTitle), so every surface shows the
       // one format without each reading the account (#3061).
@@ -635,6 +647,13 @@ export async function requireAuth(
             ? { kind: "surface", label: tokenName }
             : null;
     const assistant = req.session.ai_door ?? (via?.kind === "assistant" || via?.kind === "mcp" ? via.kind : null) ?? selfCallAssistant(req);
+    // Account actions are for a person's own sign-in (person-only.ts).
+    // A scoped token is past tokenScopeAllows by now: it is on a route its
+    // scope was made for (scopes.ts), and on no other.
+    if (isAccountAction(req.method, req.originalUrl) && !isOwnSignIn(req.session, assistant) && !tokenScopes?.length) {
+      res.status(403).json({ error: { code: "needs_your_sign_in", message: ACCOUNT_ACTION_REFUSAL } });
+      return;
+    }
     runWithActor(
       { userId: user.id, authMethod, apiTokenId, titlePref: user.title_pref ?? null, linkOrigin: linkOrigin(req), assistant },
       () => (via ? runVia(via, () => next()) : next()),

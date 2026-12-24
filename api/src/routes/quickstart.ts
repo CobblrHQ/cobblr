@@ -19,9 +19,11 @@ import { validateBundle, applyValidatedBundle } from "./bundles.js";
 import {
   bundleMenuField,
   flagshipBundleMenu,
+  flagshipBundleTargetFor,
   flagshipBundleTargets,
   getFlagshipManifest,
   listFlagshipManifests,
+  requiredModulesOf,
   type BundleMenuEntry,
   type BundleMenuField,
 } from "../lib/flagship-bundles.js";
@@ -29,6 +31,8 @@ import { bundleInstallSummary } from "../lib/bundle-install-summary.js";
 import { meta } from "../db/meta.js";
 import { resolveFieldDefsForKind } from "../platform/field-defs.js";
 import { currentBundleId, humaniseBundleId } from "../lib/bundle-aliases.js";
+import { canonicalModuleName, getEntry } from "../modules/registry.js";
+import { getInstance } from "../platform/instances.js";
 import { runSerialised } from "../platform/exclusive.js";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
 import { refusalOf } from "@cobblr/platform-contract/self-call-refusal";
@@ -100,7 +104,7 @@ quickstartRouter.get("/bundle-menu", requireAuth, withTenant, async (req, res, n
       res.json({ items: [] });
       return;
     }
-    const items = flagshipBundleMenu();
+    const items = flagshipBundleMenu().filter((e) => canInstallHere(e.bundle_external_id));
     // Merge in the workspace's TRAIT-SCOPED fields ("Acquired from" on everything
     // physical). A not-yet-installed bundle's items don't exist as a kind yet, so
     // the resolver can't reach them directly — but they WILL inherit their
@@ -116,6 +120,15 @@ quickstartRouter.get("/bundle-menu", requireAuth, withTenant, async (req, res, n
     next(err);
   }
 });
+
+/** Whether this server has every module the bundle needs. An app that can only
+ *  fail to install is never offered on a scan (#10073). */
+function canInstallHere(bundleId: string): boolean {
+  return requiredModulesOf(bundleId).every((m) => {
+    const entry = getEntry(canonicalModuleName(m));
+    return !!entry && !entry.manifest.retirement;
+  });
+}
 
 /** For each bundle-menu entry, append the workspace's trait-scoped field defs that
  *  the entry's items will inherit once installed — resolved against the entry
@@ -238,6 +251,11 @@ const MaterializeBody = z.object({
    *  put it back. A filing door must not quietly reinstall an app somebody
    *  took out; the card's explicit Install & add leaves this off. */
   unless_removed: z.boolean().optional(),
+  /** Which of the bundle's lists the caller is filing into. The answer names
+   *  THAT list (the child, when it is the definitions half of a pair): an app
+   *  that makes nine lists used to answer with its first, so a pack of
+   *  resistors was sent to Tested Boards (#10073). Left out, the first one. */
+  instance: z.string().max(120).nullish(),
 });
 
 /** The workspace uninstalled `externalId` and has not reinstalled it: its
@@ -254,6 +272,13 @@ async function removedByWorkspace(orgId: string, externalId: string): Promise<bo
     .limit(1)
     .executeTakeFirst();
   return last?.reason === "uninstalled";
+}
+
+/** Why an app could not be set up, for the person who pressed Add. */
+function cannotSetUp(bundleId: string, errors: ReadonlyArray<{ code?: string; message: string }>): string {
+  const lacks = errors.some((e) => e.code === "unknown_module" || e.code === "module_retired");
+  const why = lacks ? "it needs a part this server does not have." : errors[0]?.message;
+  return `${humaniseBundleId(bundleId)} cannot be set up here${why ? `: ${why}` : "."}`;
 }
 
 // The install half is platform:install-bundle; the filing half, the captures
@@ -291,6 +316,15 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
       return;
     }
 
+    // The list being filed into, before anything is installed: an app that
+    // does not make it is not installed for it.
+    const wanted = parsed.data.instance ?? null;
+    const asked = wanted ? flagshipBundleTargetFor(bundleId, wanted) : null;
+    if (wanted && !asked && flagshipBundleTargets(bundleId).length > 0) {
+      res.status(409).json({ error: { code: "list_not_in_app", message: `${humaniseBundleId(bundleId)} no longer makes that list. Pick another list.` } });
+      return;
+    }
+
     // What the install actually did, reported back so the caller can say so.
     // A bundle that SKINS a module's default table creates no table and no nav
     // entry, so a complete, correct install could leave the screen looking
@@ -304,7 +338,7 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
     if (!parsed.data.skip_install) {
       const v = await validateBundle(orgId, manifest, { autoEnable: true });
       if (!v.valid) {
-        res.status(400).json({ error: { code: "invalid_bundle", message: "Bundle failed validation", details: { errors: v.errors } } });
+        res.status(400).json({ error: { code: "invalid_bundle", message: cannotSetUp(bundleId, v.errors), details: { errors: v.errors } } });
         return;
       }
       // One install of a bundle per workspace at a time, across api
@@ -333,7 +367,7 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
         throw err;
       }
       if ("invalid" in result) {
-        res.status(400).json({ error: { code: "invalid_bundle", message: "Bundle failed validation", details: { errors: result.invalid } } });
+        res.status(400).json({ error: { code: "invalid_bundle", message: cannotSetUp(bundleId, result.invalid as Array<{ code?: string; message: string }>), details: { errors: result.invalid } } });
         return;
       }
       applied = result.applied;
@@ -346,6 +380,13 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
         created: 0, module: null, instance: null, route: null,
         ...(applied ? { installed: bundleInstallSummary(manifest, applied) } : {}),
       });
+      return;
+    }
+    // An install can leave the asked list out (the app is on with that part
+    // switched off, or the list was deleted since). Say so rather than name a
+    // list that is not there.
+    if (asked?.instance && !(await getInstance(orgId, asked.instance))) {
+      res.status(409).json({ error: { code: "list_not_made", message: `${humaniseBundleId(bundleId)} is on, but its ${asked.label} list is not. Turn that part on under Bundles, or pick another list.` } });
       return;
     }
     const pickTarget = (kind?: string) =>
@@ -394,7 +435,7 @@ quickstartRouter.post("/materialize", requireAuth, withTenant, async (req, res, 
       else errors.push({ id: it.id, status: confirmRes.status, message: (await refusalOf(confirmRes, "It could not be added.")).message });
     }
 
-    const primary = targets[0]!;
+    const primary = asked ?? targets[0]!;
     const route = primary.instance ? `/instances/${primary.instance}/items` : `/${primary.module}`;
     res.status(201).json({
       created,

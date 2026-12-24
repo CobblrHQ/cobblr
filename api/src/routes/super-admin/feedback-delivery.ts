@@ -126,14 +126,15 @@ export async function deliverReporterReply(
       // API used to glue a deployment claim in front, which made the author's
       // own accurate timing wrong and left them no phrasing that survived.
       const did = input.reply_message?.trim() || input.public_summary?.trim();
-      pokeDiscordResolved({
+      // The bot owns the Discord connection, so "handed to the bot" is the most
+      // we can claim. A question on an open ticket leaves its thread open.
+      const handed = await pokeDiscordResolved({
         thread_id: ref.thread_id,
         text: feedbackReplyText(input.status ?? "", did),
+        resolved: row.status === "resolved" || row.status === "wontfix",
       });
-      notified = true;
-      // Fire-and-forget by design (the bot owns the Discord connection), so
-      // "handed to the bot" is the most we can honestly claim.
-      delivery.discord_dm = "sent";
+      notified = handed !== false;
+      delivery.discord_dm = handed === false ? "send-failed" : "sent";
     }
   }
   // A DM reporter with no account is reachable only through the DM they wrote

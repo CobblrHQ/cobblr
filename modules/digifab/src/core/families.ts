@@ -96,6 +96,16 @@ export interface FamilyDeviceLan {
   read(orgId: string, connectionId: string, deviceId: string): Promise<{ applicable: boolean; configured: boolean; host?: string; mode: string; camera: boolean }>;
   write(orgId: string, connectionId: string, deviceId: string, body: unknown): Promise<{ status: number; body: unknown }>;
   remove(orgId: string, connectionId: string, deviceId: string): Promise<{ status: number; body: unknown }>;
+  /** The one request for camera access: an address, a code, or both, for the camera only (never the LAN mode). */
+  writeCamera(orgId: string, connectionId: string, deviceId: string, body: unknown): Promise<{ status: number; body: unknown }>;
+}
+
+/** What the core asks of a family that owns printers' cameras. */
+export interface FamilyCamera {
+  /** One grab at a time per printer: a caller arriving while one is under way takes its result. */
+  oneGrab(key: string, grab: () => Promise<Buffer | null>): Promise<Buffer | null>;
+  /** The picture the camera last gave, kept in the file store, as its `/files/<id>/raw` path; null when there is none. Never asks the camera. */
+  storedPicture(orgId: string, connectionId: string, deviceId: string): Promise<string | null>;
 }
 
 /** What a family declares in Digital Fabrication's manifest (families/manifests.ts). */
@@ -176,6 +186,10 @@ export interface DigifabFamily {
   lanCameras?(orgId: string, connection: { id: string; type: string }): Promise<ReadonlySet<string>>;
   /** A device's LAN access stored with its connection (a Bambu printer's host and access code). */
   deviceLan?: FamilyDeviceLan;
+  /** The sentence a start carries when nobody watches the print (and the one request for access codes, raised once). Null: watched, or not a printer. */
+  unwatchedOnStart?(db: Kysely<DigifabDB>, orgId: string, connectionId: string, deviceId: string, opts?: { knownPrinterOnly?: boolean }): Promise<string | null>;
+  /** A printer's camera, where the family keeps the one picture-taker. */
+  camera?: FamilyCamera;
   /** Its printers in the farm, their material and a Make's prints (core/printing.ts). */
   printing?: FamilyPrinting;
   /** The print processes it runs (`printProcess` on a driver). */
@@ -402,6 +416,26 @@ export async function familyDeviceLinkChanged(db: Kysely<DigifabDB>, orgId: stri
       console.warn(`[digifab] ${f.part} family, device ${change.kind}: ${(e as Error).message}`);
     }
   }
+}
+
+/** "Nobody is watching this print: why", for a print about to start; null when it is watched, no family judges it, or the answer failed. */
+export async function unwatchedOnStart(db: Kysely<DigifabDB>, orgId: string, connectionId: string, deviceId: string, opts?: { knownPrinterOnly?: boolean }): Promise<string | null> {
+  for (const f of families) {
+    if (!f.unwatchedOnStart) continue;
+    return f.unwatchedOnStart(db, orgId, connectionId, deviceId, opts).catch(() => null);
+  }
+  return null;
+}
+
+/** A printer's camera answers one asker at a time. Without a family that owns cameras, the grab runs as asked. */
+export function familyOneGrab(key: string, grab: () => Promise<Buffer | null>): Promise<Buffer | null> {
+  const own = families.find((f) => f.camera)?.camera;
+  return own ? own.oneGrab(key, grab) : grab();
+}
+
+/** The picture the printer's camera last gave, stored for the bell; null when none or no family keeps one. */
+export async function familyStoredPicture(orgId: string, connectionId: string, deviceId: string): Promise<string | null> {
+  return (await families.find((f) => f.camera)?.camera?.storedPicture(orgId, connectionId, deviceId)) ?? null;
 }
 
 /** The family that stores devices' LAN access, if one is registered. */

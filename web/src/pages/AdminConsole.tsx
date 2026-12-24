@@ -50,6 +50,7 @@ import { dayLabel } from "@cobblr/platform-contract/day";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 // The console content — one routed section at a time. The shell (AdminLayout)
 // owns the operator chrome + the section nav; this just dispatches /admin/:section
@@ -685,13 +686,13 @@ function ImpersonationLogTab() {
           </tbody>
         </table>
       </div>
-      <h3 className="text-sm font-semibold text-content dark:text-mortar-100 pt-2">Removed from the console</h3>
+      <h3 className="text-sm font-semibold text-content dark:text-mortar-100 pt-2">Done from the console or the server</h3>
       <div className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 overflow-hidden overflow-x-auto">
         <table className="w-full text-sm" data-testid="operator-removed">
           <thead className="bg-subtle/50 dark:bg-slate-800/40">
             <tr>
               <Th>Operator</Th>
-              <Th>Removed</Th>
+              <Th>What</Th>
               <Th>When</Th>
             </tr>
           </thead>
@@ -700,14 +701,16 @@ function ImpersonationLogTab() {
               <tr key={a.id}>
                 <td className="px-3 py-2 text-xs">{a.operator_name ?? a.operator_email ?? "—"}</td>
                 <td className="px-3 py-2 text-xs">
-                  {a.subject_kind === "workspace" ? `Workspace ${a.subject_name ?? ""}`.trim() : "An account"}
+                  {a.action === "temporary_password"
+                    ? "Temporary password, set on the server"
+                    : a.subject_kind === "workspace" ? `Removed workspace ${a.subject_name ?? ""}`.trim() : "Removed an account"}
                 </td>
                 <td className="px-3 py-2 text-[11px] text-muted">{new Date(a.created_at).toLocaleString()}</td>
               </tr>
             ))}
             {q.isError && <QueryError what="what was removed" onRetry={() => void q.refetch()} />}
             {q.isSuccess && removed.length === 0 && (
-              <tr><td colSpan={3} className="px-3 py-6 text-center text-faint text-xs">Nothing removed from the console yet.</td></tr>
+              <tr><td colSpan={3} className="px-3 py-6 text-center text-faint text-xs">Nothing yet.</td></tr>
             )}
           </tbody>
         </table>
@@ -1444,7 +1447,7 @@ function InvitesTab() {
             </div>
             <div className="flex items-center gap-2">
               <input aria-label="Sign-in link" readOnly value={freshLink} onFocus={(e) => e.currentTarget.select()} className="input flex-1 font-mono text-xs" />
-              <button aria-label="Copy" onClick={() => { void navigator.clipboard?.writeText(freshLink); toast.success("Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy"><Copy size={14} /></button>
+              <button aria-label="Copy" onClick={() => { void copySaying(toast, freshLink, "Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy"><Copy size={14} /></button>
             </div>
           </div>
         )}
@@ -1528,7 +1531,7 @@ function WaitlistTab() {
           </div>
           <div className="flex items-center gap-2">
             <input aria-label="Sign-in link" readOnly value={freshLink} onFocus={(e) => e.currentTarget.select()} className="input flex-1 font-mono text-xs" />
-            <button aria-label="Copy" onClick={() => { void navigator.clipboard?.writeText(freshLink); toast.success("Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy"><Copy size={14} /></button>
+            <button aria-label="Copy" onClick={() => { void copySaying(toast, freshLink, "Copied."); }} className="p-2 rounded hover:bg-cobble-100 dark:hover:bg-slate-800 transition" title="Copy"><Copy size={14} /></button>
           </div>
         </div>
       )}

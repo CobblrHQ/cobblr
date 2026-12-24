@@ -17,6 +17,7 @@ import { api, type PlatformEntityKind } from "../lib/api";
 import { moduleIcon } from "../lib/module-icon";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
 import { textHas } from "@cobblr/platform-contract/search-text";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 type Lang = "curl" | "python" | "node" | "ts";
 type Action = "create" | "write" | "readwrite";
@@ -261,8 +262,8 @@ export function ApiRecipesPage() {
   const coveredOps = wizDo === "create" ? "create" : wizDo === "write" ? "create and update" : "read, create, and update";
   const uncoveredOps = wizDo === "create" ? "read and update" : wizDo === "write" ? "read" : "";
 
-  const copy = (id: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
+  const copy = async (id: string, text: string) => {
+    if (!(await copySaying(toast, text, null))) return;
     setCopied(id);
     later.after("copied", 1400, () => setCopied((c) => (c === id ? null : c)));
   };

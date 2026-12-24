@@ -50,6 +50,7 @@ import { ownConnections, receiveConnectedSend } from "../platform/record-send-co
 import { SendError, requireSendToken } from "../platform/record-send.js";
 import { kindHoldable, shareRefusal } from "../platform/kind-writer.js";
 import { replayAccountWrite } from "../platform/request-replays.js";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const shareLinksOrgRouter = Router();
 export const shareLinksRouter = Router();
@@ -101,11 +102,13 @@ shareLinksOrgRouter.post("/:slug/share-links", requireAuth, withTenant, async (r
       const links = inviteLinks(hereUrl(publicOrigin(req)), made.token);
       const link = body.data.where === undefined ? [...links].sort((a,b) => Number(b.origin === cloudUrl()) - Number(a.origin === cloudUrl()))[0] : links[body.data.where];
       if (!link) throw new ShareInviteError(400, `Choose one of this ${productName()}'s configured destinations.`);
+      answerIsNotKept(res);
       res.status(201).json({id: made.linkId, invite_url: link.url, expires_at: made.expiresAt, links});
       return;
     }
     if (body.data.collection && !(await listKindsForOrg(req.tenant!.org.id)).some((k) => k.id === body.data.collection!.kind)) return bad(res, 400, "bad_collection", "That collection is not in this workspace.");
     const made = await inviteToShare({ orgId: req.tenant!.org.id, userId: req.session!.id, here: hereUrl(publicOrigin(req)), email: body.data.email || null, label: body.data.label, where: body.data.where, collection: body.data.collection });
+    answerIsNotKept(res);
     res.status(201).json({ id: made.linkId, invite_url: made.url, expires_at: made.expiresAt, links: made.links, email: made.email, mail: made.mail, said: inviteSaid(made) });
   } catch (err) {
     if (err instanceof Error && /cannot be shared|does not know its own address/.test(err.message)) return bad(res, 409, "cannot_share", err.message);
@@ -336,6 +339,7 @@ shareLinksOrgRouter.post("/:slug/share-links/:id/view-as", requireAuth, withTena
     if (!requireRole(req, res, "owner", "admin")) return;
     const l = await ownerLink(req.tenant!.org.id, String(req.params.id));
     if (!l) return bad(res, 404, "not_found", "No such share.");
+    answerIsNotKept(res);
     res.json(await requestShareView(l.id, req.session!.display_name || null));
   } catch (err) {
     if (err instanceof Error && !(err as { status?: number }).status) return bad(res, 409, "cannot_view", err.message);

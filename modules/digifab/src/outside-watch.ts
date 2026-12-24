@@ -6,7 +6,7 @@ import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
 import { observedPrintStarted } from "./bed-state.js";
-import { noteObservedEnd } from "./observed-end.js";
+import { closeOpenObservedPrints, noteObservedEnd } from "./observed-end.js";
 import { buildDriverById, occupiesDevice, usesBedGate } from "./jobs-core.js";
 import { classify } from "./state.js";
 
@@ -37,9 +37,13 @@ export async function noteOutsideTransitions(db: Kysely<DigifabDB>, orgId: strin
       for (const o of rows) if (o.idle_seen_at) await db.updateTable("digifab_observed_prints").set({ idle_seen_at: null }).where("id", "=", o.id).execute();
     }
     if (kind === "printing") {
-      if (rows.length || jobOn.has(d.id)) continue;
+      if (jobOn.has(d.id)) continue;
+      // An open print the printer has since read idle, finished or failed for as long as an end takes to confirm is over: this is another print, with its own record.
+      const over = rows.some((o) => o.idle_seen_at && now.getTime() - new Date(o.idle_seen_at).getTime() >= IDLE_CONFIRM_MS);
+      if (rows.length && !over) continue;
+      if (over) out.ended += await closeOpenObservedPrints(db, connId, d.id, "finished", now);
       const row = await db.insertInto("digifab_observed_prints").values({ connection_id: connId, serial: d.id, file_ref: null, status: "printing", started_at: now, ended_at: null }).returning("id").executeTakeFirst();
-      if (row) { await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, row.id); out.started++; }
+      if (row) { await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, row.id, { supersede: over }); out.started++; }
       continue;
     }
     if (kind !== "idle" && kind !== "complete" && kind !== "error") continue; // offline, paused or unreadable: it has not ended

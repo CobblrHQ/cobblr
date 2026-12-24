@@ -49,7 +49,7 @@ const CLIENT_PUBLIC = new Set([
 const CLIENT_INTERNAL = new Set([
   "TOKEN_KEY", "upload", "sendUploadCounted", "ConnListener", "connListeners", "apiDown", "setApiDown", "OfflineListener",
   "offlineListeners", "offlineAsOf", "setOfflineAsOf", "API_ANSWERED_5XX", "answeredByTheApi", "ShapeListener", "shapeListeners",
-  "seenShape", "aiListeners", "noteAiAvailabilityWrite", "lookupInBody", "request", "carryingOn", "sendRequest", "primaryBase",
+  "seenShape", "aiListeners", "AI_CHANGED_KEY", "noteAiAvailabilityWrite", "lookupInBody", "request", "carryingOn", "sendRequest", "primaryBase",
   "filed", "browserTimeZone",
 ]);
 const CLIENT_NAMES = new Set([...CLIENT_PUBLIC, ...CLIENT_INTERNAL]);

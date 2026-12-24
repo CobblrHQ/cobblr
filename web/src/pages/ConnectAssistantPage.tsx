@@ -7,11 +7,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Check, KeyRound, Link2, Plug, Printer, Trash2 } from "lucide-react";
 import { OWNER_WORDS_SWITCHES, START_SWITCH_LIMIT } from "@cobblr/platform-contract/assistant-start";
-import { StatusRow, useLater, useToast, usePageTitle } from "@cobblr/platform-web";
+import { SegmentedChoice, StatusRow, useLater, useToast, usePageTitle } from "@cobblr/platform-web";
+import { TOKEN_ACCESS_LABEL } from "@cobblr/platform-contract/token-access";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import { assistantClients, mcpEndpoint } from "../lib/assistant-connect";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const SECTION = "rounded-lg border border-line dark:border-slate-600 p-4";
 
@@ -22,6 +24,7 @@ export function ConnectAssistantPage() {
   const toast = useToast();
   const later = useLater();
   const [token, setToken] = useState<string | null>(null);
+  const [access, setAccess] = useState<"look" | "change">("change");
   const [copied, setCopied] = useState<string | null>(null);
 
   // Whether a connector (claude.ai) can sign in here, and the URL it signs in
@@ -35,10 +38,10 @@ export function ConnectAssistantPage() {
         name: `AI assistant (${slug})`,
         source: "connect-assistant",
         meta: { workspace: slug },
-        // This workspace only, and able to make changes: never the whole
-        // account for a token that exists to reach one workspace.
+        // This workspace only, and never more than making changes: never the
+        // whole account for a token that exists to reach one workspace.
         workspace: slug,
-        access: "change",
+        access,
         expires_at: new Date(Date.now() + 365 * 24 * 3600 * 1000).toISOString(),
       }),
     onSuccess: (r) => setToken(r.token),
@@ -49,8 +52,8 @@ export function ConnectAssistantPage() {
   const endpoint = mcpEndpoint(window.location.origin, slug);
   const clients = assistantClients(endpoint, token, signIn.data ? { available: signIn.data.available, url: signIn.data.mcp_url } : null);
 
-  const copy = (id: string, text: string) => {
-    void navigator.clipboard?.writeText(text);
+  const copy = async (id: string, text: string) => {
+    if (!(await copySaying(toast, text, null))) return;
     setCopied(id);
     later.after("copied", 1400, () => setCopied((c) => (c === id ? null : c)));
   };
@@ -58,7 +61,10 @@ export function ConnectAssistantPage() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-content dark:text-mortar-200">
-        Let your own Claude read and work in <strong>this workspace</strong> over MCP (Model Context Protocol). It acts as you, in this workspace only: it can read and change records and run actions, never the workspace's settings, members or connections.
+        Let your own Claude read and work in <strong>this workspace</strong> over MCP (Model Context Protocol). It acts as you, in this workspace only: never in its settings, members or connections.
+      </p>
+      <p className="text-xs text-muted dark:text-slate-400" data-testid="token-decides">
+        What it may do is decided by its token, or by what you choose when a connector signs in. The Changes setting in the chat here is only for the chat: it does not hold an assistant you connect.
       </p>
 
       <section className={SECTION + " space-y-2"}>
@@ -67,7 +73,7 @@ export function ConnectAssistantPage() {
         </div>
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 break-all rounded-md border border-line dark:border-slate-600 bg-subtle dark:bg-slate-800 px-2 py-1.5 text-xs">{endpoint}</code>
-          <button type="button" onClick={() => copy("url", endpoint)} className="shrink-0 text-xs text-accent hover:underline">
+          <button type="button" onClick={() => void copy("url", endpoint)} className="shrink-0 text-xs text-accent hover:underline">
             {copied === "url" ? "Copied" : "Copy"}
           </button>
         </div>
@@ -85,11 +91,23 @@ export function ConnectAssistantPage() {
             made: (
               <p className="text-xs text-content dark:text-slate-300">
                 <Check size={12} className="mr-1 inline text-emerald-500" />
-                Created, for this workspace only, able to look and make changes. It is already filled into the steps below, and this is the only time it is shown. It expires in a year.
+                Created, for this workspace only. {access === "look" ? "It may only look: this server refuses every change it tries." : "It may look and make changes. Deletes, and anything that cannot be undone, ask you first."} It is already filled into the steps below, and this is the only time it is shown. It expires in a year.
               </p>
             ),
             none: (
               <div className="flex flex-wrap items-center gap-3">
+                <div className="w-full">
+                  <SegmentedChoice
+                    stack
+                    label="What it may do"
+                    value={access}
+                    onChange={setAccess}
+                    options={[
+                      { value: "look", label: TOKEN_ACCESS_LABEL.look, hint: "Reads this workspace's records. Changes nothing, whatever it is asked." },
+                      { value: "change", label: TOKEN_ACCESS_LABEL.change, hint: "Also adds, edits and moves records and runs actions. Deletes, and anything that cannot be undone, ask you first." },
+                    ]}
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={() => mint.mutate()}
@@ -127,7 +145,7 @@ export function ConnectAssistantPage() {
             <div className="relative">
               <button
                 type="button"
-                onClick={() => copy(c.id, c.snippet!)}
+                onClick={() => void copy(c.id, c.snippet!)}
                 className="absolute right-2 top-2 z-10 rounded border border-line dark:border-slate-600 bg-surface/80 dark:bg-slate-900/80 px-2 py-1 text-xs text-muted hover:text-content"
               >
                 {copied === c.id ? "Copied" : "Copy"}

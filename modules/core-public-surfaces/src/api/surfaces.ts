@@ -11,6 +11,7 @@ import { platform } from "@cobblr/platform-contract";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, mintToken, requireRole } from "./util.js";
 import { instantFromInput } from "@cobblr/platform-contract/day";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const surfacesRouter = Router({ mergeParams: true });
 
@@ -147,6 +148,7 @@ surfacesRouter.post(
       });
       return moved;
     });
+    answerIsNotKept(res);
     res.json({ ...row, public_url: `/api/v1/public/${token}` });
   }),
 );

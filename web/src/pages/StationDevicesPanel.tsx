@@ -16,6 +16,7 @@ import { DEFAULT_STATION_ADDRESS, isStationAddress, normalizeStationCode } from 
 import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 const errText = (e: unknown) => (errorSentence(e));
 
@@ -110,7 +111,7 @@ export function StationDevicesPanel() {
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 rounded-md border border-line px-2 py-1 dark:border-slate-600"
-                  onClick={() => void navigator.clipboard?.writeText(link).then(() => toast.success("Link copied"))}
+                  onClick={() => void copySaying(toast, link, "Link copied")}
                 >
                   <Copy size={14} /> Copy link
                 </button>

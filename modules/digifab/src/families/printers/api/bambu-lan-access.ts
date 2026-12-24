@@ -7,6 +7,10 @@
 import { platform } from "@cobblr/platform-contract";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { z } from "zod";
+import type { Kysely } from "kysely";
+import type { DigifabDB } from "../../../db.js";
+import { isPrivateIp } from "../../../drivers/ssrf.js";
+import { readReportedAddress, rememberReportedAddress } from "../bambu/reported-address.js";
 import { bambuLanMode, parseBambuLan, type BambuLan } from "../bambu/bambu-lan.js";
 
 const LanBody = z.object({
@@ -42,6 +46,32 @@ export async function writeBambuLanAccess(orgId: string, connectionId: string, d
   map[deviceId] = { host, access_code, mode: parsed.data.mode ?? prev.mode ?? "prefer_lan" };
   await platform().devices.connections().update(orgId, conn.id, { creds: { bambu_lan: JSON.stringify(map) } });
   return { status: 200, body: { ok: true, host, mode: map[deviceId]!.mode } };
+}
+
+const CameraBody = z.object({ host: optionalText(200), access_code: optionalText(64) });
+
+/** What the one request for camera access saves, for the CAMERA only: it never turns the printer's LAN driving on.
+ *  A typed access code is stored with the LAN mode "cloud" (or the mode it already had), so cloud stays cloud.
+ *  An address alone (the account holds the code) is kept as the printer's reported address. A code needs an
+ *  address: the one typed, the one stored, or the one the printer reported. A private address only. */
+export async function writeCameraAccess(orgId: string, connectionId: string, deviceId: string, body: unknown): Promise<{ status: number; body: unknown }> {
+  const parsed = CameraBody.safeParse(body);
+  if (!parsed.success || (!parsed.data.host && !parsed.data.access_code)) return { status: 400, body: { error: { code: "bad_body", message: "an address or an access code is required" } } };
+  const { conn, map } = await readLanMap(orgId, connectionId);
+  if (!conn || conn.type !== "bambu") return { status: 400, body: { error: { code: "not_bambu", message: "camera access is for Bambu connections" } } };
+  const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+  const host = parsed.data.host?.trim();
+  if (host && !(/^\d{1,3}(\.\d{1,3}){3}$/.test(host) && isPrivateIp(host))) return { status: 400, body: { error: { code: "not_private", message: "that is not an address on the printer's own network" } } };
+  if (!parsed.data.access_code) {
+    await rememberReportedAddress(db, conn.id, deviceId, host!);
+    return { status: 200, body: { ok: true } };
+  }
+  const prev = map[deviceId];
+  const address = host || prev?.host || (await readReportedAddress(db, conn.id, deviceId));
+  if (!address) return { status: 400, body: { error: { code: "no_address", message: "this printer's address is not known yet: type it too" } } };
+  map[deviceId] = { host: address, access_code: parsed.data.access_code.trim(), mode: prev?.mode ?? "cloud" };
+  await platform().devices.connections().update(orgId, conn.id, { creds: { bambu_lan: JSON.stringify(map) } });
+  return { status: 200, body: { ok: true } };
 }
 
 /** Forget a printer's stored LAN access. */

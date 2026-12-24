@@ -10,7 +10,7 @@ export interface ConnectionProviderDef {
   label: string;
   /** The fields to ask for. `secret: true` is write-only — stored encrypted and
    *  never returned, so the edit form shows "set" rather than the value. */
-  credentials: Record<string, { label: string; secret: boolean; format?: "uri"; choices?: Array<{ value: string; label: string }> }>;
+  credentials: Record<string, { label: string; secret: boolean; starts_with?: string[]; format?: "uri"; choices?: Array<{ value: string; label: string }> }>;
   /** Position in the picker; lower first, and FIRST IS THE DEFAULT. Optional:
    *  unranked providers sort after the ranked ones in registration order. */
   rank?: number;
@@ -89,6 +89,9 @@ export type PreparedConnection =
 export interface ConnectionTestContext {
   /** The person the connection belongs to. */
   userId: string;
+  /** The workspace the person is testing from, whose bridge may be tried after their own; null when
+   *  there is none (a background re-check). Required, so no caller leaves it out without saying so. */
+  orgId: string | null;
   /** The stored connection, when it is one; absent for credentials being typed. */
   credentialId?: string;
 }

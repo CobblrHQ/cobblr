@@ -18,11 +18,14 @@
 // this is the recommended onboarding path for the workshop-server
 // deploy where wiring SMTP is overkill.
 
+import { tellTheOtherOwner } from "../platform/tell-other-owner.js";
+import { isElevatedRole } from "../auth/person-only.js";
+import { refusedWithoutProof } from "../auth/own-proof.js";
 import { env } from "../env.js";
 import { isUndeliverableAddress, normalizeUsername, placeholderEmail, usernameProblem } from "../platform/usernames.js";
 import { Router } from "express";
 import { z } from "zod";
-import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
 import { randomBytes } from "node:crypto";
 import { meta } from "../db/meta.js";
@@ -38,6 +41,7 @@ import { accountRefusal, accountRefusalMessage } from "../platform/account-autho
 import { announceSignInsEnded, endSignIns } from "../platform/sign-ins-ended.js";
 import { MEMBER_PAIR_CODE_TTL_MS, mintPairCode, pairMintRefusal, revokeMemberPairCodes } from "../platform/pair-codes.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const adminUsersRouter = Router({ mergeParams: true });
 
@@ -51,6 +55,7 @@ const CreateBody = z.object({
 });
 
 const RegenPasswordBody = z.object({
+  current_password: optionalText(200),
   user_id: z.string().uuid(),
 });
 
@@ -105,6 +110,8 @@ adminUsersRouter.post(
         });
         return;
       }
+      // Handing out owner or admin takes the caller's own proof.
+      if (isElevatedRole(parsed.data.role) && (await refusedWithoutProof(req, res))) return;
       const username = parsed.data.username ? normalizeUsername(parsed.data.username) : null;
       if (username !== null) {
         const problem = usernameProblem(username);
@@ -190,6 +197,7 @@ adminUsersRouter.post(
         })
         .catch((err) => console.error("[admin-users] activity log failed:", err));
 
+      answerIsNotKept(res);
       res.status(201).json({
         user: {
           id: userId,
@@ -234,6 +242,10 @@ adminUsersRouter.post(
         });
         return;
       }
+      if (parsed.data.user_id === req.session!.id) {
+        res.status(400).json({ error: { code: "own_password", message: "Change your own password on your account page." } });
+        return;
+      }
       // Verify the target user is actually a member of this workspace.
       // Admins from workspace A can't reset workspace B users.
       const member = await meta
@@ -257,12 +269,17 @@ adminUsersRouter.post(
         res.status(403).json({ error: { code: refused === "member_elsewhere" ? "member_elsewhere" : "forbidden", message: accountRefusalMessage(refused, "password") } });
         return;
       }
+      // Setting somebody's password takes the caller's own proof.
+      if (await refusedWithoutProof(req, res)) return;
+      if (member.role === "owner" && (await refusedNewerAccount(req, res, parsed.data.user_id))) return;
       const tempPassword = generateTempPassword();
       const passwordHash = await hashPassword(tempPassword);
       // Their other sign-ins end with the old password, and a reset link sent
       // earlier no longer works.
       await endSignIns(meta, parsed.data.user_id, new Date(), { password_hash: passwordHash, must_reset_password: true });
       announceSignInsEnded(parsed.data.user_id);
+      // DETACHED: the other owner's notice; the change stands whether or not it arrives
+      if (member.role === "owner") void tellTheOtherOwner(req, parsed.data.user_id, "set a new password for your account");
       await activity
         .log({
           orgId: req.tenant!.org.id,
@@ -271,6 +288,7 @@ adminUsersRouter.post(
           ref: { module: null, entityType: "user", entityId: parsed.data.user_id },
         })
         .catch((err) => console.error("[admin-users] activity log failed:", err));
+      answerIsNotKept(res);
       res.json({
         temp_password: tempPassword,
         instructions:
@@ -295,13 +313,23 @@ adminUsersRouter.post(
 // so no assistant or MCP client can mint one: HUMAN_ONLY_ACTIONS names it).
 // Single use, ten minutes, the last code voided by a new one or by Revoke.
 
-const MemberPairBody = z.object({ user_id: z.string().uuid() });
+const MemberPairBody = z.object({ user_id: z.string().uuid(), current_password: z.string().max(200).optional() });
+
+/** For its first day an account cannot set the sign-in of an owner whose
+ *  account is older than its own. */
+async function refusedNewerAccount(req: import("express").Request, res: import("express").Response, targetId: string): Promise<boolean> {
+  const rows = await meta.selectFrom("users").select(["id", "created_at"]).where("id", "in", [req.session!.id, targetId]).execute();
+  const at = (id: string) => new Date(rows.find((r) => r.id === id)!.created_at).getTime();
+  if (at(req.session!.id) <= Date.now() - 24 * 3_600_000 || at(req.session!.id) <= at(targetId)) return false;
+  res.status(403).json({ error: { code: "account_too_new", message: "Your account is less than a day old. Do this tomorrow, or ask them to choose Forgot password." } });
+  return true;
+}
 const memberPairLimiter = makeIpLimiter(60_000, 20);
 
 async function memberPairTarget(
   req: import("express").Request,
   res: import("express").Response,
-): Promise<{ userId: string; displayName: string } | null> {
+): Promise<{ userId: string; displayName: string; role: string } | null> {
   const refusal = pairMintRefusal(req.session!);
   if (refusal) {
     res.status(403).json({ error: { code: "session_required", message: refusal } });
@@ -333,7 +361,7 @@ async function memberPairTarget(
     res.status(403).json({ error: { code: refused === "member_elsewhere" ? "member_elsewhere" : "forbidden", message: accountRefusalMessage(refused, "phone") } });
     return null;
   }
-  return { userId, displayName: member.display_name || member.email };
+  return { userId, displayName: member.display_name || member.email, role: member.role };
 }
 
 // POST /orgs/:slug/admin/users/pair-code — a QR that signs this member's phone in.
@@ -351,6 +379,13 @@ adminUsersRouter.post("/:slug/admin/users/pair-code", requireAuth, withTenant, a
     }
     const target = await memberPairTarget(req, res);
     if (!target) return;
+    // A code that signs somebody else in takes the caller's own proof.
+    if (await refusedWithoutProof(req, res)) return;
+    if (target.role === "owner") {
+      if (await refusedNewerAccount(req, res, target.userId)) return;
+      // DETACHED: the other owner's notice; the change stands whether or not it arrives
+      void tellTheOtherOwner(req, target.userId, "made a code that signs a phone in as you");
+    }
     const minted = await mintPairCode(req, {
       userId: target.userId,
       orgSlug: req.tenant!.org.slug,
@@ -364,6 +399,7 @@ adminUsersRouter.post("/:slug/admin/users/pair-code", requireAuth, withTenant, a
       ref: { module: null, entityType: "user", entityId: target.userId },
       diff: { for: target.displayName, expires_at: minted.expires_at },
     });
+    answerIsNotKept(res);
     res.status(201).json({ ...minted, for: target.displayName });
   } catch (err) {
     next(err);

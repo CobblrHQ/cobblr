@@ -240,7 +240,7 @@ export const workspaceApi = {
   materializeQuickstart: (
     slug: string,
     bundle_external_id: string,
-    opts?: { item_ids?: string[]; skip_install?: boolean },
+    opts?: { item_ids?: string[]; skip_install?: boolean; instance?: string },
   ) =>
     filed(
       slug,
@@ -248,6 +248,7 @@ export const workspaceApi = {
         bundle_external_id,
         ...(opts?.item_ids ? { item_ids: opts.item_ids } : {}),
         ...(opts?.skip_install ? { skip_install: true } : {}),
+        ...(opts?.instance ? { instance: opts.instance } : {}),
       }),
     ),
   // Not-yet-installed flagship bundles as scan destinations (carries each

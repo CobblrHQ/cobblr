@@ -33,6 +33,87 @@ const WORDS: Record<string, string> = {
   beige: "#f5f5dc",
   ivory: "#fffff0",
   natural: "#f5f0e1",
+  turquoise: "#40e0d0",
+  coral: "#ff7f50",
+  cream: "#fff3c9",
+  lavender: "#c8a8e8",
+  olive: "#808000",
+  burgundy: "#6d1f3a",
+  peach: "#ffcba4",
+  mint: "#98ffcc",
+};
+
+/** The names a person says a colour by, one list for everything that names or offers one: the picker of a new
+ *  spool, "now says white PLA", and what a typed "Turquoise" or "Sky blue" means. `common` ones are offered
+ *  as the quick picks. Each hex is the swatch a person means by the word, not a CSS keyword. */
+export const NAMED_COLOURS: ReadonlyArray<{ name: string; hex: string; common?: boolean }> = [
+  { name: "White", hex: "#ffffff", common: true },
+  { name: "Black", hex: "#000000", common: true },
+  { name: "Grey", hex: "#808080", common: true },
+  { name: "Light grey", hex: "#c8c8c8" },
+  { name: "Dark grey", hex: "#404040" },
+  { name: "Silver", hex: "#c0c0c0" },
+  { name: "Red", hex: "#d32f2f", common: true },
+  { name: "Dark red", hex: "#8b1a1a" },
+  { name: "Burgundy", hex: "#6d1f3a" },
+  { name: "Orange", hex: "#f57c00", common: true },
+  { name: "Peach", hex: "#ffcba4" },
+  { name: "Apricot", hex: "#fbceb1" },
+  { name: "Yellow", hex: "#f8cc32", common: true },
+  { name: "Light yellow", hex: "#fff2a0" },
+  { name: "Gold", hex: "#d4a017" },
+  { name: "Cream", hex: "#fff3c9" },
+  { name: "Beige", hex: "#e0cda0" },
+  { name: "Ivory", hex: "#fffff0" },
+  { name: "Natural", hex: "#f5f0e1" },
+  { name: "Tan", hex: "#c8a165" },
+  { name: "Brown", hex: "#6d4c41", common: true },
+  { name: "Light green", hex: "#98e898" },
+  { name: "Mint", hex: "#98ffcc" },
+  { name: "Lime", hex: "#7fe000" },
+  { name: "Green", hex: "#388e3c", common: true },
+  { name: "Dark green", hex: "#0b4d1f" },
+  { name: "Olive", hex: "#808000" },
+  { name: "Teal", hex: "#008080" },
+  { name: "Turquoise", hex: "#40e0d0", common: true },
+  { name: "Cyan", hex: "#00e5ff" },
+  { name: "Sky blue", hex: "#87ceeb" },
+  { name: "Light blue", hex: "#add8e6" },
+  { name: "Blue", hex: "#1976d2", common: true },
+  { name: "Dark blue", hex: "#0a2a7a" },
+  { name: "Navy", hex: "#000080" },
+  { name: "Lavender", hex: "#c8a8e8" },
+  { name: "Purple", hex: "#7b1fa2", common: true },
+  { name: "Violet", hex: "#8f5fe8" },
+  { name: "Magenta", hex: "#e0109f" },
+  { name: "Light pink", hex: "#f8c8dc" },
+  { name: "Pink", hex: "#ff9ec4", common: true },
+  { name: "Hot pink", hex: "#ff4d9a" },
+  { name: "Coral", hex: "#ff7f50" },
+  { name: "Coral pink", hex: "#f6717f" },
+];
+
+/** Other spellings of those names a label uses. */
+const NAME_ALIASES: Record<string, string> = {
+  "marine blue": "#0a4a8a",
+  "royal blue": "#2a4fd8",
+  "sky": "#87ceeb",
+  "aqua": "#40e0d0",
+  "grey": "#808080",
+  "gray": "#808080",
+  "light gray": "#c8c8c8",
+  "dark gray": "#404040",
+  "off white": "#f5f0e1",
+  "jade white": "#f2f5f0",
+  "bone white": "#f2ecda",
+  "burnt orange": "#cc5500",
+  "forest green": "#0b4d1f",
+  "lilac": "#c8a8e8",
+};
+
+const NAME_LOOKUP: Record<string, string> = {
+  ...Object.fromEntries(NAMED_COLOURS.map((c) => [c.name.toLowerCase(), c.hex])),
+  ...NAME_ALIASES,
 };
 
 const hex2 = (n: number) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
@@ -49,7 +130,7 @@ export function normalizeColour(value: unknown): string | null {
   if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
   m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/.exec(v);
   if (m) return `#${hex2(+m[1]!)}${hex2(+m[2]!)}${hex2(+m[3]!)}`;
-  return WORDS[v] ?? null;
+  return WORDS[v] ?? NAME_LOOKUP[v.replace(/[\s_-]+/g, " ")] ?? null;
 }
 
 /** How a colour is STORED: a hex spelling (any length, a tag's RGBA, rgb())
@@ -235,4 +316,43 @@ export function coloursFromName(name: unknown): ColourSpec | null {
   if (/\bgradient\b|\bombre\b|\bfade\b/.test(lower)) return { style: "gradient", colours };
   if (/\b(dual|tri|triple|multi|two|three)[- ]?(colou?r|tone)\b|\bcoextrud/.test(lower)) return { style: "multi", colours };
   return null;
+}
+
+// ── Saying a colour in words
+//
+// A person reads "white", never "#FFFFFF". The name is the nearest on NAMED_COLOURS by a perceptual
+// distance (CIE Lab, so a pale pink is not "white" because its channels are close).
+
+function lab(hex: string): [number, number, number] {
+  const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+  const x = (0.4124 * c[0]! + 0.3576 * c[1]! + 0.1805 * c[2]!) / 0.95047;
+  const y = 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const z = (0.0193 * c[0]! + 0.1192 * c[1]! + 0.9505 * c[2]!) / 1.08883;
+  const f = (t: number) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  return [116 * f(y) - 16, 500 * (f(x) - f(y)), 200 * (f(y) - f(z))];
+}
+
+const NAMED_LAB = NAMED_COLOURS.map((c) => ({ name: c.name.toLowerCase(), lab: lab(c.hex) }));
+
+function nearestName(hex: string): string {
+  const l = lab(hex);
+  let best = NAMED_LAB[0]!;
+  let d = Infinity;
+  for (const n of NAMED_LAB) {
+    const e = Math.hypot(n.lab[0] - l[0], n.lab[1] - l[1], n.lab[2] - l[2]);
+    if (e < d) { d = e; best = n; }
+  }
+  return best.name;
+}
+
+/** A colour value in a person's words: "white", "coral pink", "red to orange gradient". A value that names no
+ *  colour ("Sunset") is returned as written; empty gives null. */
+export function nameColour(value: unknown): string | null {
+  if (typeof value !== "string" || !value.trim()) return null;
+  const spec = parseColour(value);
+  if (!spec) return value.trim();
+  const names = spec.colours.map(nearestName);
+  if (spec.style === "solid" || names.length === 1) return names[0]!;
+  const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return spec.style === "gradient" ? `${names[0]} to ${names.at(-1)} gradient` : list;
 }

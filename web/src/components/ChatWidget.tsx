@@ -1637,9 +1637,13 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
    *  that ask as still open: "Print a label for Shelf A" came back as a card
    *  to lend the drill, the request the failed turn had been about (#8738). */
   function saidItFailed(msg: string) {
-    const said = /no provider|not entitled|not available|no_ai/i.test(msg) ? "AI isn't enabled for this workspace yet." : msg;
+    // The server's sentence as it is: it names which reason it was. Read for
+    // words here, a connection that was switched off or refused became "AI
+    // isn't enabled for this workspace yet" (#10072).
     setError(null);
-    setMessages((m) => [...m, { role: "assistant", content: said, failed: true }]);
+    setMessages((m) => [...m, { role: "assistant", content: msg, failed: true }]);
+    // Whatever it was, what this panel believes about AI here is now in doubt.
+    void qc.invalidateQueries({ queryKey: aiAvailabilityKeys.status(activeSlug) });
   }
 
   // On mount (and workspace change): is a turn already running for me? Two

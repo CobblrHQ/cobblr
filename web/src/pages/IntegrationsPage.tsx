@@ -42,6 +42,7 @@ import { FEED_SCROLL } from "../lib/feed";
 import { IntegrationCallRow } from "../components/IntegrationCallRow";
 import { SettingsSection } from "../components/SettingsSection";
 import { errorSentence } from "@cobblr/platform-web";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 export function IntegrationsPage() {
   usePageTitle("Integrations");
@@ -306,10 +307,7 @@ function EmailInSection() {
                 </code>
                 <button
                   type="button"
-                  onClick={async () => {
-                    await navigator.clipboard.writeText(address);
-                    toast.success("Address copied.");
-                  }}
+                  onClick={() => void copySaying(toast, address, "Address copied.")}
                   className="inline-flex items-center gap-1 px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 text-white shrink-0"
                 >
                   <Copy className="h-4 w-4" /> Copy
@@ -497,10 +495,7 @@ function InboundTokenRow({ token }: { token: InboundToken }) {
           <button
             aria-label="Copy URL"
             type="button"
-            onClick={async () => {
-              await navigator.clipboard.writeText(fullUrl);
-              toast.success("URL copied.");
-            }}
+            onClick={() => void copySaying(toast, fullUrl, "URL copied.")}
             className="p-1.5 text-muted hover:text-content dark:hover:text-slate-200 rounded hover:bg-subtle dark:hover:bg-slate-800"
             title="Copy URL"
           >

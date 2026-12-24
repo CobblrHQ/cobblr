@@ -46,8 +46,10 @@ export interface OrderMoney {
   returned_value: number;
   /** Refunds recorded so far. */
   refunded: number;
-  /** What the payments recorded add up to (#8838). */
+  /** What the payments recorded add up to (#8838), with tax_taken_as_paid. */
   paid_amount: number;
+  /** The tax of an order paid in full before its invoice's tax was counted, taken as paid with it. */
+  tax_taken_as_paid: number;
   /** What was received and is still kept: what was paid less what was refunded; 0 when unpaid. */
   kept: number;
   /** Refund owed to the customer and not yet recorded; 0 when nothing is due. */
@@ -66,8 +68,9 @@ const sum = (xs: readonly number[], currency: string) => roundMoneyAmount(xs.red
 
 /** The one answer to "how much?" for an order: the page, the list, the export and the summary all read it.
  *  `payments` are the amounts recorded on the order (#8838); an older caller that has none reads a paid
- *  order as paid in full. */
-export function orderMoney(order: { status: string; paid: boolean; metadata?: Record<string, unknown> }, lines: readonly MoneyLine[], refunds: readonly number[], shopCurrency: string, payments?: readonly number[], taxRate = 0): OrderMoney {
+ *  order as paid in full. `paidBeforeTax` is how much of them was recorded before tax was counted: an
+ *  order that amount covers was paid, and its tax is not asked for now. */
+export function orderMoney(order: { status: string; paid: boolean; metadata?: Record<string, unknown> }, lines: readonly MoneyLine[], refunds: readonly number[], shopCurrency: string, payments?: readonly number[], taxRate = 0, paidBeforeTax = 0): OrderMoney {
   const currency = fieldCurrency(order.metadata, "total", shopCurrency);
   const total = orderTotal(lines, currency);
   const subtotal = total.amount;
@@ -83,16 +86,18 @@ export function orderMoney(order: { status: string; paid: boolean; metadata?: Re
     currency,
   );
   const refunded = sum(refunds, currency);
-  const paid_amount = payments ? sum(payments, currency) : order.paid ? gross : 0;
   const cancelled = order.status === "cancelled";
-  const goodsLeft = Math.max(0, subtotal - returned_value);
-  const net_total = cancelled ? 0 : roundMoneyAmount(goodsLeft + roundMoneyAmount(goodsLeft * rate / 100, currency), currency);
+  const goodsLeft = roundMoneyAmount(Math.max(0, subtotal - returned_value), currency);
+  const taxLeft = roundMoneyAmount(goodsLeft * rate / 100, currency);
+  const net_total = cancelled ? 0 : roundMoneyAmount(goodsLeft + taxLeft, currency);
+  const tax_taken_as_paid = payments && !cancelled && total.impossible === 0 && paidBeforeTax > 0 && roundMoneyAmount(paidBeforeTax, currency) >= goodsLeft ? taxLeft : 0;
+  const paid_amount = payments ? sum([...payments, tax_taken_as_paid], currency) : order.paid ? gross : 0;
   const kept = roundMoneyAmount(Math.max(0, paid_amount - refunded), currency);
   const refund_due = roundMoneyAmount(Math.max(0, paid_amount - refunded - net_total), currency);
   const owed = cancelled ? 0 : roundMoneyAmount(Math.max(0, net_total - kept), currency);
   const adds = total.impossible === 0;
   const state = paid_amount > 0 ? (owed > 0 || !adds ? "part" : "paid") : adds && order.paid && !cancelled && net_total === 0 ? "paid" : "unpaid";
-  return { currency, subtotal, tax_rate: rate, tax, gross, returned_value, refunded, paid_amount, kept, refund_due, net_total, owed, state, impossible_lines: total.impossible };
+  return { currency, subtotal, tax_rate: rate, tax, gross, returned_value, refunded, paid_amount, tax_taken_as_paid, kept, refund_due, net_total, owed, state, impossible_lines: total.impossible };
 }
 
 export type ReturnInput = { line_id?: string | null; qty?: number | null; refund_amount?: number | null; reason?: string | null };
@@ -115,13 +120,17 @@ export async function invoiceTaxRates(db: Kysely<SalesDB>, orderIds: readonly st
   return out;
 }
 
+/** What the payments recorded before tax was counted add up to. */
+export const beforeTax = (payments: ReadonlyArray<{ amount: string; tax_counted: boolean }>): number =>
+  payments.reduce((n, p) => n + (p.tax_counted ? 0 : Number(p.amount)), 0);
+
 async function read(db: Kysely<SalesDB>, orderId: string) {
   const order = await db.selectFrom("sales_orders").select(["id", "status", "paid", "metadata"]).where("id", "=", orderId).executeTakeFirst();
   if (!order) return null;
   const lines = await db.selectFrom("sales_order_items").select(["id", "part_id", "qty", "qty_fulfilled", "qty_returned", "unit_price", "metadata"]).where("order_id", "=", orderId).execute();
   const returns = await db.selectFrom("sales_returns").select(["id", "line_id", "qty", "restocked", "refund_amount"]).where("order_id", "=", orderId).execute();
-  const payments = await db.selectFrom("sales_payments").select(["amount"]).where("order_id", "=", orderId).execute();
-  return { order, lines, returns, payments: payments.map((p) => Number(p.amount)), taxRate: (await invoiceTaxRates(db, [orderId])).get(orderId) ?? 0 };
+  const payments = await db.selectFrom("sales_payments").select(["amount", "tax_counted"]).where("order_id", "=", orderId).execute();
+  return { order, lines, returns, payments: payments.map((p) => Number(p.amount)), paidBeforeTax: beforeTax(payments), taxRate: (await invoiceTaxRates(db, [orderId])).get(orderId) ?? 0 };
 }
 
 /** Record goods coming back and/or a refund. */
@@ -142,7 +151,7 @@ export async function recordReturn(db: Kysely<SalesDB>, orgId: string, userId: s
       if (qty > room) return { ok: false, code: "too_many", message: room > 0 ? `Only ${room} of this line can still come back.` : "Nothing on this line is left to come back: it is not fulfilled, or all of it has already come back." };
     }
 
-    const before = orderMoney(got.order, got.lines, got.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, got.payments, got.taxRate);
+    const before = orderMoney(got.order, got.lines, got.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, got.payments, got.taxRate, got.paidBeforeTax);
     if (refund !== null && refund > 0) {
       if (!(roundMoneyAmount(refund, before.currency) > 0)) return { ok: false, code: "nothing_to_record", message: "Say what came back or how much was refunded." };
       if (!(before.paid_amount > 0)) return { ok: false, code: "nothing_paid", message: "Nothing has been paid on this order, so there is nothing to refund." };
@@ -160,7 +169,7 @@ export async function recordReturn(db: Kysely<SalesDB>, orgId: string, userId: s
       .returning(["id"])
       .executeTakeFirstOrThrow();
     const after = await read(db, orderId);
-    const money = orderMoney(got.order, after!.lines, after!.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, after!.payments, after!.taxRate);
+    const money = orderMoney(got.order, after!.lines, after!.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, after!.payments, after!.taxRate, after!.paidBeforeTax);
     await orderHappened(db, orgId, orderId, { kind: "return", detail: { return_id: row.id, line_id: line?.id ?? null, qty: qty ?? null, restocked, refund: refund ?? null, reason: input.reason?.trim() || null }, by_user: userId });
     return { ok: true, return_id: row.id, restocked, refunded: money.refunded, refund_due: money.refund_due };
   });
@@ -199,8 +208,9 @@ export async function moneyOfOrders(
   const ids = orders.map((o) => o.id);
   const lines = await db.selectFrom("sales_order_items").select(["order_id", "qty", "unit_price", "qty_returned", "metadata"]).where("order_id", "in", ids).execute();
   const refunds = await db.selectFrom("sales_returns").select(["order_id", "refund_amount"]).where("order_id", "in", ids).where("refund_amount", "is not", null).execute();
-  const payments = await db.selectFrom("sales_payments").select(["order_id", "amount"]).where("order_id", "in", ids).execute();
+  const payments = await db.selectFrom("sales_payments").select(["order_id", "amount", "tax_counted"]).where("order_id", "in", ids).execute();
   const rates = await invoiceTaxRates(db, ids);
-  for (const o of orders) out.set(o.id, orderMoney(o, lines.filter((l) => l.order_id === o.id), refunds.filter((r) => r.order_id === o.id).map((r) => Number(r.refund_amount)), shopCurrency, payments.filter((p) => p.order_id === o.id).map((p) => Number(p.amount)), rates.get(o.id) ?? 0));
+  const paidOn = (id: string) => payments.filter((p) => p.order_id === id);
+  for (const o of orders) out.set(o.id, orderMoney(o, lines.filter((l) => l.order_id === o.id), refunds.filter((r) => r.order_id === o.id).map((r) => Number(r.refund_amount)), shopCurrency, paidOn(o.id).map((p) => Number(p.amount)), rates.get(o.id) ?? 0, beforeTax(paidOn(o.id))));
   return out;
 }

@@ -1,3 +1,4 @@
+import { readStockCount } from "@cobblr/platform-contract/stock-count";
 import { errorSentence } from "@cobblr/platform-web";
 import type { RenewalReceiptDraft } from "@cobblr/platform-contract/record-creation";
 import { moneyStorageOf } from "@cobblr/platform-contract/money";
@@ -286,6 +287,11 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
   async function submit(e: FormEvent, anyway = false) {
     e.preventDefault();
     if (barcode.blocked) return;
+    const count = readStockCount(qty, typeof navigator === "undefined" ? undefined : navigator.language);
+    if (count.count === null) {
+      setError("Write a count, such as 200 or about 200.");
+      return;
+    }
     const missing = missingRequired(customFields, meta).map((d) => d.display_label);
     if (missing.length > 0 && !anyway) {
       setAskedMissing(missing);
@@ -304,8 +310,8 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         // An estimate is NOT a quantity. Writing the guess into qty would make
         // it arithmetic downstream (stock levels, reorder points, burn rate),
         // so the count stays 0 and the number goes where it means "roughly".
-        qty: estimated ? 0 : Number(qty) || 0,
-        ...(estimated ? { approximate_qty: Number(qty) || 0 } : {}),
+        qty: estimated || count.estimate ? 0 : count.count,
+        ...(estimated || count.estimate ? { approximate_qty: count.count } : {}),
         unit: unit.trim() || "each",
         category_id: category,
         location_id: locationId || null,
@@ -454,7 +460,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
                   need: fieldNeed("native:qty", { control: "number", label: estimated ? "Roughly how many" : fp.label("qty", PART_FIELD_LABELS.qty) }),
                   node: (
                     <Field label={estimated ? "Roughly how many" : fp.label("qty", PART_FIELD_LABELS.qty)}>
-                      <NumberInput step="any" min="0" value={qty} onChange={(e) => setQty(e.target.value)} className={"input " + fieldPackControlClass} />
+                      <input type="text" inputMode="decimal" autoComplete="off" value={qty} onChange={(e) => setQty(e.target.value)} className={"input " + fieldPackControlClass} />
                     </Field>
                   ),
                 }
@@ -757,7 +763,7 @@ export function CustomFieldInput({
   const inputType = inputTypes[control];
   return (
     <Field label={def.required ? `${def.display_label} *` : def.display_label}>
-      <input
+      <NumberInput
         type={inputType}
         step={control === "number" ? "any" : undefined}
         value={draft}

@@ -368,3 +368,25 @@ export function flagshipBundleTargets(id: string): BundleTarget[] {
   }
   return out;
 }
+
+/** The list a filing into `instance` lands in once the bundle is installed:
+ *  that list, or its child when `instance` is the definitions half of a pair.
+ *  A bundle that makes ONE table answers with it whatever was asked, since a
+ *  skinned default is routed by a made-up name. Null when it makes no such
+ *  list. */
+export function flagshipBundleTargetFor(id: string, instance: string): BundleTarget | null {
+  const targets = flagshipBundleTargets(id);
+  const pis = load().byId.get(id)?.provides_instances ?? [];
+  const child = pis.find((pi) => parentInstanceOf({ instance: String(pi.instance_name ?? ""), parent: pi.parent as ParentedTable["parent"] }) === instance);
+  return (
+    targets.find((t) => t.instance === instance) ??
+    (child ? targets.find((t) => t.instance === String(child.instance_name)) : undefined) ??
+    (targets.length === 1 || !pis.length ? (targets[0] ?? null) : null)
+  );
+}
+
+/** The modules a bundle cannot be installed without. */
+export function requiredModulesOf(id: string): string[] {
+  const requires = (load().byId.get(id) as { requires?: Array<{ module?: unknown }> } | undefined)?.requires;
+  return (Array.isArray(requires) ? requires : []).flatMap((r) => (typeof r?.module === "string" ? [r.module] : []));
+}

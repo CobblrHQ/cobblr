@@ -6,7 +6,7 @@ import { bridgeDisplayName } from "../lib/bridge-choice";
 import { useJobStartReview } from "../features/digifab/startReview";
 import { LaserLayoutPlanner } from "../features/digifab/LaserLayout";
 import { LaserMaterialForm } from "../features/digifab/laserMaterial";
-import { ContributedDetailPanels, FieldPack, fieldNeed, RecordFormModal, changeWorkspaceShape, DragInput, Lightbox, Modal, useToast, useConfirm, usePageTitle, useImageSrc, SecretInput, EntityPhoto, FilePreview, AddressInput, SearchInput, CustomFieldsPanel, NumberField, OnceQuiet, SegmentedChoice } from "@cobblr/platform-web";
+import { AnchoredPopover, ContributedDetailPanels, FieldPack, fieldNeed, RecordFormModal, changeWorkspaceShape, DragInput, Lightbox, Modal, useToast, useConfirm, usePageTitle, useImageSrc, SecretInput, EntityPhoto, FilePreview, AddressInput, SearchInput, CustomFieldsPanel, NumberField, OnceQuiet, SegmentedChoice } from "@cobblr/platform-web";
 // /configuration/digifab — Digital Fabrication. Manage connections to the
 // software that runs your machines (FDM Monster, OctoPrint, …): add one,
 // test it, list its printers, link printers to machines, and run the job
@@ -37,6 +37,7 @@ import { HourRateEditor } from "../features/digifab/HourRate";
 import { textHas } from "@cobblr/platform-contract/search-text";
 import { errorSentence } from "@cobblr/platform-web";
 import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 /** What a Start confirm says: that it starts a machine, and how to stop it. It said a print "can't be stopped
  *  from here" beside a job that offers Pause and Cancel (#6785). */
@@ -557,7 +558,7 @@ function ShareMachinesModal({ slug, edgeConns, onClose }: { slug: string; edgeCo
             <div className="text-[10px] uppercase tracking-widest text-moss-700 dark:text-moss-400">Share link - copy it now, shown once</div>
             <div className="flex items-center gap-2">
               <code className="flex-1 text-[11px] break-all text-content dark:text-mortar-200">{link}</code>
-              <button type="button" onClick={() => { void navigator.clipboard?.writeText(link); toast.success("Copied"); }} className="text-[10px] text-accent hover:underline shrink-0">Copy</button>
+              <button type="button" onClick={() => { void copySaying(toast, link, "Copied"); }} className="text-[10px] text-accent hover:underline shrink-0">Copy</button>
             </div>
           </div>
         ) : (
@@ -1564,6 +1565,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
           ? "Uploaded, but it needs a printer assignment (target matched 0 or many)"
           : `Sent to the farm, tracking to completion${kb}`,
       );
+      if (r.unwatched) toast.info(r.unwatched, { duration: 12_000 });
       invalidate();
     },
     onError: (e) => toast.error(errorSentence(e)),
@@ -2950,14 +2952,7 @@ function PoolMemberAdder({
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<Set<string>>(new Set());
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, [open]);
+  const trigger = useRef<HTMLButtonElement>(null);
 
   const filtered = available.filter((d) => {
     const s = q.trim().toLowerCase();
@@ -2968,16 +2963,19 @@ function PoolMemberAdder({
   const commit = () => { if (sel.size) onAdd([...sel]); setSel(new Set()); setQ(""); setOpen(false); };
 
   return (
-    <div ref={ref} className="relative inline-block">
+    <div className="inline-block">
       <button
+        ref={trigger}
         type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
         className="text-[11px] border border-dashed border-line dark:border-slate-600 rounded bg-transparent px-1.5 py-0.5 text-faint hover:text-accent hover:border-accent"
       >
         + add machines…
       </button>
       {open && (
-        <div className="absolute z-30 mt-1 w-64 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 shadow-lg p-2">
+        <AnchoredPopover anchor={trigger} kind="dialog" onClose={() => setOpen(false)} aria-label="Add machines" data-testid="pool-add-machines" className="w-64 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 shadow-lg p-2">
           <SearchInput autoFocus value={q} onChange={setQ} placeholder="Search machines…" aria-label="Search machines" size="sm" wrapperClassName="mb-1.5" />
           <ul className="max-h-48 overflow-auto space-y-0.5">
             {filtered.length === 0 && <li className="text-[11px] text-faint italic px-1 py-1">No machines</li>}
@@ -3007,7 +3005,7 @@ function PoolMemberAdder({
               Add{sel.size ? ` ${sel.size}` : ""}
             </button>
           </div>
-        </div>
+        </AnchoredPopover>
       )}
     </div>
   );

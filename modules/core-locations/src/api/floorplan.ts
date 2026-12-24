@@ -1,3 +1,4 @@
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import { objectWith } from "@cobblr/platform-contract/ai-output-schemas";
 // Floor plan — the third lens on the locations hierarchy: the same records
 // drawn where they physically stand. See docs/design-decisions/location-floor-plan.md.
@@ -271,14 +272,12 @@ floorplanRouter.post(
       });
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      const noAi =
-        msg.includes("no provider") || msg.includes("not entitled") || msg.includes("not available");
+      const said = aiFailureSaid(e);
+      const noAi = !!said?.noAi;
       res.status(noAi ? 409 : 502).json({
         error: {
           code: noAi ? "no_ai_provider" : "seed_failed",
-          message: noAi
-            ? "No AI provider resolves for this workspace. Draw the plan by hand, or connect AI."
-            : msg,
+          message: said ? `${said.message}${noAi ? " Or draw the plan by hand." : ""}` : msg,
         },
       });
       return;

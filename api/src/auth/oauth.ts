@@ -392,7 +392,13 @@ oauthRouter.post("/oauth/token", async (req, res, next) => {
         return void oauthError(res, 400, "invalid_grant", "This refresh token was already used; the connection has been disconnected.");
       }
       if (row.expires_at < new Date()) return void oauthError(res, 400, "invalid_grant", "The refresh token expired; connect again.");
-      await meta.updateTable("oauth_refresh_tokens").set({ used_at: new Date() }).where("token_hash", "=", row.token_hash).execute();
+      // Spent only if still unspent: of two calls at once, one is a copy.
+      const spent = await meta.updateTable("oauth_refresh_tokens").set({ used_at: new Date() }).where("token_hash", "=", row.token_hash).where("used_at", "is", null).returning("token_hash").executeTakeFirst();
+      // Refused only: two honest calls can race, and a later reuse of a
+      // spent token still disconnects.
+      if (!spent) {
+        return void oauthError(res, 400, "invalid_grant", "This refresh token was already used; try again with the newest one.");
+      }
       return void res.json(await issue(grant));
     }
 

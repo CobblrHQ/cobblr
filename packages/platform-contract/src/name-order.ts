@@ -23,8 +23,12 @@ const NAME_COLUMNS = new Set(["name", "title", "short_name", "display_name"]);
 const bare = (column: string) => column.slice(column.lastIndexOf(".") + 1);
 
 /** A name column, as a sort key that orders the way people count. */
+export function nameValue(value: RawBuilder<string>): RawBuilder<string> {
+  return sql<string>`regexp_replace(lower(${value}), '[[:space:]]+', '', 'g') collate ${sql.id(NAME_COLLATION)}`;
+}
+
 export function byName(column: string): RawBuilder<string> {
-  return sql<string>`${sql.ref(column)} collate ${sql.id(NAME_COLLATION)}`;
+  return nameValue(sql<string>`${sql.ref(column)}`);
 }
 
 /** The sort key for a column a list may be sorted by: a name or title
@@ -38,5 +42,5 @@ export function orderKey(column: string): string | RawBuilder<string> {
  *  compared through the same collation as the ORDER BY, so no page skips a
  *  row or repeats one. */
 export function nameAfter(nameColumn: string, idColumn: string, name: string, id: string): RawBuilder<boolean> {
-  return sql<boolean>`(${byName(nameColumn)}, ${sql.ref(idColumn)}) > (${name}::text collate ${sql.id(NAME_COLLATION)}, ${id})`;
+  return sql<boolean>`(${byName(nameColumn)}, ${sql.ref(idColumn)}) > (${nameValue(sql<string>`${name}::text`)}, ${id})`;
 }

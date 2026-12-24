@@ -18,9 +18,13 @@ import { api, type BundleInstallSummary } from "../lib/api";
 
 /** Install `bundleId` if there is one, and return the instance to file into.
  *
- *  `candidateInstance` is the fallback, used when there is no bundle to install
- *  or when installing failed - right for a bundle that provides a real
- *  instance, and no worse than not trying for one that does not. */
+ *  `candidateInstance` is the list being filed into: with no bundle it is the
+ *  answer, and with one it says WHICH of the bundle's lists, since an app that
+ *  makes nine used to answer with its first (#10073).
+ *
+ *  An install that fails THROWS, in words for the person. Going on with the
+ *  candidate's instance asked for a list that had just not been made, and the
+ *  card then blamed "No instance 'component-packages'" for it. */
 export async function resolveInstanceForFiling(
   slug: string,
   bundleId: string | null | undefined,
@@ -31,14 +35,23 @@ export async function resolveInstanceForFiling(
   onInstalled?: (summary: BundleInstallSummary) => void,
 ): Promise<string | undefined> {
   if (!bundleId) return candidateInstance ?? undefined;
-  try {
-    const res = await api.materializeQuickstart(slug, bundleId, { item_ids: [] });
-    if (res.installed) onInstalled?.(res.installed);
-    return res.instance ?? undefined;
-  } catch {
-    // The confirm that follows fails and is counted. A toast here would say the
-    // same thing a second time.
-    console.error(`[scan] could not install ${bundleId} before filing`);
-    return candidateInstance ?? undefined;
-  }
+  const res = await api.materializeQuickstart(slug, bundleId, { item_ids: [], ...(candidateInstance ? { instance: candidateInstance } : {}) });
+  if (res.installed) onInstalled?.(res.installed);
+  return res.instance ?? undefined;
+}
+
+/** The same for a batch: each list's install runs once, and one that fails is
+ *  that list's rows' reason, never the end of the batch. */
+export function installsForBatch(slug: string, onInstalled?: (summary: BundleInstallSummary) => void) {
+  const done = new Map<string, Promise<string | undefined>>();
+  return (bundleId: string, candidateInstance: string | null | undefined): Promise<string | undefined> => {
+    const key = `${bundleId}::${candidateInstance ?? ""}`;
+    let p = done.get(key);
+    if (!p) {
+      p = resolveInstanceForFiling(slug, bundleId, candidateInstance, onInstalled);
+      p.catch(() => undefined);
+      done.set(key, p);
+    }
+    return p;
+  };
 }

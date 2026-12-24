@@ -136,6 +136,8 @@ export function ReceiptSourceViewer({
     <OverlayLayer
       ref={layerRef}
       className="z-[130] bg-black/85 backdrop-blur-sm flex flex-col"
+      // Everything in it starts under the clock and the notch, not behind them.
+      style={{ paddingTop: "var(--inset-top)" }}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -145,7 +147,7 @@ export function ReceiptSourceViewer({
       {/* What the document is, by name ("Email from eBay, Aug 12"): the
           caller names it, never a file name the platform made up (#4581). */}
       {filename && (
-        <div data-testid="receipt-viewer-name" onClick={(e) => e.stopPropagation()} className="absolute left-4 sm:left-6 right-16 top-4 truncate text-sm font-medium text-white">
+        <div data-testid="receipt-viewer-name" onClick={(e) => e.stopPropagation()} className="absolute left-4 sm:left-6 right-16 truncate text-sm font-medium text-white" style={{ top: "calc(var(--inset-top) + 1rem)" }}>
           {filename}
         </div>
       )}

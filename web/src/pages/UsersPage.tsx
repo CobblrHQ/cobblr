@@ -6,6 +6,7 @@
 // ONCE. We render it in a "copy this and hand it off" card the
 // admin can leave open until they've shared it.
 
+import { useOwnProof } from "../components/OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +17,7 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
 import { SignInTheirPhone } from "../components/SignInTheirPhone";
 import { ORG_ROLES, ORG_ROLE_BLURB, type OrgRoleName } from "@cobblr/platform-contract/org-roles";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 // From the vocabulary. This union used to be typed out and had lost "editor",
 // so the one screen that creates users could not create one.
@@ -47,9 +49,11 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
     queryFn: () => api.listPermissionMatrix(activeSlug),
   });
 
+  const proof = useOwnProof();
   const create = useMutation({
-    mutationFn: () =>
+    mutationFn: (current_password?: string) =>
       api.adminCreateUser(activeSlug, {
+        current_password,
         ...(emailInput.trim() ? { email: emailInput.trim() } : {}),
         ...(usernameInput.trim() ? { username: usernameInput.trim() } : {}),
         display_name: nameInput.trim(),
@@ -69,13 +73,15 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       setRoleInput("member");
       setOpen(false);
     },
-    onError: (e: unknown) =>
-      toast.error(errorSentence(e, "Couldn't create")),
+    onError: (e: unknown) => {
+      if (proof.ask(e, (password) => create.mutate(password))) return;
+      toast.error(errorSentence(e, "Couldn't create"));
+    },
   });
 
   const regen = useMutation({
-    mutationFn: (user_id: string) => api.adminRegenPassword(activeSlug, user_id),
-    onSuccess: (res, user_id) => {
+    mutationFn: (v: { user_id: string; password?: string }) => api.adminRegenPassword(activeSlug, v.user_id, v.password),
+    onSuccess: (res, { user_id }) => {
       const m = (members.data?.members ?? []).find((x) => x.id === user_id);
       setTempPassword({
         email: m?.email,
@@ -85,14 +91,16 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       });
       toast.success("Temp password generated.");
     },
-    onError: (e: unknown) =>
-      toast.error(errorSentence(e, "Couldn't reset")),
+    onError: (e: unknown, v) => {
+      if (proof.ask(e, (password) => regen.mutate({ user_id: v.user_id, password }))) return;
+      toast.error(errorSentence(e, "Couldn't reset"));
+    },
   });
 
   function submit(e: FormEvent) {
     e.preventDefault();
     if ((!emailInput.trim() && !usernameInput.trim()) || !nameInput.trim()) return;
-    create.mutate();
+    create.mutate(undefined);
   }
 
   return (
@@ -161,11 +169,11 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
                       <Smartphone size={11} /> Sign in their phone
                     </button>
                   )}
-                  {m.can_set_password ? (
+                  {m.id === user?.id ? null : m.can_set_password ? (
                     <button
                       type="button"
                       disabled={regen.isPending}
-                      onClick={() => regen.mutate(m.id)}
+                      onClick={() => regen.mutate({ user_id: m.id })}
                       className="text-[10px] uppercase tracking-widest text-faint hover:text-accent transition inline-flex items-center gap-1"
                       title="Generate a new temp password for this user"
                     >
@@ -267,6 +275,8 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
         </form>
       </Modal>
 
+      {proof.prompt}
+
       <Modal
         open={!!tempPassword}
         onClose={() => setTempPassword(null)}
@@ -292,8 +302,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard.writeText(tempPassword.temp_password);
-                  toast.success("Copied.");
+                  void copySaying(toast, tempPassword.temp_password, "Copied.");
                 }}
                 className="inline-flex items-center gap-1 px-2 py-1 text-xs rounded text-accent hover:text-accent"
               >

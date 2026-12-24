@@ -47,6 +47,43 @@ export const FAILURE_READER_ID = "failure-watch";
 // climb from 0 past a 0.6 threshold.
 const EWM_ALPHA = 0.4;
 
+// ── when the watch rings (#10032) ─────────────────────────────────────────────
+// Measured on 2085 pictures of 11 real prints: the model jumps (0.94, 0.76, 0.02, 0.65, 0.95 in a row on a
+// loose part), and a clamp or small parts score 0.5 to 0.8 for their first layers while they are fine.
+// So one picture never rings, a few layers of a clamp never ring, and a real failure rings on its second bad
+// picture, which a short burst of looks makes about half a minute.
+/** A picture at or over this looks like a failure. */
+export const BAD_PICTURE = 0.75;
+/** In the first layers a print is held to a stricter line: this many of the last 6 pictures at or over EARLY_BAD. */
+export const EARLY_LAYERS = 15;
+export const EARLY_BAD = 0.8;
+export const EARLY_NEEDS = 3;
+/** Past the first layers: this many of the last 4 pictures at or over BAD_PICTURE. */
+export const BAD_NEEDS = 2;
+export const RECENT_KEPT = 6;
+/** One picture over this asks for a short burst of looks, so the second opinion arrives in seconds, not minutes. */
+export const LOOK_AGAIN_AT = 0.6;
+export const BURST_SEC = 10;
+
+export interface Fold { score: number; recent: number[]; rings: "early" | "pattern" | "smoothed" | null }
+
+/** The line a picture has to reach to count: the rule's own, or the owner's threshold when that is stricter. */
+const line = (floor: number, threshold: number) => Math.max(floor, threshold);
+
+/** PURE. Fold one picture's probability into the print's state and say whether the watch rings.
+ *  An unknown layer is not "early": a printer that does not say its layer is watched by the ordinary rule. */
+export function foldPicture(i: { score: number; recent: number[]; probability: number; layer: number | null | undefined; threshold: number }): Fold {
+  const recent = [...i.recent, i.probability].slice(-RECENT_KEPT);
+  const early = typeof i.layer === "number" && Number.isFinite(i.layer) && i.layer < EARLY_LAYERS;
+  if (early) {
+    const rings = recent.filter((p) => p >= line(EARLY_BAD, i.threshold)).length >= EARLY_NEEDS ? "early" : null;
+    return { score: i.score, recent, rings };
+  }
+  const score = ewmUpdate(i.score, i.probability);
+  const rings = recent.slice(-4).filter((p) => p >= line(BAD_PICTURE, i.threshold)).length >= BAD_NEEDS ? "pattern" : crossed(score, i.threshold) ? "smoothed" : null;
+  return { score, recent, rings };
+}
+
 // ── pure helpers (unit-tested) ───────────────────────────────────────────────
 export function ewmUpdate(prev: number, p: number, alpha = EWM_ALPHA): number {
   const x = Math.max(0, Math.min(1, p));
@@ -275,6 +312,7 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
   const sameJob = prev?.job_key === picture.printKey;
   let score = sameJob ? Number(prev!.score) : 0;
   let samples = sameJob ? Number(prev!.samples) : 0;
+  const recent = sameJob ? String(prev!.recent ?? "").split(",").filter(Boolean).map(Number).filter(Number.isFinite) : [];
   let pausedAt = sameJob ? prev!.paused_at : null;
   let trippedAt = sameJob ? prev!.tripped_at ?? null : null;
   let pauseFailedAt = sameJob ? prev!.pause_failed_at ?? null : null;
@@ -283,13 +321,18 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
 
   const res = await actions.detect(db, picture, cfg);
   const now = new Date();
+  let rings: Fold["rings"] = null;
+  let kept = recent;
   if (res) {
-    score = ewmUpdate(score, res.probability);
+    const f = foldPicture({ score, recent, probability: res.probability, layer: picture.print.layer, threshold: cfg.threshold });
+    score = f.score;
+    kept = f.recent;
+    rings = f.rings;
     samples += 1;
   }
 
-  // The alert depends on the score alone: auto-pause decides only whether a pause is also sent.
-  const justTripped = !trippedAt && !!res && crossed(score, cfg.threshold);
+  // The alert depends on the pictures alone: auto-pause decides only whether a pause is also sent.
+  const justTripped = !trippedAt && !!res && !!rings;
   if (justTripped) trippedAt = now;
   // A pause that did not arrive is asked again on the next picture; the job is "paused" only when the printer was paused.
   let pausedNow = false;
@@ -328,7 +371,7 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
     }
   }
 
-  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? null, last_source: res?.source ?? null, paused_at: pausedAt, tripped_at: trippedAt, pause_failed_at: pauseFailedAt, last_sample_at: now, watch_at: now, updated_at: now };
+  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? null, recent: kept.join(",") || null, last_source: res?.source ?? null, paused_at: pausedAt, tripped_at: trippedAt, pause_failed_at: pauseFailedAt, last_sample_at: now, watch_at: now, updated_at: now };
   await db
     .insertInto("digifab_failure_watch")
     .values({ connection_id: connId, device_id: deviceId, ...row })
@@ -356,10 +399,13 @@ export function failureReader(actions: FailureActions = productionActions): Came
       const switches = await printerWatchSwitches(db);
       const watched = watchState({ cfg, printerSwitch: switches.get(`${connId}:${deviceId}`) ?? null, camera: camera ? { state: camera.state as "found" | "none" | "unknown" } : null, ownedByDetector: owned });
       if (!watched.watching || owned) return null;
-      // Once it has tripped on this print there is nothing more to look for.
+      // Once it has paused this print there is nothing more to look for. With pausing off the print goes on, and so
+      // do the pictures (the alert is not repeated and nothing is scored: watchPicture returns early).
       const feed = await db.selectFrom("digifab_camera_feed").select("print_key").where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
-      const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at", "tripped_at"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
-      if (w?.tripped_at && (w.paused_at || !cfg.auto_pause) && feed?.print_key && w.job_key === feed.print_key) return null;
+      const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at", "tripped_at", "last_probability"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
+      if (w?.tripped_at && w.paused_at && feed?.print_key && w.job_key === feed.print_key) return null;
+      // One picture that looks bad: look again in seconds, so the second opinion does not wait a whole interval.
+      if (w && !w.tripped_at && feed?.print_key && w.job_key === feed.print_key && w.last_probability != null && Number(w.last_probability) >= LOOK_AGAIN_AT) return Math.min(cfg.sample_interval_sec, BURST_SEC);
       return cfg.sample_interval_sec;
     },
     accept: (db, picture) => watchPicture(db, picture, actions),

@@ -17,7 +17,7 @@ import { normalizeGrouping } from "@cobblr/platform-contract/grouped-list";
 import { toCsv } from "@cobblr/platform-contract/csv";
 import { columnLabel, isWritableCustomField, isWritableNativeField } from "@cobblr/platform-contract/record-columns";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
-import { quantityWithUnit, SYSTEM_VIEWER, type EntityListQuery, type ResolvedEntity } from "@cobblr/platform-contract";
+import { placePaths, quantityWithUnit, SYSTEM_VIEWER, type EntityListQuery, type ResolvedEntity } from "@cobblr/platform-contract";
 import { currentVia } from "../lib/request-context.js";
 import { dayForPerson } from "./person-day.js";
 import { rowsInTheirDays } from "./instants-as-days.js";
@@ -108,7 +108,10 @@ export async function exportColumns(
       },
     });
   }
-  if (has("location_id") && shown("location_id")) all.push({ label: "Location", field: "location_id", cell: field("location_name") });
+  if (has("location_id") && shown("location_id")) {
+    const paths = await placePaths(orgId, viewer);
+    all.push({ label: "Location", field: "location_id", cell: (row) => paths.get(String(row.fields.location_id)) ?? field("location_name")(row) });
+  }
   if (has("category_id") && shown("category_id")) all.push({ label: "Category", field: "category_id", cell: field("category_name") });
   // A field already a column (Quantity above) is not a second one: a machine's
   // file had two Quantity columns, and a spreadsheet maps one header once (#7631).

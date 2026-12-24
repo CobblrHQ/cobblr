@@ -29,6 +29,8 @@ const VENDOR_EXEMPT = new Set([
   "openai.ts",
   "openrouter.ts",
   "google-ai-studio.ts",
+  // One vendor by definition: a person's own Claude plan.
+  "claude-helper.ts",
 ]);
 
 // Specific hosted-AI products/marketing that must never appear in a GENERIC

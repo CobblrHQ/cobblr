@@ -29,7 +29,7 @@ export function register(): void {
     label: "OpenAI",
     company: "OpenAI",
     describeCredentials: () => ({
-      api_key: { label: "OpenAI API key (sk-…)", secret: true },
+      api_key: { label: "OpenAI API key (sk-…)", secret: true, starts_with: ["sk-"] },
     }),
     capabilities: SUPPORTED,
     modelCatalog: openAiCatalog,
@@ -55,6 +55,7 @@ export function register(): void {
               "content-type": "application/json",
               authorization: `Bearer ${apiKey}`,
             },
+            model: ctx.model,
             body: JSON.stringify({ model: ctx.model, input: text }),
           });
           if (!res.ok) throw failed(res.status, await res.text());
@@ -135,6 +136,7 @@ export function register(): void {
                 "content-type": "application/json",
                 authorization: `Bearer ${apiKey}`,
               },
+              model: String(b.model),
               body: JSON.stringify(b),
             }),
           );

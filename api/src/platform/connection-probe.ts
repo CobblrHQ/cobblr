@@ -7,6 +7,8 @@
 // through its owner's edge agent), so "no credentials, nothing to test" read
 // every bridge as Unverified forever, however well it answered.
 
+import { connectionTestSaid } from "@cobblr/platform-contract/ai-verify";
+import type { CredentialDoor } from "@cobblr/platform-contract/provider-reason";
 import { verificationOf, type ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
 import * as connectionProviders from "./connections.js";
 import { meta } from "../db/meta.js";
@@ -29,7 +31,10 @@ export async function probeConnection(
   kind: string | null,
   credentials: Record<string, unknown>,
   userId: string,
+  orgId: string | null,
   credentialId?: string,
+  /** Where the key is while this is said: the form of a save, or the account. */
+  door: CredentialDoor = "personal",
 ): Promise<ConnectionVerification | null> {
   const testable = connectionProviders.canTest(providerId, kind);
   if (testable === null) return null;
@@ -37,18 +42,18 @@ export async function probeConnection(
   const model = typeof credentials.model === "string" && credentials.model.trim() ? credentials.model.trim() : null;
   const started = Date.now();
   try {
-    const probe = await connectionProviders.testConnection(providerId, kind, credentials, { userId, ...(credentialId ? { credentialId } : {}) });
-    return verificationOf(probe, model, new Date(), Date.now() - started);
+    const probe = await connectionProviders.testConnection(providerId, kind, credentials, { userId, orgId, ...(credentialId ? { credentialId } : {}) });
+    return verificationOf(!kind || kind === "ai-provider" ? connectionTestSaid(probe, door) : probe, model, new Date(), Date.now() - started);
   } catch (err) {
     return verificationOf({ ok: false, reason: "unknown", error: (err as Error)?.message }, null, new Date(), Date.now() - started);
   }
 }
 
 /** Test one stored connection and keep the verdict on it. */
-export async function testStoredConnection(userId: string, id: string): Promise<ConnectionVerification | null> {
+export async function testStoredConnection(userId: string, id: string, orgId: string | null): Promise<ConnectionVerification | null> {
   const stored = await storedUserCredentials(userId, id);
   if (!stored) return null;
-  const verification = (await probeConnection(stored.provider_id, stored.kind, stored.credentials, userId, id)) ?? {
+  const verification = (await probeConnection(stored.provider_id, stored.kind, stored.credentials, userId, orgId, id)) ?? {
     state: "unverified" as const,
     at: new Date().toISOString(),
     message: "This provider is not available on this server.",
@@ -88,7 +93,8 @@ export async function reverifyBridgeConnections(
   const done: string[] = [];
   for (const r of riding) {
     try {
-      const v = await (opts.test ?? testStoredConnection)(userId, r.id);
+      // Nobody is in a workspace here: their own bridge is the one that just came back.
+      const v = await (opts.test ?? testStoredConnection)(userId, r.id, null);
       if (v) done.push(r.id);
       console.log(`[connections] bridge back online: re-tested ${r.id.slice(0, 8)}… → ${v?.state ?? "gone"}`);
     } catch (err) {

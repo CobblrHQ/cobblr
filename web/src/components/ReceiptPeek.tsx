@@ -10,8 +10,8 @@
 // The thumbnail is an authed core-files reference fetched to a blob: URL, the
 // same way every other image on the page is, so a plain <img src> - which
 // carries no bearer - is never used.
-import { useState, type ReactNode } from "react";
-import { useImageSrc } from "@cobblr/platform-web";
+import { useRef, useState, type ReactNode } from "react";
+import { AnchoredPopover, useImageSrc } from "@cobblr/platform-web";
 import { api } from "../lib/api";
 
 export function ReceiptPeek({
@@ -40,6 +40,7 @@ export function ReceiptPeek({
   wrapClassName?: string;
 }) {
   const [hover, setHover] = useState(false);
+  const wrap = useRef<HTMLSpanElement>(null);
   // Fetched on hover only: the panel can list a dozen receipts, and a dozen
   // authed image fetches on mount for pictures nobody asked to see is the
   // wrong default.
@@ -47,7 +48,8 @@ export function ReceiptPeek({
   if (!fileId) return <>{children}</>;
   return (
     <span
-      className={`relative inline-flex ${wrapClassName}`}
+      ref={wrap}
+      className={`inline-flex ${wrapClassName}`}
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
@@ -55,6 +57,8 @@ export function ReceiptPeek({
         type="button"
         onClick={(e) => {
           e.stopPropagation();
+          // A finger's tap hovers first: the picture would arrive over the viewer.
+          setHover(false);
           onOpen(fileId);
         }}
         title={title ?? "Open the receipt"}
@@ -64,14 +68,17 @@ export function ReceiptPeek({
         {children}
       </button>
       {hover && src && (
-        <span
+        <AnchoredPopover
+          anchor={wrap}
+          onClose={() => setHover(false)}
+          kind="look"
           role="img"
           aria-label="Receipt preview"
-          className="pointer-events-none absolute left-0 top-full z-30 mt-1 rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-1 shadow-lg"
+          className="rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-1 shadow-lg"
         >
           {/* photo-frame: a receipt document previewed at its own shape, not an item photo */}
-          <img src={src} alt="" className="block max-h-56 w-auto max-w-[14rem] rounded" />
-        </span>
+          <img src={src} alt="" className="block max-h-56 w-auto max-w-[min(14rem,calc(100vw-4rem))] rounded" />
+        </AnchoredPopover>
       )}
     </span>
   );

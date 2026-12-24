@@ -23,6 +23,7 @@
 // Cobb, so Cobb replying to Cobb is impossible by construction rather than by a
 // guard somebody can later delete.
 
+import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { fanOutComment } from "./after-comment.js";
@@ -248,8 +249,11 @@ export function registerCobbWorker(): void {
       // silent non-answer looks like a broken feature, and the person who asked
       // has no way to tell whether to try again.
       const why = e instanceof Error ? e.message : String(e);
+      const said = aiFailureSaid(e);
       await fail(
-        /consent|not connected|no provider|no ai/i.test(why)
+        said
+          ? `Cobb could not answer. ${said.message}`
+          : /consent|not connected/i.test(why)
           ? "Cobb could not answer: whoever asked has no assistant connected, or has not granted it permission to read this workspace."
           : "Cobb could not answer just now.",
       );

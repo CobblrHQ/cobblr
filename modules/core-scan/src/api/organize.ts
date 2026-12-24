@@ -26,9 +26,9 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { bulkDoubt } from "../services/bulk-doubt.js";
 import { BundleInstaller, fileThroughConfirm, topCandidate, type FilingOutcome } from "../services/file-through-confirm.js";
-import { liveTablesOf, withResolvedOffers } from "../services/resolve-offers.js";
+import { liveTablesOf, needsOffers, withResolvedOffers } from "../services/resolve-offers.js";
 import { destinationTables } from "../services/destination.js";
-import { assembleScanMenu } from "../services/matchmaker.js";
+import { assembleScanMenu, offeredTables } from "../services/matchmaker.js";
 import { withPersonName } from "../services/user-name.js";
 import { filingKindFor, INTERNAL_API, servedItemName } from "./inbox.js";
 import { isJunkName } from "../services/enrich.js";
@@ -737,13 +737,13 @@ organizeRouter.post(
         // reported with the reason, never called filed.
         if (stampedIds.length > 0 && door) {
           const liveNow = await liveTablesOf(ctx.org.id);
-          const rows = (
-            await db
-              .selectFrom("core_scan_inbox_items")
-              .select(["id", "quantity", ...SCAN_TRIAGE_COLUMNS])
-              .where("id", "in", stampedIds)
-              .execute()
-          ).map((r) => withPersonName(withResolvedOffers(r, liveNow)));
+          const stored = await db
+            .selectFrom("core_scan_inbox_items")
+            .select(["id", "quantity", ...SCAN_TRIAGE_COLUMNS])
+            .where("id", "in", stampedIds)
+            .execute();
+          const offers = token && needsOffers(stored, liveNow) ? await offeredTables(INTERNAL_API, ctx.org.slug, token, ctx.org.id) : [];
+          const rows = stored.map((r) => withPersonName(withResolvedOffers(r, liveNow, offers)));
           for (const id of stampedIds) {
             const r = rows.find((x) => x.id === id);
             if (!r) continue;

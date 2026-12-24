@@ -19,6 +19,7 @@ import { SyncAsks, SyncRuleSelect } from "../components/SyncAsks";
 import { CONFLICT_POLICY_LABELS } from "@cobblr/platform-contract/sync-merge";
 import { errorSentence } from "@cobblr/platform-web";
 import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
+import { copySaying } from "@cobblr/platform-web/copy-text";
 
 type PlanAction = "create" | "update" | "link" | "unchanged" | "delete" | "ask";
 const ACTION_LABEL: Record<PlanAction, string> = {
@@ -1035,7 +1036,7 @@ function SyncConnectionCard({ conn, onChange, nested }: { conn: SyncConnection; 
         <div className="text-[10px] text-faint">
           <span className="uppercase tracking-widest">Live webhook</span>{" "}
           <code className="font-mono text-muted dark:text-slate-400 break-all">{webhookUrl}</code>{" "}
-          <button onClick={() => void navigator.clipboard.writeText(webhookUrl).then(() => toast.success("Copied"))} className="text-accent hover:underline">
+          <button onClick={() => void copySaying(toast, webhookUrl, "Copied")} className="text-accent hover:underline">
             copy
           </button>
         </div>

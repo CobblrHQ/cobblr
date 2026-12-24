@@ -48,6 +48,11 @@ Correcting only the tailnet part keeps the node, so `docker compose up -d caddy`
 is the whole fix. Changing the first part makes a new node and asks for
 approval again. Full walkthrough: https://docs.cobblr.xyz/self-hosting/install
 
+## AI with your Claude subscription (optional)
+
+Your own Claude plan can be the AI, through one extra container that is off
+unless you ask: [four steps](../../../SELF_HOSTING.md#ai-with-your-claude-subscription-optional).
+
 ## Update
 
 ```bash

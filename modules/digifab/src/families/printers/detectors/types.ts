@@ -9,6 +9,16 @@
 import type { MachineDriver } from "../../../drivers/types.js";
 import type { DetectorManifest } from "./manifest.js";
 
+/** One call to an outside detector by a wire that is not this server's own network (a workspace bridge).
+ *  `path` is under the connection's address and comes from the detector's manifest, never from a person. */
+export type DetectorWire = (req: {
+  method: string;
+  path: string;
+  headers: Record<string, string>;
+  body?: { bytes: Uint8Array; contentType: string };
+  timeoutMs: number;
+}) => Promise<{ status: number; json: unknown }>;
+
 /** Everything a detector might need to produce one reading. Fields are lazy /
  *  nullable so a package uses only what its shape requires. */
 export interface DetectorContext {
@@ -25,7 +35,7 @@ export interface DetectorContext {
   /** The remote camera id this device maps to inside a camera-watcher service. */
   cameraId: string | null;
   /** The external detector connection (base URL + token), for manifest packages. */
-  connection: { baseUrl: string; apiKey: string | null } | null;
+  connection: { baseUrl: string; apiKey: string | null; wire?: DetectorWire | undefined } | null;
 }
 
 export interface DetectorPackage {

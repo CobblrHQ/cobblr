@@ -14,7 +14,6 @@ import { platform, countOf } from "@cobblr/platform-contract";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
 import { matchesScanFacet, SCAN_TRIAGE_FACETS, type ScanTriageFacet, type ScanTriageRow, DESTINATION_KEY, KEEP_SEPARATE_KEY, SCANNED_TOO_KEY, scanKeepSeparateStamp, type StoredDestination, scanRebuy, scanTrackedMatch } from "@cobblr/platform-contract/scan-triage";
 import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
-import { withResolvedOffers } from "../../services/resolve-offers.js";
 import { asyncHandler, badBody, requireRole } from "../util.js";
 import { refreshCatalogImageByName } from "../../services/enrich-photo.js";
 import { rechoosePictureForColour, withholdContradictedPicture } from "../../services/withhold-picture.js";
@@ -35,7 +34,7 @@ import { displayName } from "@cobblr/platform-contract/display-identity";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { catalogCandidatesFor } from "../../services/catalog-match.js";
-import { INTERNAL_API, TRIAGE_SCAN_CAP, asTheCardReadsIt, containerKindsFor, destinationTablesFor, liveTablesFor, matchItem, scanViewerFor, served, storedCandidateList, titleFormatFor, topCandidateCategory, withDestination, withGroupImages, withHeld, withTitle } from "./shared.js";
+import { INTERNAL_API, TRIAGE_SCAN_CAP, asTheCardReadsIt, asTheyStandFor, containerKindsFor, destinationTablesFor, liveTablesFor, matchItem, refusedList, scanViewerFor, served, storedCandidateList, titleFormatFor, topCandidateCategory, withDestination, withGroupImages, withHeld, withTitle } from "./shared.js";
 
 export const listRouter = Router({ mergeParams: true });
 
@@ -528,6 +527,13 @@ listRouter.patch(
     }
     const parsed = PatchBody.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
+    // A pick is a list that is here, or one an app would make: a stored pick
+    // of anything else is a card promising a list nobody has (#10073).
+    const noSuchList = parsed.data.destination ? await refusedList(req, parsed.data.destination) : null;
+    if (noSuchList) {
+      res.status(409).json({ error: { code: "list_not_here", message: noSuchList } });
+      return;
+    }
     const patch: Record<string, unknown> = { updated_at: new Date() };
     if (parsed.data.quantity !== undefined) patch.quantity = parsed.data.quantity;
     if (parsed.data.name !== undefined) {
@@ -972,11 +978,12 @@ export async function servedAll<T extends ScanTriageRow & {
   suggested_metadata?: unknown;
 }>(req: Request, rows: T[]): Promise<Array<T & { needs_review: boolean; waiting_days: number | null; group_image_file_id: string | null }>> {
   const live = await liveTablesFor(req);
+  const standing = await asTheyStandFor(req, rows);
   const containers = await containerKindsFor(req);
   const format = titleFormatFor(req);
   const tables = await destinationTablesFor(req);
   const viewer = await scanViewerFor(req);
-  return (await withGroupImages(req, rows)).map((r, i) => withHeld(withDestination(withTitle(withResolvedOffers(r, live), containers, format), rows[i]!, tables, live), viewer));
+  return (await withGroupImages(req, standing)).map((r, i) => withHeld(withDestination(withTitle(r, containers, format), standing[i]!, tables, live), viewer));
 }
 
 // ──────────────────────── POST /inbox/combine ───────────────────────

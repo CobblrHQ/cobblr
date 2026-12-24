@@ -3,7 +3,7 @@
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
 import { observedPrintStarted } from "../../../bed-state.js";
-import { noteObservedEnd } from "../../../observed-end.js";
+import { closeOpenObservedPrints, noteObservedEnd } from "../../../observed-end.js";
 
 export interface ObservedTransition {
   /** The state this printer was last seen in (undefined: first report since the process started). */
@@ -20,6 +20,11 @@ export interface ObservedTransition {
 export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, t: ObservedTransition): Promise<"started" | "ended" | null> {
   const { prev, newState, file } = t;
   if (newState === "printing" && t.prev !== "printing") {
+    // A printer that was idle, finished or failed and now prints is a NEW print: an older one still open
+    // was never closed, and the new one must not be folded into it. A resume from pause, and a first
+    // report after a restart (no previous state), are the same print and stay deduped below.
+    const newPrint = t.prev !== undefined && t.prev !== "printing" && t.prev !== "paused";
+    const replaced = newPrint ? await closeOpenObservedPrints(db, connId, serial, t.prev === "failed" ? "failed" : "finished", new Date()).catch(() => 0) : 0;
     // Record the print IN PROGRESS now (ended_at null) so an externally-started
     // job shows in the list while it runs — deduped against an already-open row.
     const open = await db
@@ -40,7 +45,7 @@ export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: str
         .catch((e) => { console.warn(`[digifab] observed-print start insert failed (${serial}):`, (e as Error).message); return undefined; }))?.id;
     }
     // A print Cobblr did not start goes through the same bed states as one it did (bed-state.ts).
-    if (startedId) await observedPrintStarted(db, { connectionId: connId, deviceId: serial }, startedId).catch((e) => console.warn(`[digifab] bed state (${serial}):`, (e as Error).message));
+    if (startedId) await observedPrintStarted(db, { connectionId: connId, deviceId: serial }, startedId, { supersede: replaced > 0 }).catch((e) => console.warn(`[digifab] bed state (${serial}):`, (e as Error).message));
     return "started";
   } else if ((newState === "completed" || newState === "failed") && (t.prev === "printing" || t.prev === "paused")) {
     // Close the open in-progress row if one exists; else insert a terminal row.

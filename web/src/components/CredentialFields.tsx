@@ -1,12 +1,17 @@
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
+import { anothersKey, anothersKeySentence, type KeyedProvider, type KeyOwner } from "@cobblr/platform-contract/ai-keys";
 import { serverAddressToSave } from "@cobblr/platform-contract/typed-link";
 import { CredentialInput } from "./CredentialInput";
+import { useHosted } from "../lib/useHosted";
+import { isOwnAddress, ownAddressSentence } from "@cobblr/platform-contract/address-reach";
 import { useCredentialCheck, type CredentialScope } from "./useCredentialCheck";
 import { groupModels, displayModel } from "../lib/modelGroups";
 
 export interface CredentialFieldDef {
   label: string;
   secret?: boolean;
+  /** How this provider's own keys start (platform-contract ai-keys). */
+  starts_with?: string[];
   format?: "uri";
   choices?: { value: string; label: string }[];
 }
@@ -27,12 +32,21 @@ export function credentialsToSave(fields: Record<string, CredentialFieldDef>, cr
   return out;
 }
 
+/** localhost typed for a local AI. On a self-hosted box it is the app's own
+ *  container (#10076); on the hosted app it says nothing the check does not. */
+function OwnAddressNote({ address }: { address: string }) {
+  if (useHosted()) return null;
+  return <p data-testid="own-address-hint" className="mt-1 text-xs text-amber-700 dark:text-amber-400">{ownAddressSentence(address)}</p>;
+}
+
 export function CredentialFields({
   fields,
   creds,
   onChange,
   scope,
   providerId,
+  providers,
+  onUseFor,
   selectClassName = "w-full px-2 py-1.5 text-sm rounded border dark:border-slate-700 bg-surface dark:bg-slate-900",
   hintFor,
   noteFor,
@@ -43,6 +57,12 @@ export function CredentialFields({
   onChange: (key: string, value: string) => void;
   scope: CredentialScope;
   providerId: string;
+  /** Every provider the form could be for: what recognises a key that belongs
+   *  to another one, which is then never sent to this one (#10071). */
+  providers: readonly KeyedProvider[];
+  /** Turn the form into the key's own provider, keeping the key. Absent where
+   *  the provider is settled (an existing connection's edit). */
+  onUseFor?: (owner: KeyOwner, key: string) => void;
   selectClassName?: string;
   /** e.g. the bridge-transit hint, which differs between workspace and personal. */
   hintFor?: (key: string, value: string) => ReactNode;
@@ -53,6 +73,16 @@ export function CredentialFields({
   // A bare <label> next to a <select> is not attached to it: clicking it focuses
   // nothing and a screen reader announces an unlabelled control.
   const uid = useId();
+  const owner = anothersKey(providers, providerId, creds);
+  const here = providers.find((p) => p.id === providerId)?.label ?? "this provider";
+  // A key carried over to its own provider is checked there at once. After
+  // useCredentialCheck's own effect, which clears the old provider's verdict.
+  const carried = useRef<Record<string, string> | null>(null);
+  useEffect(() => {
+    if (!carried.current) return;
+    run(carried.current, { delayMs: 0 });
+    carried.current = null;
+  }, [providerId, run]);
 
   return (
     <>
@@ -142,15 +172,43 @@ export function CredentialFields({
                   return;
                 }
                 const { model: _m, ...secrets } = next;
+                if (anothersKey(providers, providerId, next)) {
+                  reset();
+                  return;
+                }
                 run(secrets);
               }}
             />
           )}
+          {/* Through a bridge, localhost is the bridge's own machine and is right. */}
+          {key === "base_url" && isOwnAddress(creds[key] ?? "") && !(creds.transit ?? "").startsWith("bridge") && <OwnAddressNote address={creds[key]!} />}
         </div>
       ))}
       {/* One verdict for the whole form: the check covers every credential together,
           so printing it under each field would repeat the same sentence. */}
-      {check.state !== "idle" && (
+      {owner && (
+        <div role="alert" className="rounded border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 space-y-2 text-sm text-content dark:text-mortar-100">
+          <p>
+            {anothersKeySentence(owner, here)}
+            {!onUseFor && ` This connection is for ${here}: add ${owner.label} as a new one.`}
+          </p>
+          {onUseFor && (
+            <button
+              type="button"
+              className="min-h-11 sm:min-h-0 px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 text-white"
+              onClick={() => {
+                const field = Object.entries(fields).find(([, d]) => d.starts_with?.length)?.[0];
+                const key = (field ? creds[field] : "")?.trim() ?? "";
+                carried.current = { [owner.field]: key };
+                onUseFor(owner, key);
+              }}
+            >
+              Use it for {owner.label}
+            </button>
+          )}
+        </div>
+      )}
+      {!owner && check.state !== "idle" && (
         <p
           className={
             "text-xs " +

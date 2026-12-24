@@ -61,7 +61,7 @@ export class GcodeSession extends SessionEmitter {
    this.seenReady=true;
    const paused=/^<(?:Hold|Door)/i.test(line);
    if(paused!==this.paused){this.paused=paused;this.armDeadline();}
-   const position=/(?:[|,]|^)(MPos|WPos):([^|>]*?)(?=[|>]|,[A-Za-z]+:)/.exec(line);
+   const position=/(?:[|,]|^)(MPos|WPos):([^|>:]*?)(?=[|>]|,[A-Za-z]+:)/.exec(line);
    if(position&&position[2]!.split(",").length>=2&&position[2]!.split(",").every(v=>v.trim()!==""&&Number.isFinite(Number(v)))){
     const key=position[1]+":"+position[2]!.split(",").map(Number).join(",");
     if(this.program&&/^<Run(?:[:,|>])/i.test(line)&&this.lastPosition!==null&&key!==this.lastPosition&&key.startsWith(this.lastPosition.split(":")[0]+":"))this.armDeadline();

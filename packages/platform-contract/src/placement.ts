@@ -1,7 +1,7 @@
 import type { GroupPlan } from "./grouped-list.js";
 import { platform } from "@cobblr/platform-contract/platform-runtime";
 import type { DatedMoney } from "@cobblr/platform-contract/platform-services";
-import type { ResolvedEntity } from "@cobblr/platform-contract/entity-resolvers";
+import type { EntityViewer, ResolvedEntity } from "@cobblr/platform-contract/entity-resolvers";
 
 /** Reads + writes against entity_pairings, the polymorphic
  *  relationship table. Modules use this instead of SELECTing the
@@ -310,6 +310,25 @@ export async function placeNames(
   }
   for (const [id, line] of await heldInLines(orgId, kind, rows)) out.set(id, line);
   return out;
+}
+
+/** Every place's whole path ("Cabinet A / Drawer 21"), for a file somebody brings back: two cabinets each have a Drawer 21, and
+ *  a bare name cannot say which. */
+export async function placePaths(orgId: string, viewer?: EntityViewer): Promise<Map<string, string>> {
+  const { items } = await platform().entities.listAll(orgId, "core-locations:location", {}, viewer, { cap: 20_000 });
+  const byId = new Map(items.map((place) => [place.id, place]));
+  return new Map(items.map((place) => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    let at: string | undefined = place.id;
+    while (at && byId.has(at) && !seen.has(at)) {
+      seen.add(at);
+      const here: ResolvedEntity = byId.get(at)!;
+      names.unshift(here.title);
+      at = typeof here.fields.parent_id === "string" ? here.fields.parent_id : undefined;
+    }
+    return [place.id, names.join(" / ")];
+  }));
 }
 
 /** Resolved records with `fields.location_name` set from placeNames, for a
