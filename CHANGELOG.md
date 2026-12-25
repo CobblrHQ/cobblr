@@ -2,6 +2,22 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-25
+
+### Security
+- Text from an email that Cobblr recognises as a personal document is no longer kept as a note in the shared scan inbox. The reply says where you can add it yourself.
+
+### Features
+- "Which spool is this?" comes once, when a filament really changes, with every waiting slot in one message
+
+### Fixes
+- On Bambu printers, a start counts only once the printer shows the job, a heat or move the printer refused is not called done, a cancelled print reads cancelled, a finished plate needs clearing before the next start, and a change to one AMS slot no longer hides the others. P1 and A1 printers show no chamber temperature.
+- A change you ask the assistant for through a Claude bridge or the Claude helper is offered and made once. The same change could be on the confirm card twice, so one Confirm took 24 screws off instead of 12.
+- The AI page says when a job would leave your own machines. If a job starts on your local AI and a cloud one is next in line, the job's row names where your data would go when the local one is down. One press keeps that job on your own AI only. Under This month it also counts how many of Cobb's changes were confirmed, refused, made on his own or undone.
+- Cobb asks before a change that sets off a message. With Changes on Auto, an edit applied by itself because it can be undone, even when one of your automations then messaged someone or started a machine because of it. Such a change now waits for your Confirm, and the card names the automation.
+- A Bambu print that was started at the printer and finished while Cobblr was off now keeps its bed marked as needing clearing, so the next queued print is not sent onto the finished part.
+- In the phone app, the Devices page speaks of your phone, and a settings button the app refuses says to update the app.
+
 ## 2026-12-24
 
 ### Security
@@ -9,16 +25,27 @@ User-facing changes, newest first. Dates are release dates.
 - Reading uploaded drawings, machine programs and designs is now bounded.
 
 ### Features
+- A printer's page now keeps a dated list of its changes, when you turn on Changes in 3D Printers.
 - Inventory imports gained number and separator choices, editable column mappings, full problem-row downloads and a choice for repeated rows.
 - Switched-off printers stopped asking for a camera address, and camera forms named the details needed.
 - Counts typed as `about 200`, `~50` or `-12` mean what they say, a length in inches is refused instead of saved wrong, and a spreadsheet's odd counts no longer become zero. Combine compares two records before it joins them and can be undone, sizes sort by their numbers, `#8` finds the screw size, and the out of stock number on the home page opens exactly those records.
+- See what your assistant's script really did. When Claude or another assistant you connected answers with a script, Cobblr now lists its steps and, under each, every read that ran and whether it worked. You see it in the assistant's answer and in Activity, where the details open each step. What it searched for stays out of Activity.
 
 ### Fixes
 - A yes to "after this job finishes" now works when the job has just finished. The next step starts at once instead of waiting for an end that has already passed.
+- The number beside a list is now the number of rows you see in it. Archived things and machines you sold or lost were counted before, so a list of five could say seven.
+- Giving a catalog, or anything else that needs a name of its own, a name that is already used now says so. It used to answer with a server error and nothing you could act on.
+- Export a list, bring the same file back with Bring your spreadsheet, and nothing changes. A thing with only a name used to be read as a heading and gave the rows under it a new Section, and a count like "0 copies" became a new text field. Edit a cell and only that field of that record is changed.
 - The optional Claude subscription helper now downloads Claude Code from Anthropic on its first start; it is no longer part of our image, and another version is one line in `.env`
+- Stop on a Duet printer really stops the print, files sent to it arrive, and when the printer refuses a command you see its reason instead of "done".
+- A file from Locations, Export goes back in with Import when a place at the top shares its name with one deeper down. It used to be refused. A file from somebody who may not see notes no longer clears everyone's notes when it is imported.
+- A Klipper printer that shut itself down shows an error with Klipper's own reason instead of a paused print, and a cancelled print is never counted as finished.
 - Menus that open from a button stay on a phone's screen, whatever your text size. With larger text, some grew past the edge, so the page slid sideways or a choice was cut off. The list's Import / export menu, the menu that picks a label printer, a pool's list of machines to add, the app switcher, the pin menu beside an action, a receipt's picture and the full name of a thing on a floor plan now keep themselves on the screen. A press outside or Escape closes them.
 - A print time of a day or more now keeps its days.
+- Splitting a combined card again, or pressing Undo, gives each record back its own name, photo, maker and unit.
+- Spools read from Spoolman appear in your inventory when the workspace has no Filament list.
 - The States button on a machines list counts only the states its menu shows unticked, Gone lists every machine that is gone, and the menu stays on a phone's screen
+- Your own fields on catalogs, builds, places, tags, notes, lists, sales, makes, files and measurements are saved when a script sends them beside the name. They were dropped without a word before.
 
 ## 2026-12-23
 
@@ -27,6 +54,8 @@ User-facing changes, newest first. Dates are release dates.
 - Reading an uploaded print file is now bounded.
 
 ### Features
+- A pause, a stop and the end of a print are recorded when the printer says so, and Cobblr asks how a print ended when its printer did not say
+- Your phone now takes the place of Discord direct messages once notifications are on, and you can ask for both
 - Self-hosted Cobblr can use your own Claude subscription as its AI, through an optional extra container that is off unless you start it
 - A connected Spoolman now keeps spool weights current by itself, and the Filament list says when they may be old.
 
@@ -60,6 +89,7 @@ User-facing changes, newest first. Dates are release dates.
 - Your assistant can upload a photo and undo it, record stock use and undo it, hand a file over a one-use address without it passing through the chat, and every action it cannot run now carries a written reason.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
 - Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
+- Sign-up asks home or shop and the workspace matches; Where is it? says where; a typed count is the quantity
 - Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
 
 ### Improvements
@@ -72,9 +102,10 @@ User-facing changes, newest first. Dates are release dates.
 - Your assistant can tell your own photo from a web or catalog picture on a record, and an acrylic and a wooden version of the same thing no longer share a picture
 - An assistant can file an opened spool: a list's own State field is checked against its own choices, a list can be named the way its page names it ("Spools"), and a spool is never mistaken for another maker's filament type.
 - Automations say what happened: one that has nothing to do no longer holds a purchase receipt open, a refused or crashed run shows as failed on the wires page (and one that found nothing to do says so), one failing record no longer skips the rest, and a condition that cannot be read stops the automation instead of running it on everything. The dashboard's needs-you list reads every record and says which part it could not read, a connection past its monthly AI budget is no longer asked, the run-out date of an item you only ever buy now counts down, and a long background job is no longer run twice.
+- Scheduled backups now keep their promises: the folder destination refuses a folder an update would erase, retention deletes only what that destination uploaded, a backup that cannot read a file fails and names it, and a failed or late backup is retried and told to the workspace's owners.
 - Money and dates read right everywhere: Purchases spend no longer counts cancelled or unbought orders, an invoice with tax can be paid in full and the tax appears in the totals and the accountant's file, the stock worth tile never adds currencies as one amount, a price under a cent keeps its digits, 0,125 reads as an eighth and not 125, a parcel's delivery day and a trend's dates no longer show a day early, and a scan card, a label, a discard, an Undo or a public page no longer says it worked when the call failed.
 - A question your assistant leaves you (a delete, a print, a setting) now has one answer: a newer ask for the same printer replaces the older, answering one copy closes the others, a record deleted another way closes its card, and pressing an old copy says what was already decided instead of leaving a live button.
-- Stock changes in one safe way: restocking half a kilo keeps the lot about to expire, a count set while someone else uses stock no longer overwrites it, a move between two places can no longer make or lose stock, and Undo takes back only its own change
+- Stock changes in one safe way: restocking half a kilo keeps the lot about to expire, a count set while someone else uses stock no longer overwrites it, a move between two places can no longer make or lose stock, and Undo takes back only its own change. A build, a cancel, a return and a taken-back receipt are each saved before their stock is touched, so a restart finishes or releases them and never repeats them. Splitting a lot and typing a count into a record now use the same path, and removing an added line takes its stock back
 - When your assistant reads a record it now says whether the record's picture is your own photo or a catalog or web pick, and which site it came from
 
 ## 2026-12-19

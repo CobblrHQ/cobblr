@@ -66,7 +66,7 @@ export async function stopAction(db: Kysely<DigifabDB>, orgId: string, args: unk
       return { ok: false, error: e ?? "The machine did not confirm." };
     }
     const waiting = out.status === 202;
-    return { ok: true, summary: a.command === "pause" ? "Paused the print." : waiting ? "Stop sent; the machine confirms when it has stopped." : "Stopped the print." };
+    return { ok: true, summary: a.command === "pause" ? (waiting ? String(out.body.message ?? "Pause sent; waiting for the printer to say it paused.") : "Paused the print.") : waiting ? String(out.body.message ?? "Stop sent; the machine confirms when it has stopped.") : "Stopped the print." };
   }
   return stopMachine(db, orgId, a.connection_id!, a.device_id!, a.command);
 }

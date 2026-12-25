@@ -88,6 +88,8 @@ export const authApi = {
     captcha_token?: string;
     /** The link or QR that sent the person here, for the signed_up event. */
     source?: string;
+    /** A home or a shop: what the new workspace starts with. */
+    start?: "home" | "shop";
   }) =>
     request<AuthResponse | { needs_verification: true; email: string }>("POST", "/auth/signup", body),
   // Public preview of a single-use signup invite (the /join/:token page).

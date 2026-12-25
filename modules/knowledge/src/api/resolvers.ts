@@ -1,3 +1,4 @@
+import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 // Entity-kind resolvers — let other modules + core-views read knowledge entries
 // via platform().entities.lookup()/list() without knowing our table.
@@ -22,7 +23,7 @@ export function registerKnowledgeResolvers(): void {
       .selectAll()
       .where("id", "=", id)
       .executeTakeFirst();
-    return row ? entryToResolved(row) : null;
+    return row ? entryToResolved(row, await customFieldsReader(orgId, "knowledge:entry")) : null;
   });
 
   platform().entities.registerListResolver("knowledge:entry", async (orgId, query) => {
@@ -38,7 +39,8 @@ export function registerKnowledgeResolvers(): void {
       .offset(query.offset ?? 0)
       .orderBy("updated_at", "desc")
       .execute();
-    return { items: rows.map(entryToResolved) };
+    const own = await customFieldsReader(orgId, "knowledge:entry");
+    return { items: rows.map((r) => entryToResolved(r, own)) };
   });
 }
 
@@ -50,7 +52,8 @@ function entryToResolved(row: {
   pinned: boolean;
   code: string | null;
   image_path: string | null;
-}): ResolvedEntity {
+  metadata: unknown;
+}, own: (metadata: unknown) => Record<string, unknown> | undefined): ResolvedEntity {
   return {
     kind: "knowledge:entry",
     id: row.id,
@@ -65,6 +68,7 @@ function entryToResolved(row: {
       pinned: row.pinned,
       code: row.code,
       image_path: row.image_path,
+      metadata: own(row.metadata),
     },
   };
 }

@@ -24,6 +24,7 @@ import { join } from "node:path";
 
 interface ApiService {
   envPaths: Set<string>;
+  backupRoot: string | null;
   mounts: { line: number; target: string; raw: string }[];
 }
 
@@ -33,7 +34,7 @@ interface ApiService {
  *  features this can't read, switch to a real parser rather than loosening it. */
 function readApiService(path: string): ApiService {
   const lines = readFileSync(path, "utf8").split("\n");
-  const out: ApiService = { envPaths: new Set(), mounts: [] };
+  const out: ApiService = { envPaths: new Set(), backupRoot: null, mounts: [] };
   let inApi = false;
   let section: "env" | "volumes" | null = null;
   for (let i = 0; i < lines.length; i++) {
@@ -62,6 +63,7 @@ function readApiService(path: string): ApiService {
       const kv = line.match(/^ {6}[A-Z0-9_]+:\s*(\S.*)$/);
       const v = kv?.[1]?.trim();
       if (v && v.startsWith("/")) out.envPaths.add(v);
+      if (v && /^ {6}BACKUP_FS_ROOT:/.test(line)) out.backupRoot = v;
     }
     if (section === "volumes") {
       const entry = line.match(/^ {6}-\s*(\S+)\s*$/);
@@ -100,7 +102,12 @@ let checkedMounts = 0;
 
 for (const file of composeFiles("deploy")) {
   const svc = readApiService(file);
-  if (svc.mounts.length === 0) continue;
+  if (svc.mounts.length === 0 && !svc.backupRoot) continue;
+  // The folder backup destination writes to BACKUP_FS_ROOT: it must sit on one
+  // of this service's own mounts, or an update erases every backup in it.
+  if (svc.backupRoot && !svc.mounts.some((m) => svc.backupRoot === m.target || svc.backupRoot!.startsWith(m.target + "/"))) {
+    failures.push(`${file} sets BACKUP_FS_ROOT=${svc.backupRoot} but no api bind mount holds that folder: the next update would erase every backup in it`);
+  }
   const allowed = new Set([...svc.envPaths, ...base.envPaths]);
   for (const m of svc.mounts) {
     checkedMounts++;

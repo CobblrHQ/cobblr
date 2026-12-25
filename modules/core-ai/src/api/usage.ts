@@ -4,8 +4,8 @@
 //   GET /summary           — this-month spend rollup (by capability + provider)
 
 import { Router } from "express";
-import { sql } from "kysely";
-import { tenantDb } from "../db.js";
+import { sql, type Kysely } from "kysely";
+import { tenantDb, type CoreAiDB } from "../db.js";
 import { asyncHandler } from "./util.js";
 
 export const usageRouter = Router({ mergeParams: true });
@@ -40,6 +40,40 @@ interface SummaryRow {
   cache_write_tokens: string | number | null;
 }
 
+/** Whether what Cobb suggested was wanted, in counts and never in words. A
+ *  card still waiting, or one a newer card replaced, is neither yes nor no. */
+export async function howCobbDid(db: Kysely<CoreAiDB>, since: Date): Promise<CobbCounts> {
+  const [cards, writes, commands] = await Promise.all([
+    db
+      .selectFrom("core_ai_offers")
+      .select([sql<string>`count(*) filter (where status in ('confirmed', 'failed'))`.as("agreed"), sql<string>`count(*) filter (where status = 'cancelled')`.as("refused")])
+      .where("made_at", ">=", since)
+      .executeTakeFirstOrThrow(),
+    db
+      .selectFrom("core_ai_chat_writes")
+      .select([sql<string>`count(*)`.as("applied"), sql<string>`count(*) filter (where undone_at is not null)`.as("undone")])
+      .where("created_at", ">=", since)
+      .where("auto_applied", "=", true)
+      .where("undo_of", "is", null)
+      .executeTakeFirstOrThrow(),
+    db
+      .selectFrom("core_ai_command_runs")
+      .select(sql<string>`count(*)`.as("n"))
+      .where("created_at", ">=", since)
+      .where("status", "=", "done")
+      .executeTakeFirstOrThrow(),
+  ]);
+  return { agreed: Number(cards.agreed), refused: Number(cards.refused), applied_alone: Number(writes.applied), taken_back: Number(writes.undone), without_ai: Number(commands.n) };
+}
+
+export interface CobbCounts {
+  agreed: number;
+  refused: number;
+  applied_alone: number;
+  taken_back: number;
+  without_ai: number;
+}
+
 usageRouter.get(
   "/summary",
   asyncHandler(async (req, res) => {
@@ -64,6 +98,6 @@ usageRouter.get(
       .where("invoked_at", ">=", since)
       .groupBy(["capability", "provider_id"])
       .execute()) as unknown as SummaryRow[];
-    res.json({ since: since.toISOString(), items: rows });
+    res.json({ since: since.toISOString(), items: rows, cobb: await howCobbDid(db, since) });
   }),
 );

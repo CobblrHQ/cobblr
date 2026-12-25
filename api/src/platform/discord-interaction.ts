@@ -146,6 +146,14 @@ export function pressMayAct(role: string | null | undefined): boolean {
   return roleSatisfies(role, ["owner", "admin", "member"]);
 }
 
+/** The link buttons of a pressed message ("Open in Cobblr"): a refused press keeps them, since they are the way
+ *  to finish what the press could not. */
+export function linkRowsOf(message: { components?: unknown[] | null } | null | undefined): unknown[] {
+  return ((message?.components ?? []) as Array<{ type?: number; components?: Array<{ type?: number; style?: number }> }>)
+    .map((r) => ({ ...r, components: (r.components ?? []).filter((c) => c.type === 2 && c.style === 5) }))
+    .filter((r) => r.type === 1 && r.components.length > 0);
+}
+
 /** What the message becomes after a press.
  *
  *  The card is REPLACED rather than answered beside, so a pressed button cannot

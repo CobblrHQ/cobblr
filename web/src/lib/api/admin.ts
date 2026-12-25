@@ -282,10 +282,6 @@ export const adminApi = {
       body ?? {},
     ),
   dismissWaitlist: (id: string) => request<void>("POST", `/super-admin/waitlist/${id}/dismiss`),
-  // Raw URL for a feedback screenshot (super-admin only). Goes through useImageSrc
-  // (Bearer → blob) like other authed images.
-  feedbackAttachmentRawUrl: (feedbackId: string, fileId: string, variant?: "thumb" | "medium") =>
-    `/api/v1/super-admin/feedback/${feedbackId}/attachments/${fileId}/raw${variant ? `?variant=${variant}` : ""}`,
   listFeedback: (status?: string, sort?: "priority" | "recent") => {
     const qs = new URLSearchParams();
     if (status) qs.set("status", status);

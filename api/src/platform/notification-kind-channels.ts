@@ -13,8 +13,8 @@
 //     notification either way; a webhook or Slack binding the workspace made
 //     for everyone is not the person's own channel and is left alone.
 //   - The exact kind beats its family, the longer family beats a shorter one.
-//   - Only the person sets it. An assistant asks, and the owner approves
-//     (assistant-setting-requests.ts); nothing here takes an assistant's word.
+//   - Only ever their own: the settings page, or platform:set-notification-delivery run for them (undoable,
+//     #10065). An assistant asking for the owner still goes through approval (assistant-setting-requests.ts).
 
 import { notificationKindsFor, notificationLabel, KERNEL_NOTIFICATION_KINDS } from "./notification-kinds.js";
 import { listEntries } from "../modules/registry.js";

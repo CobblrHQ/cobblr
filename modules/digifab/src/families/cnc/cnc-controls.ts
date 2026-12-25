@@ -12,11 +12,11 @@ import { mayControl, RUN_MACHINES_REFUSAL } from "../../motion-gate.js";
 
 const CncControl=z.object({connection_id:z.string().uuid(),device_id:z.string().min(1).max(200),operation:z.enum(["stop","pause","resume","frame"]),file_id:z.string().max(1000).optional(),job_id:z.string().uuid().optional()});
 export async function controlCnc(db:Kysely<DigifabDB>,orgId:string,driver:MachineDriver,deviceId:string,operation:string,params:Record<string,unknown>,connectionId:string):Promise<CommandResult> {
- if(!driver.runControl || await driver.jobReviewKind?.()!=="cnc" || !["stop","pause","resume","frame"].includes(operation)) return {ok:false,detail:"Choose a CNC machine control."};
+ if(!driver.runControl || await driver.jobReviewKind?.()!=="cnc" || !["stop","pause","resume","frame"].includes(operation)) return {ok:false,noAnswer:false,detail:"Choose a CNC machine control."};
  if(operation==="frame") {
-  let result:CommandResult={ok:false};
+  let result:CommandResult={ok:false,noAnswer:false};
   const locked=await platform().exclusive.run(`laser-start:${orgId}:${connectionId}:${deviceId}`,async()=>{result=await frameCnc(db,orgId,driver,deviceId,params,connectionId);});
-  return locked.ran?result:{ok:false,detail:"This CNC machine is preparing or starting a job. Wait before Frame."};
+  return locked.ran?result:{ok:false,noAnswer:false,detail:"This CNC machine is preparing or starting a job. Wait before Frame."};
  }
  const stopping=operation==="stop"?await db.updateTable("digifab_jobs").set({cancel_requested_at:new Date(),updated_at:new Date()}).where("connection_id","=",connectionId).where("target_device","=",deviceId).where(eb=>eb.or([eb("status","in",["queued","sent","printing","paused","assigning"]),eb("send_token","is not",null)])).returning(["id","remote_job_id"]).execute():[];
  const result=await driver.runControl(deviceId,operation,params);
@@ -24,11 +24,11 @@ export async function controlCnc(db:Kysely<DigifabDB>,orgId:string,driver:Machin
  return result;
 }
 async function frameCnc(db:Kysely<DigifabDB>,orgId:string,driver:MachineDriver,deviceId:string,params:Record<string,unknown>,connectionId:string):Promise<CommandResult> {
- if(typeof params.jobId!=="string") return {ok:false,detail:"Choose the queued CNC program before Frame."};
+ if(typeof params.jobId!=="string") return {ok:false,noAnswer:false,detail:"Choose the queued CNC program before Frame."};
  const job=await db.selectFrom("digifab_jobs").select(["file_id","status"]).where("id","=",params.jobId).where("connection_id","=",connectionId).where("target_device","=",deviceId).executeTakeFirst();
- if(job?.status!=="queued"||!job.file_id) return {ok:false,detail:"Frame a queued program at this CNC machine."};
+ if(job?.status!=="queued"||!job.file_id) return {ok:false,noAnswer:false,detail:"Frame a queued program at this CNC machine."};
  const source=await platform().files.read(orgId,job.file_id),review=await driver.getJobReview?.(String(params.fileId??""));
- if(!source||!review||review.contentHash!==createHash("sha256").update(source.bytes).digest("hex")) return {ok:false,detail:"Review this queued CNC program before Frame."};
+ if(!source||!review||review.contentHash!==createHash("sha256").update(source.bytes).digest("hex")) return {ok:false,noAnswer:false,detail:"Review this queued CNC program before Frame."};
  const machine=CncMachineSchema.parse(review.project.machine);
  validateCncMachineBounds(parseCncProgram(Buffer.from(source.bytes).toString("utf8"),machine.rapidFeed),machine);
  const checkMotionAllowed=async()=>{

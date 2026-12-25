@@ -1,3 +1,4 @@
+import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 // Entity-kind resolvers for digifab:job. Lets other modules look a job
 // up via platform.entities.lookup(), lets the wire composer render
@@ -23,7 +24,7 @@ export function registerFarmResolvers(): void {
 
   // A Make: found by name, prompt, printer, material and outcome, from
   // search and from any view (services.md §13).
-  const makeEntity = (r: { id: string; name: string; prompt: string | null; start_step: string; printer_name: string | null; material: string | null; outcome: string | null; created_at: Date; last_step?: { step: string; status: string } | null }) =>
+  const makeEntity = (r: { id: string; name: string; prompt: string | null; start_step: string; printer_name: string | null; material: string | null; outcome: string | null; created_at: Date; metadata?: unknown; last_step?: { step: string; status: string } | null }, own: (metadata: unknown) => Record<string, unknown> | undefined) =>
     ({
       kind: "digifab:make",
       id: r.id,
@@ -40,13 +41,14 @@ export function registerFarmResolvers(): void {
         material: r.material,
         outcome: r.outcome,
         created_at: r.created_at,
+        metadata: own(r.metadata),
       },
     }) satisfies ResolvedEntity;
 
   platform().entities.registerResolver("digifab:make", async (orgId, id) => {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
     const row = await db.selectFrom("digifab_makes").selectAll().where("id", "=", id).executeTakeFirst();
-    return row ? makeEntity(row) : null;
+    return row ? makeEntity(row, await customFieldsReader(orgId, "digifab:make")) : null;
   });
 
   platform().entities.registerListResolver("digifab:make", async (orgId, query) => {
@@ -54,7 +56,8 @@ export function registerFarmResolvers(): void {
     let source = db.selectFrom("digifab_makes").selectAll();
     if (query.q?.trim()) source = source.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["name", "prompt", "material", "outcome"] })!);
     const rows = (await groupListRows(db, source.orderBy("created_at", "desc"), query)) ?? await listMakes(db, query.q, Math.min(query.limit ?? 50, 200), query.offset ?? 0);
-    return { items: rows.map(makeEntity) };
+    const own = await customFieldsReader(orgId, "digifab:make");
+    return { items: rows.map((r) => makeEntity(r, own)) };
   });
 
   // A pool and a print file are kinds so a project task can be linked to them

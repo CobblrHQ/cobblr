@@ -110,6 +110,12 @@ export function registerInstanceResolver(
   if (many) instanceManyResolvers.set(moduleName, many);
 }
 
+/** Whether this module keeps its records in lists a person names, so a new
+ *  thing can land there. The scan inbox does not: a thing waits in it. */
+export function keepsLists(moduleName: string): boolean {
+  return instanceResolvers.has(moduleName);
+}
+
 /** The MODULE kind behind a kind string: identity for a real registered kind,
  *  and `<instance>:item` → its owning module's primary kind.
  *

@@ -358,9 +358,10 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     The notification row is already written (step 1), unconditionally, so
   //     the bell and the history never change shape because of a window. Only
   //     the push channels defer.
+  const fanOut = async (chosen: typeof effective): Promise<{ delivered: NotificationChannel[]; phoneTook: boolean }> => {
   const deferredChannels: string[] = [];
   const liveChannels: typeof effective = [];
-  for (const e of effective) {
+  for (const e of chosen) {
     if (shouldDefer(windows.get(e.channel), priority, e.channel, triggeredBy))
       deferredChannels.push(e.channel);
     // Quiet hours hold every push but urgent until they end; the sweeper sends
@@ -396,6 +397,7 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     the rest for its next digest, and the bell says so once. The bell is
   //     never capped. Counted per send, atomically, so a burst cannot race past.
   const sendNow: typeof liveChannels = [];
+  const held = new Set<string>();
   for (const e of liveChannels) {
     if (!isCapped(e.channel)) {
       sendNow.push(e);
@@ -406,6 +408,7 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
       sendNow.push(e);
       continue;
     }
+    held.add(e.channel);
     try {
       await enqueueDeferred(meta as never, {
         user_id: p.userId,
@@ -456,7 +459,30 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     }),
   );
 
-  const deliveredVia = results.filter((r) => r.ok).map((r) => r.name);
+  const delivered = results.filter((r) => r.ok).map((r) => r.name);
+  // Held counts as taken: it will buzz the phone when quiet hours, the window or the cap let it.
+  return { delivered, phoneTook: delivered.includes("browser_push") || deferredChannels.includes("browser_push") || held.has("browser_push") };
+  };
+
+  // What goes to somebody as a Discord message goes to their registered phone too, and no more, unless they
+  // chose what the phone gets (#10065).
+  if (effective.some((e) => e.channel === "discord_dm") && !effective.some((e) => e.channel === "browser_push")
+    && !kindChoice && !off.has("browser_push") && !winningByChannel.has("browser_push")
+    && !shouldDefer(windows.get("discord_dm"), priority, "discord_dm", triggeredBy)
+    && !(pushSettings ??= await pushSettingsFor(p.userId)).chosen
+    && (await pushDevicesFor(p.userId, p.orgId)).length > 0
+    && canDeliverDiscordDm(await meta.selectFrom("discord_connections").select(["discord_user_id", "verified", "verified_app_id"]).where("user_id", "=", p.userId).executeTakeFirst())) {
+    effective.push({ channel: "browser_push", config: null });
+  }
+
+  // The phone then takes the message's place, unless the person asked for both: a choice for this kind, a
+  // Discord binding here, or "Discord too". A push that does not go leaves the message to Discord.
+  let phoneFirst = effective.some((e) => e.channel === "browser_push") && effective.some((e) => e.channel === "discord_dm")
+    && !kindChoice?.includes("discord_dm") && winningByChannel.get("discord_dm")?.enabled !== true;
+  if (phoneFirst) phoneFirst = (pushSettings ??= await pushSettingsFor(p.userId)).discord_too !== true;
+  const first = await fanOut(phoneFirst ? effective.filter((e) => e.channel !== "discord_dm") : effective);
+  const deliveredVia = first.delivered;
+  if (phoneFirst && !first.phoneTook) deliveredVia.push(...(await fanOut(effective.filter((e) => e.channel === "discord_dm"))).delivered);
   if (deliveredVia.length > 0) {
     await meta
       .updateTable("notifications")
@@ -758,6 +784,8 @@ export async function notifyAccount(
       outcomes.discord_dm = "stale-app";
     } else if (dmSlot !== "send") {
       outcomes.discord_dm = dmSlot!;
+    } else if (!args.originChannel && (await phoneTookAccountNotice(args, notificationId))) {
+      outcomes.discord_dm = "on-phone";
     } else {
       // The same DM a workspace notification becomes, card and all.
       const res = await sendDiscordDm({
@@ -792,6 +820,33 @@ export async function notifyAccount(
   }
 
   return { notificationId, deliveredVia, outcomes };
+}
+
+/** An account notice goes to a registered phone in the Discord message's place, as a workspace one does. An answer
+ *  stays where the conversation is; quiet hours leave it to Discord, which has its own. */
+async function phoneTookAccountNotice(args: NotifyAccountParams, notificationId: string | null): Promise<boolean> {
+  try {
+    if ((await pushDevicesFor(args.userId, args.representativeOrgId)).length === 0) return false;
+    const settings = await pushSettingsFor(args.userId);
+    const priority = args.priority ?? "normal";
+    if (settings.discord_too || (settings.chosen && !worthAPush(priority, settings)) || heldForQuietHours(priority, settings, new Date())) return false;
+    if ((await channelsOffFor(args.userId)).has("browser_push")) return false;
+    return await browserPushChannel.deliver({
+      notificationId: notificationId ?? `account-${args.notificationType}`,
+      orgId: args.representativeOrgId,
+      userId: args.userId,
+      eventType: args.notificationType,
+      message: args.message,
+      link_url: args.link_url ?? null,
+      priority,
+      subscriptionConfig: null,
+      payload: null,
+      actions: null,
+    });
+  } catch (err) {
+    console.warn("[notify-account] push failed, sending to Discord:", (err as Error).message);
+    return false;
+  }
 }
 
 /** One row per account email sent (account_email_sends): the weekly count of

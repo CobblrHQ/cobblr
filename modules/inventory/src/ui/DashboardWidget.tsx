@@ -17,10 +17,24 @@ async function getJson<T>(url: string, getToken: () => string | null): Promise<T
   return r.json() as Promise<T>;
 }
 
-type Counts = { total: number; low: number; out?: number; stock_value?: number | null; stock_value_excluded?: Record<string, number>; currency?: string };
+type Counts = { total: number; low: number; out?: number; with_minimum?: number; stock_value?: number | null; stock_value_excluded?: Record<string, number>; currency?: string };
 type Inst = { instance_name: string; display_name: string; is_default?: boolean };
 
+/** What a tile with nothing low says. "All stocked" is a claim about parts that have a
+ *  minimum; with none set, nothing can be low and the tile says what is missing. An older
+ *  api sends no count, and then the old words stand. */
+export function nothingLowLine(total: number, withMinimum: number | undefined): string {
+  return total > 0 && withMinimum === 0 ? "no minimums set" : "all stocked";
+}
+
 const shortOf = (low: number, out: number) => [low > 0 && `${low} low-stock`, out > 0 && `${out} out of stock`].filter(Boolean).join(" · ");
+
+/** Parts with a minimum across the default collection and the named ones; undefined when any api answer lacked the count. */
+function minimums(base: Counts | undefined, rows: ReadonlyArray<Counts>): number | undefined {
+  const all = [base, ...rows];
+  if (all.some((c) => !c || c.with_minimum === undefined)) return undefined;
+  return all.reduce((n, c) => n + (c!.with_minimum ?? 0), 0);
+}
 
 /** What the stock cost, across the default collection and its named ones, in the shop's currency; nothing when no part has a cost (#8791). */
 function worth(base: Counts | undefined, rows: ReadonlyArray<Counts>): string | null {
@@ -70,7 +84,7 @@ function InventoryDashboardWidget({ slug, getToken }: DashboardWidgetProps) {
     empty={ready && total === 0} attention={ready && (low > 0 || out > 0)}
     secondary={failed ? "Couldn't load totals" : !ready ? "Loading totals" : low > 0 || out > 0
       ? <span className="text-ember-600 dark:text-ember-500">{shortOf(low, out)}</span>
-      : [rows.length > 0 ? rows.map((r) => r.label).join(" · ") : "all stocked", worth(base.data, rows)].filter(Boolean).join(" · ")}
+      : [rows.length > 0 ? rows.map((r) => r.label).join(" · ") : nothingLowLine(total, minimums(base.data, rows)), worth(base.data, rows)].filter(Boolean).join(" · ")}
     secondaryTo={ready && low === 0 && outIn.length === 1 ? `${listOf(outIn[0]!.name)}?out_of_stock=1` : undefined}
   />;
 }
@@ -134,7 +148,7 @@ function PlainInstanceTile({ slug, getToken, instance }: DashboardWidgetProps) {
     icon={Package} label={instance.display_name} primary={d?.total ?? "…"}
     empty={!!d && d.total === 0} attention={!!d && (d.low > 0 || (d.out ?? 0) > 0)}
     secondary={q.isError ? "Couldn't load totals" : !d ? "Loading totals" : d.low > 0 || (d.out ?? 0) > 0
-      ? <span className="text-ember-600 dark:text-ember-500">{shortOf(d.low, d.out ?? 0)}</span> : "all stocked"}
+      ? <span className="text-ember-600 dark:text-ember-500">{shortOf(d.low, d.out ?? 0)}</span> : nothingLowLine(d.total, d.with_minimum)}
   />;
 }
 

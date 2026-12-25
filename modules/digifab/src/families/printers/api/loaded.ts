@@ -20,7 +20,7 @@ import { loadedOn, MACHINE_KIND } from "../loaded-spools.js";
 import { nameColour } from "@cobblr/platform-contract/colour";
 import { purgeSettings } from "../purge-prime.js";
 import { placeOn, questionWords, rankForQuestion, rankCandidates, rankRecent, spoolCandidates } from "../filament-follow.js";
-import { isAmsSlot, lastLoadedHere, lastLoadedSlots, openFor, readingFor, recordAnswer } from "../slot-questions.js";
+import { isAmsSlot, lastLoadedHere, lastLoadedSlots, openFor, otherOpen, readingFor, recordAnswer } from "../slot-questions.js";
 import { labelWordsOf, matchSpools, readLabelWords, spoolsForLabel, spoolView } from "../spool-lookup.js";
 import { ITEMS_OUTPUT_SCHEMA } from "@cobblr/platform-contract/ai-output-schemas";
 
@@ -80,6 +80,11 @@ async function question(orgId: string, db: ReturnType<typeof tenantDb>, machineI
   const offered = [...likely, ...rest];
   const colorMatched = tray ? rankCandidates(tray, all, machineId).length > 0 : false;
   const undefinedTray = !tray && reading?.present === true;
+  const waiting: Array<{ machine_id: string; printer: string; slot: string }> = [];
+  for (const o of await otherOpen(db, machineId, slot)) {
+    const printer = o.machineId === machineId ? machine.title : (await platform().entities.lookup(orgId, MACHINE_KIND, o.machineId).catch(() => null))?.title;
+    if (printer) waiting.push({ machine_id: o.machineId, printer, slot: o.slot });
+  }
   const words = tray
     ? questionWords({ printer: machine.title, slot, type: tray.type, color: tray.color, colorMatched, candidates: likely.length, why: "tray" })
     : undefinedTray ? questionWords({ printer: machine.title, slot, type: "", color: null, colorMatched: false, candidates: offered.length, why: "tray" }) : null;
@@ -90,6 +95,7 @@ async function question(orgId: string, db: ReturnType<typeof tenantDb>, machineI
     printer_says: reading ? { type: reading.type, color: reading.color, color_name: nameColour(reading.color) } : null,
     tray: tray ? "defined" : undefinedTray ? "undefined" : reading ? "empty" : "unknown",
     open: !!open,
+    waiting,
     heading: `What's on ${machine.title}, slot ${slot}?`,
     heading_words: words?.heading ?? null,
     words: words?.body ?? `${machine.title} does not say what is in slot ${slot}. Say which spool it is.`,

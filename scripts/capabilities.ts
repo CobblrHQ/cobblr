@@ -231,6 +231,7 @@ export const CAPABILITIES: Capability[] = [
     use: "const stream = await openWorkspaceSse(res, { orgId, signIn }); if (!stream) return;",
     except: {
       "api/src/lib/only-you-hear-your-notifications-live.test.ts": "tests the stream primitive's shutdown, with no person behind it",
+      "api/src/routes/hooks.ts": "one webhook call answered in pieces: it ends with its answer, and each thing it reads is asked for with the caller's own token",
     },
   },
   {
@@ -244,6 +245,20 @@ export const CAPABILITIES: Capability[] = [
     use: "const status = await inviteStatusNow(invite); // invite carries org_id, invited_by_user and role",
     except: {
       "api/src/routes/super-admin.ts": "the operator console's own label for a row in its listing, never a door anyone joins through",
+    },
+  },
+  {
+    kind: "owns",
+    id: "code:ocr-engine",
+    what: "the OCR engine is started by core-scan's ocr.ts and nowhere else, which holds it to one thread and a time bound (a test asks ocrPageMode)",
+    why: "a test spawned the engine itself, without the thread bound: its threads spin on a busy runner, and a read of a fifth of a second ran into the 178 s test timeout (runs 68972 and 69086)",
+    owner: "modules/core-scan/src/services/ocr.ts",
+    scope: ["api/src/**/*.ts", "api/tests/**/*.ts", "modules/*/src/**/*.ts", "modules/*/tests/**/*.ts"],
+    detect: /^(?!\s*(\/\/|\*)).*(\bCOBBLR_TESSERACT_BIN\b|\b(spawn|spawnSync|execFile|execFileSync|execSync)\(\s*["']tesseract\b)/,
+    use: "await ocrPageMode(await preprocessForOcr(picture), 4)",
+    except: {
+      "modules/core-scan/src/services/form-ocr.ts": "the scanned page's own run, held to one thread too, with a longer bound and one retry",
+      "modules/core-scan/src/services/an-ocr-engine-that-fails-is-a-failure-never-a-read.test.ts": "points the engine at a script that always fails",
     },
   },
   {
@@ -2412,8 +2427,22 @@ export const CAPABILITIES: Capability[] = [
       "modules/inventory/src/api/kits.ts": "a kit's parts and its output move together in one transaction; moves to the one path with its lots (#9990 follow-up)",
       "modules/inventory/src/api/package-receiving.ts": "a received package adds to its record in the receiving transaction; moves to the one path with the receipt outbox (#9990 follow-up)",
       "modules/inventory/src/api/paste-use.ts": "a paste draw in millilitres keeps the opened jar's clock in its own transaction (#9990 follow-up)",
-      "modules/inventory/src/api/placement-consumption.ts": "a placement's attrition draws in the placement's transaction (#9990 follow-up)",
       "modules/inventory/src/api/stock-shapes.ts": "a change of stock shape rewrites the count and unit together by conversion; not a stock move (#9990 follow-up)",
+    },
+  },
+  {
+    kind: "owns",
+    id: "inventory:another-module-writes-stock-with-a-key",
+    what: "another module changing a part's count: stockWrite in packages/platform-contract/src/stock-write.ts, whose type requires an operationKey, an operationId, or a once-per-source key",
+    why:
+      "a stock write that cannot tell its second ask from a new one puts stock on the shelf, or takes it off, twice: cancelling an order " +
+      "gave its parts back again after a restart, and a build took its parts with nothing recording the build (#9990)",
+    owner: "packages/platform-contract/src/stock-write.ts",
+    scope: ["modules/*/src/**/*.ts"],
+    detect: /actions\.invoke\(\s*["'`]inventory:adjust-stock["'`]/,
+    use: "await stockWrite({ orgId, userId, event, args, key }) from @cobblr/platform-contract/stock-write; the key is part of the type.",
+    except: {
+      "modules/inventory/src/api/list-restock.ts": "inventory's own wire for a ticked list line: once per line, and its take-back is judged on the ledger inside the stock transaction",
     },
   },
   {

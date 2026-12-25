@@ -16,6 +16,7 @@ import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
 import { sql } from "kysely";
 import { platform, sourceIdKey, type WireEffect } from "@cobblr/platform-contract";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { goodUntil, shelfLifeDaysOf, startsFreshLot } from "@cobblr/platform-contract/fresh-lot";
 import { z } from "zod";
 import { tenantContext, tenantDb, sessionUser } from "../db.js";
@@ -68,7 +69,7 @@ listsRouter.post(
   "/lists",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = ListCreate.safeParse(req.body);
+    const parsed = ListCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(ListCreate.shape), "lists:list"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -211,7 +212,7 @@ listsRouter.patch(
   "/lists/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = ListUpdate.safeParse(req.body);
+    const parsed = ListUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(ListUpdate.shape), "lists:list"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const patch: Record<string, unknown> = { updated_at: new Date() };
@@ -308,7 +309,7 @@ listsRouter.post(
   "/items",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = ItemCreate.safeParse(req.body);
+    const parsed = ItemCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(ItemCreate.shape), "lists:item"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -359,7 +360,7 @@ listsRouter.patch(
   "/items/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = ItemUpdate.safeParse(req.body);
+    const parsed = ItemUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(ItemUpdate.shape), "lists:item"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);

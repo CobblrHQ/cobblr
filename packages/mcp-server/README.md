@@ -162,6 +162,7 @@ npm run typecheck -w @cobblr/mcp-server
 arrives per-request as a Bearer header). See `docs/modules/mcp-server.md` →
 "Remote transport".
 
+- `cobblr_list_entries`: the dated entries about one record, newest first (a printer's changes), by type and since a date or a named moment.
 - `cobblr_read_kiln`: kiln telemetry, firing hours, wear reminders and paged firing logs.
 - `cobblr_read_robot_arm`: a robot arm's state (connection, mode, program, safety, service), its programs by family and revision, its compatibility record, open program copies with their re-teach checklists, its backups with their restore tests, and paged commands sent.
 - `cobblr_read_machine_care`: any machine's alarm history (code, words, program, step, camera frame, who acknowledged it and how far it was escalated) and its observed use over the last hours: running, idle, in fault and unseen time, with how much of the time was observed.

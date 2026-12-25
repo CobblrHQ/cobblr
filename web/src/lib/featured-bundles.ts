@@ -205,6 +205,51 @@ function machineBundleRelease(
   return { released_at: releases[0]!.released_at, changelog: releases[0]!.notes, releases };
 }
 
+/** The dated list of what changed on each printer (#10141): records about a
+ *  printer, shown by date on its page (link-entries.ts). A printer reporting a
+ *  new version writes its own. */
+const PRINTER_CHANGES: BundleFeature = {
+  key: "changes",
+  name: "Changes",
+  question: "Want a dated list of what changed on each printer?",
+  description: "Adds Printer changes: firmware, configuration and parts, each with its date, what it was, what it is now and why. Every printer's page shows its own, newest first. A new version a printer reports is written there by itself.",
+  default: true,
+  requires: [{ module: "records" }],
+  provides_instances: [
+    {
+      module: "records",
+      instance_name: "printer-changes",
+      display_name: "Printer changes",
+      item_noun: "change",
+      glyph: "📋",
+      hint: "firmware, configuration and parts changed on your printers, by date",
+      links: [
+        { kind: "changed-on", label: "changed", inverse: "changes", to: ["3d-printers"], entries: { title: "Changes", add: "Record a change", date: "changed_on", type: "change_type", show: ["was", "now", "why", "tested", "source_link"] } },
+      ],
+      field_defs: [
+        { entity_kind: "records:record", name: "changed_on", display_label: "Date", type: "date", position: 1 },
+        { entity_kind: "records:record", name: "change_type", display_label: "Type", type: "text", position: 2, learns: false, choices: ["Firmware", "Configuration", "Part fitted", "Part removed", "Other"] },
+        { entity_kind: "records:record", name: "was", display_label: "Was", type: "text", position: 3 },
+        { entity_kind: "records:record", name: "now", display_label: "Now", type: "text", position: 4 },
+        { entity_kind: "records:record", name: "why", display_label: "Why", type: "text", position: 5 },
+        { entity_kind: "records:record", name: "tested", display_label: "Tested", type: "boolean", position: 6 },
+        { entity_kind: "records:record", name: "source_link", display_label: "File or commit", type: "url", position: 7 },
+      ],
+      saved_views: [],
+    },
+  ],
+  wires: [
+    {
+      source_kind: "machines:machine",
+      action_id: "records:add-entry",
+      trigger_type: "event",
+      trigger_event: "machines.machine.version_changed",
+      args: { list: "printer-changes", name: "New {{event.field}} version", change_type: "Firmware", was: "{{event.from}}", now: "{{event.to}}" },
+      says: "A new version a printer reports is written in its changes.",
+    },
+  ],
+};
+
 export const FEATURED_BUNDLES: FeaturedBundle[] = [
   {
     glyph:"🧵", blurb:"Sewing machines, their service history, thread spools, wearing needles and pattern PDFs.", item_example:"a sewing machine",
@@ -2904,23 +2949,24 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
       "Track your 3D printers: hotend, extruder, board, firmware, bed size, local IP. Its own tab; still part of your machines (prints, fleet, maintenance).",
     manifest: {
       id: "cobblr.community.3d-printers",
-      version: "0.3.6",
+      version: "0.4.0",
       name: "3D Printers",
       description:
         "A 3D Printers tracker: your printers with hotend, extruder, board, firmware, bed size, and local IP. It's a named view of your machines, so each printer still drives prints, fleet status, and maintenance.",
       author: "Cobblr community",
       // 0.3.5: a printer added by its name alone names this list (#5065).
       // 0.3.6: bed size is a model fact, the fitted parts are the unit's (#6013).
-      ...withRelease(
+      // 0.4.0: the optional Changes list (#10141).
+      ...withRelease(withRelease(
         withRelease(machineBundleRelease("0.3.4", "3d-printers", "3D Printers", "hotend, extruder, mainboard, firmware, bed size, local IP"), {
           version: "0.3.5",
           released_at: "2026-10-06",
           notes: "A printer added by name alone (a Bambu Lab P1P, a Prusa MK4) is recognised as a 3D printer and lands in 3D Printers, from its maker and model.",
         }),
         { version: "0.3.6", released_at: "2026-10-12", notes: "A printer's bed size is a fact about its model: once one printer of a model has it, every printer of that model waiting in your inbox gets it too. What was fitted to one printer (its hotend, extruder, mainboard, firmware) stays with that printer." },
-      ),
+      ), { version: "0.4.0", released_at: "2026-12-24", notes: "Turn on Changes for a dated list of what changed on each printer (firmware, configuration, parts fitted and removed), newest first on the printer's page. A new version a printer reports is written there by itself." }),
       requires: [{ module: "machines" }],
-      features: [connectMachinesFeature("3d-printers")],
+      features: [connectMachinesFeature("3d-printers"), PRINTER_CHANGES],
       provides_instances: [
         {
           module: "machines",

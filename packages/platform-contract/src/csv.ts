@@ -14,14 +14,30 @@ const FORMULA_START = /^'*[=+\-@\t\r]/;
 /** One cell, RFC 4180: quoted when it holds a quote, a comma, a line break or
  *  edge spaces, with quotes doubled. Null and undefined are empty. */
 export function csvCell(value: unknown): string {
+  const text = csvText(value);
+  return csvCellAsWritten(typeof value === "string" && FORMULA_START.test(text) ? `'${text}` : text);
+}
+
+/** The text a value is written as, before any guard or quoting: what a reader
+ *  of the file ends up with, so what an import compares a cell against. */
+export function csvText(value: unknown): string {
   if (value === null || value === undefined) return "";
-  let text: string;
-  if (typeof value === "number" || typeof value === "bigint") text = String(value);
-  else if (typeof value === "boolean") text = value ? "true" : "false";
-  else if (value instanceof Date) text = value.toISOString();
-  else if (typeof value === "string") text = FORMULA_START.test(value) ? `'${value}` : value;
-  else text = JSON.stringify(value);
-  return csvCellAsWritten(text);
+  if (typeof value === "string") return value;
+  if (typeof value === "number") return plainNumber(value);
+  if (typeof value === "bigint") return String(value);
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (value instanceof Date) return value.toISOString();
+  return JSON.stringify(value);
+}
+
+/** A number in digits. 0.0000001 is "1e-7" to JavaScript, which reads back
+ *  out of a spreadsheet as text; one too small to spell out keeps that form
+ *  rather than becoming another number. */
+function plainNumber(n: number): string {
+  const s = String(n);
+  if (!s.includes("e")) return s;
+  const plain = n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
+  return Number(plain) === n ? plain : s;
 }
 
 /** A cell read back from a file this module wrote, written again unchanged:

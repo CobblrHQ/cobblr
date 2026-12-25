@@ -6,7 +6,9 @@
 
 import { useState } from "react";
 import { Check, ChevronDown, ChevronRight, X } from "lucide-react";
-import type { TurnStep } from "../lib/chat-progress";
+import { foldLive, type TurnStep } from "../lib/chat-progress";
+import { Code } from "@cobblr/platform-web";
+import { RunSteps } from "./RunSteps";
 
 export function stepsLine(steps: TurnStep[]): string {
   const failed = steps.filter((s) => s.state === "failed").length;
@@ -43,6 +45,19 @@ export function TurnSteps({ steps }: { steps: TurnStep[] }) {
               <div className="min-w-0">
                 <div className={`break-words ${s.state === "failed" ? "text-red-800 dark:text-red-300" : "text-content dark:text-mortar-200"}`}>{s.text}</div>
                 {s.state === "failed" && s.why && <div className="break-words text-muted dark:text-slate-400">{s.why}</div>}
+                {s.run && s.run.length > 0 && (
+                  <div className="mt-1">
+                    <RunSteps steps={foldLive(s.run)} />
+                  </div>
+                )}
+                {s.script && (
+                  <details className="mt-1">
+                    <summary className="cursor-pointer text-muted dark:text-slate-400 hover:text-accent">Show the script</summary>
+                    <pre tabIndex={0} aria-label="The script" className="mt-1 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded bg-subtle dark:bg-slate-900 p-2 text-[10px]" data-testid="run-script">
+                      <Code>{s.script}</Code>
+                    </pre>
+                  </details>
+                )}
               </div>
             </li>
           ))}

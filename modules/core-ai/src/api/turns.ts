@@ -22,12 +22,14 @@ import { sql } from "kysely";
 import { serializeByKey, releaseKey } from "./serialize-by-key.js";
 import { insertWithSeqRetry, persistOrLog } from "./seq-retry.js";
 import type { CoreAiDB } from "../db.js";
+import { relayQueueOf } from "./relayed-writes.js";
 import { answerWithChanges, saidWithChanges } from "./what-changed.js";
 
 /** "text-delta" is the answer arriving as it is written, one piece per event.
  *  Dense like the rest, so a tab that joins late replays what it missed and
- *  ends up with the same words. */
-export type TurnEventKind = "thinking" | "tool" | "tool-result" | "applied" | "text" | "text-delta" | "done" | "error";
+ *  ends up with the same words. "step" is a heading a script gave its next
+ *  calls: words and nothing else, never a thing that was done. */
+export type TurnEventKind = "thinking" | "step" | "tool" | "tool-result" | "applied" | "text" | "text-delta" | "done" | "error";
 export interface TurnEvent {
   seq: number;
   kind: TurnEventKind;
@@ -69,7 +71,10 @@ export async function emitTurnEvent(
 ): Promise<TurnEvent> {
   const ev = await serializeByKey(turnId, () => persistTurnEvent(db, turnId, kind, payload));
   // A turn is over after these; nothing may queue behind them.
-  if (kind === "done" || kind === "error") releaseKey(turnId);
+  if (kind === "done" || kind === "error") {
+    releaseKey(turnId);
+    releaseKey(relayQueueOf(turnId));
+  }
   return ev;
 }
 

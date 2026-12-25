@@ -16,7 +16,7 @@ export function registerReopenSlotQuestion(): void {
     if (!row) return { ok: false, error: "That question is not here any more." };
     if (!row.closed_at) return { ok: true, summary: "That question is open again." };
     if (row.closed_how !== "dismissed") return { ok: true, summary: "That question was answered since, so it stays closed." };
-    await db.updateTable("digifab_slot_questions").set({ closed_at: null, closed_how: null }).where("id", "=", id).where("closed_how", "=", "dismissed").execute();
+    await db.updateTable("digifab_slot_questions").set({ closed_at: null, closed_how: null }).where("id", "in", [id, ...text(ctx.args?.more).split(",").filter((m) => UUID.test(m))]).where("closed_how", "=", "dismissed").execute();
     return { ok: true, summary: "The question is open again." };
   });
 }

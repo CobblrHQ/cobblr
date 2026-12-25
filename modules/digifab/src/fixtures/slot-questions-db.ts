@@ -20,6 +20,6 @@ export async function slotQuestionTestDb() {
   };
   const db = new Kysely<DigifabDB>({ dialect: new PostgresDialect({ pool: { connect: async () => client, end: async () => {} } as never }) });
   await pg.exec("create table digifab_device_links (connection_id text not null, remote_device_id text not null, machine_id text, primary key (connection_id, remote_device_id)); create table digifab_machine_slots (machine_id text primary key, slots integer not null default 1, load_purge_g numeric, prime_line_g numeric, updated_at timestamptz not null default now());");
-  for (const m of ["0107_tray_readings.sql", "0122_slot_questions.sql"]) await pg.exec(migration(m));
+  for (const m of ["0107_tray_readings.sql", "0122_slot_questions.sql", "0132_slot_readings_settle.sql"]) await pg.exec(migration(m));
   return { db, pg, close: async () => { await db.destroy(); await pg.close(); } };
 }

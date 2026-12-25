@@ -32,7 +32,9 @@ export type ChannelOutcome =
   | "held"
   // Over the cap with nothing to hold it by (the person keeps no bell row for
   // it), so this copy was not sent; the bell's pause notice says why.
-  | "capped";
+  | "capped"
+  /** Their phone took it, so it is not repeated on Discord (#10065). */
+  | "on-phone";
 
 export type DeliveryChannel = "in_app" | "email" | "discord_dm";
 export type DeliveryOutcomes = Partial<Record<DeliveryChannel, ChannelOutcome>>;
@@ -53,6 +55,7 @@ export function describeOutcome(outcome: ChannelOutcome): string {
     case "ack-on-origin": return "answered on the channel it came in on";
     case "held": return "over its hourly limit - in their next summary";
     case "capped": return "over its hourly limit - not sent";
+    case "on-phone": return "sent to their phone instead";
     default: {
       const unreachable: never = outcome;
       throw new Error(`unnamed delivery outcome: ${String(unreachable)}`);

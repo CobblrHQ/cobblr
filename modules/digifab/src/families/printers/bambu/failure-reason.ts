@@ -3,7 +3,7 @@
 // its code (the one the printer shows on its own screen and in Bambu's own list), with the printer's own text
 // when it sends one.
 
-const CANCELLED = 50348044;
+import { CANCELLED_ERROR } from "./bambu-report.js";
 
 const hex8 = (n: number) => {
   const h = n.toString(16).toUpperCase().padStart(8, "0");
@@ -15,7 +15,7 @@ export function failureReasonOf(report: Record<string, unknown> | null | undefin
   if (!report) return null;
   const code = Number(report.print_error);
   const said = typeof report.fail_reason === "string" && report.fail_reason.trim() && report.fail_reason.trim() !== "0" ? report.fail_reason.trim().slice(0, 120) : null;
-  if (Number.isFinite(code) && code === CANCELLED) return "cancelled at the printer";
+  if (Number.isFinite(code) && code === CANCELLED_ERROR) return "cancelled at the printer";
   if (Number.isFinite(code) && code > 0) return said ? `${said} (printer error ${hex8(code)})` : `the printer reported error ${hex8(code)}`;
   return said;
 }

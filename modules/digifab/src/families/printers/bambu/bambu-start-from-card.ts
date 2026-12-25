@@ -2,17 +2,35 @@
 // holds. The file got to the card some other way (the printer's own screen, or
 // a local transfer); this only publishes the `project_file` message that starts
 // it. The printer is never sent a start unless it is before Bambu's lock and
-// not busy; the transport is a seam so tests use a fake, never a broker.
+// not busy, and a start counts only once the printer shows the job; the
+// transport is a seam so tests use a fake, never a broker.
 import type { CommandResult } from "../../../drivers/types.js";
 import { cloudStartGate } from "./bambu-lock.js";
 import { pickPurge, type Filament, type PurgeDecision, type PurgeSource } from "./bambu-purge.js";
+import { LOCK_REFUSAL, RUNNING_STATES, nextSequence, sameFile } from "./bambu-report.js";
+import { WAITS, waitFor } from "./bambu-hear.js";
 
 /** What the pump knows of one printer right now. */
-export interface BambuLiveFacts { firmware: string | null; gcodeState: string | null }
+export interface BambuLiveFacts {
+  firmware: string | null;
+  gcodeState: string | null;
+  subtask?: string | null;
+  /** The HMS code of the lock is showing. */
+  locked?: boolean;
+  /** The print that ended was cancelled by somebody. */
+  cancelled?: boolean;
+  /** How many status reports have come. */
+  reports?: number;
+}
+
+export interface BambuAnswer { result: string; reason: string }
 
 export interface BambuTransport {
   publish(connId: string, serial: string, payload: Record<string, unknown>): boolean;
   live(connId: string, serial: string): BambuLiveFacts | null;
+  /** Hold a place for the printer's answer to this command; call before publishing. */
+  expect(connId: string, serial: string, command: string, sequence: string): () => BambuAnswer | null;
+  waits?: typeof WAITS;
 }
 
 /** The printer states a start may be sent in: not printing, paused, preparing or
@@ -30,6 +48,8 @@ export function cardFileError(file: string): string | null {
 }
 
 export function projectFileMessage(sequence: string, file: string, plate = 1): Record<string, unknown> {
+  // Cobblr cannot read the card from the cloud, so it has no md5 to give. The
+  // key is sent empty, which skips the check where the key alone is wanted.
   const name = file.replace(/\.3mf$/i, "");
   return {
     print: {
@@ -37,6 +57,7 @@ export function projectFileMessage(sequence: string, file: string, plate = 1): R
       command: "project_file",
       param: `Metadata/plate_${plate}.gcode`,
       url: `ftp:///${file}`,
+      md5: "",
       subtask_name: name,
       project_id: "0",
       profile_id: "0",
@@ -49,6 +70,7 @@ export function projectFileMessage(sequence: string, file: string, plate = 1): R
       layer_inspect: false,
       use_ams: false,
       ams_mapping: [0],
+      ams_mapping2: [{ ams_id: 255, slot_id: 0 }],
       timelapse: false,
     },
   };
@@ -68,23 +90,51 @@ export interface StartFromCardInput {
   filament?: { previous: Partial<Record<PurgeSource, Filament | null>>; next: Filament | null };
 }
 
-/** Refuses with a plain sentence (ok:false) before anything is published. */
-export function startFromCard(t: BambuTransport, i: StartFromCardInput, sequence = String(Date.now() % 100000)): CommandResult & { purge?: PurgeDecision } {
+export type CardStartResult = CommandResult & { purge?: PurgeDecision; bedNotClear?: boolean };
+
+const refused = (detail: string): CardStartResult => ({ ok: false, noAnswer: false, detail });
+
+/** Refuses with a plain sentence (ok:false) before anything is published, and
+ *  after it waits for the printer to show the job. */
+export async function startFromCard(t: BambuTransport, i: StartFromCardInput, sequence = nextSequence()): Promise<CardStartResult> {
   const fileError = cardFileError(i.file);
-  if (fileError) return { ok: false, detail: fileError };
+  if (fileError) return refused(fileError);
   const live = t.live(i.connId, i.serial);
-  if (!live) return { ok: false, detail: "No live cloud stream for this printer, so Cobblr cannot see what it is doing. Try again in a moment." };
+  if (!live) return refused("No live cloud stream for this printer, so Cobblr cannot see what it is doing. Try again in a moment.");
   const gate = cloudStartGate(i.model, live.firmware);
-  if (!gate.allowed) return { ok: false, detail: gate.message };
+  if (!gate.allowed) return refused(gate.message);
   const state = String(live.gcodeState ?? "").toUpperCase();
   if (!START_READY_STATES.includes(state)) {
-    return { ok: false, detail: state ? `The printer is busy (${state.toLowerCase()}), so a start was not sent.` : "The printer has not said what it is doing yet, so a start was not sent." };
+    return refused(state ? `The printer is busy (${state.toLowerCase()}), so a start was not sent.` : "The printer has not said what it is doing yet, so a start was not sent.");
   }
   if (BED_MAY_BE_FULL_STATES.includes(state) && i.bedClear !== true) {
-    return { ok: false, detail: `${i.name || "The printer"} finished a print and its bed may not be empty. Clear the bed, then start again saying it is clear.` };
+    return { ...refused(`${i.name || "The printer"} finished a print and its bed may not be empty. Clear the bed, then start again saying it is clear.`), bedNotClear: true };
   }
   const purge = i.filament ? pickPurge(i.filament.previous, i.filament.next) : undefined;
-  const sent = t.publish(i.connId, i.serial, projectFileMessage(sequence, i.file, i.plate ?? 1));
-  if (!sent) return { ok: false, detail: "No live cloud stream for this printer. Nothing was sent." };
-  return { ok: true, ref: sequence, detail: `Start sent for ${i.file}. The printer decides whether to obey; watch it.`, ...(purge ? { purge } : {}) };
+  const waits = t.waits ?? WAITS;
+  const now = () => t.live(i.connId, i.serial);
+  const lockedBefore = live.locked === true;
+  const answer = t.expect(i.connId, i.serial, "project_file", sequence);
+  if (!t.publish(i.connId, i.serial, projectFileMessage(sequence, i.file, i.plate ?? 1))) return refused("No live cloud stream for this printer. Nothing was sent.");
+
+  const running = () => {
+    const f = now();
+    return !!f && RUNNING_STATES.includes(String(f.gcodeState ?? "").toUpperCase()) && sameFile(f.subtask, i.file);
+  };
+  const failed = () => !!answer() && answer()!.result.toLowerCase() !== "success";
+  await waitFor(waits.start, () => running() || failed() || (!lockedBefore && now()?.locked === true));
+  let fresh = false;
+  if (!running() && !failed() && (lockedBefore || now()?.locked !== true)) {
+    const reports = now()?.reports ?? 0;
+    t.publish(i.connId, i.serial, { pushing: { sequence_id: nextSequence(), command: "pushall" } });
+    fresh = await waitFor(waits.report, () => (now()?.reports ?? 0) > reports);
+  }
+  const unknown = (detail: string): CardStartResult => ({ ok: false, noAnswer: true, detail });
+  if (running()) return { ok: true, ref: sequence, detail: `${i.file} is starting on the printer.`, ...(purge ? { purge } : {}) };
+  const reply = answer();
+  if (now()?.locked === true && !reply) return refused(LOCK_REFUSAL);
+  if (reply && reply.result.toLowerCase() !== "success") return refused(`The printer refused the start: ${reply.reason || reply.result}.`);
+  if (reply) return unknown("The printer accepted the start but has not shown the print yet. Look at the printer.");
+  if (!fresh) return unknown("The start was sent and the printer has not answered. Look at the printer.");
+  return refused(`The printer did not start this print: it still reads ${String(now()?.gcodeState ?? "").toLowerCase() || "not printing"} after the start was sent.`);
 }

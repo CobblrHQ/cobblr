@@ -686,8 +686,21 @@ export interface BackupDestinationsTable {
   last_run_at: Date | null;
   last_status: string | null;
   next_run_at: Date | null;
+  last_success_at: Date | null;
+  consecutive_failures: Generated<number>;
+  late_notified_at: Date | null;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+}
+
+export interface BackupRunsTable {
+  id: Generated<string>;
+  destination_id: string;
+  org_id: string;
+  ref: string;
+  name: string;
+  size_bytes: number | null;
+  created_at: Generated<Date>;
 }
 
 export interface OrgOutboundEmailTable {
@@ -2257,6 +2270,7 @@ export interface MetaDB {
   impersonation_sessions: ImpersonationSessionsTable;
   operator_actions: OperatorActionsTable;
   backup_destinations: BackupDestinationsTable;
+  backup_runs: BackupRunsTable;
   org_outbound_email: OrgOutboundEmailTable;
   org_outbound_sms: OrgOutboundSmsTable;
   outbound_email_log: OutboundEmailLogTable;
@@ -2788,6 +2802,12 @@ export interface PushSettingsTable {
   updated_at: Generated<Date>;
   /** When turning on push asked which other channels to turn off (#7070). */
   handoff_asked_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+  /** The person set min_priority themselves; unset, the default applies. */
+  min_priority_chosen: Generated<boolean>;
+  /** The person wants Discord messages as well as what reaches their phone. */
+  discord_too: Generated<boolean>;
+  /** Moved to the phone-first default and not told yet. */
+  phone_first_note_owed: Generated<boolean>;
 }
 
 /** A personal channel turned off for a person's workspace updates (#7070). */

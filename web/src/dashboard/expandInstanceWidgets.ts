@@ -15,6 +15,7 @@
 // instances per module; the per-instance RENDERING stays in the module's
 // `instanceTile` component (icon, count source, deep link), passed the instance.
 
+import { holdsNothing } from "@cobblr/platform-contract/instances";
 import type { DashboardWidgetSpec } from "@cobblr/platform-web";
 import type { ModuleInstance } from "../lib/api";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
@@ -47,7 +48,7 @@ export function expandInstanceWidgets(
     const folded = new Set([...families].filter(([parent, f]) => present.has(parent) && present.has(f.child)).map(([, f]) => f.child));
     // registry-filter-ok: folds a type collection's child into the type's own tile (the pair shows as one, counting both); no kind is dropped
     const shown = insts.filter(
-      (i) => !(i.is_default && hasNamed && i.item_count === 0) && !folded.has(i.instance_name),
+      (i) => !(i.is_default && hasNamed && holdsNothing(i)) && !folded.has(i.instance_name),
     );
     // Nothing to show (shouldn't happen — a default always exists) → fall back.
     if (shown.length === 0) {

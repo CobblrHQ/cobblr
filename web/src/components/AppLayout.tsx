@@ -9,7 +9,7 @@
 // popover under the parent rather than as broken top-level links.
 
 import { productName } from "@cobblr/platform-web";
-import { MAIN_ID, RouteAnnouncer, SkipToContent } from "./a11y/shell-landmarks";
+import { MAIN_ID, RouteAnnouncer, SkipToAdd, SkipToContent } from "./a11y/shell-landmarks";
 import { JustFiledNotice } from "./JustFiledNotice";
 import { Fragment, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { lazyShellHost } from "../lib/lazyShellHost";
@@ -577,6 +577,7 @@ export function AppLayout({ activeSlug }: { activeSlug: string }) {
     // here.
     <DriveProvider>
     <SkipToContent />
+    {location.pathname === "/" && <SkipToAdd />}
     <RouteAnnouncer />
     {/* Only renders inside the desktop app, where the window has no title bar
         left to grab. A PINNED sidebar is sticky, so the band over it stays live

@@ -23,8 +23,10 @@
 //     confirmed against a real printer by the owner before it is relied on.
 import type { CloudCommand, CommandResult } from "../../../drivers/types.js";
 export type { CloudCommand };
-import { normaliseModel } from "./bambu-lock.js";
+import { cloudStartGate, normaliseModel } from "./bambu-lock.js";
 import { START_READY_STATES, type BambuTransport } from "./bambu-start-from-card.js";
+import { nextSequence } from "./bambu-report.js";
+import { sendAndHear } from "./bambu-hear.js";
 
 /** The external spool holder, and unload, as `ams_change_filament`'s `target`. */
 export const EXTERNAL_SPOOL = 254;
@@ -111,21 +113,31 @@ export function rangeRefusal(model: string, command: CloudCommand, name = "The p
 /** Refuses with a plain sentence (ok:false) before anything is published; a
  *  printer that is printing is never sent a heater or filament command, and a
  *  done or retry is sent only when the print is waiting (paused) or there is none. */
-export function sendCloudCommand(t: BambuTransport, i: CloudCommandInput, sequence = String(Date.now() % 100000)): CommandResult {
+export async function sendCloudCommand(t: BambuTransport, i: CloudCommandInput, sequence = nextSequence()): Promise<CommandResult> {
   const name = i.name || "The printer";
   const out = rangeRefusal(i.model, i.command, name);
-  if (out) return { ok: false, detail: out };
+  if (out) return { ok: false, noAnswer: false, detail: out };
   const live = t.live(i.connId, i.serial);
-  if (!live) return { ok: false, detail: "No live cloud stream for this printer, so Cobblr cannot see what it is doing. Nothing was sent." };
+  if (!live) return { ok: false, noAnswer: false, detail: "No live cloud stream for this printer, so Cobblr cannot see what it is doing. Nothing was sent." };
   const state = String(live.gcodeState ?? "").toUpperCase();
   const ready = i.command.kind === "filament_answer" ? ANSWER_READY_STATES : COMMAND_READY_STATES;
   if (!ready.includes(state)) {
     const why = state ? `${name} is busy (${state.toLowerCase()})` : `${name} has not said what it is doing yet`;
     const only = i.command.kind === "filament_answer" ? "A done or retry is answered only when the print is waiting on the AMS." : "Nothing is changed while a print runs.";
-    return { ok: false, detail: `${why}. ${only} Nothing was sent.` };
+    return { ok: false, noAnswer: false, detail: `${why}. ${only} Nothing was sent.` };
   }
+  const locked = lockedFirmwareRefusal(i.model, live.firmware, name);
+  if (locked) return { ok: false, noAnswer: false, detail: locked };
   const filamentTemp = i.command.kind === "load_filament" || i.command.kind === "unload_filament" ? i.command.temperature : undefined;
-  const sent = t.publish(i.connId, i.serial, cloudCommandPayload(i.command, sequence, filamentTemp));
-  if (!sent) return { ok: false, detail: "No live cloud stream for this printer. Nothing was sent." };
-  return { ok: true, ref: sequence, detail: `Sent to ${name}. The printer decides whether to obey; watch it.` };
+  const heard = await sendAndHear(t, i, cloudCommandPayload(i.command, sequence, filamentTemp), { guarded: true });
+  return heard.ok ? { ...heard, detail: `${name} took it.` } : heard;
+}
+
+/** Why a heater, filament or motion command is not sent over the cloud to this
+ *  firmware, or null. Developer Mode, which lifts the lock, is LAN only. */
+export function lockedFirmwareRefusal(model: string, firmware: string | null, name = "The printer"): string | null {
+  const gate = cloudStartGate(model, firmware);
+  return !gate.allowed && gate.why === "firmware-locked"
+    ? `${name} runs ${String(firmware).trim()}, which takes no heating or movement over the Bambu cloud. Add LAN access (Developer Mode and the bridge) for that. Nothing was sent.`
+    : null;
 }

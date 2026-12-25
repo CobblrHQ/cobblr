@@ -110,6 +110,10 @@ platform().instances.registerItemCounter("inventory", async (orgId, instance) =>
   const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
   const r = await sql<{ c: number }>`select count(*)::int as c from inventory_parts where instance = ${instance}`.execute(db);
   return r.rows[0]?.c ?? 0;
+}, async (orgId, instance) => {
+  const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
+  const r = await sql<{ c: number }>`select count(*)::int as c from inventory_parts where instance = ${instance} and archived = false`.execute(db);
+  return r.rows[0]?.c ?? 0;
 });
 
 // Moving a part between instances is ONE column. The row stays, its uuid stays,

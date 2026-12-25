@@ -43,6 +43,7 @@ import {
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
 import { findOrderPageLink, orderPageLines, withoutSignInLinks, type OrderPageSummary } from "@cobblr/platform-contract/order-page-link";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { isPersonalDocumentRefused, PERSONAL_READER_PLACE } from "@cobblr/platform-contract/personal-documents";
 
 const INTERNAL_API = selfOrigin();
 
@@ -259,6 +260,9 @@ export async function ingestReceiptEmail(
   // saved as one note "1 item".
   let parsedCount = 0;
   let noteCreated = false;
+  // The email's own text was kept out of shared Files as a personal document:
+  // then it is no shared note either.
+  let bodyKeptOut = false;
   /** Why the body parse failed, when it did. Null means it was never tried or
    *  it succeeded. Feeds the outcome `status` below. */
   let bodyFailure: "ai_unavailable" | "no_line_items" | "unreadable" | null = null;
@@ -472,6 +476,7 @@ export async function ingestReceiptEmail(
         }
       }
     } catch (err) {
+      if (isPersonalDocumentRefused(err)) bodyKeptOut = true;
       results.push({ source: "body", error: "exception", message: (err as Error).message });
     }
   }
@@ -505,7 +510,7 @@ export async function ingestReceiptEmail(
     } catch (err) {
       results.push({ source: "order-notice", error: "exception", message: (err as Error).message });
     }
-  } else if (empty === "note") {
+  } else if (empty === "note" && !bodyKeptOut) {
     // The parser found nothing usable (e.g. a real receipt but no AI to split it)
     // — capture the whole body as one note item so it never silently disappears.
     const r = await post(`/modules/core-scan/scan/note`, { text: body.slice(0, 2000) });
@@ -648,11 +653,11 @@ export async function ingestReceiptEmail(
       userId,
       representativeOrgId: orgId,
       notificationType: "core-scan.email.no_receipt",
-      message: "We got your email but couldn't find a receipt to import. Reply with the receipt as a PDF or photo, or forward the store's receipt email.",
+      message: bodyKeptOut ? KEPT_OUT : "We got your email but couldn't find a receipt to import. Reply with the receipt as a PDF or photo, or forward the store's receipt email.",
       link_url: scanPath,
       email: {
-        subject: reSubject("We couldn't find a receipt in your email"),
-        text: `We got your email but couldn't find a receipt to import. Reply with the receipt as a PDF or photo, or forward the store's receipt email${scanUrl ? `:\n${scanUrl}` : `. ${NO_ADDRESS_NOTE}`}`,
+        subject: reSubject(bodyKeptOut ? "Your email looks like a personal document" : "We couldn't find a receipt in your email"),
+        text: bodyKeptOut ? KEPT_OUT : `We got your email but couldn't find a receipt to import. Reply with the receipt as a PDF or photo, or forward the store's receipt email${scanUrl ? `:\n${scanUrl}` : `. ${NO_ADDRESS_NOTE}`}`,
         ...replyHeaders,
       },
     }).catch(() => {});
@@ -674,6 +679,8 @@ export async function ingestReceiptEmail(
     userId,
   };
 }
+
+const KEPT_OUT = `We got your email. Its text looks like a personal document, so nothing from it was saved where others in the workspace could see it. To keep it, open ${PERSONAL_READER_PLACE.replace(/^Read/, "read")} and add it there.`;
 
 export const receiptInboundRouter = Router();
 

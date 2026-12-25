@@ -28,6 +28,9 @@ class Locks {
   }
 }
 
+/** `sql.lit("x")` and a plain value both read as the value. */
+const literal = (v: unknown): unknown => (v as { toOperationNode?: () => { parameters?: { value: unknown }[] } } | null)?.toOperationNode?.().parameters?.[0]?.value ?? v;
+
 export interface BedTestDb { db: Kysely<DigifabDB>; tables: Record<string, Row[]> }
 
 export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
@@ -40,7 +43,7 @@ export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
 
   function builder(table: string, op: "select" | "insert" | "update" | "delete", owner: object) {
     const filters: [string, string, unknown][] = [];
-    let values: Row | Row[] = {}; let setv: Row = {}; let locking = false; let conflict: { cols: string[]; update: Row | null } | null = null; let order: [string, string] | null = null; let max = Infinity; let returning = false;
+    let values: Row | Row[] = {}; let setv: Row = {}; let locking = false; let conflict: { cols: string[]; update: Row | null; only?: (existing: Row) => boolean } | null = null; let order: [string, string] | null = null; let max = Infinity; let returning = false;
     const test: Filter = (r) => filters.every(([k, o, v]) => {
       const x = r[k];
       if (o === "=") return x === v || (x instanceof Date && v instanceof Date && x.getTime() === v.getTime());
@@ -62,7 +65,7 @@ export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
     chain("set", ((v: Row) => { setv = v; }) as never);
     chain("returning", () => { returning = true; });
     chain("onConflict", ((cb: (oc: unknown) => unknown) => {
-      const oc = { columns: (cols: string[]) => ({ doNothing: () => { conflict = { cols, update: null }; }, doUpdateSet: (u: Row) => { conflict = { cols, update: u }; } }) };
+      const oc = { columns: (cols: string[]) => { const index: Filter[] = []; const target = { where: (c: string, o: string, v: unknown) => { index.push((r) => o === "is" ? r[c] == null : r[c] === literal(v)); return target; }, doNothing: () => { conflict = { cols, update: null, only: (r) => index.every((p) => p(r)) }; }, doUpdateSet: (u: Row) => { conflict = { cols, update: u }; return { where: (c: string, _is: string, v: unknown) => { conflict!.only = (r) => r[c.split(".").pop()!] === v; } }; } }; return target; } };
       cb(oc);
     }) as never);
     async function run(): Promise<Row[]> {
@@ -72,8 +75,8 @@ export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
         const out: Row[] = [];
         for (const v of Array.isArray(values) ? values : [values]) {
           const row = parse({ ...v });
-          const clash = conflict && rows.find((r) => conflict!.cols.every((c) => r[c] === row[c]));
-          if (clash) { if (conflict!.update) Object.assign(clash, parse({ ...conflict!.update })); continue; }
+          const clash = conflict && rows.find((r) => conflict!.cols.every((c) => r[c] === row[c]) && (conflict!.update !== null || (conflict!.only?.(r) ?? true)));
+          if (clash) { if (conflict!.update && (conflict!.only?.(clash) ?? true)) Object.assign(clash, parse({ ...conflict!.update })); continue; }
           if (table === "digifab_bed_state") { row.state ??= "clear"; row.picture_urls ??= []; row.state_since ??= new Date(); row.updated_at ??= new Date(); row.last_clear_at ??= null; row.sub_status ??= null; row.ended_how ??= null; row.confirmed_by ??= null; row.confirmed_by_user ??= null; row.confirmed_via ??= null; row.print_ref ??= null; row.print_kind ??= null; }
           if (table === "digifab_bed_history") { row.at ??= new Date(); row.id ??= `h${++n}`; row.detail ??= {}; }
           if (table === "digifab_device_attention") row.created_at ??= new Date();
@@ -103,6 +106,16 @@ export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
   const root = {};
   const dbFor = (owner: object, isTransaction: boolean) => ({
     isTransaction,
+    // The one raw statement modelled: a transaction's advisory lock.
+    getExecutor: () => ({
+      transformQuery: <T,>(node: T) => node,
+      compileQuery: <T,>(node: T) => node,
+      executeQuery: async (node: { sqlFragments: string[]; parameters: { value: unknown }[] }) => {
+        if (!node.sqlFragments.join("").includes("pg_advisory_xact_lock")) throw new Error("bed-test-db: raw sql");
+        await locks.take(`advisory:${String(node.parameters[0]?.value)}`, owner);
+        return { rows: [] };
+      },
+    }),
     selectFrom: (t: string) => builder(t, "select", owner),
     insertInto: (t: string) => builder(t, "insert", owner),
     updateTable: (t: string) => builder(t, "update", owner),

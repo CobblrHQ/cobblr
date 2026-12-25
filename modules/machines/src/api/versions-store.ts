@@ -44,28 +44,38 @@ export type ReportedVersions = { firmware?: string | null; software?: string | n
  *  firmware stays when the driver only knows its software). */
 export async function applyReportedVersions(orgId: string, machineId: string, r: ReportedVersions): Promise<{ changed: string[] } | null> {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<MachinesDB>;
-  const before = await db.selectFrom("machines_machines").selectAll().where("id", "=", machineId).executeTakeFirst();
-  if (!before) return null;
   const seen = r.seen_at && Number.isFinite(Date.parse(r.seen_at)) ? new Date(r.seen_at) : new Date();
-  const set: Record<string, unknown> = {};
-  const changed: string[] = [];
-  for (const f of VERSION_FIELDS) {
-    const v = clean(r[f]);
-    if (!v) continue;
-    // A late reading cannot make a machine look older or more silent than one already recorded.
-    const had = before[`${f}_seen_at`];
-    if (had && new Date(had).getTime() > seen.getTime()) continue;
-    set[`${f}_version`] = v;
-    set[`${f}_source`] = "reported";
-    set[`${f}_seen_at`] = seen;
-    if (v !== before[`${f}_version`]) changed.push(versionChangeLine(f, before[`${f}_version`], v, "reported"));
-  }
-  const controller = clean(r.controller);
-  if (controller && !before.controller) set.controller = controller;
+  // Read and written under the row's lock: two readings of one change arriving
+  // together (two connections to one machine) would both see the old version
+  // and both report it.
+  const wrote = await db.transaction().execute(async (trx) => {
+    const before = await trx.selectFrom("machines_machines").selectAll().where("id", "=", machineId).forUpdate().executeTakeFirst();
+    if (!before) return null;
+    const set: Record<string, unknown> = {};
+    const changed: string[] = [];
+    for (const f of VERSION_FIELDS) {
+      const v = clean(r[f]);
+      if (!v) continue;
+      // A late reading cannot make a machine look older or more silent than one already recorded.
+      const had = before[`${f}_seen_at`];
+      if (had && new Date(had).getTime() > seen.getTime()) continue;
+      set[`${f}_version`] = v;
+      set[`${f}_source`] = "reported";
+      set[`${f}_seen_at`] = seen;
+      if (v !== before[`${f}_version`]) changed.push(versionChangeLine(f, before[`${f}_version`], v, "reported"));
+    }
+    const controller = clean(r.controller);
+    if (controller && !before.controller) set.controller = controller;
+    if (Object.keys(set).length) {
+      await trx.updateTable("machines_machines").set(set as never)
+        .where("id", "=", machineId)
+        .execute();
+    }
+    return { before, set, changed };
+  });
+  if (!wrote) return null;
+  const { before, set, changed } = wrote;
   if (!Object.keys(set).length) return { changed };
-  await db.updateTable("machines_machines").set(set as never)
-    .where("id", "=", machineId)
-    .execute();
   if (changed.length) {
     const diff: Record<string, unknown> = {};
     const prior: Record<string, unknown> = {};
@@ -75,6 +85,14 @@ export async function applyReportedVersions(orgId: string, machineId: string, r:
     }
     // capability-except activity:a-change-and-its-history-line-commit-together: not yet moved onto platform().activity.transaction (#9035): a crash between its write and its line still loses the line
     await platform().activity.log({ orgId, userId: null, action: "versions_reported", ref: { module: "machines", entityType: "machine", entityId: machineId }, diff, before: prior });
+    // A version that differs from the one recorded. The first one ever seen is
+    // not a change.
+    for (const f of VERSION_FIELDS) {
+      const from = before[`${f}_version`];
+      const to = diff[`${f}_version`] as string | undefined;
+      if (!from || !to) continue;
+      await platform().events.emit("machines.machine.version_changed", { orgId, machineId, field: f, from, to, source: "reported", at: seen.toISOString() });
+    }
   }
   return { changed };
 }

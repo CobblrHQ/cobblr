@@ -15,6 +15,15 @@ export interface PublicWebhookRequest {
   rawBody?: string;
   query: Record<string, unknown>;
 }
+/** `stream`: answer message by message instead of with `body`, over a
+ *  server-sent event stream. A message for a caller that has gone is dropped;
+ *  the answer ends when the promise does. */
+export interface PublicWebhookResponse {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  stream?: (send: (message: unknown) => void) => Promise<void>;
+}
 export interface PublicWebhookHandler {
   /** URL segment under /api/v1/hooks/, e.g. "stripe-billing". Last
    *  registration for an id wins. */
@@ -23,7 +32,7 @@ export interface PublicWebhookHandler {
    *  redirect (an OAuth "Add to X" callback) instead of a JSON body. */
   handle: (
     req: PublicWebhookRequest,
-  ) => Promise<{ status: number; body?: unknown; headers?: Record<string, string> }>;
+  ) => Promise<PublicWebhookResponse>;
 }
 export interface PlatformHttp {
   /** A save over a field changed since its form opened is refused (#7925,

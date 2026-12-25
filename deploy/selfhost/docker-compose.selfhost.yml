@@ -46,6 +46,9 @@ services:
       COBBLR_SERVER_BRIDGE_ENABLED: ${COBBLR_SERVER_BRIDGE_ENABLED:-false}
       COBBLR_SERVER_BRIDGE_DIR: /var/cobblr/server-bridge/workspaces
       COBBLR_SERVER_BRIDGE_ORIGIN: http://127.0.0.1:${COBBLR_BRIDGE_API_PORT:-14000}
+      # Where the nightly dump below writes; read-only here, so /healthz and the
+      # Backup page can say when the newest dump is old.
+      COBBLR_DUMP_DIR: /backups
       # Where the api writes the secret it shares with the claude-helper service.
       COBBLR_CLAUDE_HELPER_DIR: /var/cobblr/claude-helper
     networks: [default, claude-helper]
@@ -55,6 +58,38 @@ services:
     volumes:
       - ./data/server-bridge/workspaces:/var/cobblr/server-bridge/workspaces
       - ./data/claude-helper:/var/cobblr/claude-helper
+      - ./data/backups:/backups:ro
+
+  # The nightly pg_dumpall SELF_HOSTING.md promises: this overlay path had no
+  # backup service, so ./data/backups never appeared. Same loop and settings as
+  # the image-based stack (deploy/selfhost/standalone), built from the db image.
+  backup:
+    build:
+      context: .
+      dockerfile: docker/db.Dockerfile
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      PGUSER: ${POSTGRES_USER:-cobblr}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-cobblr}
+      PGHOST: db
+      PGDATABASE: ${POSTGRES_DB:-cobblr_meta}
+      BACKUP_DAILY_RETENTION: ${BACKUP_DAILY_RETENTION:-30}
+      BACKUP_WEEKLY_RETENTION: ${BACKUP_WEEKLY_RETENTION:-12}
+      BACKUP_MIN_BYTES: ${BACKUP_MIN_BYTES:-10000}
+      BACKUP_MIN_FREE_BYTES: ${BACKUP_MIN_FREE_BYTES:-2147483648}
+      BACKUP_DAILY_MAX_BYTES: ${BACKUP_DAILY_MAX_BYTES:-0}
+      BACKUP_DAILY_FLOOR: ${BACKUP_DAILY_FLOOR:-3}
+      BACKUP_WEEKLY_MAX_BYTES: ${BACKUP_WEEKLY_MAX_BYTES:-0}
+      BACKUP_WEEKLY_FLOOR: ${BACKUP_WEEKLY_FLOOR:-1}
+      BACKUP_AT: ${BACKUP_AT:-03:00}
+      BACKUP_TZ: ${BACKUP_TZ:-${TZ:-}}
+      BACKUP_PREFIX: ${BACKUP_PREFIX:-cobblr}
+    volumes:
+      - ./data/backups:/backups
+    entrypoint: ["/usr/local/bin/backup-loop.sh"]
 
   web:
     # Caddy fronts the web container over the compose network; drop the host

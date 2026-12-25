@@ -22,6 +22,7 @@
 // signatures verify against the exact transmitted bytes.
 
 import { Router, type Request, type Response, type NextFunction } from "express";
+import { openSse } from "../lib/event-stream.js";
 import { getWebhookHandler } from "../platform/hosted-seams.js";
 
 export const hooksRouter = Router({ mergeParams: true });
@@ -52,6 +53,17 @@ async function dispatch(req: Request, res: Response, next: NextFunction): Promis
     // JSON body so the browser follows it cleanly.
     if (result.status >= 300 && result.status < 400 && result.headers?.Location) {
       res.status(result.status).end();
+      return;
+    }
+    if (result.stream) {
+      const sse = openSse(res);
+      await result
+        .stream((message) => {
+          if (!res.writableEnded && !res.destroyed) sse.send("message", message);
+        })
+        .catch((err) => console.error(`[hooks] ${id}: a streamed answer stopped part way:`, (err as Error).message));
+      sse.stop();
+      res.end();
       return;
     }
     res.status(result.status).json(result.body ?? { ok: result.status < 400 });

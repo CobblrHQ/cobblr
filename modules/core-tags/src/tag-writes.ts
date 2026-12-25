@@ -66,7 +66,7 @@ const recordRef = (s: Source) => ({ module: s.source_module, entityType: s.sourc
 export async function createTag(
   db: Db,
   w: Writer,
-  v: { name: string; color?: string | null; parent_id?: string | null; icon?: string | null },
+  v: { name: string; color?: string | null; parent_id?: string | null; icon?: string | null; metadata?: Record<string, unknown> },
 ) {
   const color = tagColour(v.color);
   let row;
@@ -74,7 +74,7 @@ export async function createTag(
     row = await platform().activity.transaction(w.orgId, db, async (trx, log) => {
       const row = await trx
         .insertInto("core_tags_tags")
-        .values({ name: v.name.trim(), color, parent_id: v.parent_id ?? null, icon: v.icon ?? null })
+        .values({ name: v.name.trim(), color, parent_id: v.parent_id ?? null, icon: v.icon ?? null, ...(v.metadata ? { metadata: v.metadata } : {}) })
         .returningAll()
         .executeTakeFirstOrThrow();
       await log({ orgId: w.orgId, userId: w.userId, action: "tag_created", ref: tagRef(row.id), diff: { name: row.name } });

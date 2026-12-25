@@ -14,12 +14,13 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.24.0",
+  version: "0.24.1",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
   icon: "boxes",
   band: "stock",
+  firstStarts: ["home", "shop"],
   instanceability: "multi",
   // A place's page carries inventory's "Stock here" panel.
   operatesOn: ["core-locations", "digifab"],

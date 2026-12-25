@@ -1,9 +1,9 @@
 {
   "name": "@cobblr/code-mode",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
-  "description": "Code mode for the assistant doors: cobblr_run runs a short JavaScript program in a sandbox whose only reach is the read tools of the workspace-tools registry, and cobblr_types describes them. One implementation for the hosted MCP endpoint and the stdio server.",
+  "description": "Code mode for the assistant doors: cobblr_run runs a short JavaScript program in a sandbox whose only reach is the read tools of the workspace-tools registry, and cobblr_types describes them. One implementation for the chat, the hosted MCP endpoint and the stdio server.",
   "main": "dist/index.js",
   "types": "src/index.ts",
   "scripts": {

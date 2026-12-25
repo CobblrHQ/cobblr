@@ -3,6 +3,38 @@ import type { DefinedField, RoledField } from "@cobblr/platform-contract/roled-f
 import type { EntityFieldDecl } from "@cobblr/platform-contract/module-manifest";
 import type { RawTraitsDecl } from "@cobblr/platform-contract/traits";
 
+/** One column of a kind's exported spreadsheet. */
+export interface ExportShapeColumn {
+  /** The header as written, different from every other column's. */
+  label: string;
+  /** The field it holds; "title" for the name. */
+  field: string;
+  /** The field's type; the columns with a home of their own say which. */
+  type: string;
+  /** A column on the module's own table rather than a custom field. */
+  native: boolean;
+  /** A money column, and how the field holds money. */
+  money?: "cents" | "amount" | null;
+  /** A number's or a measure's declared unit. */
+  unit?: string | null;
+  field_role?: string | null;
+}
+
+export interface ExportShape {
+  /** The file is `<noun>-<day>.csv`. */
+  noun: string;
+  columns: ExportShapeColumn[];
+}
+
+export interface ExportedRecords extends ExportShape {
+  rows: Array<{ id: string; title: string; retired: boolean; fields: Record<string, unknown>; cells: string[] }>;
+  /** Columns that show another thing's name (a person, a list's member)
+   *  rather than what the field holds. */
+  named: string[];
+  /** False when the collection is past what one read takes. */
+  complete: boolean;
+}
+
 export interface PlatformEntities {
   /** Register a resolver for one kind. Called from a module's
    *  api/index.ts at module-load time. `many` answers a page of ids in one
@@ -251,6 +283,15 @@ export interface PlatformEntities {
     only?: string[],
     options?: { includeSecrets?: boolean },
   ): Promise<{ csv: string; filename: string; rows: number; complete: boolean } | null>;
+  /** The columns exportCsv writes for a kind and the noun its file is named
+   *  by, without reading a record: how an import knows a file for one of our
+   *  own. Null when the workspace has no such kind. */
+  exportShape(orgId: string, kind: string, viewer: { userId?: string; role?: string }): Promise<ExportShape | null>;
+  /** Every record of a kind, gone ones included, beside the cells exportCsv
+   *  writes for it now, in `columns` order: an import compares a file's cells
+   *  with these, so one nobody changed is never a change. Never a secret. A
+   *  failed read throws; it is not an empty collection. */
+  exportRecords(orgId: string, kind: string, viewer: { userId?: string; role?: string }): Promise<ExportedRecords | null>;
   /** Batched lookup — resolve N (kind, id) refs in one call. Foreign
    *  callers that need joined data should use this instead of N
    *  separate single-hop calls. Same projection rules as lookup().

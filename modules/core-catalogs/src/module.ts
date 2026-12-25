@@ -19,7 +19,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-catalogs",
-  version: "0.1.10",
+  version: "0.1.11",
   displayName: "Catalogs",
   description:
     "Bring in reference lists (a parts catalog, an ingredient list) and match your own things to them.",
@@ -78,6 +78,7 @@ export default defineModule({
           "puller_id",
           "entry_count",
           "bindable_to_kinds",
+          "metadata",
         ],
       },
       {

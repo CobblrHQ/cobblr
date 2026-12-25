@@ -4,6 +4,7 @@
 // came: one press, and Undo makes it again. A list that holds anything is
 // never offered this, since removing it would take the records too.
 
+import { holdsNothing } from "@cobblr/platform-contract/instances";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { runUndoSteps, undoStepsOf, useRunAction, useToast } from "@cobblr/platform-web";
@@ -14,7 +15,7 @@ type Undo = Array<{ action_id: string; args?: Record<string, unknown> }>;
 export function RemoveEmptyList({ slug, inst }: { slug: string; inst: ModuleInstance }) {
   // Only a list made from a module, known to hold nothing, gets the offer; a
   // count the module could not give is not "empty".
-  if (inst.is_default || inst.item_count !== 0) return null;
+  if (inst.is_default || !holdsNothing(inst)) return null;
   return <RemoveStrip slug={slug} inst={inst} />;
 }
 

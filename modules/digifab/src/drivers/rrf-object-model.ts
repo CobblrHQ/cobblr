@@ -30,8 +30,8 @@ export async function statusFromModel(get: RrfGet): Promise<Record<string, unkno
   const heat = ((await modelKey(get, "heat")) ?? {}) as { heaters?: (Heater | null)[]; bedHeaters?: number[]; chamberHeaters?: number[] };
   const tools = ((await modelKey(get, "tools")) ?? []) as ({ number?: number; heaters?: number[]; active?: number[] } | null)[];
   const status = LETTER[state.status] ?? "";
-  const job = ("PMDSRABT".includes(status || "-") ? await modelKey(get, "job") : null) as
-    | { file?: { size?: number }; filePosition?: number; timesLeft?: { file?: number } }
+  const job = ("PMDSRABTI".includes(status || "-") ? await modelKey(get, "job") : null) as
+    | { lastFileCancelled?: boolean; lastFileAborted?: boolean; file?: { size?: number }; filePosition?: number; timesLeft?: { file?: number } }
     | null;
 
   const heater = (index: number | undefined) => (index != null && index >= 0 ? heat.heaters?.[index] ?? undefined : undefined);
@@ -40,6 +40,8 @@ export async function statusFromModel(get: RrfGet): Promise<Record<string, unkno
   const bed = heater(heat.bedHeaters?.find((h) => h >= 0));
   const chamber = heater(heat.chamberHeaters?.find((h) => h >= 0));
   const size = job?.file?.size;
+  // Idle again after a print that was cancelled (3.6; an older board says it only in words, see stoppedInWords).
+  const cut = status === "I" && !!(job?.lastFileCancelled || job?.lastFileAborted);
   return {
     status,
     temps: {
@@ -48,7 +50,18 @@ export async function statusFromModel(get: RrfGet): Promise<Record<string, unkno
       current: [bed?.current ?? null, nozzle?.current ?? null],
       tools: { active: [[tool?.active?.[0] ?? null]] },
     },
-    ...(size && typeof job?.filePosition === "number" ? { fractionPrinted: Math.min(1, job.filePosition / size) } : {}),
+    ...(cut ? { fractionPrinted: 0 } : {}),
+    ...(status !== "I" && size && typeof job?.filePosition === "number" ? { fractionPrinted: Math.min(1, job.filePosition / size) } : {}),
     ...(typeof job?.timesLeft?.file === "number" ? { timesLeft: { file: job.timesLeft.file } } : {}),
   };
+}
+
+/** What a board before 3.6 says about a print that was cut short. Nothing in its status does, and once read it is gone. */
+export const stoppedInWords = (said: string): boolean => /cancelled printing file/i.test(said);
+
+/** An `rr_status` report of 2.x: it counts a print to 100, the object model to 1. Idle, its 0 is no print at all. */
+export function oldStatus(report: unknown): unknown {
+  const r = report as { status?: unknown; fractionPrinted?: unknown } | null;
+  if (r?.status === "I") return { ...r, fractionPrinted: undefined };
+  return typeof r?.fractionPrinted === "number" ? { ...r, fractionPrinted: Math.max(0, Math.min(1, r.fractionPrinted / 100)) } : report;
 }

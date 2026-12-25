@@ -16,11 +16,12 @@ import { useKindLabels } from "../lib/useKindLabels";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Loader2, Search, X } from "lucide-react";
-import { EntityThumb, errorSentence, SnippetText, usePageTitle, SearchInput, useToast } from "@cobblr/platform-web";
+import { EntityThumb, errorSentence, SnippetText, usePageTitle, SearchInput } from "@cobblr/platform-web";
 import { api, ApiError, type SearchHit } from "../lib/api";
 import { QueryError } from "../components/QueryError";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useDetailRoute } from "../lib/useDetailRoute";
+import { WhereIsIt } from "../components/WhereIsIt";
 import { SearchIncomplete } from "../components/SearchIncomplete";
 import { useExactHits } from "../lib/useExactHits";
 import { shorterSearches } from "../lib/search-next-steps";
@@ -30,12 +31,6 @@ import { countOf } from "@cobblr/platform-contract/plural";
 const PAGE = 20;
 
 export function SearchPage() {
-  const toast = useToast();
-  const light = async (kind: string, id: string) => {
-    try { toast.success((await api.requestLight(activeSlug, { kind, id })).note); }
-    // A browser's own failure ("Failed to fetch", "Load failed") is never the sentence (#9806).
-    catch (e) { toast.error(errorSentence(e)); }
-  };
   usePageTitle("Search");
   const { activeSlug } = useActiveOrg();
   const labels = useKindLabels(activeSlug);
@@ -217,32 +212,48 @@ export function SearchPage() {
         </div>
       )}
 
-      {/* Kind picker — list each registered kind as a toggleable chip. */}
-      <div role="group" aria-label="Kinds to search" className="flex items-center gap-2 flex-wrap text-xs">
-        <span className="uppercase tracking-wider text-faint text-[10px]">
-          kinds
-        </span>
-        {(entityKinds.data?.items ?? []).map((k) => {
-          const on = selectedKinds.has(k.id);
-          return (
-            <button
-              key={k.id}
-              type="button"
-              onClick={() => toggleKind(k.id)}
-              aria-pressed={on}
-              className={
-                "min-h-11 inline-flex items-center gap-1 px-3 rounded text-[11px] border transition " +
-                (on
-                  ? "bg-cobble-600 text-white border-cobble-600"
-                  : "border-line dark:border-slate-700 text-muted dark:text-slate-400 hover:border-accent hover:text-accent")
-              }
-            >
-              {on && <Check size={12} strokeWidth={2.5} aria-hidden />}
-              {k.display_name}
-            </button>
-          );
-        })}
-      </div>
+      {/* Kind picker — a toggleable chip per kind. Once a search has answered, only
+          the kinds that hold a result are offered, folded away: 17 chips, mostly
+          empty, took a phone's screen above one result (UX-19). */}
+      {(() => {
+        const searched = (!!q || !!tag) && !kinds && !results.isLoading && !results.isError;
+        const hitKinds = new Set(grouped.map(([kind]) => kind));
+        const offered = (entityKinds.data?.items ?? []).filter((k) => !searched || hitKinds.has(k.id));
+        if (searched && offered.length < 2) return null;
+        const picker = (
+          <div role="group" aria-label="Kinds to search" className="flex items-center gap-2 flex-wrap text-xs" data-testid="search-kinds">
+            <span className="uppercase tracking-wider text-faint text-[10px]">
+              kinds
+            </span>
+            {offered.map((k) => {
+              const on = selectedKinds.has(k.id);
+              return (
+                <button
+                  key={k.id}
+                  type="button"
+                  onClick={() => toggleKind(k.id)}
+                  aria-pressed={on}
+                  className={
+                    "min-h-11 inline-flex items-center gap-1 px-3 rounded text-[11px] border transition " +
+                    (on
+                      ? "bg-cobble-600 text-white border-cobble-600"
+                      : "border-line dark:border-slate-700 text-muted dark:text-slate-400 hover:border-accent hover:text-accent")
+                  }
+                >
+                  {on && <Check size={12} strokeWidth={2.5} aria-hidden />}
+                  {k.display_name}
+                </button>
+              );
+            })}
+          </div>
+        );
+        return searched ? (
+          <details data-testid="search-kinds-fold" className="text-xs">
+            <summary className="min-h-11 inline-flex cursor-pointer items-center text-accent">Narrow to one kind ({offered.length})</summary>
+            {picker}
+          </details>
+        ) : picker;
+      })()}
 
       {/* Tag input — narrow to entities carrying a tag, no view required. */}
       <div className="flex items-center gap-2 text-xs">
@@ -304,7 +315,7 @@ export function SearchPage() {
                   <span className="font-medium truncate">{c.label}</span>
                   <span className="text-xs text-muted truncate">{c.where}</span>
                 </Link>
-                <button type="button" className="text-xs text-accent py-1" onClick={() => void light(c.entity_kind, c.entity_id)}>Where is it?</button>
+                <WhereIsIt slug={activeSlug} kind={c.entity_kind} id={c.entity_id} detailPath={c.detail_path} />
               </li>
             ))}
           </ul>
@@ -350,7 +361,7 @@ export function SearchPage() {
                     )}
                   </span>
                 </Link>
-                <button type="button" className="text-xs text-accent py-1" onClick={() => void light(h.kind, h.id)}>Where is it?</button>
+                <WhereIsIt slug={activeSlug} kind={h.kind} id={h.id} detailPath={routeFor(h.kind, h.id, h.detailUrl) ?? null} />
               </li>
             ))}
           </ul>

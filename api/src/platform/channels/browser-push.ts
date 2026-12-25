@@ -8,7 +8,8 @@
 // sent, retried and written down is push-delivery.ts.
 import { meta } from "../../db/meta.js";
 import { buildPushPayload } from "../push-policy.js";
-import { pushDevicesFor, pushToDevices, unreadCountFor } from "../push-delivery.js";
+import { pushDevicesFor, pushToDevices, unreadCountFor, type PushDevice } from "../push-delivery.js";
+import { canDeliverDiscordDm } from "../discord-connection.js";
 import type { Channel, ChannelEvent } from "./types.js";
 import { productName } from "../product-name.js";
 
@@ -16,6 +17,25 @@ async function workspaceName(orgId: string): Promise<string> {
   if (!orgId) return productName();
   const row = await meta.selectFrom("orgs").select("name").where("id", "=", orgId).executeTakeFirst();
   return row?.name ?? productName();
+}
+
+/** A person moved to the phone-first default by an update is told once, with their first push, where to change it. */
+async function tellPhoneFirstOnce(userId: string, devices: PushDevice[]): Promise<void> {
+  const owed = await meta.updateTable("push_settings").set({ phone_first_note_owed: false }).where("user_id", "=", userId).where("phone_first_note_owed", "=", true).returning("user_id").executeTakeFirst();
+  if (!owed) return;
+  const conn = await meta.selectFrom("discord_connections").select(["discord_user_id", "verified", "verified_app_id"]).where("user_id", "=", userId).executeTakeFirst();
+  if (!canDeliverDiscordDm(conn)) return;
+  const note = buildPushPayload({
+    notificationId: "phone-first",
+    eventType: "platform.push.phone_first",
+    message: "This phone now gets what Discord messages did, and those are not repeated on Discord. Tap to change that.",
+    // PAGE-LINK: it is about the person's own delivery settings, which this page holds
+    link_url: "/me/communication",
+    priority: "normal",
+    title: productName(),
+    unread: null,
+  });
+  await pushToDevices(devices, note, "normal");
 }
 
 export const browserPushChannel: Channel = {
@@ -34,8 +54,11 @@ export const browserPushChannel: Channel = {
       title: await workspaceName(event.orgId),
       unread: await unreadCountFor(event.userId),
       digestCount,
+      asks: !!event.actions?.length,
     });
     const outcomes = await pushToDevices(devices, payload, event.priority);
-    return outcomes.some((o) => o.outcome === "sent");
+    const sent = outcomes.some((o) => o.outcome === "sent");
+    if (sent) await tellPhoneFirstOnce(event.userId, devices).catch((err) => console.warn("[push] phone-first note:", (err as Error).message));
+    return sent;
   },
 };

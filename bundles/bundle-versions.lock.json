@@ -1,7 +1,7 @@
 {
   "cobblr.community.3d-printers": {
-    "version": "0.3.6",
-    "hash": "5bdbc5c218c01e621ed3ca2e27146aa1ba37ed990e48fa9f0db5fec1c9547595"
+    "version": "0.4.0",
+    "hash": "bbc9f4d01df2446a16b5897f16f3af629ab75cd12cd08497bf8b58097c207ce0"
   },
   "cobblr.community.bookshelf": {
     "version": "0.3.3",

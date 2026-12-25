@@ -84,6 +84,7 @@ const Settings = z
     quiet_start_minute: z.number().int().min(0).max(1439).nullable().optional(),
     quiet_end_minute: z.number().int().min(0).max(1439).nullable().optional(),
     timezone: z.string().min(1).max(64).optional(),
+    discord_too: z.boolean().optional(),
   })
   .strict();
 
@@ -140,11 +141,10 @@ mePushRouter.get("/me/push", requireAuth, async (req, res, next) => {
   }
 });
 
-// AI-REACH: exempt — a person's own choice of channels for one kind of
-// notification. The assistant reads it (GET /me/push and the workspace's
-// /my-push carry kind_channels) and can ASK for a change with
-// platform:request-setting-change (notification-channels); only the person,
-// in their own session, makes it, here or by approving that request.
+// A person's own choice of channels for one kind of notification. The
+// assistant reads it (GET /me/push and the workspace's /my-push carry
+// kind_channels) and sets it for them with platform:set-notification-delivery.
+// AI-REACH: exempt — reading it is /my-push's job.
 mePushRouter.get("/me/notification-kind-channels", requireAuth, async (req, res, next) => {
   try {
     res.json(await kindChannelsView(req.session!.id));
@@ -153,7 +153,7 @@ mePushRouter.get("/me/notification-kind-channels", requireAuth, async (req, res,
   }
 });
 
-// AI-REACH: exempt — see the read above: the assistant asks, the person sets.
+// AI-REACH: platform:set-notification-delivery
 // REPLAY: sets the choice for one kind; a repeat sets the same
 mePushRouter.put("/me/notification-kind-channels", requireAuth, async (req, res, next) => {
   try {
@@ -294,12 +294,14 @@ mePushRouter.put("/me/push/settings", requireAuth, async (req, res, next) => {
       }
     }
     const userId = req.session!.id;
-    const current = await pushSettingsFor(userId);
+    // `chosen` is what was read, not a column: it must not reach the insert.
+    const { chosen: _read, ...current } = await pushSettingsFor(userId);
     const next_ = { ...current, ...b, user_id: userId };
+    const chosen = b.min_priority === undefined ? {} : { min_priority_chosen: true };
     await meta
       .insertInto("push_settings")
-      .values({ ...next_, updated_at: new Date() })
-      .onConflict((oc) => oc.column("user_id").doUpdateSet({ ...b, updated_at: new Date() }))
+      .values({ ...next_, ...chosen, updated_at: new Date() })
+      .onConflict((oc) => oc.column("user_id").doUpdateSet({ ...b, ...chosen, updated_at: new Date() }))
       .execute();
     res.json({ ...current, ...b });
   } catch (err) {

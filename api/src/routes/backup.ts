@@ -50,6 +50,7 @@ import {
   getBackupDriver,
   runDestination,
   listDestinationBackups,
+  deleteOlderBackup,
   nextRunFrom,
   encryptDestCredentials,
   googleDriveConfigured,
@@ -65,6 +66,9 @@ import * as activity from "../platform/activity.js";
 import { captureBlueprint, applyBlueprint } from "./blueprint.js";
 import { BackupTooLargeError } from "./backup-limits.js";
 import { parseBackupZip, type DataIndexFile, type DataIndexTable, type ParsedBackup } from "./backup-archive.js";
+import { pickWorkspaceSettings, WORKSPACE_SETTING_COLUMNS, WORKSPACE_SETTINGS } from "./backup-workspace-settings.js";
+import { readServerDump } from "../platform/server-dump.js";
+import { isLate } from "../platform/backup-schedule.js";
 import { backupBudget, BackupBusyError, BACKUP_BUSY_RETRY_SEC } from "./backup-heavy-slot.js";
 import { capturePlatformRows, platformIdMap, restorePlatformRows, swapIds } from "../platform/backup-platform-rows.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
@@ -100,11 +104,36 @@ interface CoreFilesRow {
   /** A deleted file is not carried: a restore writes every file it carries
    *  back as live, so carrying one would bring back what a person deleted. */
   deleted_at: Date | null;
+  folder_id: string | null;
+  owner_user_id: string | null;
+  created_at: Date;
+  metadata: Record<string, unknown> | null;
 }
 interface BackupTenantDB {
   core_files_files: CoreFilesRow;
 }
 
+
+/** The workspace's own settings, for the manifest (see backup-workspace-settings.ts). */
+async function workspaceSettingsOf(orgId: string): Promise<Record<string, unknown>> {
+  const row = await meta
+    .selectFrom("orgs")
+    .select(WORKSPACE_SETTING_COLUMNS as never)
+    .where("id", "=", orgId)
+    .executeTakeFirst();
+  return pickWorkspaceSettings(row ?? {});
+}
+
+/** Put a backup's settings on the workspace being restored into. */
+async function applyWorkspaceSettings(orgId: string, raw: unknown): Promise<number> {
+  const picked = pickWorkspaceSettings(raw);
+  const cols = Object.keys(picked);
+  if (cols.length === 0) return 0;
+  const set: Record<string, unknown> = {};
+  for (const c of cols) set[c] = WORKSPACE_SETTINGS[c]!.json && picked[c] !== null ? sql`${JSON.stringify(picked[c])}::jsonb` : picked[c];
+  await meta.updateTable("orgs").set(set as never).where("id", "=", orgId).execute();
+  return cols.length;
+}
 
 /** A one-off SUPERUSER connection to a specific tenant DB. The per-tenant role
  *  (from db_credentials) can't `SET session_replication_role`, so the FK-free
@@ -184,6 +213,19 @@ export const backupRouter = Router({ mergeParams: true });
  *  Buffered in memory, so a large one takes the box's one slot for large
  *  backups (backup-heavy-slot.ts): `whenBusy` says whether it then waits its
  *  turn (a background build) or refuses (a person's download). */
+/** A file the workspace lists but the file store has no bytes for. */
+export interface MissingFile {
+  file_id: string;
+  name: string;
+}
+export interface BuiltBackup {
+  buffer: Buffer;
+  filename: string;
+  /** Files left out because the store said they are not there (not because a
+   *  read failed: that fails the backup). A backup with any is incomplete. */
+  missing: MissingFile[];
+}
+
 export async function buildBackupZip(
   orgId: string,
   slug: string,
@@ -197,7 +239,7 @@ export async function buildBackupZip(
     madeBy?: ReadonlySet<string>;
     whenBusy?: "refuse" | "wait";
   } = {},
-): Promise<{ buffer: Buffer; filename: string }> {
+): Promise<BuiltBackup> {
   const budget = backupBudget(orgId, opts.whenBusy ?? "wait");
   try {
     return await buildWithin(orgId, slug, opts, budget);
@@ -211,7 +253,7 @@ async function buildWithin(
   slug: string,
   opts: { omit?: ReadonlySet<string>; stockUntil?: Date; madeBy?: ReadonlySet<string> },
   budget: ReturnType<typeof backupBudget>,
-): Promise<{ buffer: Buffer; filename: string }> {
+): Promise<BuiltBackup> {
   const blueprint = await captureBlueprint(orgId);
   const tdb = (await getTenantDb(orgId)) as unknown as Kysely<BackupTenantDB>;
   const allTables = await listTenantTables(tdb as unknown as Kysely<unknown>);
@@ -229,21 +271,37 @@ async function buildWithin(
   }
 
   let fileRows = hasFiles
-    ? await (tdb as Kysely<BackupTenantDB>).selectFrom(FILES_TABLE).select(["id", "filename", "mime_type"]).where("deleted_at", "is", null).execute()
+    ? await (tdb as Kysely<BackupTenantDB>).selectFrom(FILES_TABLE).select(["id", "filename", "mime_type", "folder_id", "owner_user_id", "created_at", "metadata"]).where("deleted_at", "is", null).execute()
     : [];
   if (opts.omit?.size || opts.stockUntil) {
     const leftOut = leaveOut(dataFiles, opts);
     fileRows = fileRows.filter((f) => !leftOut.has(f.id));
   }
   const fileBlobs: Array<{ name: string; bytes: Buffer; index: DataIndexFile }> = [];
+  const missing: MissingFile[] = [];
   for (const f of fileRows) {
-    const got = await platform().files.read(orgId, f.id, "original");
-    if (!got) continue;
+    // null is "there is no such file"; an unreadable one throws and fails the
+    // whole backup (storage.getBytes), naming the file in the error below.
+    const got = await platform().files.read(orgId, f.id, "original").catch((e: unknown) => {
+      throw new Error(`could not read file ${f.id} (${f.filename ?? "unnamed"}): ${(e as Error).message}`);
+    });
+    if (!got) {
+      missing.push({ file_id: f.id, name: f.filename ?? f.id });
+      continue;
+    }
     await budget.charge(got.bytes.length);
     fileBlobs.push({
       name: `files/${f.id}`,
       bytes: Buffer.from(got.bytes),
-      index: { file_id: f.id, name: got.filename || f.filename || f.id, mime: got.mimeType || f.mime_type || "application/octet-stream" },
+      index: {
+        file_id: f.id,
+        name: got.filename || f.filename || f.id,
+        mime: got.mimeType || f.mime_type || "application/octet-stream",
+        folder_id: f.folder_id ?? null,
+        owner_user_id: f.owner_user_id ?? null,
+        created_at: f.created_at ? new Date(f.created_at).toISOString() : null,
+        metadata: f.metadata ?? {},
+      },
     });
   }
 
@@ -261,8 +319,10 @@ async function buildWithin(
   const orgName = (await meta.selectFrom("orgs").select("name").where("id", "=", orgId).executeTakeFirst())?.name ?? slug;
   // UTC-DAY OK: the manifest's capture stamp, not a claim about anybody's calendar.
   const day = new Date().toISOString().slice(0, 10);
+  const workspace = await workspaceSettingsOf(orgId);
   const manifest = {
     ...blueprint,
+    workspace,
     name: `${orgName}: backup ${day}`,
     description: `Everything in ${orgName} on ${day}: its setup, every record and every file. Restore it into a workspace to get it all back.`,
     kind: "cobblr.backup" as const,
@@ -270,6 +330,7 @@ async function buildWithin(
       tables: dataFiles.map((d) => d.index),
       files: fileBlobs.map((b) => b.index),
       platform: platformFiles.map((p) => p.index),
+      ...(missing.length ? { missing_files: missing } : {}),
     },
   };
 
@@ -290,14 +351,15 @@ async function buildWithin(
   // Seconds-granular so two runs in the same minute don't collide on one name
   // (a filesystem would overwrite; Google Drive allows dup names → duplicates).
   const stamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, "");
-  return { buffer: Buffer.concat(chunks), filename: `backup-${slug}-${stamp}.zip` };
+  return { buffer: Buffer.concat(chunks), filename: `backup-${slug}-${stamp}.zip`, missing };
 }
 
 // ── Export: download the backup zip ──────────────────────────────────
 backupRouter.get("/export", requireAuth, withTenant, async (req, res, next) => {
   try {
     if (!requireRole(req, res, "owner", "admin")) return;
-    const { buffer, filename } = await buildBackupZip(req.tenant!.org.id, req.tenant!.org.slug, { whenBusy: "refuse" });
+    const { buffer, filename, missing } = await buildBackupZip(req.tenant!.org.id, req.tenant!.org.slug, { whenBusy: "refuse" });
+    if (missing.length) res.setHeader("X-Backup-Missing-Files", String(missing.length));
     res.setHeader("Content-Type", "application/zip");
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -379,6 +441,20 @@ export async function restoreBackupInto(orgId: string, sess: Parameters<typeof a
   }
 }
 
+async function restoreFileRow(tdb: Kysely<unknown>, orgId: string, newId: string, idx: DataIndexFile): Promise<void> {
+  const set: Record<string, unknown> = {};
+  if (idx.folder_id) set.folder_id = idx.folder_id;
+  if (idx.metadata && Object.keys(idx.metadata).length > 0) set.metadata = sql`${JSON.stringify(idx.metadata)}::jsonb`;
+  if (idx.created_at && !Number.isNaN(Date.parse(idx.created_at))) set.created_at = new Date(idx.created_at);
+  // An owner only if they are a member here: an id from another server names nobody.
+  if (idx.owner_user_id) {
+    const member = await meta.selectFrom("org_memberships").select("user_id").where("org_id", "=", orgId).where("user_id", "=", idx.owner_user_id).executeTakeFirst();
+    if (member) set.owner_user_id = idx.owner_user_id;
+  }
+  if (Object.keys(set).length === 0) return;
+  await (tdb as Kysely<BackupTenantDB>).updateTable(FILES_TABLE).set(set as never).where("id", "=", newId).execute();
+}
+
 async function restoreWhileHolding(
   orgId: string,
   sess: Parameters<typeof applyBlueprint>[1],
@@ -391,11 +467,17 @@ async function restoreWhileHolding(
   // 1. Apply the blueprint — enables modules so every module table EXISTS
   //    (the data tables don't exist in a fresh workspace until now).
   const blueprintApplied = await applyBlueprint(orgId, sess, manifest);
+  await applyWorkspaceSettings(orgId, (manifest as { workspace?: unknown }).workspace);
 
   // 2. Now that the schema is complete, figure out which dumped tables we can
   //    load (intersection with the post-apply table set).
   const targetTables = new Set((await listTenantTables(tdb)).filter((t) => !EXCLUDED_TABLES.has(t)));
   const restorable = [...tables.keys()].filter((t) => targetTables.has(t) && !EXCLUDED_TABLES.has(t));
+  // Tables the backup holds that this workspace has no home for (their module
+  // is off or would not turn on): said in the result, never silently dropped.
+  const notRestored = [...tables.entries()]
+    .filter(([t]) => !targetTables.has(t) && !EXCLUDED_TABLES.has(t))
+    .map(([table, rows]) => ({ table, rows: rows.length }));
 
   // 3. Restore files → build old→new id map (files.write re-derives image
   //    variants + owns the core_files_files row). File ids in rows are value-swapped.
@@ -411,6 +493,9 @@ async function restoreWhileHolding(
     if (w?.fileId) {
       fileMap.set(oldId, w.fileId);
       filesRestored++;
+      // The row keeps what the bytes do not: its folder, custom fields, owner
+      // and upload date. A file already stored with the same bytes keeps its own.
+      if (!w.existed && idx) await restoreFileRow(tdb, orgId, w.fileId, idx);
     }
   }
 
@@ -430,6 +515,7 @@ async function restoreWhileHolding(
   const client = superuserTenantClient(dbName);
   await client.connect();
   let rowsRestored = 0;
+  const reenter: Array<{ table: string; field: string }> = [];
   let platformResult: Awaited<ReturnType<typeof restorePlatformRows>> | null = null;
   try {
     // session_replication_role=replica turns OFF FK enforcement: ids are
@@ -443,7 +529,9 @@ async function restoreWhileHolding(
       const rows = tables.get(t) ?? [];
       const info = tableMeta.get(t) ?? { all: new Set<string>(), jsonb: new Set<string>(), generated: new Set<string>() };
       for (const raw of rows) {
-        const row = rebindBackupSecrets(orgId, repathFiles(swapIds(raw, idSwap), slug, fileMap)) as Record<string, unknown>;
+        const unopened: string[] = [];
+        const row = rebindBackupSecrets(orgId, repathFiles(swapIds(raw, idSwap), slug, fileMap), unopened) as Record<string, unknown>;
+        for (const field of unopened) reenter.push({ table: t, field });
         // Only real, insertable columns reach the INSERT: drop any key that
         // isn't a known column (superuser identifier-injection guard) and skip
         // GENERATED columns (Postgres recomputes them). See safeInsertColumns.
@@ -485,6 +573,8 @@ async function restoreWhileHolding(
     files: filesRestored,
     workspace_rows: platformResult?.rows ?? 0,
     refused: platformResult?.refused ?? [],
+    not_restored: notRestored,
+    reenter: [...reenter, ...(platformResult?.reenter ?? [])],
   };
 }
 
@@ -671,6 +761,9 @@ function publicDest(d: {
   last_run_at: Date | null;
   last_status: string | null;
   next_run_at: Date | null;
+  last_success_at: Date | null;
+  consecutive_failures: number;
+  created_at: Date;
 }) {
   return {
     id: d.id,
@@ -684,6 +777,9 @@ function publicDest(d: {
     last_run_at: d.last_run_at,
     last_status: d.last_status,
     next_run_at: d.next_run_at,
+    last_success_at: d.last_success_at,
+    consecutive_failures: d.consecutive_failures,
+    late: isLate(d, new Date()),
   };
 }
 
@@ -697,7 +793,7 @@ backupRouter.get("/destinations", requireAuth, withTenant, async (req, res, next
       .where("org_id", "=", req.tenant!.org.id)
       .orderBy("created_at", "asc")
       .execute();
-    res.json({ destinations: rows.map(publicDest), drivers: listBackupDrivers() });
+    res.json({ destinations: rows.map(publicDest), drivers: listBackupDrivers(), server_dump: await readServerDump() });
   } catch (err) {
     next(err);
   }
@@ -738,7 +834,7 @@ backupRouter.post("/destinations", requireAuth, withTenant, async (req, res, nex
     }
     const driver = getBackupDriver(body.data.driver);
     if (!driver || !driver.available()) {
-      res.status(400).json({ error: { code: "driver_unavailable", message: `Driver '${body.data.driver}' is not available.` } });
+      res.status(400).json({ error: { code: "driver_unavailable", message: driver?.unavailableReason?.() ?? `Driver '${body.data.driver}' is not available.` } });
       return;
     }
     const orgId = req.tenant!.org.id;
@@ -894,6 +990,26 @@ backupRouter.get("/destinations/:id/backups", requireAuth, withTenant, async (re
       // A live-list failure (expired Drive token, unreachable NAS) is not a 500 —
       // surface it so the UI can say "couldn't list" instead of blanking the page.
       res.status(502).json({ error: { code: "list_failed", message: (err as Error).message.slice(0, 200) } });
+    }
+  } catch (err) {
+    next(err);
+  }
+});
+
+// AI-REACH: exempt - deleting a stored copy by hand is a destructive choice an owner makes on the Backup screen, listing each file first.
+backupRouter.delete("/destinations/:id/backups", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (!requireRole(req, res, "owner", "admin")) return;
+    const ref = typeof req.query.ref === "string" ? req.query.ref : "";
+    if (!ref) {
+      res.status(400).json({ error: { code: "invalid_body", message: "Say which backup to delete (ref)." } });
+      return;
+    }
+    try {
+      await deleteOlderBackup(req.params.id!, req.tenant!.org.id, ref);
+      res.json({ ok: true });
+    } catch (err) {
+      res.status(409).json({ error: { code: "not_deletable", message: (err as Error).message.slice(0, 200) } });
     }
   } catch (err) {
     next(err);

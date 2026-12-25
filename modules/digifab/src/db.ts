@@ -106,6 +106,9 @@ export interface DigifabJobsTable {
   send_claimed_at: Date | null;
   /** A start was sent and nothing came back: the printer may be printing. Its bed stays Printing until a person says which. */
   start_unknown_at: Date | null;
+  /** When the printer first read as not printing with this job still open and nothing said about how it ended (0130). A person
+   *  is asked once it has stood a while (follow-by-printer.ts). */
+  idle_since: ColumnType<Date | null, Date | null | undefined, Date | null>;
   /** The last reprint of this job and who asked: a second one from the same
    *  person within seconds is asked about, not printed. */
   last_reprint_at: Date | null;
@@ -557,6 +560,8 @@ export interface DigifabFailureWatchTable {
   tripped_at: Date | null;
   /** A pause that did not reach the printer; it is tried again on the next picture. */
   pause_failed_at: Date | null;
+  /** When the printer itself read as paused after the watch asked for a pause (0130). NULL: only asked. */
+  pause_seen_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
   watch_at: Date | null;
   last_sample_at: Date | null;
   updated_at: Generated<Date>;
@@ -678,12 +683,23 @@ export interface DigifabTrayReadingsTable {
   tray_color: string | null;
   present: boolean | null;
   changed_at: Generated<Date>;
+  /** A different reading that has not stood still yet (tray-settle.ts). */
+  pending_type: Generated<string | null>;
+  pending_color: Generated<string | null>;
+  pending_present: Generated<boolean | null>;
+  pending_since: Generated<Date | null>;
+  pending_live: Generated<boolean | null>;
+  /** What the slot held before it read empty. */
+  held_type: Generated<string | null>;
+  held_color: Generated<string | null>;
 }
 
 export interface DigifabSlotQuestionsTable {
   id: Generated<string>;
   machine_id: string;
   slot: string;
+  /** No message of its own: noticed late, or the same filament back. */
+  quiet: Generated<boolean>;
   reading_type: string | null;
   reading_color: string | null;
   changed_at: Generated<Date>;

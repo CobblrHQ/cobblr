@@ -43,8 +43,9 @@ import { useSelectionCapture } from "../lib/use-selection-capture";
 import { localAnswerFor } from "../lib/local-answers";
 import { runNavRowCommand } from "../lib/nav-row-command";
 import { useNavModules } from "./useNavModules";
-import { foldStep, settledSteps, type TurnStep } from "../lib/chat-progress";
+import { foldLive, foldStep, settledSteps, type TurnStep } from "../lib/chat-progress";
 import { TurnSteps } from "./TurnSteps";
+import { RunSteps } from "./RunSteps";
 import {
   caretOnFirstLine,
   caretOnLastLine,
@@ -1422,6 +1423,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
     setSteps((prev) => {
       switch (kind) {
         case "thinking":
+        case "step":
         case "tool":
         case "tool-result":
           return foldStep(prev, kind, data);
@@ -2627,14 +2629,20 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
                           >
                             {st.state === "done" ? "✓" : st.state === "failed" ? "✗" : "›"}
                           </span>
-                          <span className={st.state === "doing" ? "text-content dark:text-mortar-200" : "text-faint"}>
+                          <div className={st.state === "doing" ? "min-w-0 text-content dark:text-mortar-200" : "min-w-0 text-faint"}>
                             {st.text}
                             {/* The clock rides the CURRENT step only, and only
                                 once a wait is long enough to wonder about. */}
                             {st.state === "doing" && i === shown.length - 1 && elapsed >= 3 && (
                               <span className="ml-1 text-[10px] font-mono text-faint">{elapsed}s</span>
                             )}
-                          </span>
+                            {/* A script's own steps, the last few of them. */}
+                            {st.run && st.run.length > 0 && (
+                              <div className="mt-0.5">
+                                <RunSteps steps={foldLive(st.run).slice(-3)} />
+                              </div>
+                            )}
+                          </div>
                         </li>
                       ))}
                     </ul>

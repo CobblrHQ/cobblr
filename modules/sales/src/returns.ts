@@ -18,11 +18,12 @@
 //     is still on the shelf.
 
 import type { Kysely } from "kysely";
+import { platform } from "@cobblr/platform-contract";
 import { addMoney, fieldCurrency, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { SalesDB } from "./db.js";
 import { withOrderLock } from "./order-lock.js";
 import { orderHappened } from "./history.js";
-import { adjust } from "./cancel.js";
+import { moveWithReceipt } from "./stock-draw.js";
 import { orderTotal } from "./invoice.js";
 
 export interface MoneyLine {
@@ -159,15 +160,26 @@ export async function recordReturn(db: Kysely<SalesDB>, orgId: string, userId: s
       if (refund > left + 1e-9) return { ok: false, code: "too_much_refund", message: left > 0 ? `A refund can't be more than was paid: ${left} is left to refund.` : "The whole amount paid has already been refunded." };
     }
 
-    if (qty && qty > 0 && line) {
-      if (line.part_id) restocked = await adjust(orgId, userId, orderId, line.part_id, qty, "sale-returned");
-      await db.updateTable("sales_order_items").set({ qty_returned: String((Number(line.qty_returned) || 0) + qty), updated_at: new Date() }).where("id", "=", line.id).execute();
+    let returnId: string;
+    if (qty && qty > 0 && line?.part_id) {
+      // The shelf and the line settle together under a saved receipt, and the
+      // return row is written with them: pressed again after a restart, the
+      // goods are put back once.
+      const done = await moveWithReceipt(db, orgId, userId, orderId, { id: line.id, part_id: line.part_id }, "return", qty, Number(line.qty_returned) || 0, {
+        qty, refund_amount: refund !== null && refund > 0 ? refund : null, reason: input.reason?.trim() || null, created_by: userId,
+      });
+      restocked = done.moved;
+      returnId = done.id;
+    } else {
+      if (qty && qty > 0 && line) await db.updateTable("sales_order_items").set({ qty_returned: String((Number(line.qty_returned) || 0) + qty), updated_at: new Date() }).where("id", "=", line.id).execute();
+      const row = await db
+        .insertInto("sales_returns")
+        .values({ order_id: orderId, line_id: line?.id ?? null, qty: qty ?? null, restocked, refund_amount: refund !== null && refund > 0 ? refund : null, reason: input.reason?.trim() || null, created_by: userId })
+        .returning(["id"])
+        .executeTakeFirstOrThrow();
+      returnId = row.id;
     }
-    const row = await db
-      .insertInto("sales_returns")
-      .values({ order_id: orderId, line_id: line?.id ?? null, qty: qty ?? null, restocked, refund_amount: refund !== null && refund > 0 ? refund : null, reason: input.reason?.trim() || null, created_by: userId })
-      .returning(["id"])
-      .executeTakeFirstOrThrow();
+    const row = { id: returnId };
     const after = await read(db, orderId);
     const money = orderMoney(got.order, after!.lines, after!.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, after!.payments, after!.taxRate, after!.paidBeforeTax);
     await orderHappened(db, orgId, orderId, { kind: "return", detail: { return_id: row.id, line_id: line?.id ?? null, qty: qty ?? null, restocked, refund: refund ?? null, reason: input.reason?.trim() || null }, by_user: userId });
@@ -183,15 +195,17 @@ export async function undoReturn(db: Kysely<SalesDB>, orgId: string, userId: str
     const line = r.line_id ? await db.selectFrom("sales_order_items").select(["id", "part_id", "qty_returned"]).where("id", "=", r.line_id).executeTakeFirst() : undefined;
     const put = Number(r.restocked) || 0;
     if (put > 0 && line?.part_id) {
-      const took = await adjust(orgId, userId, orderId, line.part_id, -put, "sale-return-undone");
-      if (took < put) {
-        // A part of it came out: give it back, so a refusal changes nothing.
-        if (took > 0) await adjust(orgId, userId, orderId, line.part_id, took, "sale-return-undone");
-        return { ok: false, code: "not_on_shelf", message: `Only ${took} of the ${put} that went back on the shelf are still there, so this can't be undone. Nothing was changed.` };
+      // Takes back exactly what went on the shelf, or nothing; the receipt
+      // finishes the line and deletes the return in one write.
+      const { moved } = await moveWithReceipt(db, orgId, userId, orderId, { id: line.id, part_id: line.part_id }, "unreturn", put, Number(line.qty_returned) || 0, { return_id: returnId, return_qty: Number(r.qty) || 0 });
+      if (moved < put) {
+        const have = Math.min(put, Number((await platform().entities.lookup(orgId, "inventory:part", line.part_id).catch(() => null))?.fields?.qty ?? 0) || 0);
+        return { ok: false, code: "not_on_shelf", message: `Only ${have} of the ${put} that went back on the shelf are still there, so this can't be undone. Nothing was changed.` };
       }
+    } else {
+      if (line && r.qty) await db.updateTable("sales_order_items").set({ qty_returned: String(Math.max(0, (Number(line.qty_returned) || 0) - Number(r.qty))), updated_at: new Date() }).where("id", "=", line.id).execute();
+      await db.deleteFrom("sales_returns").where("id", "=", returnId).execute();
     }
-    if (line && r.qty) await db.updateTable("sales_order_items").set({ qty_returned: String(Math.max(0, (Number(line.qty_returned) || 0) - Number(r.qty))), updated_at: new Date() }).where("id", "=", line.id).execute();
-    await db.deleteFrom("sales_returns").where("id", "=", returnId).execute();
     await orderHappened(db, orgId, orderId, { kind: "return", detail: { return_id: returnId, undone: true, qty: r.qty === null ? null : Number(r.qty), refund: r.refund_amount === null ? null : Number(r.refund_amount) }, by_user: userId });
     return { ok: true };
   });

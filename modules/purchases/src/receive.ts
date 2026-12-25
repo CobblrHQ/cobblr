@@ -136,39 +136,85 @@ export async function settleUnconfirmedLine(db: Kysely<PurchasesDB>, orgId: stri
  *  takes nothing back twice; a part's stock leaves the shelf once (delta < 0),
  *  and stock_withdrawn_at keeps its cost from being counted again when it
  *  really arrives. Answers how many lines were taken back. */
-export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string, orderId: string, reason: string): Promise<number> {
+export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string, orderId: string, reason: string, backToTransit = false, onlyLineId?: string): Promise<number> {
   await flushReceipts(db, orgId, { orderId });
   const adds = await orderAddsStock(db, orderId);
-  // A line whose stock write was refused (0019) put nothing on the shelf, so
-  // taking it back takes nothing off; its question goes with the receive.
-  const rows = await sql<ReceivedLine & { part_id: string | null; was_refused: string | null }>`
-    update purchases_order_items i
-       set received_at = null, stock_withdrawn_at = now(),
-           receipt_unconfirmed = case when before.was_refused is null then i.receipt_unconfirmed else false end,
-           receipt_refused = null
-      from (select id, receipt_refused as was_refused from purchases_order_items where order_id = ${orderId} and received_at is not null) before
-     where i.id = before.id
-    returning i.id, i.part_id, i.qty, i.unit_cost, i.line_amount, i.description, before.was_refused`.execute(db);
-  for (const it of rows.rows) {
-    if (!it.part_id || !adds || it.was_refused !== null) continue;
-    const qty = Number(it.qty ?? 0);
-    const payload: OrderItemReceived = {
-      orgId,
-      operationId: crypto.randomUUID(),
-      orderId,
-      orderItemId: it.id,
-      partId: it.part_id,
-      delta: -stockAddedBy(qty),
-      qty,
-      unitCost: null,
-      lineCost: null,
-      reason: `${reason} (${it.description ?? "item"})`,
-      description: it.description,
-      restock: false,
-    };
-    await platform().events.emit("purchases.order_item.unreceived", payload);
+  // The way back is queued in the transaction that clears the receipt, beside
+  // the order's own status change, so a crash leaves both or neither (ARCH-02).
+  const taken = await db.transaction().execute(async trx => {
+    // A line whose stock write was refused (0019) put nothing on the shelf, so
+    // taking it back takes nothing off; its question goes with the receive.
+    const rows = await sql<ReceivedLine & { part_id: string | null; was_refused: string | null; last_taken_back: Date | string | null }>`
+      update purchases_order_items i
+         set received_at = null, stock_withdrawn_at = now(),
+             receipt_unconfirmed = case when before.was_refused is null then i.receipt_unconfirmed else false end,
+             receipt_refused = null
+        from (select id, receipt_refused as was_refused, stock_withdrawn_at as last_taken_back from purchases_order_items where order_id = ${orderId} and received_at is not null and (${onlyLineId ?? null}::uuid is null or id = ${onlyLineId ?? null}::uuid)) before
+       where i.id = before.id and i.received_at is not null
+      returning i.id, i.part_id, i.qty, i.unit_cost, i.line_amount, i.description, before.was_refused, before.last_taken_back`.execute(trx);
+    for (const it of rows.rows) {
+      if (!it.part_id || it.was_refused !== null) continue;
+      const qty = Number(it.qty ?? 0);
+      // What this line's own receipts put on the shelf since it was last taken
+      // back (a take-back from before the outbox left no row, so the cycle
+      // starts where it was stamped); a receipt the shelf refused put nothing
+      // on it, and a line from before the outbox falls back to its order.
+      const own = await sql<{ rows: string; net: string | null }>`
+        select count(*)::text as rows,
+               sum(case when completed_at is not null and last_error is not null then 0 else (payload->>'delta')::numeric end)::text as net
+          from purchases_receive_outbox
+         where line_id = ${it.id} and (${it.last_taken_back}::timestamptz is null or created_at > ${it.last_taken_back}::timestamptz)`.execute(trx);
+      const net = own.rows[0] && Number(own.rows[0].rows) > 0 ? Number(own.rows[0].net ?? 0) : adds ? stockAddedBy(qty) : 0;
+      if (!(net > 0)) continue;
+      const operationId = crypto.randomUUID();
+      const payload: OrderItemReceived = {
+        orgId,
+        operationId,
+        orderId,
+        orderItemId: it.id,
+        partId: it.part_id,
+        delta: -net,
+        qty,
+        unitCost: null,
+        lineCost: null,
+        reason: `${reason} (${it.description ?? "item"})`,
+        description: it.description,
+        restock: false,
+      };
+      await trx.insertInto("purchases_receive_outbox").values({
+        id: operationId, order_id: orderId, line_id: it.id, payload,
+        event_name: "purchases.order_item.unreceived",
+        completed_at: null, last_error: null,
+        next_attempt_at: sql`now() + interval '1 minute'`,
+      }).execute();
+    }
+    if (backToTransit && rows.rows.length) {
+      await trx.updateTable("purchases_orders").set({ status: "in-transit", arrived_at: null, updated_at: new Date() }).where("id", "=", orderId).execute();
+    }
+    return rows.rows.length;
+  });
+  // Saved, so a delivery that cannot land now is the outbox's to retry; the
+  // take-back itself is done.
+  await flushReceipts(db, orgId, { orderId }).catch(error => { if (!(error instanceof ReceiptPending)) throw error; });
+  return taken;
+}
+
+/** Before a line is dropped, its stock goes back off the shelf through the
+ *  queue (TRUTH-09). Answers "waiting" while any delivery to the line is still
+ *  unfinished, however many presses it takes: each press asks again at once,
+ *  ignoring the retry wait, and the sweep asks on its own meanwhile. */
+export async function takeLineStockBack(db: Kysely<PurchasesDB>, orgId: string, lineId: string): Promise<"clear" | "waiting"> {
+  const line = await db.selectFrom("purchases_order_items").select(["order_id", "received_at"]).where("id", "=", lineId).executeTakeFirst();
+  if (!line) return "clear";
+  try {
+    if (line.received_at) await unreceiveOrderLines(db, orgId, line.order_id, "line removed", false, lineId);
+    else await flushReceipts(db, orgId, { lineId });
+  } catch (error) {
+    if (error instanceof ReceiptPending) return "waiting";
+    throw error;
   }
-  return rows.rows.length;
+  const waiting = await db.selectFrom("purchases_receive_outbox").select("id").where("line_id", "=", lineId).where("completed_at", "is", null).executeTakeFirst();
+  return waiting ? "waiting" : "clear";
 }
 
 /** How many of a line's units are in hand, counted one by one (#5734): a
@@ -196,7 +242,7 @@ export async function setReceivedCount(db: Kysely<PurchasesDB>, orgId: string, l
 }
 
 export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scope: { orderId?: string; lineId?: string } = {}): Promise<void> {
-  let query = db.selectFrom("purchases_receive_outbox").select("id").where("completed_at", "is", null).orderBy("next_attempt_at").orderBy("id");
+  let query = db.selectFrom("purchases_receive_outbox").select("id").where("completed_at", "is", null).orderBy("created_at").orderBy("id");
   if (scope.orderId) query = query.where("order_id", "=", scope.orderId);
   if (scope.lineId) query = query.where("line_id", "=", scope.lineId);
   if (!scope.orderId && !scope.lineId) query = query.where("next_attempt_at", "<=", new Date()).limit(50);
@@ -206,10 +252,17 @@ export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scop
     const run = await platform().exclusive.run(`purchases:receipt:${orgId}:${id}`, async () => {
       const row = await db.selectFrom("purchases_receive_outbox").selectAll().where("id", "=", id).where("completed_at", "is", null).executeTakeFirst();
       if (!row) return;
+      // A take-back never goes ahead of a delivery to the same line that is still
+      // waiting: asked first it would find nothing to take, and the late receipt
+      // would then put the stock back on the shelf for good.
+      if (row.event_name === "purchases.order_item.unreceived") {
+        const ahead = await db.selectFrom("purchases_receive_outbox").select("id").where("line_id", "=", row.line_id).where("completed_at", "is", null).where("id", "<>", id).where("created_at", "<", row.created_at).executeTakeFirst();
+        if (ahead) { deliveryFailed = true; return; }
+      }
       const completed = [...row.completed_recipients];
       const refusals: string[] = [];
       try {
-        await platform().events.emit("purchases.order_item.received", { ...row.payload, orgId }, {
+        await platform().events.emit(row.event_name, { ...row.payload, orgId }, {
           id, completed,
           required: ["inventory:adjust-stock"],
           acknowledge: async key => {
@@ -221,7 +274,7 @@ export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scop
           refused: async (_key, message) => { refusals.push(refusalSentence(message)); },
         });
         await db.transaction().execute(async trx => {
-          if (refusals.length) {
+          if (refusals.length && row.event_name === "purchases.order_item.received") {
             await trx.updateTable("purchases_order_items").set({ receipt_unconfirmed: true, receipt_refused: refusals.join(" ").slice(0, 500) }).where("id", "=", row.line_id).execute();
           }
           await trx.updateTable("purchases_receive_outbox").set({ completed_at: new Date(), last_error: refusals.length ? refusals.join(" ").slice(0, 1000) : null }).where("id", "=", id).execute();

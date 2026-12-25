@@ -13,6 +13,7 @@ import { sql } from "kysely";
 import { platform, textSearchWhere, unreadableFieldsOf, uploadOne } from "@cobblr/platform-contract";
 import { ENTRY_SEARCH } from "../search-columns.js";
 import { pagedAnswer, readListPage, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { uploadedFile } from "@cobblr/platform-contract/upload";
 import { tenantDb, tenantContext, sessionUser } from "../db.js";
 import { EntryCreate, EntryUpdate } from "./entry-schema.js";
@@ -53,7 +54,7 @@ entriesRouter.post(
   "/entries",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = EntryCreate.safeParse(req.body);
+    const parsed = EntryCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(EntryCreate.shape), "knowledge:entry"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -105,7 +106,7 @@ entriesRouter.patch(
   "/entries/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = EntryUpdate.safeParse(req.body);
+    const parsed = EntryUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(EntryUpdate.shape), "knowledge:entry"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);

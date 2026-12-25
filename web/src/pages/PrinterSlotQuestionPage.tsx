@@ -36,9 +36,14 @@ export function spoolFacts(s: SlotSpool): string {
   ].filter(Boolean).join(" · ");
 }
 
+/** One slot's question. "Next" goes to another slot on this same page, which starts afresh. */
 export function PrinterSlotQuestionPage() {
-  const { activeSlug: slug } = useActiveOrg();
   const { machineId = "", slot = "1" } = useParams();
+  return <SlotQuestionForm key={`${machineId}/${slot}`} machineId={machineId} slot={slot} />;
+}
+
+function SlotQuestionForm({ machineId, slot }: { machineId: string; slot: string }) {
+  const { activeSlug: slug } = useActiveOrg();
   const qc = useQueryClient();
   const toast = useToast();
   // PRESS-ARGS: the one press (loading a spool) carries the printer, the spool, the slot and any amount the person chose.
@@ -59,6 +64,7 @@ export function PrinterSlotQuestionPage() {
   const fail = (e: unknown) => toast.error(errorSentence(e));
 
   const data = q.data;
+  const next = data?.waiting?.[0];
   const materials = [...new Set((data?.candidates ?? []).map((s) => s.material).filter((m): m is string => !!m))];
   const shownChip = chip === undefined ? (data?.printer_says?.type && materials.includes(data.printer_says.type) ? data.printer_says.type : null) : chip;
   const needle = foldForSearch(text.trim());
@@ -184,7 +190,10 @@ export function PrinterSlotQuestionPage() {
                 <p className="font-semibold">{done.said}</p>
                 {done.write != null && <p>Write <strong>{done.write}</strong> on this spool so it is easy to tell apart.</p>}
                 {done.set && <p className="text-sm text-muted">If the printer should say so too, set slot {slot} to {done.set} on the printer. {productName()} does not change the printer for you, and never moves filament.</p>}
-                <WorkspaceLink className="inline-flex min-h-11 items-center rounded border border-line px-3 py-2" slug={slug} to={`/station/printer/${machineId}`}>Back to the printer</WorkspaceLink>
+                <div className="flex flex-wrap gap-2">
+                  {next && <WorkspaceLink className="inline-flex min-h-11 items-center rounded-md bg-accent px-4 text-white" slug={slug} to={`/station/printer/${next.machine_id}/slot/${next.slot}`} data-testid="slot-next">Next: {next.printer} slot {next.slot}{data.waiting!.length > 1 ? ` (${data.waiting!.length} left)` : ""}</WorkspaceLink>}
+                  <WorkspaceLink className="inline-flex min-h-11 items-center rounded border border-line px-3 py-2" slug={slug} to={`/station/printer/${machineId}`}>Back to the printer</WorkspaceLink>
+                </div>
               </section>
             ) : picked ? (
               <section className="space-y-3 rounded-lg border border-line p-4" data-testid="slot-picked">

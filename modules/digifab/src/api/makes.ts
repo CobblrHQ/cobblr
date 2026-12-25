@@ -9,6 +9,8 @@ import { Router, type Request } from "express";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { z } from "zod";
 import { platform, textSearchWhere } from "@cobblr/platform-contract";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
+import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { readFilamentDrawn, readGramsByTool } from "@cobblr/platform-contract/filament-draw";
 import { pagedAnswer, readListPage, TOTAL_COLUMN, MAX_PAGE } from "@cobblr/platform-contract/list-page";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
@@ -128,6 +130,8 @@ export interface StartMake {
   /** What this Make is for (an order line, a work order): linked both ways,
    *  and carried on the Make's completion. */
   source?: { kind: string; id: string };
+  /** The workspace's own fields on it. */
+  metadata?: Record<string, unknown>;
 }
 
 /** Start a Make: the one door, for the route and for the action other
@@ -146,6 +150,7 @@ export async function startMake(ctx: MakeCtx, b: StartMake) {
         created_by: ctx.userId,
         source_kind: b.source?.kind ?? null,
         source_id: b.source?.id ?? null,
+        ...(b.metadata ? { metadata: b.metadata } : {}),
       })
       .returningAll()
       .executeTakeFirstOrThrow();
@@ -177,23 +182,24 @@ export async function startMake(ctx: MakeCtx, b: StartMake) {
   return made;
 }
 
-const MakeCreate = z
-  .object({
-    name: z.string().trim().min(1).max(200),
-    /** What to make, in words: a Make that starts at the request. */
-    prompt: z.string().trim().min(1).max(8000).optional(),
-    /** Where a person asked from. */
-    origin: z.enum(["page", "cobb", "mcp"]).default("page"),
-    /** What it is for: an order line, a work order. */
-    source: z.object({ kind: z.string().min(1).max(200), id: z.string().min(1).max(200) }).optional(),
-    /** Start midway: at Model with your own STL/STEP/3MF, or at Slice with
-     *  your own G-code. */
-    start_at: z.enum(["request", "model", "slice"]).default("request"),
-    files: z.array(FileRef).max(20).optional(),
-    /** Run another Make again from one of its steps. */
-    rerun_of: z.string().uuid().optional(),
-    from_step: z.enum(["design", "model", "slice", "print"]).optional(),
-  })
+const MakeBody = z.object({
+  name: z.string().trim().min(1).max(200),
+  /** What to make, in words: a Make that starts at the request. */
+  prompt: optionalField(z.string().trim().min(1).max(8000)),
+  /** Where a person asked from. */
+  origin: z.enum(["page", "cobb", "mcp"]).default("page"),
+  /** What it is for: an order line, a work order. */
+  source: z.object({ kind: z.string().min(1).max(200), id: z.string().min(1).max(200) }).optional(),
+  /** Start midway: at Model with your own STL/STEP/3MF, or at Slice with
+   *  your own G-code. */
+  start_at: z.enum(["request", "model", "slice"]).default("request"),
+  files: z.array(FileRef).max(20).optional(),
+  /** Run another Make again from one of its steps. */
+  rerun_of: optionalUuid(),
+  from_step: optionalField(z.enum(["design", "model", "slice", "print"])),
+  metadata: z.record(z.unknown()).optional(),
+});
+const MakeCreate = MakeBody
   .refine((b) => !b.rerun_of || !!b.from_step, { message: "a re-run says which step it runs again from", path: ["from_step"] })
   .refine((b) => !!b.rerun_of || b.start_at !== "request" || !!b.prompt, { message: "a Make that starts at the request needs the request", path: ["prompt"] })
   .refine((b) => !!b.rerun_of || b.start_at === "request" || (b.files?.length ?? 0) > 0, { message: "a Make that starts midway needs its file", path: ["files"] });
@@ -203,7 +209,7 @@ makesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = MakeCreate.safeParse(req.body);
+    const parsed = MakeCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(MakeBody.shape), "digifab:make"));
     if (!parsed.success) return badBody(res, parsed.error);
     const b = parsed.data;
     const db = tenantDb(req);
@@ -242,6 +248,7 @@ makesRouter.post(
             rerun_of: original.id,
             rerun_from_step: from,
             created_by: userId,
+            ...(b.metadata ? { metadata: b.metadata } : {}),
           })
           .returningAll()
           .executeTakeFirstOrThrow();
@@ -270,7 +277,7 @@ makesRouter.post(
       return;
     }
 
-    res.status(201).json(await startMake(ctxOf(req), b));
+    res.status(201).json(await startMake(ctxOf(req), { ...b, prompt: b.prompt ?? undefined }));
   }),
 );
 
@@ -456,21 +463,20 @@ makesRouter.get(
 
 // ── a person's edits: the name, the outcome ────────────────────────────────
 
-const MakePatch = z
-  .object({
-    name: z.string().trim().min(1).max(200).optional(),
-    outcome: z.enum(["pass", "fail"]).nullable().optional(),
-    outcome_notes: z.string().max(4000).optional(),
-    metadata: z.record(z.unknown()).optional(),
-  })
-  .refine((b) => Object.keys(b).length > 0, "nothing to change");
+const MakeEdit = z.object({
+  name: optionalField(z.string().trim().min(1).max(200)),
+  outcome: z.enum(["pass", "fail"]).nullable().optional(),
+  outcome_notes: optionalText(4000),
+  metadata: z.record(z.unknown()).optional(),
+});
+const MakePatch = MakeEdit.refine((b) => Object.keys(b).length > 0, "nothing to change");
 
 // AI-REACH: crud — the digifab:make kind's update
 makesRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = MakePatch.safeParse(req.body);
+    const parsed = MakePatch.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(MakeEdit.shape), "digifab:make"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const make = await loadMake(db, String(req.params.id));

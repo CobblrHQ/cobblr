@@ -47,6 +47,10 @@ platform().instances.registerItemCounter("assets", async (orgId, instance) => {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
   const r = await sql<{ c: number }>`select count(*)::int as c from assets_assets where instance = ${instance}`.execute(db);
   return r.rows[0]?.c ?? 0;
+}, async (orgId, instance) => {
+  const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
+  const r = await sql<{ c: number }>`select count(*)::int as c from assets_assets where instance = ${instance} and archived_at is null`.execute(db);
+  return r.rows[0]?.c ?? 0;
 });
 
 // Same one-column move as inventory. See the note there and

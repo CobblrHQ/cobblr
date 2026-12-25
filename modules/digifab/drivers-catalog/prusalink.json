@@ -57,7 +57,8 @@
         }
       },
       "progress": "$.job.progress",
-      "progressScale": 100
+      "progressScale": 100,
+      "fileUnknown": "PrusaLink names the running file only as a short 8.3 name in another answer, which cannot be compared with ours."
     }
   },
   "commands": {

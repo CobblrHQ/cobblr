@@ -20,6 +20,7 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "assistant_camera_watch_answer": "answered an assistant's question about watching a camera on",
   "assistant_print_start": "had an assistant start a print on",
   "assistant_record_delete": "had an assistant delete a record on",
+  "assistant_script_run": "had an assistant read with a script in",
   "assistant_setting_request": "answered an assistant's request to change a setting on",
   "assistant_start_switched_off": "stopped an assistant starting prints on",
   "assistant_start_switched_on": "let an assistant start prints on",
@@ -389,6 +390,7 @@ export const KIND_WORDS: Readonly<Record<string, string>> = {
   pairing: "a link",
   workspace_link: "a link to another workspace",
   api_token: "an API token",
+  assistant_run: "the workspace",
   invite: "an invitation",
   binding: "a connection",
   bundle: "a collection",
@@ -483,6 +485,11 @@ export function activityPresentation(e: SummaryEntry, slug: string, viewerId?: s
     const collection = text(d.collection) ?? "inventory";
     const base = collection === "inventory" ? "inventory" : `instances/${encodeURIComponent(collection)}`;
     if (!resolved) subject = { ...subject, kind: null, href: `/w/${encodeURIComponent(slug)}/${base}/recounts/${encodeURIComponent(e.entity_id)}` };
+  } else if (e.action === "assistant_script_run") {
+    const n = typeof d.calls === "number" && Number.isInteger(d.calls) && d.calls > 0 ? d.calls : 0;
+    const failed = typeof d.failed === "number" && Number.isInteger(d.failed) && d.failed > 0 ? `, ${d.failed} failed` : "";
+    summary = `${actor} had an assistant read with a script${n ? `: ${n} ${n === 1 ? "read" : "reads"}${failed}` : ""}`;
+    if (!resolved) subject = { ...subject, kind: null, href: `/w/${encodeURIComponent(slug)}/activity` };
   } else if (e.action === "part_redated" && text(d.said)) {
     // Why a date moved, in the row itself: "Strawberries moved to the fridge: good until 2026-10-24".
     summary = `${title} ${text(d.said)}`;

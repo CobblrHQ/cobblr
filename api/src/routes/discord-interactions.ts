@@ -22,6 +22,7 @@ import { productName } from "../platform/product-name.js";
 import { Router, type Request, type Response } from "express";
 import { requireAuth } from "../auth/middleware.js";
 import { requireScope } from "../auth/capability.js";
+import { runWithActor } from "../lib/request-context.js";
 import { meta } from "../db/meta.js";
 import { pressNotificationAction } from "../platform/notification-press.js";
 import {
@@ -37,6 +38,7 @@ import {
   pressMayAct,
   cardOf,
   isComponentsV2Message,
+  linkRowsOf,
   originalOf,
   rowActionIds,
   settledButtons,
@@ -112,6 +114,11 @@ discordInteractionsRouter.post(
   replayAccountWrite,
   async (req, res) => {
     if (!requireScope(req, res, "discord:interactions")) return;
+    // The relay is the operator's own bot. Anybody else's key naming this scope relays nothing.
+    if (!req.session?.is_platform_admin) {
+      res.status(403).json({ error: { code: "forbidden", message: "Only this server's own Discord bot passes on button presses." } });
+      return;
+    }
     await handlePress(req, res);
   },
 );
@@ -154,6 +161,11 @@ async function handlePress(req: Request, res: Response): Promise<void> {
       : rowIds && ref && !echo
         ? settledButtons(body.message, rowIds.map((id) => customIdFor(ref.notificationId, id)), outcome)
         : settledMessage(original, outcome, echo, card);
+  // A press that did not go through leaves the way into the app on the message.
+  const refused = (why: string) => {
+    const answer = settle(why);
+    return v2 || rowIds ? answer : { ...answer, data: { ...answer.data, components: linkRowsOf(body.message) } };
+  };
   const ref = parsePress(pressedId);
   if (!ref) {
     // Someone else's component, or a probe. Say nothing useful.
@@ -251,10 +263,14 @@ async function handlePress(req: Request, res: Response): Promise<void> {
     // live here alone, and then the app grew its own press door; two copies of
     // "who may press this" is how the two start disagreeing, and the copy that
     // drifts is the one nobody re-reads.
-    const outcome = await pressNotificationAction({
+    //
+    // It runs as the person, not as the bot whose key carried it: Discord says which account pressed, and the link
+    // to a Cobblr person was verified. An approval an assistant waits for counts from here as from the app.
+    const pressedBy = conn?.user_id ?? "";
+    const outcome = await runWithActor({ userId: pressedBy, authMethod: "session", apiTokenId: null, assistant: null }, () => pressNotificationAction({
       notificationId: ref.notificationId,
       actionId: ref.actionId,
-      userId: conn?.user_id ?? "",
+      userId: pressedBy,
       actorName: conn?.display_name ?? null,
       // "session" because a PERSON did this, having proved who they are — the
       // vocabulary has no term for "acting through a linked third-party
@@ -263,18 +279,18 @@ async function handlePress(req: Request, res: Response): Promise<void> {
       // payload names the notification and the action.
       authMethod: "session",
       ...(typed ? { extraArgs: { body: typed } } : {}),
-    });
+    }));
     if (!outcome.ok && outcome.reason === "declined") {
       // Allowed to press, and the action said no in its own words: say them,
       // never a tick (#3594).
-      res.json(settle(outcome.message));
+      res.json(refused(outcome.message));
       return;
     }
     if (!outcome.ok) {
       // Deliberately one message for every refusal. Distinguishing "not yours"
       // from "no such notification" tells a prober which ids exist.
       res.json(
-        settle(
+        refused(
           outcome.reason === "failed"
             ? `That did not go through. Open it in ${productName()} to finish.`
             : "This button is no longer valid.",
@@ -298,6 +314,6 @@ async function handlePress(req: Request, res: Response): Promise<void> {
     console.error("[discord-interactions]", (err as Error).message);
     // The press was real and we failed it. Say so rather than pretending, and
     // leave the message's link as the way through.
-    res.json(settle(`Something went wrong. Open ${productName()} to finish this.`));
+    res.json(refused(`Something went wrong. Open ${productName()} to finish this.`));
   }
 }

@@ -12,12 +12,13 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "lists",
-  version: "0.1.28",
+  version: "0.1.29",
   displayName: "Lists",
   description:
     "Simple checklists for shopping, packing or to-dos, which can fill themselves when something runs low.",
   icon: "list-checks",
   band: "stock",
+  firstStarts: ["home"],
   autoEnable: false,
   // A list is something you DO (check things off), not a collection you keep,
   // so a grown sidebar files it with the tools.
@@ -49,7 +50,7 @@ export default defineModule({
           { name: "description", type: "text", role: "summary" },
           { name: "metadata", type: "object" },
         ],
-        exposableFields: ["title", "description"],
+        exposableFields: ["title", "description", "metadata"],
         detailRoute: "/lists/{id}",
         getEndpoint: "/lists/{id}",
       },
@@ -75,7 +76,7 @@ export default defineModule({
           { name: "list_id", type: "text", required: true },
           { name: "metadata", type: "object" },
         ],
-        exposableFields: ["title", "note", "qty", "checked", "checked_at", "list_id"],
+        exposableFields: ["title", "note", "qty", "checked", "checked_at", "list_id", "metadata"],
         detailRoute: "/lists/items/{id}",
         getEndpoint: "/items/{id}",
       },

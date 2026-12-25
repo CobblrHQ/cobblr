@@ -261,6 +261,13 @@ export function dmSummaryPlain(...candidates: Array<string | null | undefined>):
   return SUMMARY_FLOOR;
 }
 
+/** The push line above a card. The card carries the whole message, so a message too long for one line is not
+ *  repeated chopped: the card's title says what it is. */
+export function dmPushLine(message: string, heading?: string | null): string {
+  const first = message.split("\n").map((l) => l.trim()).find((l) => l.length > 0) ?? "";
+  return first.length > SUMMARY_MAX && heading?.trim() ? dmSummaryPlain(heading) : dmSummaryPlain(message, heading);
+}
+
 /** The first non-empty candidate as ONE plain line: markdown headings, link
  *  syntax and bold marks stripped, whitespace collapsed, capped with an
  *  ellipsis. Never empty. */

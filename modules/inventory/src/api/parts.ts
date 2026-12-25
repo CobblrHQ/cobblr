@@ -18,7 +18,7 @@ import { sql, type Kysely, type RawBuilder } from "kysely";
 import { csvCell } from "@cobblr/platform-contract/csv";
 import { ActionRefusal, daysUntilField, platform, stockDisclosureFromConfig, unreadableFieldsOf, type FilterPredicate } from "@cobblr/platform-contract";
 import { asMeasure } from "@cobblr/platform-contract/measure";
-import { formatMoneyPlain, moneyStorageOf, roundMoneyAmount, storedCents } from "@cobblr/platform-contract/money";
+import { moneyCellText, moneyStorageOf, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { readsValues, refreshMeasureReadings } from "../measure-readings.js";
 import { floorDelta } from "../stock-floor.js";
@@ -31,14 +31,16 @@ import { applyJsonbMerge } from "@cobblr/platform-contract/jsonb-merge";
 import { castFieldValues } from "@cobblr/platform-contract/field-values";
 import { disclosureHandler, fieldsShowStockSignal, latchInstanceStock } from "./disclosure.js";
 import { computeReconcile } from "../reconcile.js";
-import { stockMoved } from "./stock-moved.js";
-import { goneStockRefusal, isGone, arrivingLots, withBatches } from "./action-handlers.js";
+import { type BatchRun, finishBatches, goneStockRefusal, isGone, arrivingLots, prepareBatches, withBatches, withBatchesIn } from "./action-handlers.js";
 import { isLowStock, isOutOfStock, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
 import { consumptionUnitOf } from "../consumption-unit.js";
 import { attachHoldings, holdingsCtx, liftHoldingsToCards, releaseForDelete, spreadIdentity } from "./holdings.js";
 import { annotateInstalled } from "./installed.js";
 import { byName, nameAfter } from "@cobblr/platform-contract/name-order";
 import { PartCreate, PartUpdate } from "./part-fields.js";
+
+/** The count typed with an edit was refused, so none of the edit is saved. */
+class CountRefused extends Error {}
 
 export const partsRouter = Router({ mergeParams: true });
 
@@ -447,6 +449,11 @@ partsRouter.get("/dashboard", asyncHandler(async (req, res) => {
     onHand: onHandCount(Number(p.qty), units.get(p.id) ?? []),
     assigned: Number(p.assigned_qty ?? 0), minQty: Number(p.min_qty),
   })).length;
+  // "Low" can only be said of a part that has a minimum: how many do, so the
+  // dashboard never claims "all stocked" about parts it cannot judge.
+  const withMinimum = await db.selectFrom("inventory_parts")
+    .select(sql<number>`count(*)::int`.as("n"))
+    .where("instance", "=", instance).where("archived", "=", false).where("min_qty", "is not", null).executeTakeFirstOrThrow();
   // Nothing on the shelf is not "stocked" whether or not a minimum was set.
   const empty = await listSelect(db).where("p.instance", "=", instance)
     .where("p.archived", "=", false).where("p.min_qty", "is", null)
@@ -465,7 +472,7 @@ partsRouter.get("/dashboard", asyncHandler(async (req, res) => {
     .groupBy(sql`1`).execute();
   const day = await platform().accounts.dayFor(sessionUser(req).id, { said: req.query.today });
   const stock = worth.length ? await platform().money.total(orgId, worth.map((w) => ({ value: { amount: Number(w.sum), currency: /^[A-Z]{3}$/.test(w.currency) ? w.currency : currency }, day })), currency) : null;
-  res.json({ total: total.total, low, out, stock_value: stock === null ? null : roundMoneyAmount(stock.amount, currency), stock_value_excluded: stock?.excluded ?? {}, currency });
+  res.json({ total: total.total, low, out, with_minimum: withMinimum.n, stock_value: stock === null ? null : roundMoneyAmount(stock.amount, currency), stock_value_excluded: stock?.excluded ?? {}, currency });
 }));
 
 partsRouter.get(
@@ -842,11 +849,11 @@ partsRouter.get(
       }
       const v = (row.metadata as Record<string, unknown> | null)?.[f.name];
       if (v == null) return "";
-      // Money as a spreadsheet keeps it ("4300.00"), which imports back the same.
+      // Money as a spreadsheet keeps it ("4300.00", "12 EUR"), which imports back the same.
       const money = moneyStorageOf(f);
       if (money) {
-        const c = storedCents(v, money);
-        if (c !== null) return formatMoneyPlain(c);
+        const text = moneyCellText(v, money);
+        if (text !== null) return text;
       }
       // A measured value exports as it was typed ("4k7"), which imports back
       // to the same value.
@@ -1553,10 +1560,16 @@ partsRouter.patch(
       delete (parsed.data as Record<string, unknown>).metadata;
     }
 
+    // A count typed into the record goes through the one stock path, with
+    // the rest of the edit: read under the row lock, the lots set with it,
+    // and its history line the real difference (it used to write the count
+    // beside the edit from a read made before, and the line outside the transaction).
+    const typedCount = parsed.data.qty != null ? Number(parsed.data.qty) : null;
     const patch: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(parsed.data)) {
       if (v === undefined) continue;
-      if (k === "qty" || k === "cost" || k === "min_qty" || k === "approximate_qty") {
+      if (k === "qty") continue;
+      if (k === "cost" || k === "min_qty" || k === "approximate_qty") {
         patch[k] = v == null ? null : String(v);
       } else if (k === "warranty_expires") {
         patch[k] = v == null ? null : new Date(v as string);
@@ -1575,6 +1588,10 @@ partsRouter.patch(
     }
     patch.updated_at = new Date();
 
+    if (typedCount !== null && typedCount < 0) return void res.status(400).json({ error: { code: "invalid_qty", message: "A count cannot go below zero." } });
+    const counting = typedCount !== null && typedCount !== Number(before.qty) ? { userId: session.id, setTo: typedCount, correction: true } : null;
+    const countPrep = counting ? await prepareBatches(ctx.org.id, id, counting) : null;
+    let countRun: BatchRun | undefined;
     const updated = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       let write = trx
         .updateTable("inventory_parts")
@@ -1586,6 +1603,13 @@ partsRouter.patch(
       const row = await write
         .returning(["id", "name", "qty", "state", "updated_at"])
         .executeTakeFirst();
+      if (row && counting && countPrep) {
+        // On this transaction, before the history line: a refused count takes the
+        // rest of the edit with it, and the line says both.
+        countRun = await withBatchesIn(trx, ctx.org.id, row.id, "count edited", 0, (batches) => batches, counting, countPrep);
+        if (countRun.out.ok === false) throw new CountRefused(String(countRun.out.error ?? "The count could not be changed."));
+        row.qty = (await trx.selectFrom("inventory_parts").select("qty").where("id", "=", row.id).executeTakeFirstOrThrow()).qty;
+      }
       if (row) {
         await log({
           orgId: ctx.org.id,
@@ -1600,12 +1624,18 @@ partsRouter.patch(
         });
       }
       return row;
+    }).catch((err: unknown) => {
+      if (err instanceof CountRefused) return err;
+      throw err;
     });
+    if (updated instanceof CountRefused) return void res.status(409).json({ error: { code: "stock_refused", message: updated.message } });
     if (!updated) {
       if (moving) return void res.status(409).json({ error: { code: "changed_since", message: "The item or its loan changed before the move was saved. Look at it again before moving it." } });
       res.status(404).json({ error: { code: "not_found", message: "part not found" } });
       return;
     }
+    if (countRun) await finishBatches(db, ctx.org.id, countRun);
+
     // One thing, one identity: a rename (or a new photo, category...) on any
     // row of a card reaches the card and every place it is kept.
     await spreadIdentity(holdingsCtx(req), updated.id, patch);
@@ -1619,6 +1649,7 @@ partsRouter.patch(
     for (const [k, v] of Object.entries(patch)) {
       if (k !== "metadata" && k !== "updated_at") nativeChanges[k] = v;
     }
+    if (typedCount !== null) nativeChanges.qty = String(updated.qty);
     const afterMeta = hoistedMerge ? applyJsonbMerge(beforeMeta, hoistedMerge) : beforeMeta;
     // AWAIT: a transition wire (e.g. core-mobility's recompute-away) runs on
     // this event and writes back to the same part; the client re-reads right
@@ -1640,23 +1671,6 @@ partsRouter.patch(
       min_qty: parsed.data.min_qty,
       unit: parsed.data.unit,
     });
-
-    // A count typed into the record is a count change like any other: it
-    // leaves a statement line (a correction: the count set to what is there,
-    // never read as use) and says so when it lands the part at its minimum.
-    if (parsed.data.qty != null && Number(updated.qty) !== Number(before.qty)) {
-      await stockMoved(db, ctx.org.id, {
-        partId: updated.id,
-        delta: Number(updated.qty) - Number(before.qty),
-        newQty: Number(updated.qty),
-        minQty: (() => {
-          const m = parsed.data.min_qty !== undefined ? parsed.data.min_qty : before.min_qty;
-          return m == null ? null : Number(m);
-        })(),
-        reason: "count edited",
-        ledger: { kind: "correction" },
-      });
-    }
 
     // The row after a save carries its served title too, so a page that
     // keeps the response does not fall back to the stored name until a

@@ -6,7 +6,8 @@ import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
 import { observedPrintStarted } from "./bed-state.js";
-import { closeOpenObservedPrints, noteObservedEnd } from "./observed-end.js";
+import { noteObservedEnd } from "./observed-end.js";
+import { closeOpenObservedPrints, openObservedPrint } from "./observed-open.js";
 import { buildDriverById, occupiesDevice, usesBedGate } from "./jobs-core.js";
 import { classify } from "./state.js";
 
@@ -42,8 +43,9 @@ export async function noteOutsideTransitions(db: Kysely<DigifabDB>, orgId: strin
       const over = rows.some((o) => o.idle_seen_at && now.getTime() - new Date(o.idle_seen_at).getTime() >= IDLE_CONFIRM_MS);
       if (rows.length && !over) continue;
       if (over) out.ended += await closeOpenObservedPrints(db, connId, d.id, "finished", now);
-      const row = await db.insertInto("digifab_observed_prints").values({ connection_id: connId, serial: d.id, file_ref: null, status: "printing", started_at: now, ended_at: null }).returning("id").executeTakeFirst();
-      if (row) { await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, row.id, { supersede: over }); out.started++; }
+      const print = await openObservedPrint(db, { connectionId: connId, deviceId: d.id }, null, now);
+      await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, print.id, { supersede: over });
+      if (print.opened) out.started++;
       continue;
     }
     if (kind !== "idle" && kind !== "complete" && kind !== "error") continue; // offline, paused or unreadable: it has not ended

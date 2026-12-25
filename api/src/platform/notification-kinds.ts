@@ -28,9 +28,15 @@ export interface NotificationKindDecl {
 export const KERNEL_NOTIFICATION_KINDS: readonly NotificationKindDecl[] = [
   { eventType: "scan.station.review", label: "Station scan review", description: "A scan station finished a session. Review its actions or undo them.", module: "scan" },
   { eventType: "platform.tidy.suggested", label: "Tidy-up suggestions", description: "Up to five overnight suggestions for the things you keep." },
+  // notification-sent-elsewhere: notifyOwnersOfBackup (backup-sweep.ts), called with this kind by backup-destinations.ts and tellOwnersOfLateBackups
+  { eventType: "platform.backup.failing", label: "A backup is failing", description: "A scheduled backup failed twice in a row, so your newest backup is getting older." },
+  // notification-sent-elsewhere: notifyOwnersOfBackup (backup-sweep.ts), called with this kind by backup-destinations.ts and tellOwnersOfLateBackups
+  { eventType: "platform.backup.late", label: "A backup is late", description: "No scheduled backup has succeeded for two of its intervals." },
   { eventType: "warranty.ending", label: "Warranty ending", description: "A warranty ends within 30 days.", module: "calendar" },
   ...BRIDGE_NOTIFICATION_KINDS.map((k) => ({ ...k, module: "bridges" })),
   { eventType: "test.notification", label: "Test notification", description: "The one you send yourself to check a channel." },
+  { eventType: "platform.push.phone_first", label: "Your phone gets notifications", description: "Sent once, to say what now comes to your phone and where to change it." },
+  { eventType: "platform.notifications.moved", label: "Where a notification goes was changed", description: "An assistant or a token changed it; said once on the channel it left." },
   { eventType: "platform.self-test", label: "Delivery test", description: "The one you send yourself to check your notification settings." },
   { eventType: "notifications.channel_paused", label: "A channel paused", description: "One of your channels sent its hour's worth; the rest wait for its next summary." },
   { eventType: "platform.approval.requested", label: "Approval requested", description: "Someone asked to do something that needs an owner's or admin's yes." },

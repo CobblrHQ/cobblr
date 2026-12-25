@@ -283,11 +283,20 @@ export interface PublicWebhookRequest {
   rawBody?: string;
   query: Record<string, unknown>;
 }
+/** `stream`: answer message by message instead of with `body`, over a
+ *  server-sent event stream. A message for a caller that has gone is dropped;
+ *  the answer ends when the promise does. */
+export interface PublicWebhookResponse {
+  status: number;
+  body?: unknown;
+  headers?: Record<string, string>;
+  stream?: (send: (message: unknown) => void) => Promise<void>;
+}
 export interface PublicWebhookHandler {
   id: string;
   handle: (
     req: PublicWebhookRequest,
-  ) => Promise<{ status: number; body?: unknown; headers?: Record<string, string> }>;
+  ) => Promise<PublicWebhookResponse>;
 }
 
 const webhookHandlers = new Map<string, PublicWebhookHandler>();

@@ -6,6 +6,10 @@ import { AppSourceDecl, appSourceProblems } from "@cobblr/platform-contract/app-
 import { FieldAggregateSchema } from "@cobblr/platform-contract/field-aggregate";
 import { type EntityField, FaceSchema, FieldRoleSchema, FieldTypeSchema, Intent, NavItem } from "@cobblr/platform-contract/entity-fields";
 
+/** What a new workspace may start as, said at sign-up. */
+export const FIRST_STARTS = ["home", "shop"] as const;
+export type FirstStart = (typeof FIRST_STARTS)[number];
+
 const ModuleManifest = z.object({
   // Stable identifier — must be unique across the platform, used as
   // the table prefix and the URL segment under /api/v1/modules/.
@@ -62,6 +66,10 @@ const ModuleManifest = z.object({
   // capability gate — one vocabulary, two zooms. See
   // docs/design-decisions/release-channels.md + architecture/module-layers.md.
   maturity: z.enum(["hidden", "experimental", "beta", "stable"]).default("stable"),
+
+  /** The first starts (sign-up's "home" or "shop") that turn this module on.
+   *  The module says it, so the platform keeps no list of module names. */
+  firstStarts: z.array(z.enum(FIRST_STARTS)).optional(),
 
   /** True for a module a server open to strangers must not load (a trial): one that can be pointed at machines or another
    *  outside device. The module says it, so the loader names no module. */

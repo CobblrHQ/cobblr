@@ -112,11 +112,16 @@ export interface HandoffAnswer {
 /** The person confirmed the prompt: exactly what they chose, and the stamp. */
 export async function applyHandoff(userId: string, a: HandoffAnswer): Promise<void> {
   const settings = await pushSettingsFor(userId);
-  const set: { handoff_asked_at: Date; updated_at: Date; min_priority?: NotificationPriority; timezone?: string } = {
+  const set: { handoff_asked_at: Date; updated_at: Date; min_priority?: NotificationPriority; min_priority_chosen?: boolean; discord_too?: boolean; timezone?: string } = {
     handoff_asked_at: new Date(),
     updated_at: new Date(),
   };
-  if (a.normal_here && ORDER[settings.min_priority] > ORDER.normal) set.min_priority = "normal";
+  if (a.normal_here && ORDER[settings.min_priority] > ORDER.normal) {
+    set.min_priority = "normal";
+    set.min_priority_chosen = true;
+  }
+  // Asked about Discord messages and left on: they chose both.
+  if ((await activeOtherChannels(userId)).some((c) => c.channel === "discord_dm")) set.discord_too = !a.turn_off.includes("discord_dm");
   if (a.timezone && settings.timezone === "UTC") set.timezone = a.timezone;
   await meta.transaction().execute(async (trx) => {
     await trx
@@ -150,7 +155,17 @@ export async function setChannelOff(userId: string, channel: HandoffChannel, off
     await meta.insertInto("notification_channels_off").values({ user_id: userId, channel }).onConflict((oc) => oc.columns(["user_id", "channel"]).doNothing()).execute();
   } else {
     await meta.deleteFrom("notification_channels_off").where("user_id", "=", userId).where("channel", "=", channel).execute();
+    // Discord messages turned back on by hand: they want them, phone or no phone.
+    if (channel === "discord_dm") await setDiscordToo(userId, true);
   }
+}
+
+/** Discord messages as well as the phone, or the phone alone for what it accepts. Returns what it was. */
+export async function setDiscordToo(userId: string, discordToo: boolean): Promise<boolean> {
+  const before = (await pushSettingsFor(userId)).discord_too === true;
+  const set = { discord_too: discordToo, updated_at: new Date() };
+  await meta.insertInto("push_settings").values({ user_id: userId, ...set }).onConflict((oc) => oc.column("user_id").doUpdateSet(set)).execute();
+  return before;
 }
 
 /** The device's timezone, when the person still has the UTC default. */
@@ -182,10 +197,12 @@ export function routesByPriority(
   hasDevice: boolean,
   now: Date,
 ): PriorityRoute[] {
-  return PRIORITIES.map((priority) => ({
-    priority,
-    push: !hasDevice || !worthAPush(priority, settings) ? "bell only" : priority !== "urgent" && inQuietHours(settings, now) ? "held" : "pushed",
-    also: channels.filter((c) => ORDER[priority] >= ORDER[c.from]).map((c) => (c.daily ? `${c.label} (once a day)` : c.label)),
-  }));
+  return PRIORITIES.map((priority) => {
+    const inDmsPlace = !settings.chosen && settings.discord_too !== true && channels.some((c) => c.channel === "discord_dm" && ORDER[priority] >= ORDER[c.from]);
+    const push = !hasDevice || !(worthAPush(priority, settings) || inDmsPlace) ? "bell only" : priority !== "urgent" && inQuietHours(settings, now) ? "held" : "pushed";
+    // The phone takes a Discord message's place unless the person chose both.
+    const also = channels.filter((c) => ORDER[priority] >= ORDER[c.from] && (c.channel !== "discord_dm" || push === "bell only" || settings.discord_too === true));
+    return { priority, push, also: also.map((c) => (c.daily ? `${c.label} (once a day)` : c.label)) };
+  });
 }
 

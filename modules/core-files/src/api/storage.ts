@@ -73,8 +73,12 @@ const localDriver: FilesDriver = {
   async getBytes(orgId, fileId, relPath) {
     try {
       return await readFile(resolveVariantPath(orgId, fileId, relPath));
-    } catch {
-      return null;
+    } catch (e) {
+      // "No such file" is an answer; an unreadable one (EIO, EMFILE, a volume
+      // that is not mounted) is a failure the caller must not read as empty.
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ENOTDIR") return null;
+      throw e;
     }
   },
   async remove(orgId, fileId) {

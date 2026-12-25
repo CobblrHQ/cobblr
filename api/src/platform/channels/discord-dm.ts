@@ -23,7 +23,7 @@ import { meta } from "../../db/meta.js";
 import { sendDiscordDm, dmResultUnverifies } from "../discord-bot-trigger.js";
 import { canDeliverDiscordDm } from "../discord-connection.js";
 import { emailableUrl } from "../link-origin.js";
-import { componentsForRows, dmSummaryPlain } from "./discord-card.js";
+import { componentsForRows, dmPushLine } from "./discord-card.js";
 import type { Channel, ChannelEvent } from "./types.js";
 
 export const discordDmChannel: Channel = {
@@ -110,7 +110,7 @@ export function discordDmPayload(
     text,
     // The push line: the notification's own sentence, which a card otherwise
     // leaves out of the message entirely.
-    summary: escapeDiscord(dmSummaryPlain(event.message, event.card?.heading)),
+    summary: escapeDiscord(dmPushLine(event.message, event.card?.heading)),
     ...(embeds ? { embeds } : {}),
     // Undefined when the notification offers nothing to do, which is most of
     // them — the bot then sends exactly what it sent before.

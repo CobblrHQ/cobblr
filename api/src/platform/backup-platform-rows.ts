@@ -77,6 +77,8 @@ export interface PlatformRestoreResult {
   rows: number;
   /** Rows the target refused, by table, with the table's stated reason. */
   refused: Array<{ table: string; count: number; why: string }>;
+  /** Secrets this server could not open (sealed by another server's key): restored empty. */
+  reenter: Array<{ table: string; field: string }>;
 }
 
 /** The row as it should land in `orgId`: its org, a new id, user references
@@ -119,13 +121,16 @@ export async function restorePlatformRows(
     }
     let restored = 0;
     const refused: PlatformRestoreResult["refused"] = [];
+    const reenter: PlatformRestoreResult["reenter"] = [];
     for (const [table, policy] of BACKUP_TABLES) {
       const source = rows.get(table) ?? [];
       if (source.length === 0) continue;
       const cols = await metaColumns(trx, table);
       let refusedHere = 0;
       for (const raw of source) {
-        const row = rebindBackupSecrets(orgId, rowForTarget(raw, policy, orgId, ids, members));
+        const unopened: string[] = [];
+        const row = rebindBackupSecrets(orgId, rowForTarget(raw, policy, orgId, ids, members), unopened);
+        for (const field of unopened) reenter.push({ table, field });
         const names = Object.keys(row).filter((c) => cols.all.has(c) && !cols.generated.has(c));
         if (names.length === 0) continue;
         const values = names.map((c) => {
@@ -150,6 +155,6 @@ export async function restorePlatformRows(
       }
       if (refusedHere) refused.push({ table, count: refusedHere, why: policy.mayRefuse ?? "the target already holds it" });
     }
-    return { rows: restored, refused };
+    return { rows: restored, refused, reenter };
   });
 }

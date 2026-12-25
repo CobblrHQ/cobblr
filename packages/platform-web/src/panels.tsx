@@ -107,6 +107,9 @@ export const UNIVERSAL = "*";
  *  to what the enabled modules declare. lint:panel-registry reads this list
  *  beside the manifests. */
 export const KERNEL_PANELS: ContributedPanelSpec[] = [
+  // The dated entries a list keeps about this record; nothing on a record no
+  // list declares any about.
+  { id: "platform:entries", surface: "entity-detail-panel", target: UNIVERSAL, title: "Dated entries" },
   { id: "platform:links", surface: "entity-detail-panel", target: UNIVERSAL, title: "Links" },
   // A record's documents in the Vault, for the people who may open them; it
   // draws nothing for anyone else (#5242).

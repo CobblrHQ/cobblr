@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-24
 docs_target: docs/user-guide/digifab.md#Digital fabrication
+docs_published: 2026-12-25
 ---
 Switched-off printers stopped asking for a camera address, and camera forms named the details needed.
 

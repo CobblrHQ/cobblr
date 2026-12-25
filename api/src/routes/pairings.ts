@@ -16,6 +16,8 @@ import { recordKindSpellings } from "../platform/record-kind-spellings.js";
 import { createPairing, deletePairing, updatePairing } from "../platform/pairings-ops.js";
 import { listOverrides } from "../platform/entity-kind-overrides.js";
 import { familiesFromOverrides } from "../platform/families.js";
+import { readEntries } from "../platform/entries.js";
+import { readsAsAssistant } from "../auth/reads-as-assistant.js";
 import { resolveKind } from "../platform/entities.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
@@ -78,6 +80,37 @@ pairingsRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
   }
 });
 
+// GET /pairings/entries?record_kind=&record_id=&since=&type=  the dated
+// entries about one record, newest first, with the lists that declare them and
+// the moments `since` can name (link-entries.ts).
+// AI-REACH: reads
+pairingsRouter.get("/entries", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    const q = req.query as Record<string, unknown>;
+    const word = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+    const kind = word(q.record_kind);
+    const id = word(q.record_id);
+    if (!kind || !id) {
+      res.status(400).json({ error: { code: "missing_params", message: "record_kind and record_id are required" } });
+      return;
+    }
+    const out = await readEntries(req.tenant!.org.id, {
+      kind,
+      id,
+      since: word(q.since),
+      type: word(q.type),
+      viewer: { userId: req.session?.id, role: req.tenant!.role, ...(readsAsAssistant(req) ? { assistant: true } : {}) },
+    });
+    if (!out.ok) {
+      res.status(out.status).json({ error: { code: out.code, message: out.message } });
+      return;
+    }
+    res.json(out.answer);
+  } catch (err) {
+    next(err);
+  }
+});
+
 /** A link a table declares in its bundle (`links` on the instance). */
 interface DeclaredLink {
   kind: string;
@@ -85,6 +118,7 @@ interface DeclaredLink {
   inverse: string;
   date_summary?: import("@cobblr/platform-contract/link-date-summary").LinkDateSummary;
   to: string[];
+  entries?: import("@cobblr/platform-contract/link-entries").LinkEntries;
 }
 
 /** A table name in `to` stands for its records' kind. */
@@ -134,7 +168,11 @@ pairingsRouter.get("/link-kinds", requireAuth, withTenant, async (req, res, next
       const targets = link.to.map(toKind);
       if (targets.some((t) => mine.includes(t))) offered.push({ kind: link.kind, label: link.inverse, to: [collection], reverse: true });
     }
-    res.json({ offered, words, fixed });
+    // Links a record's dated entries already show: not listed again.
+    const in_entries = declared
+      .filter(({ link }) => link.entries && link.to.map(toKind).some((t) => mine.includes(t)))
+      .map(({ collection, link }) => ({ relationship: link.kind, from: collection }));
+    res.json({ offered, words, fixed, in_entries });
   } catch (err) {
     next(err);
   }

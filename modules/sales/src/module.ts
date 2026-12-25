@@ -10,12 +10,13 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "sales",
-  version: "0.5.4",
+  version: "0.5.5",
   displayName: "Sales",
   description:
     "Customers and the orders they place; fulfilling an order takes what you sold out of stock.",
   icon: "shopping-cart",
   band: "stock",
+  firstStarts: ["shop"],
   instanceability: "multi",
   lifecycle: {
     onBoot: async () => {

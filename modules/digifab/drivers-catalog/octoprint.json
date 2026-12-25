@@ -55,7 +55,8 @@
       },
       "progress": "$.progress.completion",
       "progressScale": 100,
-      "message": "$.error"
+      "message": "$.error",
+      "file": "$.job.file.name"
     }
   },
   "commands": {

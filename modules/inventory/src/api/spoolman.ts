@@ -164,6 +164,14 @@ export async function syncSpoolman(
   return out;
 }
 
+/** Where the automatic read puts a new spool nobody named a list for: the
+ *  Filament list if the workspace has one, else plain Inventory. A list that
+ *  is not there would hold spools nobody can open. */
+async function spoolList(orgId: string): Promise<string> {
+  const lists = await platform().instances.list(orgId);
+  return lists.some((l) => l.instance_name === "filament") ? "filament" : "inventory";
+}
+
 type SyncOptions = {
   instance?: string;
   authority?: "spoolman" | "cobblr";
@@ -203,7 +211,7 @@ async function readSpoolman(db: Kysely<InventoryDB>, orgId: string, connectionId
     const linkedTo = opts.instance || !opts.automatic ? undefined : (await db.selectFrom("inventory_parts").select("instance")
       .where(sql`metadata->>'spoolman_connection_id'`, "=", conn.id).limit(1).executeTakeFirst())?.instance;
     const remembered = typeof saved.config.instance === "string" ? saved.config.instance : undefined;
-    const instance = opts.instance || (opts.automatic ? remembered ?? linkedTo ?? "filament" : "inventory");
+    const instance = opts.instance || (opts.automatic ? remembered ?? linkedTo ?? await spoolList(orgId) : "inventory");
     const fresh = readRecently(saved, now);
     // Unknown after a failed read: then any hand count is kept.
     const lastSynced = saved.last_sync_status === "ok" && saved.last_sync_at ? new Date(saved.last_sync_at) : null;

@@ -18,7 +18,7 @@ import { rankFits, type FitTable } from "@cobblr/platform-contract/table-fit";
 import { isStockPreviewUrl } from "@cobblr/platform-contract/stock-preview";
 import { readDisposition, type Disposition } from "@cobblr/platform-contract/disposition";
 import { provenanceFieldFor, PROVENANCE_FIELDS } from "@cobblr/platform-contract/provenance-fields";
-import { parseNumber, parseQuantity, type ColumnType, type SummaryFact, type UnderstoodColumn, type UnderstoodSheet, type Value } from "./sheet-understand.js";
+import { countedWord, parseNumber, parseQuantity, type ColumnType, type SummaryFact, type UnderstoodColumn, type UnderstoodSheet, type Value } from "./sheet-understand.js";
 import { moneyForStorage, moneyStorageOf, type MoneyStorage } from "@cobblr/platform-contract/money";
 
 import { countOf } from "@cobblr/platform-contract/plural";
@@ -230,14 +230,14 @@ export function words(s: string | null | undefined): string[] {
   return (s ?? "")
     .toLowerCase()
     .replace(/\.[a-z0-9]{2,4}$/, "")
-    .split(/[^a-z0-9]+/)
+    .split(/[^\p{L}\p{M}\p{N}]+/u)
     .filter((w) => w.length > 1 && !/^\d+$/.test(w))
     .map(singular)
     .filter((w) => !STOP.has(w));
 }
 
 function norm(s: string): string {
-  return s.toLowerCase().replace(/#/g, " number ").replace(/_/g, " ").replace(/[^a-z0-9]+/g, " ").trim();
+  return s.toLowerCase().replace(/#/g, " number ").replace(/_/g, " ").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 /** Other names a column is kept under, onto the field names modules use. */
@@ -410,7 +410,7 @@ function matchField(c: UnderstoodColumn, all: TargetField[]): TargetField | null
   const fields = c.filled === 0 ? all : all.filter((f) => f.readOnly || FITS[c.type].includes(f.type));
   const h = norm(c.header);
   const hs = singular(h);
-  const byName = fields.find((f) => [norm(f.name), norm(f.label)].some((n) => n === h || singular(n) === hs));
+  const byName = h ? fields.find((f) => [norm(f.name), norm(f.label)].some((n) => n === h || singular(n) === hs)) : undefined;
   if (byName) return byName;
   for (const f of fields) {
     const syn = NATIVE_SYNONYMS[f.name];
@@ -655,6 +655,9 @@ function same(a: unknown, b: unknown): boolean {
   // "false". Both mean no, so a re-import of the export changes nothing.
   if (a == null || b == null) return a == b || (a === "" && b == null) || (b === "" && a == null) || (a == null && unticked(b)) || (b == null && unticked(a));
   if (typeof a === "number" || typeof b === "number") return Number(a) === Number(b);
+  // Two addresses, or two prices in their own currency, are the same when
+  // what they hold is; as text every object reads alike.
+  if (typeof a === "object" && typeof b === "object") return JSON.stringify(a) === JSON.stringify(b);
   return String(a).trim() === String(b).trim();
 }
 
@@ -668,6 +671,19 @@ export interface PlanInput {
   overrides?: SheetOverrides;
   /** A target chosen already (the route's first pass), to skip re-scoring. */
   scores?: TargetScore[];
+  /** The sheet is a file this workspace exported (sheet-own-export.ts): which
+   *  record each row is, and what its changed cells hold, are settled. */
+  own?: OwnRows;
+}
+
+export interface OwnRows {
+  /** By spreadsheet row number; a row with none is new. */
+  pairs: Map<number, ExistingRecord>;
+  /** By row number, then column position: values already in the shape their
+   *  field keeps. */
+  ready: Map<number, Map<number, unknown>>;
+  /** By row number: what a sheet cannot change, said. */
+  notes: Map<number, string[]>;
 }
 
 // ─── what it cost, what became of it, what the sheet adds up to ──────────────
@@ -857,12 +873,16 @@ export function planSheet(input: PlanInput): SheetPlan {
 
   /** Rows whose count is blank: a new record is not counted yet. */
   const uncounted = new Set<RecordPlan>();
+  /** The place as its cell writes it: a thing kept in another thing says "Pouch 1/2, in Desk", which is no path. */
+  const writtenPlace = new Map<RecordPlan, string>();
   const records: RecordPlan[] = importing.filter((r) => !grouped.has(r.row)).map((r) => {
-    const problems: string[] = [];
+    const problems: string[] = [...(input.own?.notes.get(r.row) ?? [])];
+    const ready = input.own?.ready.get(r.row);
     const rec: RecordPlan = { row: r.row, action: "create", name: "", fields: {}, problems };
     columns.forEach((c) => {
-      const v = c.dest.to === "quantity" && r.texts ? r.texts[c.column]?.trim() || null : r.values[c.column] ?? null;
-      if (c.dest.to === "quantity" && v === null && target.counts) {
+      // Our own export is read cell against record already: null there means unchanged, not blank.
+      const v = c.dest.to === "quantity" && r.texts && !input.own ? r.texts[c.column]?.trim() || null : r.values[c.column] ?? null;
+      if (c.dest.to === "quantity" && v === null && target.counts && !input.own) {
         rec.qty = 0;
         rec.approximate_qty = 0;
         uncounted.add(rec);
@@ -875,8 +895,14 @@ export function planSheet(input: PlanInput): SheetPlan {
         case "quantity": {
           const text = typeof v === "object" && !Array.isArray(v) ? String(v.amount) : display(v);
           const measured = parseQuantity(text);
-          const read = readStockCount(measured ? String(measured.amount) : text);
+          let read = readStockCount(measured ? String(measured.amount) : text);
           if (measured?.unit) rec.unit = measured.unit;
+          // "3 hanks" is no plain number, but the sheet's own reading knew the word it counts in.
+          const known = r.values[c.column];
+          if (read.count === null && known && typeof known === "object" && !Array.isArray(known) && known.amount >= 0) {
+            read = { count: known.amount, estimate: false };
+            if (known.unit) rec.unit = known.unit;
+          }
           // Only a stock count can be a guess, or not counted; a machine's quantity is a number or left alone.
           if (target.counts) {
             rec.qty = read.estimate || read.count === null ? 0 : read.count;
@@ -891,14 +917,11 @@ export function planSheet(input: PlanInput): SheetPlan {
           break;
         }
         case "location": {
-          const path = splitPath(display(v));
-          if (!path.length) break;
-          rec.location_path = path;
-          const found = paths.get(pathKey(path)) ?? (path.length === 1 ? leaves.get(path[0]!.toLowerCase()) : undefined);
-          if (!found) for (let i = 1; i <= path.length; i++) {
-            const prefix = path.slice(0, i);
-            if (!paths.has(pathKey(prefix))) newPaths.set(pathKey(prefix), prefix);
-          }
+          // A place that is called "A/B" is that place, not a B inside an A.
+          const whole = display(v).trim();
+          writtenPlace.set(rec, whole);
+          const path = leaves.has(whole.toLowerCase()) ? [whole] : splitPath(whole);
+          if (path.length) rec.location_path = path;
           break;
         }
         case "category": {
@@ -931,6 +954,10 @@ export function planSheet(input: PlanInput): SheetPlan {
         }
         case "field":
         case "new-field": {
+          if (ready?.has(c.column)) {
+            rec.fields[c.dest.field] = ready.get(c.column);
+            break;
+          }
           const fitted = fitValue(v, fieldType.get(c.dest.field) ?? "text", fieldMoney.get(c.dest.field) ?? (c.dest.to === "new-field" && c.dest.type === "money" ? "amount" : null), r.texts?.[c.column]);
           if ("misfit" in fitted) {
             // Kept as written in a field of its own name rather than dropped.
@@ -983,39 +1010,96 @@ export function planSheet(input: PlanInput): SheetPlan {
     }
   }
 
-  for (const rec of records) {
-    const keyValue = keyField && rec.fields[keyField] != null ? String(rec.fields[keyField]).trim().toLowerCase() : null;
-    const match = keyValue
-      ? byKey.get(keyValue)
-      : !keyField && namesUnique
-        ? (byName.get(rec.name.toLowerCase()) ?? undefined)
-        : !keyField && pairsUnique && dateField
-          ? (byPair.get(pairKey(rec.name, rec.fields[dateField])) ?? undefined)
-          : undefined;
-    // A native reference identifies the row but is never a write, even for
-    // an unmatched row or a mapping chosen by hand.
-    for (const field of readOnlyFields) delete rec.fields[field];
-    if (!match) continue;
-    rec.existing_id = match.id;
-    // A blank count says nothing about a thing that has one.
-    if (uncounted.has(rec)) {
-      delete rec.qty;
-      delete rec.approximate_qty;
-    }
+  const inPlace = (match: ExistingRecord, rec: RecordPlan) => {
+    // Two cabinets each have a Drawer 21: a whole path is compared by the place, not its last name.
+    const id = rec.location_path!.length > 1 ? paths.get(pathKey(rec.location_path!)) : undefined;
+    if (id && typeof match.values.location_id === "string") return id === match.values.location_id;
+    return same(match.values.location_name, rec.location_path![rec.location_path!.length - 1]) || same(match.values.location_name, writtenPlace.get(rec));
+  };
+
+  const changesTo = (match: ExistingRecord, rec: RecordPlan): FieldChange[] => {
     const changes: FieldChange[] = [];
     if (!same(match.name, rec.name)) changes.push({ field: "name", from: match.name, to: rec.name });
-    for (const [k, v] of Object.entries(rec.fields)) if (!same(match.values[k], v)) changes.push({ field: k, from: match.values[k] ?? null, to: v });
-    if (rec.approximate_qty !== undefined && !same(match.values.approximate_qty, rec.approximate_qty)) changes.push({ field: "approximate_qty", from: match.values.approximate_qty ?? null, to: rec.approximate_qty });
-    if (rec.qty != null && !same(match.values.qty, rec.qty)) changes.push({ field: "qty", from: match.values.qty ?? null, to: rec.qty });
-    if (rec.location_path && !same(match.values.location_name, rec.location_path[rec.location_path.length - 1])) {
+    for (const [k, v] of Object.entries(rec.fields)) if (!readOnlyFields.has(k) && !same(match.values[k], v)) changes.push({ field: k, from: match.values[k] ?? null, to: v });
+    if (rec.approximate_qty !== undefined && !uncounted.has(rec) && !same(match.values.approximate_qty, rec.approximate_qty)) changes.push({ field: "approximate_qty", from: match.values.approximate_qty ?? null, to: rec.approximate_qty });
+    if (rec.qty != null && !uncounted.has(rec) && !same(match.values.qty, rec.qty)) changes.push({ field: "qty", from: match.values.qty ?? null, to: rec.qty });
+    if (input.own && rec.unit && !same(match.values.unit, rec.unit)) changes.push({ field: "unit", from: match.values.unit ?? null, to: rec.unit });
+    if (rec.location_path && !inPlace(match, rec)) {
       changes.push({ field: "location", from: match.values.location_name ?? null, to: rec.location_path.join(" / ") });
     }
     if (rec.category) {
       const had = target.category?.field ? match.values[target.category.field] : match.values.category_name;
       if (!same(had, rec.category)) changes.push({ field: target.category?.field ?? "category", from: had ?? null, to: rec.category });
     }
-    rec.action = changes.length ? "update" : "unchanged";
-    if (changes.length) rec.changes = changes;
+    return changes;
+  };
+
+  const keyOf = (v: unknown) => (v == null ? "" : String(v).trim().toLowerCase());
+
+  // Things that share a name, with no key and no date to tell them apart: a
+  // row that says exactly what one of them already says is that one. Taken
+  // once each, so two rows are two records.
+  const sharing = new Map<string, ExistingRecord[]>();
+  if (!input.own && !namesUnique) {
+    for (const e of input.existing ?? []) {
+      const n = e.name.toLowerCase();
+      sharing.set(n, [...(sharing.get(n) ?? []), e]);
+    }
+  }
+  const alreadyThere = (rec: RecordPlan): ExistingRecord | undefined => {
+    const left = sharing.get(rec.name.toLowerCase());
+    const at = left ? left.slice(0, 200).findIndex((e) => !(keyField && keyOf(e.values[keyField])) && changesTo(e, rec).length === 0) : -1;
+    return at >= 0 ? left!.splice(at, 1)[0] : undefined;
+  };
+
+  for (const rec of records) {
+    const keyValue = keyField ? keyOf(rec.fields[keyField]) : "";
+    let match: ExistingRecord | undefined;
+    if (input.own) match = input.own.pairs.get(rec.row);
+    else if (keyValue) match = byKey.get(keyValue);
+    else {
+      if (namesUnique) match = byName.get(rec.name.toLowerCase()) ?? undefined;
+      else if (!keyField && pairsUnique && dateField) match = byPair.get(pairKey(rec.name, rec.fields[dateField])) ?? undefined;
+      // A row with nothing in the key column is not the thing of its name that has a key.
+      if (match && keyField && keyOf(match.values[keyField])) match = undefined;
+      if (!match && !namesUnique && !(pairsUnique && dateField)) match = alreadyThere(rec);
+    }
+    if (match) {
+      // A blank count says nothing about a thing that has one.
+      if (uncounted.has(rec)) {
+        delete rec.qty;
+        delete rec.approximate_qty;
+      }
+      // The record counts in "copies" and the sheet's "3 copies" is one copy
+      // times three: the same word, so the record keeps its own spelling.
+      const unit = match.values.unit;
+      if (rec.unit && typeof unit === "string" && countedWord(2, unit.trim()).toLowerCase() === countedWord(2, rec.unit).toLowerCase()) rec.unit = unit;
+      // A price written without a currency is in the one the record already says.
+      if (!input.own) {
+        for (const c of columns) {
+          if (c.dest.to !== "field") continue;
+          const [held, v, said] = [match.values[c.dest.field], rec.fields[c.dest.field], sheet.columns[c.column]?.currency];
+          const own = held && typeof held === "object" ? (held as { amount?: unknown; currency?: unknown }) : null;
+          if (typeof v === "number" && typeof own?.amount === "number" && typeof own.currency === "string" && (!said || said === own.currency)) rec.fields[c.dest.field] = { ...own, amount: v };
+        }
+      }
+      const changes = changesTo(match, rec);
+      rec.existing_id = match.id;
+      rec.action = changes.length ? "update" : "unchanged";
+      if (changes.length) rec.changes = changes;
+      // Written by the place's own name, and it is already in a place of that
+      // name: it stays in that one, rather than moving to another of the name.
+      if (rec.location_path && (rec.location_path.length === 1 || same(match.values.location_name, writtenPlace.get(rec))) && inPlace(match, rec)) delete rec.location_path;
+    }
+    // A native reference identifies the row but is never a write, even for
+    // an unmatched row or a mapping chosen by hand.
+    for (const field of readOnlyFields) delete rec.fields[field];
+    const path = rec.location_path;
+    if (!path || paths.has(pathKey(path)) || (path.length === 1 && leaves.get(path[0]!.toLowerCase()))) continue;
+    for (let i = 1; i <= path.length; i++) {
+      const prefix = path.slice(0, i);
+      if (!paths.has(pathKey(prefix))) newPaths.set(pathKey(prefix), prefix);
+    }
   }
 
   const fields_to_create = columns

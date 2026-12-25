@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-22
 docs_target: docs/user-guide/digifab.md#Digital fabrication
+docs_published: 2026-12-25
 ---
 **Print updates carry a fresh picture of the bed, and say why when they cannot.** A print-update rule with a photo takes its own picture on every event (started, progress, finished, failed), whether or not you answered the camera-watch question, and a rule that covers printers by tag or family now gets its pictures too. If a picture cannot be taken, the message ends with one line ("No picture: the camera did not answer through the bridge") and the rule shows its last picture error to you and to the assistant. Print started no longer shows the print before it (100%, no time left), and Print failed gives the printer's own reason or "cancelled at the printer". A print that starts while an old outside print is still open now gets its own record, so the bed, the history and the filament follow the right print.
 

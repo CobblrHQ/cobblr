@@ -1,7 +1,8 @@
 // Combined signup / login screen. Toggle at the bottom flips mode —
 // keeps the splash → auth → dashboard journey one screen.
 
-import { errorSentence } from "@cobblr/platform-web";
+import { FIRST_START_CHOICES, type FirstStartId } from "../lib/first-start";
+import { errorSentence, SegmentedChoice } from "@cobblr/platform-web";
 import { productName } from "@cobblr/platform-web";
 import { useEffect, useState, type FormEvent } from "react";
 import { authEntryAt } from "../lib/deep-path";
@@ -93,6 +94,7 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [orgName, setOrgName] = useState("");
+  const [start, setStart] = useState<FirstStartId | "">("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [captchaCfg, setCaptchaCfg] = useState<{ provider: string; site_key: string | null } | null>(null);
@@ -131,6 +133,7 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
           // Optional — blank → the API names it "<your name>'s workspace". Send
           // undefined (not ""), which the server's `?? default` relies on.
           org_name: orgName.trim() || undefined,
+          ...(start ? { start } : {}),
           captcha_token: captchaToken || undefined,
           ...(source ? { source } : {}),
           // Signing up to accept a share: the invite is the invitation where
@@ -196,9 +199,8 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
             <p className="mt-1 text-xs text-faint dark:text-slate-500">Cobble together what works.</p>
           </div>
           <p className="text-sm text-muted dark:text-slate-300 max-w-xs">
-            Build your own app to track whatever you want - your workshop,
-            inventory, collection, projects, plants - by turning on just the
-            pieces you need.
+            Keep track of your home, or run your shop. {productName()} starts with what
+            you need and adds the rest when you ask.
           </p>
         </div>
 
@@ -272,6 +274,13 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
                   className="input"
                 />
               </Field>
+              <SegmentedChoice
+                label="What is it for?"
+                value={start || null}
+                onChange={setStart}
+                stack
+                options={FIRST_START_CHOICES.map((c) => ({ value: c.id, label: c.label, hint: c.line }))}
+              />
               <Field label="Workspace name (optional)">
                 <input
                   value={orgName}

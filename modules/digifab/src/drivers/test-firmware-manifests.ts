@@ -140,14 +140,14 @@ const FILE = new Uint8Array([1, 2, 3, 4]);
   const m = load("duet-rrf.json");
   const f = installFakeFetch({
     "GET /rr_status": () => ({ json: { status: "I", fractionPrinted: 0 } }),
-    "PUT /rr_upload": () => ({ json: { err: 0 } }),
+    "POST /rr_upload": () => ({ json: { err: 0 } }),
     "GET /rr_gcode": () => ({ json: { buff: 1 } }),
   });
   try {
     const d = new DeclarativeDriver(m, CFG);
     note("duet testConnection ok", (await d.testConnection()).ok);
     const up = await d.uploadFile(FILE, "bracket.gcode");
-    const putCall = f.calls.find((c) => c.method === "PUT")!;
+    const putCall = f.calls.find((c) => c.method === "POST")!;
     note("duet upload is RAW body (not multipart)", putCall.rawBody === true);
     note("duet upload templates {filename} into the path", putCall.url.includes("name=0%3A%2Fgcodes%2Fbracket.gcode") || putCall.url.includes("bracket.gcode"));
     note("duet fileId = filename", up.fileId === "bracket.gcode");

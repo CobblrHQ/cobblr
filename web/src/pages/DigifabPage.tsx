@@ -757,7 +757,7 @@ const JOB_STATUS_STYLE: Record<string, string> = {
 // so it's not manually sendable.
 const TERMINAL_JOB = (s: string) => s === "completed" || s === "failed" || s === "cancelled";
 const canSend = (j: DigifabJob) => !j.sending && !j.embroidery_run && j.status === "queued" && !j.remote_job_id && !j.target_pool && !j.external;
-const canPoll = (j: DigifabJob) => !!j.remote_job_id && !TERMINAL_JOB(j.status) && !j.external;
+const canPoll = (j: DigifabJob) => (!!j.remote_job_id || (!!j.target_device && !j.start_unknown && ["printing", "paused"].includes(j.status))) && !TERMINAL_JOB(j.status) && !j.external;
 // An external ("on printer") row is an observed print with no Cobblr job behind
 // it — offering Cancel just 404s. Read-only.
 const canCancel = canCancelJob;
@@ -1512,6 +1512,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
     operate: useCan("digifab:operate"),
     poll: useCan("digifab:refresh-job"),
     answerStart: useCan("digifab:answer-start"),
+    answerEnd: useCan("digifab:answer-end"),
     remove: useCan("digifab:delete-job"),
   };
   const [sel, setSel] = useState<Set<string>>(new Set()); // F-10: bulk selection
@@ -1589,6 +1590,11 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
     onSuccess: () => invalidate(),
     onError: (e) => toast.error(errorSentence(e)),
   });
+  const answerEnd = useMutation({
+    mutationFn: (v: { id: string; answer: "finished" | "failed" | "stopped" }) => api.answerDigifabEnd(activeSlug, v.id, v.answer),
+    onSuccess: () => invalidate(),
+    onError: (e) => toast.error(errorSentence(e)),
+  });
   const del = useMutation({
     mutationFn: (id: string) => api.deleteDigifabJob(activeSlug, id),
     onSuccess: () => { toast.success("Removed from the queue"); invalidate(); },
@@ -1624,7 +1630,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       message:
         j.status === "queued" || j.status === "awaiting-assignment"
           ? "Removes it from the queue before it starts."
-          : `Marks it cancelled and stops ${productName()} tracking it. On a live farm the printer may keep running, so stop it at the machine.`,
+          : `${productName()} tells the printer to stop. The print reads cancelled once the printer says it has stopped.`,
       confirmLabel: "Cancel print",
       destructive: true,
     });
@@ -1854,6 +1860,14 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
                   Check the printer
                   <button onClick={() => answerStart.mutate({ id: jb.id, answer: "printing" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It is printing</button>
                   <button onClick={() => answerStart.mutate({ id: jb.id, answer: "not_started" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It did not start</button>
+                </span>
+              )}
+              {may.answerEnd && jb.end_unknown && (
+                <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-xs text-amber-700 dark:text-amber-300" title="The printer is idle but did not report how this print ended. Look at it.">
+                  How did it end?
+                  {([["finished", "It finished"], ["failed", "It failed"], ["stopped", "It was stopped"]] as const).map(([answer, text]) => (
+                    <button key={answer} onClick={() => answerEnd.mutate({ id: jb.id, answer })} disabled={answerEnd.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">{text}</button>
+                  ))}
                 </span>
               )}
               {canCancel(jb) && (

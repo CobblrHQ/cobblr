@@ -3,6 +3,7 @@ type: feature
 scope: inventory
 date: 2026-12-23
 docs_target: docs/user-guide/inventory.md#3.1 Inventory
+docs_published: 2026-12-25
 ---
 
 A connected Spoolman now keeps spool weights current by itself, and the Filament list says when they may be old.

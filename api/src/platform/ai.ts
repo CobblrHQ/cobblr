@@ -29,7 +29,7 @@ import type {
   AiReportedModels,
   PlatformAi,
 } from "@cobblr/platform-contract";
-import { AI_JOB_PRIVACY, aiCallDeadlineFor, aiCapabilityChain, type AiCallDeadline, aiDefaultJobOf, aiJobOf, isChatTurn, isFloatingModel, type AiChainStep } from "@cobblr/platform-contract";
+import { AI_JOB_PRIVACY, aiAnswersHere, aiCallDeadlineFor, aiCapabilityChain, type AiCallDeadline, aiDefaultJobOf, aiJobOf, isChatTurn, isFloatingModel, type AiChainStep } from "@cobblr/platform-contract";
 import { ladderWithoutRedirects, servedModelOf, type AiModelChoice } from "@cobblr/platform-contract/ai-models";
 import { getTenantDb } from "../db/tenant.js";
 import { refuseIfOverBudget, spentThisMonthCents } from "./ai-budget.js";
@@ -1103,9 +1103,11 @@ export async function aiChainFor(
       const { row, personal } = next;
       const def = providers.get(row.provider_id);
       let model = next.model;
+      let local: boolean | undefined;
       try {
         const credentials =
           next.personalCredentials ?? (row.credentials_enc ? await integrationsImpl.decryptCredentials(orgId, row.credentials_enc) : {});
+        if (def) local = aiAnswersHere(def, credentials);
         model = def?.resolveModel?.({ capability, model, credentials }).model ?? model;
       } catch {
         /* the router's own model stands */
@@ -1128,6 +1130,7 @@ export async function aiChainFor(
           ...(isPersonal && personal ? { credential_id: personal.credentialId, owner_user_id: personal.ownerUserId } : {}),
           ...(!isPersonal && !String(row.id).startsWith("virtual:") ? { provider_row_id: row.id } : {}),
           ...(next.fromYourDefaults ? { your_default: true as const } : {}),
+          ...(local === undefined ? {} : { local }),
         },
         // The router's own model, not the one shown: it is what the next
         // step is excluded by (a person's steps are told apart by model).

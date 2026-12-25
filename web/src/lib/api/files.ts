@@ -120,13 +120,4 @@ export const filesApi = {
     request<{ ok: true }>("POST", `/orgs/${slug}/modules/core-files/files/${id}/restore`),
   deleteFileForever: (slug: string, id: string) =>
     request<void>("DELETE", `/orgs/${slug}/modules/core-files/files/${id}/forever`),
-  // IDEMPOTENT: image_path is stored as a FULL raw URL (uploads + web-image
-  // enrich both do `fileRawUrl(id)`), so a caller that wraps an already-resolved
-  // path/URL again must NOT double it (that yields `.../files//api/.../raw/raw`
-  // → 404 → retry → modal flicker). A bare file id is wrapped; a full path or
-  // external URL passes straight through.
-  fileRawUrl: (slug: string, id: string, variant?: "medium" | "thumb" | "original") =>
-    /^(https?:\/\/|\/)/.test(id)
-      ? id
-      : `/api/v1/orgs/${slug}/modules/core-files/files/${id}/raw${variant ? `?variant=${variant}` : ""}`,
 };

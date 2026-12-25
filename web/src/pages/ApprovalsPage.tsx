@@ -46,6 +46,8 @@ export function ApprovalsPage() {
       void qc.invalidateQueries({ queryKey: ["attention", slug] });
     }
   };
+  // Ticking is for answering several at once; one request has only its own two buttons.
+  const several = items.filter((i) => !i.bed).length > 1;
   const chosen = items.filter((i) => picked.has(keyOf(i)));
   const toggle = (i: AssistantApproval) =>
     setPicked((p) => {
@@ -63,7 +65,7 @@ export function ApprovalsPage() {
         Things your AI assistants asked for. Nothing changes and nothing starts until you approve it here. The words quoted are the assistant's report of what you said; they cannot be checked as yours.
       </p>
       {items.length === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
-      {items.length > 0 && (
+      {several && (
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || chosen.length === 0} onClick={() => void answer("approve", chosen)} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
             Approve selected{chosen.length ? ` (${chosen.length})` : ""}
@@ -76,15 +78,18 @@ export function ApprovalsPage() {
       <ul className="space-y-3">
         {items.map((i) => (
           <li key={keyOf(i)} data-testid="approval-row" className="rounded-xl border border-line bg-surface p-3 space-y-2">
-            <label className="flex items-start gap-3">
-              {i.bed ? <span className="mt-1 h-5 w-5 shrink-0" aria-hidden="true" /> : <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />}
-              <span className="min-w-0 space-y-1">
-                <span className="block text-sm font-medium break-words">{i.title}</span>
-                {i.words && <span className="block text-xs break-words">Your words, as the assistant quotes them: “{i.words}”</span>}
-                {i.note && <span className="block text-xs text-muted break-words">{i.note}</span>}
-                <span className="block text-xs text-muted">Asked {new Date(i.asked_at).toLocaleString()} · lapses {new Date(i.expires_at).toLocaleString()}</span>
-              </span>
-            </label>
+            <div className="space-y-1">
+              {several && !i.bed && (
+                <label className="flex min-h-11 items-center gap-2 text-xs text-muted">
+                  <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />
+                  Select, to answer several at once
+                </label>
+              )}
+              <span className="block text-sm font-medium break-words">{i.title}</span>
+              {i.words && <span className="block text-xs break-words">Your words, as the assistant quotes them: “{i.words}”</span>}
+              {i.note && <span className="block text-xs text-muted break-words">{i.note}</span>}
+              <span className="block text-xs text-muted">Asked {new Date(i.asked_at).toLocaleString()} · lapses {new Date(i.expires_at).toLocaleString()}</span>
+            </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" disabled={busy} onClick={() => void answer("approve", [i])} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
                 {i.bed ? "Bed is clear, start it" : i.kind === "start" ? "Start" : "Approve"}

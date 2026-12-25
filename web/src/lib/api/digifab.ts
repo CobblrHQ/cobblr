@@ -3,7 +3,7 @@ import type { PlatformResolvedEntity } from "./placement";
 import type { CutterProfile, CutterProgram } from "@cobblr/platform-contract/cutter-program";
 import { ApiError, getToken, request, upload } from "./client";
 import { getImpersonationToken } from "../impersonation";
-import type { CancelResult } from "../digifab-cancel";
+import type { CancelResult, PauseResult } from "../digifab-cancel";
 import type { LaserCommission, LaserSetup } from "@cobblr/platform-contract/laser-setup";
 
 // Sync connectors (mirror an external system into a Cobblr entity kind).
@@ -80,6 +80,8 @@ export interface SlotQuestion {
   /** empty, something in it that the printer was not told about (undefined), a defined material, or the printer does not say. */
   tray: "defined" | "undefined" | "empty" | "unknown";
   open: boolean;
+  /** The other slots that wait for the same answer. */
+  waiting?: Array<{ machine_id: string; printer: string; slot: string }>;
   heading: string;
   words: string;
   color_matched: boolean;
@@ -541,6 +543,8 @@ export interface DigifabJob {
   needs_bed_verdict?: boolean;
   /** A start was sent and nothing came back: the printer may be printing. A person says which. */
   start_unknown?: boolean;
+  /** The printer went idle and did not report how this print ended. A person says which. */
+  end_unknown?: boolean;
   material_pending?: boolean;
   embroidery_run?: boolean;
   id: string;
@@ -915,11 +919,6 @@ export const digifabApi = {
   setDigifabPurgeOnChange: (slug: string, connId: string, deviceId: string, enabled: boolean) =>
     request<{ on: boolean }>("PUT", `/orgs/${slug}/modules/digifab/purge-on-change/printers/${connId}/${encodeURIComponent(deviceId)}`, { enabled }),
   deleteDigifabTimelapse: (slug: string, id: string) => request<void>("DELETE", `/orgs/${slug}/modules/digifab/timelapse/${id}`),
-  digifabTimelapseFramePath: (slug: string, id: string, frameId: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/frames/${frameId}/raw`,
-  digifabTimelapseThumbPath: (slug: string, id: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/thumb`,
-  digifabTimelapseVideoPath: (slug: string, id: string) => `/orgs/${slug}/modules/digifab/timelapse/${id}/video`,
-  digifabSnapshotPath: (slug: string, connectionId: string, deviceId: string) =>
-    `/orgs/${slug}/modules/digifab/fleet/${connectionId}/${encodeURIComponent(deviceId)}/snapshot`,
   createDigifabConnection: (
     slug: string,
     body: {
@@ -968,10 +967,6 @@ export const digifabApi = {
     ),
   getDigifabDeviceDetail: (slug: string, connId: string, deviceId: string) =>
     request<DigifabDeviceDetail>("GET", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/detail`),
-  // NB: a PATH (no /api/v1) — fetchAuthBlobUrl prepends /api/v1. Including it here
-  // double-prefixed the URL → /api/v1/api/v1/… → 404 (the "camera not reachable" bug).
-  digifabCameraPath: (slug: string, connId: string, deviceId: string) =>
-    `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/camera`,
   setBambuLan: (slug: string, connId: string, deviceId: string, body: { host?: string; access_code?: string; mode?: "cloud" | "prefer_lan" | "lan_only" }) =>
     request<{ ok: boolean; host: string; mode: string }>("PUT", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/lan`, body),
   setBambuCameraAccess: (slug: string, connId: string, deviceId: string, body: { host?: string; access_code?: string }) =>
@@ -1161,6 +1156,8 @@ export const digifabApi = {
     request<DigifabJob>("GET", `/orgs/${slug}/modules/digifab/jobs/${id}`),
   answerDigifabStart: (slug: string, id: string, answer: "printing" | "not_started") =>
     request<{ status: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/start-answer`, { answer }),
+  answerDigifabEnd: (slug: string, id: string, answer: "finished" | "failed" | "stopped") =>
+    request<{ status: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/end-answer`, { answer }),
   cancelDigifabJob: (slug: string, id: string) =>
     request<CancelResult>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/cancel`, {}),
   // Explicit path back from a failed/cancelled job — re-queues + re-sends.
@@ -1171,9 +1168,9 @@ export const digifabApi = {
     request<{ job: DigifabJob; status: string; sent?: boolean; pooled?: boolean; reason?: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/reprint`, opts.again ? { again: true } : {}),
   // Cockpit live-control: pause / resume a running job (501 if the driver can't).
   pauseDigifabJob: (slug: string, id: string) =>
-    request<{ status: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/pause`, {}),
+    request<PauseResult>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/pause`, {}),
   resumeDigifabJob: (slug: string, id: string) =>
-    request<{ status: string }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/resume`, {}),
+    request<PauseResult>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/resume`, {}),
   deleteDigifabJob: (slug: string, id: string) =>
     request<void>("DELETE", `/orgs/${slug}/modules/digifab/jobs/${id}`),
   createDigifabJob: (

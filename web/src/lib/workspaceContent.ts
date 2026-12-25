@@ -100,3 +100,18 @@ export function useSettledOnce<T>(ready: boolean, value: T): T {
   if (!held.current && ready) held.current = { value };
   return held.current ? held.current.value : value;
 }
+
+/** The first minute of a workspace nobody has made anything in. The one thing
+ *  on the screen is the add box: a tip, a note about AI the box does not need
+ *  and other things that can wait are not shown until something is filed. The
+ *  verify-email banner and the tour are not among them, so the first load has
+ *  two prompts at most (UX-17). Not yet known counts as quiet, so nothing
+ *  flashes in and is taken away. */
+export function firstRunQuiet(probe: { ready: boolean; hasContent: boolean }): boolean {
+  return !probe.ready || !probe.hasContent;
+}
+
+/** `firstRunQuiet` for the current workspace. */
+export function useFirstRunQuiet(slug: string): boolean {
+  return firstRunQuiet(useWorkspaceContentProbe(slug));
+}

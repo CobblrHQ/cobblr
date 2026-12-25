@@ -539,6 +539,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
   },
   {
     group: "organise",
+    // UI-SCREEN: / (New, then a list of your own)
     id: "platform:create-instance", changes: "setup",
     min_role: "grantable",
     label: "Create a list (instance)",
@@ -1562,6 +1563,27 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
   // UI-SCREEN: /configuration/presentation
   // ACTION-TEMPLATE: kernel actions live in this registry, outside the module scaffolder.
   {
+    // UI-SCREEN: /me/communication (Choose where each kind goes)
+    group: "more",
+    id: "platform:set-notification-delivery", changes: "setup",
+    min_role: "guest",
+    label: "Choose where a notification goes",
+    description: `Set where one kind of your own notifications goes: phone, discord (a message), both, bell (only the ${productName()} bell), or default. The bell keeps it either way. \`kind\` is an event type like digifab.filament.choose, or a family like digifab.*; the notification delivery read lists them. Only ever your own. A channel the kind leaves gets one short note saying so. Undo puts your earlier choice back.`,
+    icon: "bell",
+    scope: "workspace",
+    invoke_handler: "platform.set-notification-delivery",
+    run_by: "member",
+    user_invokable: true,
+    undoable: true,
+    examples: ["send filament questions to my phone only", "stop sending print updates to my Discord"],
+    args_schema: {
+      kind: { label: "The kind of notification: an event type, or a family ending in .*", type: "text", required: true },
+      to: { label: "Where it goes: phone, discord, both, bell, or default", type: "text", required: true },
+    },
+    version: "0.1.0",
+  },
+  // ACTION-TEMPLATE: kernel actions live in this registry, outside the module scaffolder.
+  {
     group: "organise",
     id: "platform:set-list-presentation", changes: "setup",
     min_role: "grantable",
@@ -2049,7 +2071,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     min_role: "member",
     label: "Ask the owner to change a setting",
     description:
-      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). You never change anyone's channels yourself. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
+      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). To change the notifications of the person you act for, platform:set-notification-delivery does it directly, with Undo. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
     examples: ["ask the owner to let me start prints"],
     icon: "bell",
     scope: "workspace",

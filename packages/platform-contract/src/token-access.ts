@@ -126,6 +126,11 @@ const CHANGE_PLATFORM_WRITES = new Set(["/actions/invoke"]);
 /** Reads sent as a POST for their body: the explanation a refusal carries,
  *  asked ahead of it (a station's card, #8845). */
 const POST_READS = new Set(["/approval-requests/describe"]);
+/** An assistant's door saying what a script it ran has read, for the
+ *  workspace's Activity. It writes that one line and no record, so a token that
+ *  may only look, which may run a script, may send it too. The route takes it
+ *  from an assistant's door alone. */
+const OWN_RUN_REPORT = "/assistant-runs";
 const STATION_PICK = /^\/station-devices\/crew\/[a-z0-9][a-z0-9-]{0,39}\/pick$/;
 
 export type TokenAccessVerdict = { ok: true } | { ok: false; code: string; message: string };
@@ -169,7 +174,7 @@ export function tokenAccessAllows(
   if (rel.includes("..") || GUARDED.test(rel) || wantsSecrets(query) || CREDENTIAL_MODULE_ROUTES.some((r) => r.test(rel))) {
     return { ok: false, code: "token_access", message: accessMessage(access) };
   }
-  if (read || (method === "POST" && POST_READS.has(rel))) return { ok: true };
+  if (read || (method === "POST" && (POST_READS.has(rel) || rel === OWN_RUN_REPORT))) return { ok: true };
   if (KERNEL_WORKSPACE_WRITES.some((r) => r.test(rel))) return { ok: false, code: "token_access", message: accessMessage(access) };
   if (access === "look") return { ok: false, code: "token_access", message: accessMessage(access) };
   if (CHANGE_PLATFORM_WRITES.has(rel)) return { ok: true };

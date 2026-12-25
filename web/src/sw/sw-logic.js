@@ -124,6 +124,8 @@ export function notificationFor(data) {
       renotify: d.priority === "urgent",
       requireInteraction: d.priority === "urgent",
       data: { url: str(d.url, 1000) || "/" },
+      // Shown by Android and desktop browsers; an iPhone shows no buttons. A press opens the same page as a tap.
+      ...(str(d.button, 30) ? { actions: [{ action: "open", title: str(d.button, 30) }] } : {}),
     },
     badge,
   };

@@ -21,7 +21,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-locations",
-  version: "0.12.11",
+  version: "0.12.12",
   displayName: "Locations",
   description:
     "Where your things live: rooms, shelves and bins, one inside another, and a floor plan to draw them on.",
@@ -90,6 +90,8 @@ export default defineModule({
           // (metadata.interior_mm) — DECLARED capacity, what size-aware
           // consumers (Guided Organize) read. Never inferred.
           { name: "interior_mm", type: "object" },
+          // The workspace's own fields on a place, and only those (resolvers.ts).
+          { name: "metadata", type: "object" },
         ],
         getEndpoint: "/locations/{id}",
         // Direct detail route — promoted from "list-with-tree-nav"
@@ -122,6 +124,7 @@ export default defineModule({
           // Declared interior size — read by size-aware consumers (the
           // organize planner's fit checks).
           "interior_mm",
+          "metadata",
         ],
       },
     ],

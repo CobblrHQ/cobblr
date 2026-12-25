@@ -8,6 +8,7 @@ import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
 import { shortageSentence } from "./shortage.js";
 import { freeFor, holdTarget } from "@cobblr/platform-contract/stock-free";
+import { stockWrite } from "@cobblr/platform-contract/stock-write";
 
 export interface ComponentInput {
   part_id: string;
@@ -398,6 +399,11 @@ export async function consumeComponents(
   buildId: string,
   comps: ComponentInput[],
   qty: number,
+  /** The saved run these draws belong to. Asking again under its id takes
+   *  nothing twice; `replay` skips the read that names shortages, because the
+   *  parts may already be gone: inventory answers with what was taken, or
+   *  refuses before moving anything. */
+  receipt: { runId: string; replay: boolean },
 ): Promise<Array<{ part_id: string; quantity: number }>> {
   const combined = new Map<string, ComponentInput>();
   for (const c of comps) {
@@ -407,24 +413,22 @@ export async function consumeComponents(
       : { ...c });
   }
   const inputs = [...combined.values()];
-  const refusal = shortageSentence(await readComponentStock(orgId, inputs), qty);
+  const refusal = receipt.replay ? null : shortageSentence(await readComponentStock(orgId, inputs), qty);
   if (refusal) throw new ActionRefusal(refusal);
   const draws = inputs.filter(c => c.quantity * qty > 0).map(c => ({
     partId: c.part_id, quantity: c.quantity * qty, optional: c.optional,
   }));
   if (draws.length === 0) return [];
-  const result = await platform().actions.invoke("inventory:adjust-stock", {
+  const result = await stockWrite({
     orgId,
     userId,
-    event: {
-      name: "builds.build.completed",
-      payload: {},
-      actor: { user_id: userId, display_name: null, auth_method: "session" },
-      timestamp: new Date().toISOString(),
-      trigger_type: "event",
-    },
+    event: { name: "builds.build.completed" },
     args: { draws, reason: `build:${buildId}` },
-  }) as { ok?: boolean; error?: string; consumed?: Array<{ part_id: string; quantity: number }> } | null;
+    key: { operationKey: receipt.runId, sourceKind: "builds:run", sourceId: receipt.runId },
+  }) as { ok?: boolean; error?: string; ref?: string; consumed?: Array<{ part_id: string; quantity: number }> } | null;
+  // An answer that says the action crashed may have crashed after it committed:
+  // that is not a refusal, and the run waits to be asked again.
+  if (result?.ref) throw new Error(result.error || "The stock action did not finish.");
   if (!result?.ok || !Array.isArray(result.consumed)) {
     throw new ActionRefusal(result?.error || "The required component stock could not be drawn. Nothing was built.");
   }
@@ -446,8 +450,9 @@ export async function consumePlan(
   userId: string | null,
   buildId: string,
   plan: BuildPlan,
+  receipt: { runId: string; replay: boolean },
 ): Promise<Array<{ part_id: string; quantity: number; sub_assembly_build_id?: string }>> {
-  const consumed = await consumeComponents(orgId, userId, buildId, planInputs(plan), 1);
+  const consumed = await consumeComponents(orgId, userId, buildId, planInputs(plan), 1, receipt);
   const standsIn = new Map(plan.sub_assemblies.filter((s) => s.part_id && s.from_stock > 0).map((s) => [s.part_id!, s.build_id]));
   return consumed.map((c) => (standsIn.has(c.part_id) ? { ...c, sub_assembly_build_id: standsIn.get(c.part_id)! } : c));
 }

@@ -97,6 +97,12 @@ export const devicesApi = {
       "GET",
       `/orgs/${slug}/pairings?record_kind=${encodeURIComponent(kind)}&record_id=${encodeURIComponent(id)}`,
     ),
+  /** The dated entries about one record, with the lists that declare them. */
+  recordEntries: (slug: string, kind: string, id: string) =>
+    request<import("@cobblr/platform-contract/link-entries").EntriesAnswer>(
+      "GET",
+      `/orgs/${slug}/pairings/entries?record_kind=${encodeURIComponent(kind)}&record_id=${encodeURIComponent(id)}`,
+    ),
   /** The links this record can make, in words, and the words for every link
    *  kind the workspace declares. */
   linkKinds: (slug: string, kind: string) =>
@@ -105,6 +111,8 @@ export const devicesApi = {
       words: Record<string, { label: string; inverse: string; date_summary?: import("@cobblr/platform-contract/link-date-summary").LinkDateSummary }>;
       /** Link kinds a record's Links do not remove (a thing's type). */
       fixed?: string[];
+      /** Links a record's dated entries already show. */
+      in_entries?: Array<{ relationship: string; from: string }>;
     }>("GET", `/orgs/${slug}/pairings/link-kinds?record_kind=${encodeURIComponent(kind)}`),
   // This workspace's connected edge bridges (default + named) — for the shared
   // bridge picker. Served by digifab's relay, which all edge transport rides.

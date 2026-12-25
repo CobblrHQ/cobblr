@@ -29,26 +29,59 @@ import { putBambuStatus, type BambuLiveStatus } from "./bambu-status-store.js";
 import { evaluatePrintRules } from "../print-rules.js";
 import { ensureCameraFeed } from "../camera/camera-feed.js";
 import { firmwareFromVersionReport } from "./bambu-lock.js";
-import { followPrinterFilament } from "../filament-follow.js";
+import { followPrinterFilament, followSettled, sendWaitingQuestions } from "../filament-follow.js";
 import { readTrays } from "./tray-reading.js";
 import { noteBambuPrintEnded } from "../print-draw.js";
+import { CANCELLED_ERROR, hasNoChamberSensor, lockRefused, mergeReport } from "./bambu-report.js";
+import type { BambuAnswer, BambuLiveFacts } from "./bambu-start-from-card.js";
 
-// What each printer's trays read the last time this process looked, so the
-// follow (a read of the link, the readings and the loaded spools) runs when a
-// tray changed, not on every report.
-const traySeen = new Map<string, string>();
+// What each printer's trays read the last time this process looked, and when it last heard from it: the follow
+// writes only when a tray reads differently, and a difference counts as "just now" only while this process has been
+// listening. The first report after a restart or a gap says what is there, not when it came to be there.
+const traySeen = new Map<string, { signature: string; at: number }>();
+const LISTENING_MS = 5 * 60_000;
+/** The printers and workspaces with something still to settle or send. */
+const traysWaiting = new Map<string, { orgId: string; connId: string; serial: string }>();
+const askWaiting = new Set<string>();
 
-/** The printer keeps its own Loaded filament (#9953): when its trays read differently
- *  from the last report, the spools on it follow. Best effort, never breaks telemetry. */
-export async function followTraysIfChanged(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, report: Record<string, unknown>): Promise<void> {
+/** The printer keeps its own Loaded filament (#9953): when its trays read differently from the last report, the
+ *  change is taken down, and acted on once it has stood still. Best effort, never breaks telemetry. */
+export async function followTraysIfChanged(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, report: Record<string, unknown>, now: Date = new Date()): Promise<void> {
   const signature = JSON.stringify(readTrays(report));
+  if (signature === "[]") return;
   const key = `${connId}:${serial}`;
-  if (signature === "[]" || traySeen.get(key) === signature) return;
+  const seen = traySeen.get(key);
+  if (seen?.signature === signature) { seen.at = now.getTime(); return; }
+  const live = !!seen && now.getTime() - seen.at < LISTENING_MS;
   try {
-    await followPrinterFilament(db, orgId, connId, serial, report);
-    traySeen.set(key, signature);
+    // Looked at once after a restart even with nothing new: a change may have been left waiting.
+    const waits = await followPrinterFilament(db, connId, serial, report, live, now);
+    if (waits || !seen) traysWaiting.set(key, { orgId, connId, serial });
+    traySeen.set(key, { signature, at: now.getTime() });
   } catch (e) {
     console.warn(`[digifab] following ${serial}'s trays failed:`, (e as Error).message);
+  }
+}
+
+/** Act on what has settled and send what is due, on a clock of its own: a printer at rest sends no further change
+ *  to do it on, and a question held for one went out hours later, at the next restart. */
+export async function settleTrays(now: Date = new Date()): Promise<void> {
+  for (const [key, w] of [...traysWaiting]) {
+    try {
+      const db = (await platform().tenants.getDb(w.orgId)) as Kysely<DigifabDB>;
+      if (!(await followSettled(db, w.orgId, w.connId, w.serial, now))) traysWaiting.delete(key);
+      askWaiting.add(w.orgId);
+    } catch (e) {
+      console.warn(`[digifab] settling ${w.serial}'s trays failed:`, (e as Error).message);
+    }
+  }
+  for (const orgId of [...askWaiting]) {
+    try {
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+      if (!(await sendWaitingQuestions(db, orgId, now)).waits) askWaiting.delete(orgId);
+    } catch (e) {
+      console.warn(`[digifab] asking about ${orgId}'s slots failed:`, (e as Error).message);
+    }
   }
 }
 
@@ -106,6 +139,7 @@ import { addressFromNet, rememberReportedAddress } from "./reported-address.js";
 import { buildBambuLanDriver, parseBambuLan, bambuLanMode } from "./bambu-lan.js";
 
 const RECONCILE_MS = 60_000;
+const SETTLE_TICK_MS = 15_000;
 const LAN_POLL_MS = 15_000; // LAN telemetry (prefer-LAN / LAN-only printers)
 const BOOT_DELAY_MS = 30_000;
 
@@ -126,12 +160,16 @@ interface PumpClient {
   dumped: Set<string>; // serials whose full report we've logged once (debug)
   // Firmware per printer, from the get_version answer (an `info` message, not a `print` one).
   firmware: Map<string, string>;
+  // Commands whose answer somebody is waiting for, and how many status reports each printer has sent.
+  answers: Map<string, BambuAnswer | null>;
+  reports: Map<string, number>;
 }
 
 // Keyed by connection id (a globally-unique uuid → tenant-safe).
 const clients = new Map<string, PumpClient>();
 let intervalHandle: ReturnType<typeof setInterval> | null = null;
 let lanHandle: ReturnType<typeof setInterval> | null = null;
+let settleHandle: ReturnType<typeof setInterval> | null = null;
 
 // The workspaces worth watching: the ones that had a Bambu connection the
 // last time anyone looked. The reconcile (60 s) and the LAN poll (15 s)
@@ -181,6 +219,7 @@ export function startBambuPump(): void {
   // printer still post once. That was found the hard way — a workspace's
   // printer posted its progress to Discord twice, every time (2026-08-29).
   intervalHandle = setInterval(safeReconcile, RECONCILE_MS);
+  settleHandle = setInterval(() => void settleTrays().catch(() => {}), SETTLE_TICK_MS);
   lanHandle = setInterval(() => void pollLanTelemetry().catch(() => {}), LAN_POLL_MS);
   console.log(`[digifab] bambu cloud pump started — reconcile every ${RECONCILE_MS / 1000}s, LAN poll every ${LAN_POLL_MS / 1000}s, over the workspaces the discovery pass found`);
 }
@@ -189,11 +228,17 @@ export function startBambuPump(): void {
 export async function runBambuPumpTickForTests(): Promise<void> {
   await reconcile();
   await pollLanTelemetry();
+  await settleTrays();
 }
 
 export function stopBambuPump(): void {
   if (intervalHandle) clearInterval(intervalHandle);
   if (lanHandle) clearInterval(lanHandle);
+  if (settleHandle) clearInterval(settleHandle);
+  settleHandle = null;
+  traySeen.clear();
+  traysWaiting.clear();
+  askWaiting.clear();
   intervalHandle = null;
   lanHandle = null;
   watched.clear();
@@ -211,7 +256,9 @@ export function stopBambuPump(): void {
  *  builds on. */
 export function publishBambu(connId: string, serial: string, payload: Record<string, unknown>): boolean {
   const pc = clients.get(connId);
-  if (!pc || !pc.serials.has(serial)) return false;
+  // A client that has lost its broker keeps what it is given and sends it when it is back: a Home or a start held for minutes
+  // would then reach a printer that is printing by then. Not connected is "nothing was sent".
+  if (!pc || !pc.serials.has(serial) || !pc.client.connected) return false;
   try {
     pc.client.publish(`device/${serial}/request`, JSON.stringify(payload));
     return true;
@@ -223,14 +270,27 @@ export function publishBambu(connId: string, serial: string, payload: Record<str
 
 /** What the pump last heard from one printer: its firmware (from the get_version
  *  answer) and its print state. Null when this process holds no stream for it. */
-export function bambuLiveFacts(connId: string, serial: string): { firmware: string | null; gcodeState: string | null } | null {
+export function bambuLiveFacts(connId: string, serial: string): BambuLiveFacts | null {
   const pc = clients.get(connId);
   if (!pc || !pc.serials.has(serial) || !pc.client.connected) return null;
   const merged = pc.accum.get(serial) ?? {};
   return {
     firmware: pc.firmware.get(serial) ?? null,
     gcodeState: typeof merged.gcode_state === "string" ? merged.gcode_state : null,
+    subtask: typeof merged.subtask_name === "string" ? merged.subtask_name : null,
+    locked: lockRefused(merged),
+    cancelled: Number(merged.print_error) === CANCELLED_ERROR,
+    reports: pc.reports.get(serial) ?? 0,
   };
+}
+
+/** Hold a place for the printer's answer to one command (it echoes it on the report topic). */
+export function expectBambuAnswer(connId: string, serial: string, command: string, sequence: string): () => BambuAnswer | null {
+  const answers = clients.get(connId)?.answers;
+  const key = `${serial}:${command}:${sequence}`;
+  answers?.set(key, null);
+  if (answers && answers.size > 100) answers.delete(answers.keys().next().value!);
+  return () => answers?.get(key) ?? null;
 }
 
 /** Named-command convenience (the experimental cloud-test endpoint). */
@@ -344,15 +404,16 @@ async function pollLanTelemetry(): Promise<void> {
             if (raw && typeof raw === "object" && Object.keys(raw).length) {
               const db = (await platform().tenants.getDb(org.id)) as Kysely<DigifabDB>;
               touched = true;
-              const status = deriveStatus(raw as Record<string, unknown>);
+              const status = deriveStatus(raw as Record<string, unknown>, serial);
               // prev state before we overwrite it — for the started/done transitions.
               const prevRow = await db.selectFrom("digifab_bambu_status").select(["state"]).where("connection_id", "=", c.id).where("serial", "=", serial).executeTakeFirst().catch(() => undefined);
               await putBambuStatus(db, c.id, serial, status);
               await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(raw) as unknown as Record<string, unknown> }).where("connection_id", "=", c.id).where("serial", "=", serial).execute().catch(() => {});
               await fireRulesFor(db, org.id, c.id, serial, status, prevRow?.state ?? null, modelOf(raw as Record<string, unknown>), raw as Record<string, unknown>);
               await followTraysIfChanged(db, org.id, c.id, serial, raw as Record<string, unknown>);
-              if ((status.state === "completed" || status.state === "failed") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
-                await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state, report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
+              if ((status.state === "completed" || status.state === "failed" || status.state === "cancelled") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
+                // A cancelled print used filament up to where it stopped, as a failed one did.
+                await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state === "completed" ? "completed" : "failed", report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
                   .catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
               }
             }
@@ -383,7 +444,7 @@ function openClient(connId: string, orgId: string, region: string, user: string,
     clientId: `cobblr_${connId.slice(0, 8)}_${Date.now().toString(36)}`,
     protocolVersion: 4,
   });
-  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, dumped: new Set(), firmware: new Map() };
+  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, dumped: new Set(), firmware: new Map(), answers: new Map(), reports: new Map() };
   clients.set(connId, pc);
 
   client.on("connect", () => {
@@ -435,7 +496,7 @@ function closeClient(connId: string): void {
 async function handleReport(connId: string, orgId: string, serial: string, payload: Buffer): Promise<void> {
   const pc = clients.get(connId);
   if (!pc) return;
-  let msg: { print?: Record<string, unknown> };
+  let msg: { print?: Record<string, unknown>; system?: Record<string, unknown> };
   try {
     msg = JSON.parse(payload.toString("utf8"));
   } catch {
@@ -446,11 +507,16 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
     const fw = firmwareFromVersionReport(info);
     if (fw) pc.firmware.set(serial, fw);
   }
-  if (!msg.print || typeof msg.print !== "object") return;
-  const merged = { ...(pc.accum.get(serial) ?? {}), ...msg.print };
+  for (const body of [msg.print, msg.system]) {
+    const key = `${serial}:${String(body?.command)}:${String(body?.sequence_id)}`;
+    if (body?.result !== undefined && pc.answers.has(key)) pc.answers.set(key, { result: String(body.result), reason: String(body.reason ?? "") });
+  }
+  const merged = mergeReport(pc.accum.get(serial), msg.print);
+  if (!merged) return;
   pc.accum.set(serial, merged);
+  pc.reports.set(serial, (pc.reports.get(serial) ?? 0) + 1);
 
-  const status = deriveStatus(merged);
+  const status = deriveStatus(merged, serial);
   const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
 
   // What state did we last see this printer in? `pc.lastState` only knows what
@@ -505,7 +571,7 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
     pc.printStart.delete(serial);
     // Whoever started it, the spools loaded on this printer pay for it, once (#9953).
     await noteBambuPrintEnded(db, orgId, connId, serial, {
-      outcome: newState as "completed" | "failed", report: merged, file: start?.file ?? file, startedAt: start?.at ?? null,
+      outcome: newState === "completed" ? "completed" : "failed", report: merged, file: start?.file ?? file, startedAt: start?.at ?? null,
       refreshTasks: () => dumpAndStoreCloudTasks(connId, orgId, pc.region, pc.token),
     }).catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
   }
@@ -572,19 +638,21 @@ function num(v: unknown): number | null {
 }
 
 /** Bambu `print` report → our normalized live status. */
-export function deriveStatus(p: Record<string, unknown>): BambuLiveStatus {
+export function deriveStatus(p: Record<string, unknown>, serial = ""): BambuLiveStatus {
   const nozzleActual = num(p.nozzle_temper);
   const bedActual = num(p.bed_temper);
-  const chamberActual = num(p.chamber_temper);
+  const chamberActual = hasNoChamberSensor(serial) ? null : num(p.chamber_temper);
+  // A print being prepared has printed nothing: a 100 % there is the last job's.
+  const leftOver = (p.gcode_state === "PREPARE" || p.gcode_state === "SLICING") && num(p.mc_percent) === 100;
   return {
-    state: typeof p.gcode_state === "string" ? mapCloudPrintStatus(p.gcode_state, true) : null,
+    state: typeof p.gcode_state === "string" ? mapCloudPrintStatus(p.gcode_state, true, Number(p.print_error) === CANCELLED_ERROR) : null,
     stage: null,
     temps: {
       nozzle: nozzleActual != null ? { actual: nozzleActual, target: num(p.nozzle_target_temper) ?? undefined } : null,
       bed: bedActual != null ? { actual: bedActual, target: num(p.bed_target_temper) ?? undefined } : null,
       chamber: chamberActual != null ? { actual: chamberActual } : null,
     },
-    progress: num(p.mc_percent),
+    progress: leftOver ? null : num(p.mc_percent),
     remaining_min: num(p.mc_remaining_time),
     layer_num: num(p.layer_num),
     total_layers: num(p.total_layer_num),

@@ -76,7 +76,13 @@ export function LinksSection({
   // too, but it is not a record here: the library panel shows it, with its
   // title and where to open it, and removing it there also takes it off the
   // panel's list.
-  const rows = (links.data?.items ?? []).filter((p) => p.relationship_kind !== LIBRARY_LINK_REL);
+  // A link the record's dated entries show is not listed again here.
+  const inEntries = kinds.data?.in_entries ?? [];
+  const rows = (links.data?.items ?? []).filter(
+    (p) =>
+      p.relationship_kind !== LIBRARY_LINK_REL &&
+      !(p.direction === "in" && inEntries.some((e) => e.relationship === p.relationship_kind && [e.from, "records:record"].includes(p.source_kind))),
+  );
   const refresh = () => void qc.invalidateQueries({ queryKey: ["links", activeSlug] });
   const del = useMutation({
     mutationFn: (id: string) => api.deletePairing(activeSlug, id),

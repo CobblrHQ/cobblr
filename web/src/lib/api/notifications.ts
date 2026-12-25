@@ -132,6 +132,8 @@ export interface MePushSettings {
   quiet_start_minute: number | null;
   quiet_end_minute: number | null;
   timezone: string;
+  /** Discord messages as well as what reaches the phone. */
+  discord_too?: boolean;
 }
 
 /** One device that takes Web Push for this person. */

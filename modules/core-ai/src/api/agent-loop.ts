@@ -19,9 +19,10 @@
 // "✓ done — Undo" cards. Read results are clamped so a big list can't blow the
 // prompt; the round cap keeps a confused model from ping-ponging forever.
 
+import { relayedReply, type RelayedWrites } from "./relayed-writes.js";
 import { claimedAfterHandBack, endsHonestly, leftOffTheCard, claimedWithNoWrite, namedInside } from "./reported-truthfully.js";
 import { yesNoAgrees } from "./yes-no-agrees.js";
-import { figureHandBack } from "./figures-from-tools.js";
+import { figureHandBack, figuresIn, scriptGrounds } from "./figures-from-tools.js";
 import { resultBudgetFor } from "@cobblr/workspace-tools";
 import type { ToolCall, ChatTurn } from "../providers/tool-wire.js";
 import { scrubIds, namesFromToolResults } from "./scrub-ids.js";
@@ -29,6 +30,7 @@ import { stripStageDirections } from "./stage-directions.js";
 import { actionToolCall } from "./action-tool-call.js";
 
 import { countOf } from "@cobblr/platform-contract/plural";
+import type { RunRecord } from "@cobblr/platform-contract/run-record";
 import { saidWithChanges } from "./what-changed.js";
 export interface LoopModelResult {
   content: string;
@@ -56,12 +58,34 @@ export function writeKey(call: ToolCall): string {
   return typeof action === "string" ? `${call.name}:${action}` : call.name;
 }
 
+/** What a script does while it runs (code-mode's RunEvent). `result` is the
+ *  tool's own answer, as the script was given it. */
+export type ScriptEvent =
+  | { t: "step"; heading: string | null }
+  | { t: "call"; id: number; tool: string; args: Record<string, unknown>; text: string }
+  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; why?: string; result: unknown };
+
+/** A code-mode tool's answer: text the model reads as it is, and for a script
+ *  that ran, the record of what it did. */
+export interface ScriptAnswer {
+  text: string;
+  isError: boolean;
+  record?: RunRecord;
+}
+
 export interface AgentLoopDeps {
   actionIds?: readonly string[];
   /** One model call over the CURRENT transcript (system+tools ride outside). */
   callModel(turns: ChatTurn[]): Promise<LoopModelResult>;
   /** Execute one READ tool; returns a JSON-stringifiable result. */
   executeRead(name: string, args: Record<string, unknown>): Promise<unknown>;
+  /** Code mode, where this chat has it: cobblr_run and cobblr_types. A call a
+   *  script makes counts as a read the turn made, in the budget and in every
+   *  guard on the reply. */
+  codeMode?: {
+    has(name: string): boolean;
+    run(name: string, args: Record<string, unknown>, inside: { callsLeft: number; tell(ev: ScriptEvent): void }): Promise<ScriptAnswer>;
+  };
   /** Is this tool a write (proposal/auto-apply) rather than an auto-run read? */
   isWrite(name: string): boolean;
   /** AUTO mode only: apply one write NOW (ledgered upstream) and return its
@@ -114,6 +138,11 @@ export interface AgentLoopDeps {
   /** After a write succeeds: should this earlier failed write run again now?
    *  "no list called Mugs" is worth one more go once Mugs is made (#5067). */
   retryAfter?(failed: FailedWrite, made: AppliedWrite): boolean;
+  /** What an assistant on the relay offered or applied during this turn. Its
+   *  writes never come back as tool calls, so without this the loop takes a
+   *  turn that made its change for one that made none, and asks for it again.
+   *  See relayed-writes.ts. */
+  relayedWrites?(): Promise<RelayedWrites>;
   /** Progress, as it happens. Optional so every existing caller and test is
    *  unchanged; the chat route passes one to feed the persisted turn log, which
    *  is what lets a widget show "reading your locations…" instead of nothing
@@ -128,7 +157,13 @@ export type AgentLoopEvent =
    *  card (a missing argument, a value its field cannot take). Its summary is
    *  written for the model, and nothing failed: the person is shown neither
    *  (#9516). */
-  | { kind: "tool-result"; name: string; ok: boolean; summary: string; handed_back?: true }
+  | { kind: "tool-result"; name: string; ok: boolean; summary: string; handed_back?: true; run?: RunRecord }
+  /** Inside a script: a heading for the calls after it, and each call by its
+   *  number in the run. Its arguments stay out of the log: the script itself
+   *  is there to open. */
+  | { kind: "step"; name: string; heading: string | null }
+  | { kind: "tool"; name: string; call: number; text: string; write: false }
+  | { kind: "tool-result"; name: string; call: number; text: string; ok: boolean; summary: string; handed_back?: undefined }
   | { kind: "applied"; name: string; summary: string }
   | { kind: "text-delta"; text: string };
 
@@ -166,8 +201,9 @@ function canonicalArgs(v: unknown): unknown {
 const COUNT_WORDS: Record<string, number> = { two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, twenty: 20 };
 
 function valuesIn(v: unknown, out = new Set<number>()): Set<number> {
-  if (typeof v === "number") out.add(v);
-  else if (typeof v === "string" && /^\d+(?:\.\d+)?$/.test(v.trim())) out.add(Number(v));
+  // "Take 12 off" is one change of -12, not twelve of them.
+  if (typeof v === "number") out.add(Math.abs(v));
+  else if (typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim())) out.add(Math.abs(Number(v)));
   else if (Array.isArray(v)) for (const x of v) valuesIn(x, out);
   else if (v && typeof v === "object") for (const x of Object.values(v)) valuesIn(x, out);
   return out;
@@ -188,7 +224,7 @@ export function alikeAskedFor(message: string, call: ToolCall): number {
 }
 
 /** The same tool with the same arguments is the same call. */
-const callKey = (call: ToolCall): string => `${call.name}\u0000${JSON.stringify(canonicalArgs(call.args ?? {}))}`;
+export const callKey = (call: ToolCall): string => `${call.name}\u0000${JSON.stringify(canonicalArgs(call.args ?? {}))}`;
 // 4000 held about nine of fourteen seeded machines; a real record carries
 // more text than a seed. 12000 chars is roughly 3k tokens against a system
 // prompt that already costs ~15k, and a list is trimmed by whole records
@@ -327,6 +363,62 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
   // the card (#9514).
   const notProposed: ToolCall[] = [];
   let readsDone = 0;
+  /** What the turn has used of its reads: each read, and each script with
+   *  every call it made. */
+  let readsSpent = 0;
+  /** A script's answer, and the part of it that says something about the
+   *  workspace. By its text: call ids repeat across rounds at some providers. */
+  const scriptGrounded = new Map<string, string>();
+  const groundedTurns = (): ChatTurn[] =>
+    scriptGrounded.size === 0
+      ? transcript
+      : transcript.map((t) => {
+          if (t.role === "tool") return scriptGrounded.has(t.content) ? { ...t, content: scriptGrounded.get(t.content)! } : t;
+          if (!t.tool_calls?.some((c) => deps.codeMode?.has(c.name))) return t;
+          return { ...t, tool_calls: t.tool_calls.map((c) => (deps.codeMode?.has(c.name) ? { ...c, args: {} } : c)) };
+        });
+  /** One code-mode call, run, shown and counted. */
+  const runCodeMode = async (call: ToolCall): Promise<string> => {
+    const read = new Set<number>();
+    let made = 0;
+    let answer: ScriptAnswer;
+    try {
+      answer = await deps.codeMode!.run(call.name, call.args ?? {}, {
+        callsLeft: Math.max(0, MAX_READS_PER_TURN - readsSpent),
+        tell(ev) {
+          if (ev.t === "step") {
+            emit({ kind: "step", name: call.name, heading: ev.heading });
+            return;
+          }
+          const name = ev.tool || "unknown";
+          if (ev.t === "call") {
+            made++;
+            readsSpent++;
+            readsDone++;
+            readNames.push(name);
+            emit({ kind: "tool", name, call: ev.id, text: ev.text, write: false });
+            return;
+          }
+          emit({ kind: "tool-result", name, call: ev.id, text: ev.text, ok: ev.ok, summary: (ev.why ?? "").slice(0, 160) });
+          for (const [id, label] of namesFromToolResults([ev.result])) seenNames.set(id, label);
+          for (const n of figuresIn(JSON.stringify(ev.result) ?? "")) read.add(n);
+        },
+      });
+    } catch (err) {
+      answer = { text: (err as Error)?.message ?? "The script could not run.", isError: true };
+    }
+    if (!answer.record && !answer.isError) {
+      // cobblr_types: a read of its own.
+      readsDone++;
+      readNames.push(call.name);
+    } else {
+      const script = typeof call.args?.script === "string" ? call.args.script : "";
+      // Two scripts can answer in the same words; what either grounds stays.
+      scriptGrounded.set(answer.text, `${scriptGrounded.get(answer.text) ?? ""} ${scriptGrounds(script, answer.text, made, read)}`);
+    }
+    emit({ kind: "tool-result", name: call.name, ok: !answer.isError, summary: answer.isError ? answer.text.slice(0, 160) : "", ...(answer.record ? { run: answer.record } : {}) });
+    return answer.text;
+  };
   /** Which read tools ran this turn - the act guard treats "asked what it
    *  could do, then described it" as the same evidence as naming the action. */
   const readNames: string[] = [];
@@ -357,6 +449,12 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
       // stage direction is empty once the direction is stripped, and an empty
       // reply is handled below, not passed through as a blank bubble.
       const spoken = stripStageDirections(scrubIds(r.content, seenNames));
+      // Every hand-back below asks the model again, and an assistant on the
+      // relay asked again makes its change again.
+      const relayed = await deps.relayedWrites?.();
+      if (relayed && relayed.offered + relayed.applied > 0) {
+        return { kind: "reply", text: relayedReply(spoken, relayed), applied, ...withFailed() };
+      }
       if (spoken.trim()) {
         if (!nudgedForReport && applied.length === 0 && handedBack) {
           const claimed = claimedAfterHandBack(r.content);
@@ -409,7 +507,7 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
         if (!nudgedForFigures) {
           // A count, total or amount the answer gives has to be one the turn
           // was given: by a tool, by the person, or by the prompt (#4115).
-          const figure = figureHandBack({ answer: spoken, question: lastUserSaid, turns: transcript, reads: readsDone, applied: applied.length, known: deps.figuresKnown, canRead: deps.canRead });
+          const figure = figureHandBack({ answer: spoken, question: lastUserSaid, turns: groundedTurns(), reads: readsDone, applied: applied.length, known: deps.figuresKnown, canRead: deps.canRead });
           if (figure) {
             nudgedForFigures = true;
             transcript.push({ role: "assistant", content: r.content });
@@ -496,15 +594,23 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
           /* a clamped result stays text */
         }
         emit({ kind: "tool-result", name: call.name, ok: true, summary: "already done earlier in this turn", handed_back: true });
-        turnResults.push({ call, text: clampJson({ ok: true, already_done: true, note, earlier }, maxChars) });
+        const text = clampJson({ ok: true, already_done: true, note, earlier }, maxChars);
+        if (scriptGrounded.has(before)) scriptGrounded.set(text, "");
+        turnResults.push({ call, text });
         continue;
       }
-      if (!deps.isWrite(call.name) && readsDone >= MAX_READS_PER_TURN) {
+      if (!deps.isWrite(call.name) && readsSpent >= MAX_READS_PER_TURN) {
         outOfReads = true;
         turnResults.push({ call, text: clampJson({ ok: false, error: "This turn has used all the reads it may make. Answer the person now with what you have." }, maxChars) });
         continue;
       }
       if (!deps.isWrite(call.name)) {
+        readsSpent++;
+        if (deps.codeMode?.has(call.name)) {
+          emit({ kind: "tool", name: call.name, args: call.args, write: false });
+          turnResults.push({ call, text: await runCodeMode(call) });
+          continue;
+        }
         // Read — always executes.
         emit({ kind: "tool", name: call.name, args: call.args, write: false });
         let resultText: string;

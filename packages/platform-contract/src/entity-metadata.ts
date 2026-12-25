@@ -463,3 +463,66 @@ export async function splitFieldsForUpdate(
   const custom = Object.keys(kept).length ? castFieldValues(await platform().entities.fieldsFor(orgId, kind), kept) : kept;
   return { native, custom };
 }
+
+// ── A body whose schema keeps only its own keys ──────────────────────────────
+//
+// A route that parses `req.body` with a plain z.object drops every key it does
+// not name. A custom field sent beside `name`, the natural way to send one, was
+// dropped with it: the write answered 200 or 201 and the value was nowhere.
+// These two are the read and the write half for such a kind. Unlike
+// refuseUnknownFields they leave a key that is nobody's field where it was,
+// for the schema to do with it what it did before.
+
+type FieldName = { name: string; type: string };
+
+function customNames(defs: readonly FieldName[], native: ReadonlySet<string>): (key: string) => boolean {
+  const names = new Set(defs.filter((d) => d.type !== "computed" && !native.has(d.name)).map((d) => d.name));
+  return (key) => names.has(key) || (key.endsWith("_note") && !native.has(key) && names.has(key.slice(0, -"_note".length)));
+}
+
+/** The body with the kind's custom fields moved into `metadata`, where its
+ *  schema keeps them: judged, sealed and cast as every other custom field is.
+ *  A value given inside `metadata` wins over the same name beside it. Hand it
+ *  `req.body` before the schema parses it. A kind that is not a collection's
+ *  item (a sales customer) says so, since its fields are its own in every
+ *  collection. */
+export async function customFieldsToMetadata(
+  req: unknown,
+  body: unknown,
+  nativeKeys: Iterable<string>,
+  baseKind: string,
+  options: { sameInEveryCollection?: boolean } = {},
+): Promise<unknown> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return body;
+  const src = body as Record<string, unknown>;
+  const native = new Set([...nativeKeys, "metadata"]);
+  if (Object.keys(src).every((k) => native.has(k))) return body;
+  const r = req as { tenant?: { org?: { id?: string } }; instance?: string; method?: string; params?: Record<string, string> };
+  const orgId = r.tenant?.org?.id;
+  if (!orgId) return body;
+  const kind = options.sameInEveryCollection ? baseKind : fieldKindOf({ kind: baseKind, instance: r.instance });
+  const defs = await platform().entities.fieldsFor(orgId, kind);
+  const isCustom = customNames(defs, native);
+  const beside = Object.keys(src).filter(isCustom);
+  if (beside.length === 0) return body;
+  const managed = new Set(await platform().entities.serverManagedFields(orgId, kind));
+  const lifted = castFieldValues(defs, Object.fromEntries(beside.filter((k) => !managed.has(k)).map((k) => [k, src[k]])));
+  const given = src.metadata && typeof src.metadata === "object" && !Array.isArray(src.metadata) ? (src.metadata as Record<string, unknown>) : {};
+  const written: Record<string, unknown> = { metadata: { ...lifted, ...given } };
+  const updating = r.method === "PATCH" || r.method === "PUT" ? r.params?.id : undefined;
+  await refuseUnknownFieldsOf(orgId, kind, written, native, updating);
+  const rest = Object.fromEntries(Object.entries(src).filter(([k]) => !isCustom(k)));
+  return { ...rest, ...written };
+}
+
+/** What a kind's resolver answers as `metadata`: the custom fields the
+ *  workspace has on it, and nothing else the module keeps in the same column
+ *  (a plan's geometry, where a line came from). Undefined for a record with none,
+ *  so nothing is said about a column it says nothing of. Read once for a page of rows. */
+export async function customFieldsReader(orgId: string, kind: string): Promise<(metadata: unknown) => Record<string, unknown> | undefined> {
+  const isCustom = customNames(await platform().entities.fieldsFor(orgId, kind), new Set());
+  return (metadata) => {
+    const own = Object.entries(coerceMetadata(metadata)).filter(([k]) => isCustom(k));
+    return own.length > 0 ? Object.fromEntries(own) : undefined;
+  };
+}

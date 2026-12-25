@@ -9,6 +9,8 @@ import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { describeTool } from "@cobblr/platform-contract/tool-words";
+import { foldAlike, oneLine, plainHeading, STEPS_MAX, type RunCall, type RunRecord } from "@cobblr/platform-contract/run-record";
 
 export interface RunLimits {
   /** QuickJS's own allocation cap. */
@@ -42,10 +44,19 @@ const CALLS_AT_ONCE = 6;
 
 export type LimitName = "cpu" | "wall" | "memory" | "calls";
 
+/** `record`: the steps and the calls under each, kept by this side from the
+ *  calls it answered. */
 export type RunOutcome =
-  | { ok: true; value: string; logs: string[]; calls: number; cpuMs: number }
-  | { ok: false; kind: "error"; message: string; stack: string; logs: string[]; calls: number }
-  | { ok: false; kind: "limit"; limit: LimitName; logs: string[]; calls: number };
+  | { ok: true; value: string; logs: string[]; calls: number; cpuMs: number; record: RunRecord }
+  | { ok: false; kind: "error"; message: string; stack: string; logs: string[]; calls: number; record: RunRecord }
+  | { ok: false; kind: "limit"; limit: LimitName; logs: string[]; calls: number; record: RunRecord };
+
+/** What a run is doing, as it does it. A call's `result` is what the script
+ *  was given, for a caller that counts what a turn has read. */
+export type RunEvent =
+  | { t: "step"; heading: string | null }
+  | { t: "call"; id: number; tool: string; args: Record<string, unknown>; text: string }
+  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; why?: string; result: unknown };
 
 /** What a script's tool calls are answered by. `names` is the whole of what
  *  the script can name; `call` is asked for each, and decides again. */
@@ -61,6 +72,8 @@ export interface RunOptions {
   /** Tests only: a different child, to prove the parent refuses what a
    *  hostile one would ask for. */
   childFile?: string;
+  /** Told as it happens. It can neither slow nor fail the run. */
+  onEvent?: (ev: RunEvent) => void;
 }
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -90,6 +103,15 @@ function permissionArgs(childFile: string): string[] {
   return ["--permission", ...[...reads].map((r) => `--allow-fs-read=${r}`)];
 }
 
+/** The headings a script has written down: `step("...")` with the words in
+ *  quotes. Only these are kept. One worked out while the script runs could
+ *  carry what it has just read to whoever sees the record, so it opens a step
+ *  with no words instead. */
+export function headingsIn(code: string): Set<string> {
+  const found = code.matchAll(/\bstep\(\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`((?:[^`\\$]|\\.|\$(?!\{))*)`)\s*,?\s*\)/g);
+  return new Set([...found].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").replace(/\\(["'`\\])/g, "$1")));
+}
+
 export function runScript(opts: RunOptions): Promise<RunOutcome> {
   const limits: RunLimits = { ...DEFAULT_LIMITS, ...opts.limits };
   const childFile = opts.childFile ?? CHILD_FILE;
@@ -98,6 +120,35 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
   let calls = 0;
   let inFlight = 0;
   const waiting: Array<() => void> = [];
+  const steps: Array<{ heading: string | null; calls: Array<RunCall & { open?: boolean }> }> = [];
+  let opened = 0;
+
+  const tell = (ev: RunEvent) => {
+    try {
+      opts.onEvent?.(ev);
+    } catch {
+      /* a listener's fault is the listener's */
+    }
+  };
+  /** The record as it stands: a call not yet answered did not finish. */
+  const record = (): RunRecord => ({
+    steps: steps
+      .map((s) => ({
+        heading: s.heading,
+        calls: foldAlike(s.calls.map(({ open, ...c }) => (open ? { ...c, state: "failed" as const, why: "the script stopped before this answered" } : c))),
+      }))
+      .filter((s) => s.heading !== null || s.calls.length > 0),
+    calls: steps.reduce((n, s) => n + s.calls.length, 0),
+  });
+  const written = headingsIn(opts.code);
+  const openStep = (said: unknown) => {
+    // Past the most a run may open, one more with no words, so what runs next
+    // is not shown under a heading that is no longer its own.
+    if (++opened > STEPS_MAX + 1) return;
+    const heading = (opened <= STEPS_MAX && typeof said === "string" && written.has(said) ? plainHeading(said) : "") || null;
+    steps.push({ heading, calls: [] });
+    tell({ t: "step", heading });
+  };
 
   return new Promise<RunOutcome>((resolve) => {
     let settled = false;
@@ -109,7 +160,7 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
       if (child && child.exitCode === null) child.kill("SIGKILL");
       resolve(o);
     };
-    const limit = (which: LimitName) => settle({ ok: false, kind: "limit", limit: which, logs, calls });
+    const limit = (which: LimitName) => settle({ ok: false, kind: "limit", limit: which, logs, calls, record: record() });
 
     const wall = setTimeout(() => limit("wall"), limits.wallMs + 1500);
 
@@ -122,18 +173,18 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
         serialization: "json",
       });
     } catch (e) {
-      settle({ ok: false, kind: "error", message: `The sandbox could not start: ${e instanceof Error ? e.message : String(e)}`, stack: "", logs, calls });
+      settle({ ok: false, kind: "error", message: `The sandbox could not start: ${e instanceof Error ? e.message : String(e)}`, stack: "", logs, calls, record: record() });
       return;
     }
     const c = child;
 
-    c.on("error", (e) => settle({ ok: false, kind: "error", message: `The sandbox could not run: ${e.message}`, stack: "", logs, calls }));
+    c.on("error", (e) => settle({ ok: false, kind: "error", message: `The sandbox could not run: ${e.message}`, stack: "", logs, calls, record: record() }));
     c.on("exit", () => {
       // A child that left without saying it was done died of something its own
       // limits did not catch: say so rather than nothing. A moment's grace
       // first: its last message may still be on its way when the exit is seen.
       setTimeout(() => {
-        if (!settled) settle({ ok: false, kind: "error", message: "The sandbox stopped without an answer. A script that allocates without end can do this; keep less in memory.", stack: "", logs, calls });
+        if (!settled) settle({ ok: false, kind: "error", message: "The sandbox stopped without an answer. A script that allocates without end can do this; keep less in memory.", stack: "", logs, calls, record: record() });
       }, 150).unref();
     });
 
@@ -160,10 +211,14 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
         }
         return;
       }
+      if (msg.t === "step") {
+        openStep(msg.text);
+        return;
+      }
       if (msg.t === "done") {
-        if (msg.ok === true) settle({ ok: true, value: String(msg.value ?? "null"), logs, calls: Number(msg.calls ?? calls), cpuMs: Number(msg.cpuMs ?? 0) });
-        else if (msg.kind === "limit") settle({ ok: false, kind: "limit", limit: msg.limit as LimitName, logs, calls: Number(msg.calls ?? calls) });
-        else settle({ ok: false, kind: "error", message: String(msg.message ?? "The script failed."), stack: String(msg.stack ?? ""), logs, calls: Number(msg.calls ?? calls) });
+        if (msg.ok === true) settle({ ok: true, value: String(msg.value ?? "null"), logs, calls, cpuMs: Number(msg.cpuMs ?? 0), record: record() });
+        else if (msg.kind === "limit") settle({ ok: false, kind: "limit", limit: msg.limit as LimitName, logs, calls, record: record() });
+        else settle({ ok: false, kind: "error", message: String(msg.message ?? "The script failed."), stack: String(msg.stack ?? ""), logs, calls, record: record() });
         return;
       }
       if (msg.t === "call") void answer(msg);
@@ -176,20 +231,35 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
         return;
       }
       const id = msg.id;
+      const n = calls;
       let reply: { ok: true; value: unknown } | { ok: false; error: string };
-      await acquire();
+      const name = typeof msg.tool === "string" ? msg.tool : "";
+      let args: unknown;
       try {
-        const name = typeof msg.tool === "string" ? msg.tool : "";
-        let args: unknown;
-        try {
-          args = JSON.parse(typeof msg.args === "string" ? msg.args : "{}");
-        } catch {
-          args = null;
-        }
+        args = JSON.parse(typeof msg.args === "string" ? msg.args : "{}");
+      } catch {
+        args = null;
+      }
+      // The call goes under the step open when it was asked for, not when it
+      // is answered: six run at once and answer in any order. A name that is
+      // no tool is the child's own words, so it is not repeated.
+      const known = opts.host.names.includes(name);
+      const shownArgs = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
+      const line: RunCall & { open?: boolean } = { tool: known ? name : "", ...(known && typeof shownArgs.kind === "string" && shownArgs.kind.length <= 80 ? { kind: shownArgs.kind } : {}), text: known ? oneLine(describeTool(name, shownArgs)) : "Something that is not a tool here", state: "done", open: true };
+      if (!steps.length) steps.push({ heading: null, calls: [] });
+      steps[steps.length - 1]!.calls.push(line);
+      tell({ t: "call", id: n, tool: line.tool, args: shownArgs, text: line.text });
+      await acquire();
+      // Stopped while it waited its turn: it never ran, and must not now.
+      if (settled) {
+        release();
+        return;
+      }
+      try {
         // The one place a name becomes a tool: a name outside the host's own
         // list is refused whatever the child says, so a child that escaped
         // its sandbox asks for the same short list and nothing else.
-        reply = opts.host.names.includes(name)
+        reply = known
           ? await opts.host.call(name, args)
           : { ok: false, error: `There is no tool called "${name}" here. cobblr_types lists the tools a script can call.` };
         if (reply.ok) {
@@ -201,7 +271,14 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
       } finally {
         release();
       }
-      if (!settled && c.connected) c.send({ t: "result", id, reply });
+      if (settled) return;
+      delete line.open;
+      if (reply.ok === false) {
+        line.state = "failed";
+        line.why = oneLine(reply.error);
+      }
+      tell({ t: "result", id: n, tool: line.tool, args: shownArgs, text: line.text, ok: reply.ok, ...(line.why ? { why: line.why } : {}), result: reply.ok ? { ok: true, data: reply.value } : { ok: false, error: reply.error } });
+      if (c.connected) c.send({ t: "result", id, reply });
     }
 
     c.send({

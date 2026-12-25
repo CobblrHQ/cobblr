@@ -5,6 +5,9 @@ import { registerServiceWorker } from "./lib/offline";
 import "./components/palette-events";
 
 listenForInstallPrompt();
+// The api areas the first screen does not draw are their own chunk: fetched now, beside the app's code, so the
+// calls the first screen makes find it in (lib/lazy-api.ts).
+void import("./lib/api-lazy-areas");
 registerServiceWorker();
 
 async function boot() {

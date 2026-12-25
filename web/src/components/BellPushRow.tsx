@@ -16,6 +16,7 @@ import { Modal, StatusRow } from "@cobblr/platform-web";
 import { dismissInstall } from "../lib/install-app";
 import { usePushHere } from "../lib/usePushHere";
 import { PushHandoffPrompt } from "./PushHandoffPrompt";
+import type { MePushHandoff } from "../lib/api";
 const InstallWalkBody = lazy(() => import("./InstallWalk").then((m) => ({ default: m.InstallWalkBody })));
 
 export const BELL_PUSH_DISMISSED_KEY = "cobblr.push.bell-offer-dismissed";
@@ -38,7 +39,9 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
   const [walking, setWalking] = useState(false);
   if (q.isLoading || !q.data) return null;
   // Off, an offer that was put away or that this device cannot take says nothing.
-  if (!here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported" || readiness.kind === "needs-https")) return null;
+  // Offered in the bell too, on any device, while a registered phone has not been asked about the others (#10065).
+  const due = q.data.handoff?.due ? q.data.handoff : null;
+  if (!here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported" || readiness.kind === "needs-https") && !due) return null;
   const state: "on" | "install-first" | "denied" | "failed" | "offer" = here ? "on" : readiness.kind === "install-first" ? "install-first" : readiness.kind === "denied" ? "denied" : failure ? "failed" : "offer";
 
   const dismiss = (
@@ -61,6 +64,8 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
   );
 
   return (
+    <>
+    {due && <HandoffOffer handoff={due} onDone={refresh} justTurnedOn={turnOn.isSuccess} />}
     <StatusRow
       state={state}
       className={row}
@@ -70,8 +75,6 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
           <>
             <BellRing size={14} className="text-accent shrink-0" aria-hidden />
             <span className="flex-1 min-w-0">Notifications on this device</span>
-            {/* Turned on from here: ask about the other channels right away (#7070). */}
-            {turnOn.isSuccess && q.data.handoff?.due && <PushHandoffPrompt handoff={q.data.handoff} onDone={refresh} />}
             <button type="button" className={quietAct} disabled={test.isPending || !here} onClick={() => here && test.mutate(here.id)} data-testid="bell-push-test">
               {test.isPending ? "Sending…" : "Send a test"}
             </button>
@@ -133,5 +136,20 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
       }
       end={state === "on" ? null : dismiss}
     />
+    </>
+  );
+}
+
+/** A line in the bell that opens the question; right after Turn on, the question itself (#7070). */
+function HandoffOffer({ handoff, onDone, justTurnedOn }: { handoff: MePushHandoff; onDone: () => void; justTurnedOn: boolean }) {
+  const [open, setOpen] = useState(justTurnedOn);
+  return (
+    <div className={row} data-testid="bell-push-handoff">
+      <span className="flex-1 min-w-0">Your phone takes notifications. Choose what else still sends them.</span>
+      <button type="button" className={quietAct} onClick={() => setOpen(true)}>
+        Choose
+      </button>
+      {(open || justTurnedOn) && <PushHandoffPrompt handoff={handoff} onDone={onDone} />}
+    </div>
   );
 }

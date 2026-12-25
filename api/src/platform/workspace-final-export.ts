@@ -42,8 +42,17 @@ export async function takeFinalExport(orgId: string): Promise<{ id: string; size
   // Lazily: the backup route pulls in most of the api, which nothing that only
   // keeps or lists these backups needs.
   const { buildBackupZip } = await import("../routes/backup.js");
-  const { buffer, filename } = await buildBackupZip(orgId, org.slug);
+  const { buffer, filename, missing } = await buildBackupZip(orgId, org.slug);
+  refuseIncomplete(org.slug, missing);
   return keepFinalExport(orgId, buffer, filename);
+}
+
+/** A final backup that left files out is not a copy of the workspace: refuse it,
+ *  so the caller keeps the workspace and the operator is told which files. */
+export function refuseIncomplete(slug: string, missing: ReadonlyArray<{ file_id: string; name: string }>): void {
+  if (missing.length === 0) return;
+  const named = missing.slice(0, 5).map((m) => `${m.name} (${m.file_id})`).join(", ");
+  throw new Error(`final backup of ${slug} is missing ${countOf(missing.length, "file")} the file store could not find: ${named}${missing.length > 5 ? ", ..." : ""}`);
 }
 
 /** Keep a workspace's backup: written, synced and size-checked on disk, then

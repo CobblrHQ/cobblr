@@ -4,7 +4,7 @@
 
 import { isActionRefusal } from "@cobblr/platform-contract/action-refusal";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
-import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
+import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { fieldCurrency } from "@cobblr/platform-contract/money";
 import { orderTotal } from "../invoice.js";
 import { beforeTax, invoiceTaxRates, moneyOfOrders, orderMoney, recordReturn, undoReturn } from "../returns.js";
@@ -290,7 +290,7 @@ ordersRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = OrderCreate.safeParse(req.body);
+    const parsed = OrderCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(OrderCreate.shape), "sales:order"));
     if (!parsed.success) return badBody(res, parsed.error);
     if (!(await customerIsHere(req, res, parsed.data.customer_id))) return;
     const db = tenantDb(req);
@@ -333,7 +333,7 @@ ordersRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = OrderUpdate.safeParse(req.body);
+    const parsed = OrderUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(OrderUpdate.shape), "sales:order"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);

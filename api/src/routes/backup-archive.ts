@@ -18,6 +18,12 @@ export interface DataIndexFile {
   file_id: string;
   name: string;
   mime: string;
+  /** What the file row keeps beside its bytes, put back on restore. Absent in
+   *  a backup taken before these were carried. */
+  folder_id?: string | null;
+  owner_user_id?: string | null;
+  created_at?: string | null;
+  metadata?: Record<string, unknown> | null;
 }
 
 export interface ParsedBackup {

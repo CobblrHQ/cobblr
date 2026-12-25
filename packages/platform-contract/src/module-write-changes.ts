@@ -569,6 +569,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /jobs/:x/retry",
       "POST /jobs/:x/send",
       "POST /jobs/:x/start-answer",
+      "POST /jobs/:x/end-answer",
       "POST /kilns/:x/firings",
       "POST /kilns/:x/profile",
       "POST /kilns/firings/:x/control",

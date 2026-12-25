@@ -9,7 +9,7 @@
 // THE RULE.
 //   - web/src/lib/api.ts only re-exports: `export * from "./api/<area>"`,
 //     `import { <area>Api } from "./api/<area>"`, and the `api` object made of
-//     `...<area>Api` spreads. Any other statement or member fails.
+//     `...<area>Api` spreads (the `eagerApi` object). Any other statement or member fails.
 //   - web/src/lib/api/client.ts is the shared transport (the token, the one
 //     `request<T>`, its error shape, connectivity, uploads). A top-level name
 //     not in CLIENT_PUBLIC or CLIENT_INTERNAL fails, and so does an endpoint path that is not one
@@ -42,7 +42,7 @@ const CLIENT = `${AREAS}/client.ts`;
 const CLIENT_PUBLIC = new Set([
   "accountToken", "getToken", "sessionIdentity", "setToken", "SESSION_CHANGED", "fetchAuthBlobUrl", "fetchCsv", "ApiError",
   "subscribeConnectivity", "subscribeOfflineCopies", "OFFLINE_SENTENCE", "pingHealth", "subscribeWorkspaceShape", "noteWorkspaceShape",
-  "subscribeAiAvailability", "idsThatFitAUrl",
+  "subscribeAiAvailability", "idsThatFitAUrl", "accountStillAsking",
   // re-exported from @cobblr/platform-web
   "subscribeWorkspaceWrite", "subscribeDeletedRecord",
 ]);
@@ -50,12 +50,20 @@ const CLIENT_INTERNAL = new Set([
   "TOKEN_KEY", "upload", "sendUploadCounted", "ConnListener", "connListeners", "apiDown", "setApiDown", "OfflineListener",
   "offlineListeners", "offlineAsOf", "setOfflineAsOf", "API_ANSWERED_5XX", "answeredByTheApi", "ShapeListener", "shapeListeners",
   "seenShape", "aiListeners", "AI_CHANGED_KEY", "noteAiAvailabilityWrite", "lookupInBody", "request", "carryingOn", "sendRequest", "primaryBase",
-  "filed", "browserTimeZone",
+  "filed", "browserTimeZone", "sessionChangedError",
 ]);
 const CLIENT_NAMES = new Set([...CLIENT_PUBLIC, ...CLIENT_INTERNAL]);
 
 /** The transport's own path templates, which name no route. */
 const CLIENT_PATHS = new Set(["`/api/v1${path}`", "`/api/v1/healthz`", "`/orgs/${slug}/instances/${instance}/items`", "`/orgs/${slug}/modules/${moduleRoute}`"]);
+
+/** The barrel's statements that wire the lazy chunk, by their text. */
+const LAZY_STATEMENTS = new Set([
+  'import { areasNow } from "./api-areas-now";',
+  'import { accountStillAsking } from "./api/client";',
+  'const lazy = withLazyAreas(eagerApi, () => import("./api-lazy-areas").then((m) => m.lazyAreas), { askedNow: accountStillAsking, now: areasNow });',
+  "export const api = lazy.api;",
+]);
 
 interface Violation {
   file: string;
@@ -134,9 +142,13 @@ function checkBarrel(src: string, areas: Map<string, string>, file = BARREL): Vi
       continue;
     }
     if (ts.isImportDeclaration(st) && area(st.moduleSpecifier)) continue;
+    // The areas the first screen does not draw load as one chunk (web/src/lib/api-lazy-areas.ts, #10050): the
+    // barrel hands the eager areas to withLazyAreas and exports what it returns, and says nothing else.
+    if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && st.moduleSpecifier.text === "./lazy-api") continue;
+    if (LAZY_STATEMENTS.has(st.getText(sf).replace(/\s+/g, " "))) continue;
     if (ts.isVariableStatement(st) && st.declarationList.declarations.length === 1) {
       const d = st.declarationList.declarations[0]!;
-      if (d.name.getText(sf) === "api" && d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
+      if (d.name.getText(sf) === "eagerApi" && d.initializer && ts.isObjectLiteralExpression(d.initializer)) {
         for (const p of d.initializer.properties) {
           if (ts.isSpreadAssignment(p) && /^[a-z][A-Za-z0-9]*Api$/.test(p.expression.getText(sf))) continue;
           const where = pathsIn(p, sf)[0];

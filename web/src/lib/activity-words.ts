@@ -332,8 +332,8 @@ export function foldOneThingsRows<T extends { action: string; entity_id: string;
 }
 
 /** Rows that are plumbing, not things a member did: a module switched on, the
- *  workspace itself, a sign-in. The full /activity log keeps them. */
-const DASHBOARD_NOISE = new Set(["org_module", "org", "user", "tenant"]);
+ *  workspace itself, a sign-in, an assistant's script that only read. The full /activity log keeps them. */
+const DASHBOARD_NOISE = new Set(["org_module", "org", "user", "tenant", "assistant_run"]);
 
 /** What the dashboard's recent activity shows, in order: no plumbing or
  *  wordless rows (#3299), one row per act (a scan's three rows are one,

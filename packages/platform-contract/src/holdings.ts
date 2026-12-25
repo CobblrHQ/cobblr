@@ -89,7 +89,12 @@ export const PER_PLACE_METADATA = [
   "last_replaced_at",
   "unit_of",
   "reconcile_dismissed",
+  "before_combining",
 ] as const;
+
+/** What a record said of itself before it was combined into a card (and its
+ *  count then), so taking it out again gives it back. */
+export const BEFORE_COMBINING = "before_combining";
 
 /** A card's metadata minus what belongs to one place: what a new holding of
  *  it starts with. */

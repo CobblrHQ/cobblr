@@ -36,9 +36,11 @@ import { randomBytes } from "node:crypto";
 import { requireAuth } from "../auth/middleware.js";
 import { requireCapability, requireRole } from "../auth/capability.js";
 import { withTenant } from "../middleware/tenant.js";
+import { readsAsAssistant } from "../auth/reads-as-assistant.js";
 import { actionsOffRouter } from "./platform/actions-off.js";
 import { assistantConnectionsRouter } from "./platform/assistant-connections.js";
 import { identityFieldsRouter } from "./platform/identity-fields.js";
+import { setOffRouter } from "./platform/set-off.js";
 import { meta } from "../db/meta.js";
 import { labelVia } from "./label-via.js";
 import { getTenantDb } from "../db/tenant.js";
@@ -106,18 +108,10 @@ import { optionalField, optionalUuid } from "@cobblr/platform-contract/optional-
 import { currentVia, watchingWrites, type WriteWatch } from "../lib/request-context.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
-/** The person's own assistant reading for them: an MCP client or the relay
- *  (the session's ai_door), or Cobb's read tools (x-cobblr-reader). It may
- *  see what the person wrote for themselves on their own records (#4798); a
- *  person sending the header themselves sees only what they can already read
- *  in the app. */
-function readsAsAssistant(req: { session?: { ai_door?: string | null }; headers: Record<string, unknown> }): boolean {
-  return !!req.session?.ai_door || String(req.headers["x-cobblr-reader"] ?? "").toLowerCase() === "assistant";
-}
-
 export const platformOrgRouter = Router({ mergeParams: true });
 // What a record, as it is now, would refuse (#7921 class 2).
 platformOrgRouter.use(actionsOffRouter);
+platformOrgRouter.use(setOffRouter);
 platformOrgRouter.use(assistantConnectionsRouter);
 platformOrgRouter.use(identityFieldsRouter);
 const allowSecretRead = makeSlidingWindowLimiter(60_000, 20);
@@ -2017,6 +2011,7 @@ platformOrgRouter.get("/:slug/ai-chain", requireAuth, withTenant, async (req, re
         // not yet shown the test picture.
         reads_photos: !vision ? ("no" as const) : (v?.photos ?? (def?.checksPhotosInTest ? null : ("declared" as const))),
         ...(s.your_default ? { your_default: true as const } : {}),
+        ...(s.local === undefined ? {} : { local: s.local }),
       };
       if (s.source === "shared" && s.owner_user_id !== me) {
         const owner = owners.find((o) => o.id === s.owner_user_id)?.display_name ?? "a member";

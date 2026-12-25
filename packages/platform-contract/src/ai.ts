@@ -293,6 +293,13 @@ export function aiConnectionIsLocal(def: Pick<AiProviderDef, "locality" | "local
   return def.localityOf?.(credentials ?? {}) === "local";
 }
 
+/** Whether what this connection is asked stays on the workspace's own
+ *  machines. A bridge to somebody's Claude runs here and answers from there,
+ *  so it does not. */
+export function aiAnswersHere(def: Pick<AiProviderDef, "locality" | "localityOf" | "relaysToolsViaMcp">, credentials: Record<string, unknown> | null | undefined): boolean {
+  return aiConnectionIsLocal(def, credentials) && credentials?.mcp_relay !== "bridge" && def.relaysToolsViaMcp !== true;
+}
+
 export function aiCallDeadlineFor(
   def: Pick<AiProviderDef, "locality" | "localityOf" | "callTimeoutMs">,
   connection: { config?: Record<string, unknown> | null; credentials?: Record<string, unknown> | null } = {},
@@ -575,6 +582,9 @@ export interface AiChainStep {
   /** One of the caller's own default steps for the job (#5404): set on Your
    *  account, Connections, not ordered from a workspace's page. */
   your_default?: true;
+  /** What it is asked stays on the workspace's own machines (aiAnswersHere).
+   *  Absent when its connection could not be read. */
+  local?: boolean;
 }
 
 export interface PlatformAi {

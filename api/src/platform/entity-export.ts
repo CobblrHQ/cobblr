@@ -14,10 +14,10 @@ import { normalizeGrouping } from "@cobblr/platform-contract/grouped-list";
 // label, a hidden one left out) so the file reads like the table and goes back
 // in through Bring your spreadsheet, which matches headers to labels.
 
-import { toCsv } from "@cobblr/platform-contract/csv";
+import { csvText, toCsv } from "@cobblr/platform-contract/csv";
 import { columnLabel, isWritableCustomField, isWritableNativeField } from "@cobblr/platform-contract/record-columns";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
-import { placePaths, quantityWithUnit, SYSTEM_VIEWER, type EntityListQuery, type ResolvedEntity } from "@cobblr/platform-contract";
+import { placePaths, quantityWithUnit, SYSTEM_VIEWER, type EntityListQuery, type ExportedRecords, type ExportShape, type ExportShapeColumn, type ResolvedEntity } from "@cobblr/platform-contract";
 import { currentVia } from "../lib/request-context.js";
 import { dayForPerson } from "./person-day.js";
 import { rowsInTheirDays } from "./instants-as-days.js";
@@ -27,19 +27,24 @@ import { hiddenFieldsFor, list, listAll, listKindsForOrg } from "./entities.js";
 import { ListReadError } from "./entity-list-walk.js";
 import { resolveFieldDefsForKind } from "./field-defs.js";
 import { addressText } from "@cobblr/platform-contract/address";
-import { formatMoney, centsFromAmount, readMoney, fieldCurrency, formatMoneyPlain, moneyStorageOf, storedCents, type MoneyStorage } from "@cobblr/platform-contract/money";
+import { formatMoney, centsFromAmount, readMoney, fieldCurrency, moneyCellText, moneyStorageOf, type MoneyStorage } from "@cobblr/platform-contract/money";
 
-export interface ExportColumn {
-  /** The header a person reads. */
-  label: string;
-  /** The field this column is, as a view's visible_fields names it. */
-  field: string;
+export interface ExportColumn extends ExportShapeColumn {
   cell: (row: ResolvedEntity) => unknown;
 }
 
+/** Decimals a quantity is written with: enough for any amount somebody typed
+ *  (a file that says 0 for 0.0004 brings back 0), short of the noise adding
+ *  up leaves in the sixteenth. */
+const QUANTITY_DIGITS = 12;
+
 /** A value as a person reads it: a link by its label, a list joined. */
 function readable(v: unknown): unknown {
-  if (!Array.isArray(v)) return v;
+  if (!Array.isArray(v)) {
+    // A measured value is written as it was typed ("4k7"), never as the object it is kept in.
+    const measured = v && typeof v === "object" && "value" in v ? (v as { text?: unknown }).text : null;
+    return typeof measured === "string" ? measured : v;
+  }
   return v
     .map((x) => {
       if (!x || typeof x !== "object") return x;
@@ -64,11 +69,10 @@ const addressCell = (name: string) => (row: ResolvedEntity) => {
 const moneyCell = (name: string, storage: MoneyStorage) => (row: ResolvedEntity) => {
   const f = row.fields as Record<string, unknown>;
   const raw = name in f ? f[name] : ((f.metadata as Record<string, unknown> | undefined) ?? {})[name];
-  const c = storedCents(raw, storage);
-  const own = typeof raw === "object" ? readMoney(raw) : null;
-  if (own) return `${own.amount} ${own.currency}`;
-  const explicit = fieldCurrency(f.metadata, name, "");
-  return c === null ? readable(raw) : explicit ? `${readMoney(raw, storage)?.amount ?? formatMoneyPlain(c)} ${explicit}` : formatMoneyPlain(c);
+  const text = moneyCellText(raw, storage);
+  if (text === null) return readable(raw);
+  const explicit = typeof raw === "object" ? "" : fieldCurrency(f.metadata, name, "");
+  return explicit ? `${readMoney(raw, storage)?.amount ?? text} ${explicit}` : text;
 };
 
 /** The columns a viewer's export of a kind carries, in order: the name, the
@@ -100,19 +104,21 @@ export async function exportColumns(
     all.push({
       label: "Quantity",
       field: "qty",
+      type: "quantity",
+      native: true,
       cell: (row) => {
         const f = row.fields as Record<string, unknown>;
         if (f.qty === null || f.qty === undefined) return null;
         // "3 hanks", not "3 hank": the importer keeps the words beside a count.
-        return typeof f.unit === "string" && f.unit && f.unit !== "each" ? quantityWithUnit(Number(f.qty), f.unit) : quantityNumber(Number(f.qty));
+        return typeof f.unit === "string" && f.unit && f.unit !== "each" ? quantityWithUnit(Number(f.qty), f.unit, null, [], QUANTITY_DIGITS) : quantityNumber(Number(f.qty), QUANTITY_DIGITS);
       },
     });
   }
   if (has("location_id") && shown("location_id")) {
     const paths = await placePaths(orgId, viewer);
-    all.push({ label: "Location", field: "location_id", cell: (row) => paths.get(String(row.fields.location_id)) ?? field("location_name")(row) });
+    all.push({ label: "Location", field: "location_id", type: "location", native: true, cell: (row) => paths.get(String(row.fields.location_id)) ?? field("location_name")(row) });
   }
-  if (has("category_id") && shown("category_id")) all.push({ label: "Category", field: "category_id", cell: field("category_name") });
+  if (has("category_id") && shown("category_id")) all.push({ label: "Category", field: "category_id", type: "category", native: true, cell: field("category_name") });
   // A field already a column (Quantity above) is not a second one: a machine's
   // file had two Quantity columns, and a spreadsheet maps one header once (#7631).
   const seen = new Set<string>(all.map((c) => c.field));
@@ -121,19 +127,69 @@ export async function exportColumns(
     if (!isWritableNativeField(f) || !shown(f.name)) continue;
     seen.add(f.name);
     const money = moneyStorageOf(f);
-    all.push({ label: byName.get(f.name)?.display_label || columnLabel(f.name), field: f.name, cell: money ? moneyCell(f.name, money) : field(f.name) });
+    all.push({ label: byName.get(f.name)?.display_label || columnLabel(f.name), field: f.name, type: f.type ?? "text", native: true, money, field_role: f.fieldRole ?? null, cell: money ? moneyCell(f.name, money) : field(f.name) });
   }
   for (const d of await resolveFieldDefsForKind(orgId, kind)) {
     if ((!includeSecrets && d.type === "secret") || seen.has(d.name) || !isWritableCustomField(d) || !shown(d.name)) continue;
     seen.add(d.name);
     const money = moneyStorageOf(d);
-    all.push({ label: d.display_label || columnLabel(d.name), field: d.name, cell: money ? moneyCell(d.name, money) : d.type === "address" ? addressCell(d.name) : field(d.name) });
+    all.push({ label: d.display_label || columnLabel(d.name), field: d.name, type: d.type, native: false, money, unit: (d as { unit?: string | null }).unit ?? null, field_role: d.field_role ?? null, cell: money ? moneyCell(d.name, money) : d.type === "address" ? addressCell(d.name) : field(d.name) });
   }
-  const name: ExportColumn = { label: byName.get("name")?.display_label || "Name", field: "title", cell: (row) => row.title };
+  const name: ExportColumn = { label: byName.get("name")?.display_label || "Name", field: "title", type: "text", native: true, cell: (row) => row.title };
+  tellApart([name, ...all]);
   if (!only?.length) return [name, ...all];
   const picked = only.map((f) => all.find((c) => c.field === f)).filter((c): c is ExportColumn => !!c);
   return [name, ...picked];
 }
+
+/** Two columns under one header are one column to a reader: a custom field a
+ *  person called "Quantity" came back beside the count it shadowed as a new
+ *  "Quantity 2". The later one says which field it is. */
+function tellApart(columns: ExportColumn[]): void {
+  const taken = new Set<string>();
+  const key = (s: string) => s.trim().toLowerCase();
+  for (const c of columns) {
+    if (!key(c.label)) c.label = columnLabel(c.field);
+    if (taken.has(key(c.label))) c.label = `${c.label.trim()} (${c.field})`;
+    taken.add(key(c.label));
+  }
+}
+
+const shapeOf = ({ cell: _cell, ...c }: ExportColumn): ExportShapeColumn => c;
+
+export async function exportShape(orgId: string, kind: string, viewer: { userId?: string; role?: string }): Promise<ExportShape | null> {
+  const columns = await exportColumns(orgId, kind, viewer);
+  if (!columns) return null;
+  return { noun: nounOf((await listKindsForOrg(orgId)).find((k) => k.id === kind)!, kind), columns: columns.map(shapeOf) };
+}
+
+/** As many records as an import looks through for the ones a file names. */
+const RECORDS_CAP = 50_000;
+
+export async function exportRecords(orgId: string, kind: string, viewer: { userId?: string; role?: string }): Promise<ExportedRecords | null> {
+  const columns = await exportColumns(orgId, kind, viewer);
+  if (!columns) return null;
+  const record = (await listKindsForOrg(orgId)).find((k) => k.id === kind)!;
+  const got = await listAll(orgId, kind, { include_retired: true }, { ...viewer, export: true }, { cap: RECORDS_CAP });
+  if (got.failed) throw new ListReadError("Some of the records already here could not be read, so the file could not be compared with them. Nothing was changed. Try again in a moment.");
+  // As the file has them: the same days, the same cells.
+  const items = await rowsInTheirDays(got.items, dateFieldsOf(record), (at) => dayForPerson(viewer.userId, { now: at }));
+  const labelled = columns.filter((c) => items.some((r) => (r.fields as Record<string, unknown>)[`${c.field}_label`] != null));
+  return {
+    noun: nounOf(record, kind),
+    columns: columns.map(shapeOf),
+    named: labelled.map((c) => c.field),
+    rows: items.map((r) => ({ id: r.id, title: r.title, retired: r.retired === true, fields: r.fields as Record<string, unknown>, cells: columns.map((c) => csvText(c.cell(r))) })),
+    complete: got.complete,
+  };
+}
+
+type KindForFile = { display_name?: string | null; display_name_plural?: string | null; fields: ReadonlyArray<{ name: string; type?: string }> };
+
+const nounOf = (record: KindForFile, kind: string) =>
+  (record.display_name_plural || record.display_name || kind).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "export";
+
+const dateFieldsOf = (record: KindForFile) => record.fields.filter((f) => f.type === "date").map((f) => f.name);
 
 export interface EntityExport {
   csv: string;
@@ -162,7 +218,7 @@ export async function exportEntitiesCsv(
   // SYSTEM-READ: an explicitly requested owner/admin export reads encrypted values internally before writing its audited CSV.
   const readViewer = includeSecrets ? SYSTEM_VIEWER : { ...viewer, export: true };
   // A day fact stored as a moment (a sale's paid_at) is written as the person's day, as their page reads it (#8789).
-  const dateFields = record.fields.filter((f) => f.type === "date").map((f) => f.name);
+  const dateFields = dateFieldsOf(record);
   const values = async (all: ResolvedEntity[]) => {
     const items = await rowsInTheirDays(all, dateFields, (at) => dayForPerson(viewer.userId, { now: at }));
     if (!includeSecrets) return items;
@@ -234,7 +290,6 @@ export async function exportEntitiesCsv(
     rows.push(...(await values(got.items)).map((row) => columns.map((c) => c.cell(row))));
     complete = got.complete;
   }
-  const noun = (record.display_name_plural || record.display_name || kind).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   if (includeSecrets) {
     const { log } = await import("./activity.js");
     const defs = await resolveFieldDefsForKind(orgId, kind);
@@ -246,7 +301,7 @@ export async function exportEntitiesCsv(
       rows,
     ),
     // UTC-DAY OK: the download's filename stamp, not a claim about anybody's calendar.
-    filename: `${noun || "export"}-${new Date().toISOString().slice(0, 10)}.csv`,
+    filename: `${nounOf(record, kind)}-${new Date().toISOString().slice(0, 10)}.csv`,
     rows: rows.length,
     complete,
   };

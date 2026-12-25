@@ -20,7 +20,7 @@ import {
   getInstance,
   listInstances,
   setScanFallback,
-  countInstanceItems,
+  instanceCounts,
   tearDownInstance,
 } from "../platform/instances.js";
 import { promoteCategory, demoteInstance } from "../platform/instance-promote.js";
@@ -74,12 +74,13 @@ instancesRouter.get(
         if (o.target_kind === "instance" && o.config) declaredByInstance.set(o.target_id, o.config as Record<string, unknown>);
       }
       // Enrich with the primary-item count per instance (null if the module
-      // registered no counter). Lets the nav hide an empty default instance.
+      // registered no counter): what its list shows, and beside it what it
+      // holds, gone things included, which is what "empty" means to the nav.
       const enriched = await Promise.all(
         items.map(async (it) => ({
           ...it,
           config: { ...(declaredByInstance.get(`${it.module_name}:${it.instance_name}`) ?? {}), ...(it.config ?? {}) },
-          item_count: await countInstanceItems(orgId, it.module_name, it.instance_name),
+          ...(await instanceCounts(orgId, it.module_name, it.instance_name)),
           // The bundles that made this table: its name in every workspace.
           from_bundles: fromBundles.get(it.instance_name) ?? [],
           // Whether records here can be moved to a sibling instance. A module

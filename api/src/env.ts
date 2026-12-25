@@ -88,7 +88,8 @@ const Schema = z.object({
 
   // Backup destinations (Phase C) — all optional.
   //  • BACKUP_FS_ROOT — root dir for the filesystem destination driver
-  //    (a NAS bind-mount, etc.). Defaults to /files/backups.
+  //    (a NAS bind-mount, etc.). Defaults to a backups folder inside
+  //    COBBLR_FILES_ROOT; refused when it is not on a mounted volume.
   //  • GOOGLE_OAUTH_* — a Google Cloud OAuth app, required to enable the
   //    Google Drive destination. Unset → the Drive driver is unavailable.
   BACKUP_FS_ROOT: z.string().optional(),

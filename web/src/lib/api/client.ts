@@ -65,6 +65,16 @@ export function setToken(token: string | null) {
  *  it is the earlier account's, so it is never handed over (#6970). */
 export const SESSION_CHANGED = "session_changed";
 
+const sessionChangedError = () => new ApiError(0, SESSION_CHANGED, "Signed in as someone else since this was asked.");
+
+/** Taken when something is asked for; run later, it throws if the page answers for someone else by then. */
+export function accountStillAsking(): () => void {
+  const askedAs = sessionIdentity();
+  return () => {
+    if (sessionIdentity() !== askedAs) throw sessionChangedError();
+  };
+}
+
 /** Fetch a binary endpoint with auth → an object URL (for <img>). Caller must
  *  revokeObjectURL when done. Returns null on any error. */
 export async function fetchAuthBlobUrl(path: string): Promise<string | null> {
@@ -301,7 +311,7 @@ export { subscribeDeletedRecord } from "@cobblr/platform-web";
 /** Every request the app makes, counted while it is in flight (in-flight.ts). */
 export function request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>): Promise<T> {
   const askedAs = sessionIdentity();
-  const stale = () => new ApiError(0, SESSION_CHANGED, "Signed in as someone else since this was asked.");
+  const stale = sessionChangedError;
   return carryingOn<T>(method, path, body, extraHeaders, null).then(
     (answer) => (sessionIdentity() === askedAs ? answer : Promise.reject(stale())),
     (e: unknown) => Promise.reject(sessionIdentity() === askedAs ? e : stale()),

@@ -90,6 +90,19 @@ function valuesIn(raw: string): Set<number> {
   return out;
 }
 
+/** Every number written in some text or JSON, as values. */
+export const figuresIn = (raw: string): Set<number> => valuesIn(raw);
+
+/** What a script's output may ground: everything in it but a figure the
+ *  script had written down itself and no call returned. "return 42" is the
+ *  model's own 42 with a detour, and with no call made, all of it is. */
+export function scriptGrounds(script: string, output: string, calls: number, read: ReadonlySet<number>): string {
+  if (calls === 0) return "";
+  const own = valuesIn(script);
+  const kept = (written: string) => (own.has(valueOf(written)) && !read.has(valueOf(written)) ? " " : written);
+  return output.replace(/\d+(?:\.\d+)?/g, kept).replace(NUMBER_WORD, kept);
+}
+
 /** A question about the person's own things, where a figure is a claim about
  *  their workspace rather than about the world ("a board foot is 144 cubic
  *  inches" is answered from knowledge, and rightly). */

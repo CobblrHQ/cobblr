@@ -269,6 +269,17 @@ export interface LotChange {
 
 const lotKey = (b: { received_on: string; expires_on: string; lot?: string }) => `${b.received_on}|${b.expires_on}|${b.lot ?? ""}`;
 
+/** A record's fields for one made in its image (a split-off item): everything
+ *  but the lots and the date they put on it. The new record is given the lots
+ *  that move to it, never a copy of all of them. */
+export function withoutLots(metadata: Record<string, unknown>, expiryField?: string | null): Record<string, unknown> {
+  const rest = { ...metadata };
+  delete rest.batches;
+  delete rest.expires_on;
+  if (expiryField) delete rest[expiryField];
+  return rest;
+}
+
 /** What a change did to the lots, lot by lot. */
 export function lotChanges(before: Batch[], after: Batch[]): LotChange[] {
   const net = new Map<string, LotChange>();

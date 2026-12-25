@@ -97,6 +97,8 @@ async function fieldsOf(orgId: string, kinds: string[]): Promise<Map<string, Fie
  *  so the Activity page's details read in words too, never as raw JSON. */
 function changesOfRow(action: string, diff: unknown): ActivityChange[] {
   if (action === "secret_field_revealed" || action === "secret_field_copied") return [];
+  // What an assistant's script did is its own list of steps, not a change.
+  if (action === "assistant_script_run") return [];
   const kept = changesIn(diff);
   if (kept) return kept;
   if (!diff || typeof diff !== "object" || Array.isArray(diff)) return [];

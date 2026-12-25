@@ -3,6 +3,7 @@
 // Each is its own ledger line, so a spool's history says what it went on.
 
 import { platform } from "@cobblr/platform-contract";
+import { stockWrite } from "@cobblr/platform-contract/stock-write";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
@@ -36,10 +37,11 @@ export async function purgeSettings(db: Kysely<DigifabDB>, machineId: string): P
 export async function takeOffSpool(orgId: string, partId: string, grams: number, kind: PurgeKind, reason: string, sourceId: string): Promise<{ ok: boolean; skipped?: boolean; error?: string }> {
   if (!(grams > 0)) return { ok: true, skipped: true };
   try {
-    const result = normaliseActionResult(await platform().actions.invoke("inventory:adjust-stock", {
+    const result = normaliseActionResult(await stockWrite({
       orgId, userId: null, entity: { kind: "inventory:part", id: partId },
-      args: { partId, delta: -grams, unit: "g", once: true, reason, sourceKind: PURGE_SOURCE[kind], sourceId },
-      event: { name: "digifab.filament.purged", payload: { kind, sourceId }, actor: { user_id: null, display_name: null, auth_method: "system" }, timestamp: new Date().toISOString(), trigger_type: "event" },
+      args: { partId, delta: -grams, unit: "g", reason },
+      key: { once: true, sourceKind: PURGE_SOURCE[kind], sourceId },
+      event: { name: "digifab.filament.purged", payload: { kind, sourceId }, authMethod: "system" },
     }), "inventory:adjust-stock");
     return result.ok ? { ok: true } : { ok: false, skipped: result.skipped, error: result.error };
   } catch (e) {

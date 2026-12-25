@@ -17,6 +17,9 @@ import { z } from "zod";
 const Extract = z.string().min(1);
 /** One heater in a device read: the reading, and the setpoint when the manager reports one. */
 const Heater = z.object({ actual: Extract, target: Extract.optional() });
+/** A second word that wins over the first when `map` names it, and the words that go with it: Klipper shut down in a print
+ *  still calls the print "paused"; only its `webhooks` object says "shutdown", and why. */
+const StateOver = z.object({ from: Extract, map: z.record(z.string()), message: Extract.optional() });
 const Method = z.enum(["GET", "POST", "PATCH", "PUT", "DELETE"]).default("GET");
 
 export const DriverManifest = z.object({
@@ -34,6 +37,9 @@ export const DriverManifest = z.object({
   /** "rrf": a path that asks `rr_status` is answered from RepRapFirmware's
    *  object model when the board has one (rrf-object-model.ts). */
   objectModel: z.literal("rrf").optional(),
+  /** Where the manager says what became of the last command, for one that answers HTTP 200 to a command it refuses (Duet's
+   *  rr_reply). Read after every `submit` and command; `error` is a regular expression whose first group is the reason. */
+  reply: z.object({ path: z.string(), error: z.string() }).optional(),
   /** Header auth: send `header: <prefix?><connection field `from`>`. The
    *  optional `prefix` is prepended to the stored value — e.g. "Bearer " so a
    *  Home Assistant long-lived token goes out as `Authorization: Bearer <tok>`
@@ -60,7 +66,7 @@ export const DriverManifest = z.object({
      *  word into one the fleet reads (Klipper's `print_stats.state`, Duet's
      *  one-letter status). An unmapped word passes through unchanged. */
     map: z.object({
-      id: Extract, name: Extract, state: z.union([Extract, z.object({ from: Extract, map: z.record(z.string()) })]).optional(), enabled: Extract.optional(),
+      id: Extract, name: Extract, state: z.union([Extract, z.object({ from: Extract, map: z.record(z.string()), over: StateOver.optional() })]).optional(), enabled: Extract.optional(),
       /** Live temperatures, °C: where the reading (and the setpoint) is in the same response. */
       temps: z.object({ nozzle: Heater.optional(), bed: Heater.optional(), chamber: Heater.optional() }).optional(),
       /** How far the current print is, read while the device prints or is paused; `progressScale` as for status. */
@@ -130,7 +136,7 @@ export const DriverManifest = z.object({
      *  first capture group is the value. */
     parse: z.enum(["json", "text"]).default("json"),
     result: z.object({
-      state: z.object({ from: Extract, map: z.record(z.string()) }),
+      state: z.object({ from: Extract, map: z.record(z.string()), over: StateOver.optional() }),
       progress: Extract.optional(),
       /** What the progress number counts to: 100 (a percent, OctoPrint) or 1
        *  (a fraction, Moonraker). Omitted, a value above 1 reads as a percent,
@@ -139,6 +145,11 @@ export const DriverManifest = z.object({
       /** The printer's own words about an error or a stop, so a failed job
        *  says why ("Thermal runaway") rather than just "failed". */
       message: Extract.optional(),
+      /** The file the printer is printing, so a print started at the machine is never followed, finished and charged as
+       *  Cobblr's. A manager that cannot say it states why in `fileUnknown` (every catalog printer has one or the other:
+       *  another-print-on-the-printer-is-never-tracked-as-ours.test.ts). */
+      file: Extract.optional(),
+      fileUnknown: z.string().max(200).optional(),
     }),
   }).optional(),
   /** OPTIONAL — the ACTUATOR shape. Maps a command NAME to an outbound HTTP
@@ -156,6 +167,15 @@ export const DriverManifest = z.object({
          *  `body`: PrusaLink stops a print by its own job number
          *  (`DELETE /api/v1/job/{jobNum}`), which only `GET /api/v1/job` knows. */
         resolve: z.object({ method: Method, path: z.string(), vars: z.record(Extract) }).optional(),
+        /** Bring the machine into a state first: a Duet refuses to cancel a print that is not paused. While the state read
+         *  at `state` is one of `when`, `path` is sent once and the command waits until the state is one of `until`. */
+        first: z.object({
+          method: Method, path: z.string(),
+          state: z.object({ method: Method, path: z.string(), from: Extract }),
+          when: z.array(z.string()).min(1), until: z.array(z.string()).min(1),
+          /** What to tell a person when it never gets there. */
+          otherwise: z.string(),
+        }).optional(),
       }),
     )
     .optional(),

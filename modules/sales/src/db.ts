@@ -174,8 +174,24 @@ export interface SalesOrderDocumentsTable {
   created_at: Generated<Date>;
 }
 
+/** A stock move asked for and not yet written on the line: saved before inventory is asked (stock-draw.ts). */
+export interface SalesStockDrawsTable {
+  id: string;
+  order_id: string;
+  line_id: string;
+  part_id: string;
+  qty_before: string;
+  /** The amount, always positive; `kind` says which way it goes. */
+  qty: string;
+  completed: boolean;
+  /** draw and reinstate take stock; cancel and return put it back; unreturn takes a return's restock back out (0020). */
+  kind: Generated<"draw" | "cancel" | "reinstate" | "return" | "unreturn">;
+  /** What a return or an un-return needs to finish itself. */
+  ask: Generated<Record<string, unknown>>;
+}
+
 export interface SalesDB {
-  sales_stock_draws: { id: string; order_id: string; line_id: string; part_id: string; qty_before: string; qty: string; completed: boolean };
+  sales_stock_draws: SalesStockDrawsTable;
   sales_order_documents: SalesOrderDocumentsTable;
   sales_document_counters: { instance: string; kind: "quote" | "invoice"; last_number: number };
   sales_customers: SalesCustomersTable;

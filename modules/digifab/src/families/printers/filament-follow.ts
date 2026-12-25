@@ -5,7 +5,9 @@
 // spool home; a new type and colour finds the spool that matches it (one
 // candidate: it is loaded; several: the owner is asked, newest opened first;
 // none: the owner is told to add it). The first reading of a slot is only
-// remembered, so switching this on never moves anything by itself.
+// remembered, so switching this on never moves anything by itself. A reading
+// that differs waits in tray-settle.ts until it has stood still; what gets
+// here is a change that lasted.
 //
 // followTrays is the rule, over ports (what was read last, what is loaded, how
 // to move a spool, how to ask); followPrinterFilament binds it to the tenant.
@@ -16,7 +18,8 @@ import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { readTrays, nearColor, type TrayReading } from "./bambu/tray-reading.js";
 import { loadedOn, MACHINE_KIND } from "./loaded-spools.js";
-import { answerHolds, askAbout, claimSettled, closeOpen, isAmsSlot, lastLoadedHere, lastLoadedSlots, releaseAnswer, standingAnswers, type OpenQuestion } from "./slot-questions.js";
+import { answerHolds, askAbout, claimUnsent, closeOpen, isAmsSlot, lastLoadedHere, lastLoadedSlots, releaseAnswer, standingAnswers, type OpenQuestion } from "./slot-questions.js";
+import { noteReadings, sameReading, settledReadings, type Settled } from "./tray-settle.js";
 import { purgeOnLoad } from "./purge-prime.js";
 import { loadedSpoolsForMachine } from "./api/printing-profiles.js";
 
@@ -80,8 +83,6 @@ export interface FollowPorts {
   release?(slot: string): Promise<void>;
   /** The slot's question is moot: it read empty, or one spool fits. */
   closeQuestion?(slot: string, how: "cleared" | "matched"): Promise<void>;
-  /** After a report: send the cards whose reading has stood still. */
-  settle?(): Promise<void>;
   /** A spool just loaded: the printer purges some of it (purge-prime.ts). */
   purge?(partId: string, slot: string): Promise<void>;
 }
@@ -157,7 +158,7 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
     if (!was) { moves.push({ kind: "remembered", slot: r.slot }); continue; }
     // Only a CHANGE is news. "Is anything in it" turning from unknown (a printer's first report since an update or a
     // restart) to known is the record catching up, never a change: nothing moves, nothing asks.
-    if ((was.type ?? null) === r.type && (was.color ?? null) === r.color && ((was.present ?? null) === null || (was.present ?? null) === (r.present ?? null))) continue;
+    if (sameReading(was, r)) continue;
     const here = loaded.find((l) => l.slot === r.slot);
     // In the tray, not yet defined on the printer: a spool is loaded and nothing says which. Not an empty slot.
     if (!r.type && r.present === true) {
@@ -196,7 +197,6 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
     moves.push({ kind: "asked", slot: r.slot, candidates: offered.length });
   }
   await ports.remember([...readings]);
-  await ports.settle?.();
   return moves;
 }
 
@@ -258,7 +258,7 @@ export async function placeOn(orgId: string, list: Candidate[]): Promise<Candida
 
 const VIA = "followed the printer's own reading";
 
-export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, machineId: string): FollowPorts {
+export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, machineId: string, quiet: ReadonlySet<string> = new Set()): FollowPorts {
   return {
     async previous() {
       const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color", "present"]).where("connection_id", "=", connId).where("serial", "=", serial).execute();
@@ -269,6 +269,9 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
         await db.insertInto("digifab_tray_readings").values({ connection_id: connId, serial, slot: r.slot, tray_type: r.type, tray_color: r.color, present: r.present ?? null })
           .onConflict((oc) => oc.columns(["connection_id", "serial", "slot"]).doUpdateSet({
             tray_type: r.type, tray_color: r.color, present: r.present ?? null,
+            pending_type: null, pending_color: null, pending_present: null, pending_since: null, pending_live: null,
+            held_type: r.type ? null : sql<string | null>`coalesce(digifab_tray_readings.tray_type, digifab_tray_readings.held_type)`,
+            held_color: r.type ? null : sql<string | null>`case when digifab_tray_readings.tray_type is not null then digifab_tray_readings.tray_color else digifab_tray_readings.held_color end`,
             changed_at: sql<Date>`case when digifab_tray_readings.tray_type is not distinct from ${r.type} and digifab_tray_readings.tray_color is not distinct from ${r.color} and digifab_tray_readings.present is not distinct from ${r.present ?? null} then digifab_tray_readings.changed_at else now() end`,
           })).execute();
       }
@@ -292,15 +295,10 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
     async candidates() {
       return placeOn(orgId, await spoolCandidates(orgId));
     },
-    ask: async (q) => {
-      // A tray with something in it and no type asks at once (nothing is still changing); a changing colour waits to settle.
-      if (q.undefinedTray) await askNow(db, orgId, machineId, q);
-      else await askAbout(db, machineId, q.slot, { type: q.type, color: q.color });
-    },
+    ask: async (q) => { await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color }, quiet.has(q.slot)); },
     standing: () => standingAnswers(db, machineId),
     release: (slot) => releaseAnswer(db, machineId, slot),
     closeQuestion: (slot, how) => closeOpen(db, machineId, slot, how),
-    settle: async () => { await sendSettledQuestions(db, orgId, machineId); },
     purge: (partId, slot) => purgeOnLoad(db, orgId, machineId, partId, slot),
   };
 }
@@ -316,8 +314,8 @@ export function questionWords(p: { printer: string; slot: string; type: string; 
   const colour = colourName(p.color);
   const what = [colour, p.type].filter(Boolean).join(" ");
   if (!p.type) {
-    const h = `Something was loaded in ${p.printer} slot ${p.slot}. What is it?`;
-    const b = "The printer has not been told what it is. Open this and say which spool: scan its barcode, photograph its label, or pick it. Or set it on the printer and Cobblr finds it.";
+    const h = `What is in ${p.printer} slot ${p.slot}?`;
+    const b = "Something is in it, and the printer has not been told what. Open this and say which spool: scan its barcode, photograph its label, or pick it. Or set it on the printer and Cobblr finds it.";
     return { message: h, heading: h, body: b };
   }
   const heading = `Which spool is on ${p.printer} slot ${p.slot}?`;
@@ -341,31 +339,49 @@ async function offeredFor(db: Kysely<DigifabDB>, orgId: string, machineId: strin
   return { offered, colorMatched: rankCandidates(reading, all, machineId).length > 0 };
 }
 
-/** Tell the people who hear about this kind, ONCE per question: the card opens the page that
- *  asks. Its one button is "Not now"; answering anywhere closes every copy. */
-async function sendCard(orgId: string, machineId: string, questionId: string, q: Question): Promise<void> {
-  const machine = await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null);
-  const words = questionWords({ printer: machine?.title || "A printer", slot: q.slot, type: q.type, color: q.color, colorMatched: q.colorMatched, candidates: q.candidates.length, why: q.why });
+/** Tell the people who hear about this kind, once per question: one card for however many slots wait. It opens the
+ *  page that asks, which goes on to the next slot. Its one button is "Not now"; answering anywhere closes every copy. */
+async function sendCard(orgId: string, asked: Array<{ questionId: string; machineId: string; q: Question }>): Promise<void> {
+  const first = asked[0];
+  if (!first) return;
+  const names = new Map<string, string>();
+  for (const { machineId } of asked) if (!names.has(machineId)) names.set(machineId, (await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null))?.title || "A printer");
+  const { machineId, q } = first;
+  const words = asked.length === 1
+    ? questionWords({ printer: names.get(machineId)!, slot: q.slot, type: q.type, color: q.color, colorMatched: q.colorMatched, candidates: q.candidates.length, why: q.why })
+    : manyWords(asked.map((a) => ({ printer: names.get(a.machineId)!, slot: a.q.slot, type: a.q.type, color: a.q.color })));
   const members = await platform().notifications.audienceFor(orgId, "digifab.filament.choose").catch(() => [] as string[]);
+  const more = asked.slice(1).map((a) => a.questionId).join(",");
   await Promise.all(members.map((userId) => platform().notifications.dispatch({
     orgId, userId, eventType: "digifab.filament.choose", message: words.message, card: { heading: words.heading, body: words.body },
     module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
-    idempotencyKey: `slot-question:${questionId}:${userId}`,
+    idempotencyKey: `slot-question:${first.questionId}:${userId}`,
     link_url: slotQuestionPath(machineId, q.slot),
-    actions: [{ id: "not-now", label: "Not now", action: SKIP_ACTION, args: { question_id: questionId, machine_id: machineId, slot: q.slot }, style: "secondary" as const }],
+    actions: [{ id: "not-now", label: "Not now", action: SKIP_ACTION, args: { question_id: first.questionId, machine_id: machineId, slot: q.slot, ...(more ? { more } : {}) }, style: "secondary" as const }],
   }).catch(() => {})));
+}
+
+/** Several slots in one message. */
+export function manyWords(slots: ReadonlyArray<{ printer: string; slot: string; type: string; color: string | null }>): { message: string; heading: string; body: string } {
+  const heading = "Which spools are on these slots?";
+  const lines = slots.slice(0, 12).map((s) => `${s.printer} slot ${s.slot}: ${[colourName(s.color), s.type].filter(Boolean).join(" ") || "not set on the printer"}`);
+  const rest = slots.length > 12 ? `, and ${slots.length - 12} more` : "";
+  const body = `${lines.join("\n")}${rest}\n\nOpen this and answer them one after another.`;
+  return { message: `${heading} ${lines.join(", ")}${rest}.`, heading, body };
 }
 
 export const SKIP_ACTION = "digifab:leave-slot-question";
 
-/** The cards of every question whose reading has stood still. */
-export async function sendSettledQuestions(db: Kysely<DigifabDB>, orgId: string, machineId: string): Promise<number> {
-  const due: OpenQuestion[] = await claimSettled(db, machineId);
-  for (const d of due) {
-    const { offered, colorMatched } = await offeredFor(db, orgId, machineId, d.type ? { type: d.type, color: d.color } : null, d.slot);
-    await sendCard(orgId, machineId, d.id, { slot: d.slot, type: d.type ?? "", color: d.color, why: "tray", candidates: offered, colorMatched, undefinedTray: !d.type });
+/** Send what the workspace's slots are waiting to ask, as one card. True while more is still gathering. */
+export async function sendWaitingQuestions(db: Kysely<DigifabDB>, orgId: string, now: Date = new Date()): Promise<{ sent: number; waits: boolean }> {
+  const { questions, waits } = await claimUnsent(db, now);
+  const asked: Array<{ questionId: string; machineId: string; q: Question }> = [];
+  for (const d of questions) {
+    const { offered, colorMatched } = await offeredFor(db, orgId, d.machineId, d.type ? { type: d.type, color: d.color } : null, d.slot);
+    asked.push({ questionId: d.id, machineId: d.machineId, q: { slot: d.slot, type: d.type ?? "", color: d.color, why: "tray", candidates: offered, colorMatched, undefinedTray: !d.type } });
   }
-  return due.length;
+  await sendCard(orgId, asked);
+  return { sent: questions.length, waits };
 }
 
 /** A print whose file named another filament: asked at once (the print is the
@@ -373,16 +389,30 @@ export async function sendSettledQuestions(db: Kysely<DigifabDB>, orgId: string,
 export async function askNow(db: Kysely<DigifabDB>, orgId: string, machineId: string, q: Question): Promise<void> {
   const open = await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color });
   const claimed = await db.updateTable("digifab_slot_questions").set({ asked_at: new Date() }).where("id", "=", open.id).where("asked_at", "is", null).returning("id").executeTakeFirst();
-  if (claimed) await sendCard(orgId, machineId, open.id, q);
+  if (claimed) await sendCard(orgId, [{ questionId: open.id, machineId, q }]);
 }
 
-/** Follow one printer's report. A printer with no machine link is not followed. */
-export async function followPrinterFilament(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, report: unknown): Promise<Move[]> {
+async function machineOf(db: Kysely<DigifabDB>, connId: string, serial: string): Promise<string | null> {
+  return (await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", connId).where("remote_device_id", "=", serial).executeTakeFirst())?.machine_id ?? null;
+}
+
+/** Take down one printer's report. `live`: this server was already listening when it came, so a difference
+ *  happened just now. True when a change waits to settle. A printer with no machine link is not followed. */
+export async function followPrinterFilament(db: Kysely<DigifabDB>, connId: string, serial: string, report: unknown, live: boolean, now: Date = new Date()): Promise<boolean> {
   const readings = readTrays(report);
-  if (!readings.length) return [];
-  const link = await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", connId).where("remote_device_id", "=", serial).executeTakeFirst();
-  if (!link?.machine_id) return [];
-  return followTrays(readings, tenantPorts(db, orgId, connId, serial, link.machine_id), link.machine_id);
+  if (!readings.length || !(await machineOf(db, connId, serial))) return false;
+  return noteReadings(db, connId, serial, readings, live, now);
+}
+
+/** Act on one printer's changes that have stood still. True while others still wait. */
+export async function followSettled(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, now: Date = new Date()): Promise<boolean> {
+  const { settled, waits } = await settledReadings(db, connId, serial, now);
+  const machineId = settled.length ? await machineOf(db, connId, serial) : null;
+  if (machineId) {
+    const quiet = new Set(settled.filter((s: Settled) => s.quiet).map((s) => s.slot));
+    await followTrays(settled, tenantPorts(db, orgId, connId, serial, machineId, quiet), machineId);
+  }
+  return waits;
 }
 
 export { loadedOn };

@@ -1,3 +1,4 @@
+import { holdsNothing } from "@cobblr/platform-contract/instances";
 import { objectWith } from "@cobblr/platform-contract/ai-output-schemas";
 // VOCAB-ENUMERATION OK: a menu entry carries one slot per field role the scan
 // fills from evidence (the category axis, the pack count, the lot), because each
@@ -426,7 +427,7 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
     scanByModule.set(s.kind.split(":")[0]!, { kind: s.kind, noun: s.noun });
   }
 
-  let instances: Array<{ module_name: string; instance_name: string; display_name: string; is_default: boolean; is_scan_fallback?: boolean; item_count?: number | null; config?: Record<string, unknown>; from_bundles?: string[] }> = [];
+  let instances: Array<{ module_name: string; instance_name: string; display_name: string; is_default: boolean; is_scan_fallback?: boolean; item_count?: number | null; held_count?: number | null; config?: Record<string, unknown>; from_bundles?: string[] }> = [];
   try {
     const res = await apiFetch(`${baseUrl}/api/v1/orgs/${slug}/instances`, { headers: auth });
     if (res.ok) instances = ((await res.json()) as { items?: typeof instances }).items ?? [];
@@ -449,7 +450,7 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
   for (const [moduleName, insts] of byModule) {
     const def = insts.find((i) => i.is_default);
     const hasNamed = insts.some((i) => !i.is_default);
-    if (hasNamed && def && def.item_count === 0) hideDefaults.add(moduleName);
+    if (hasNamed && def && holdsNothing(def)) hideDefaults.add(moduleName);
   }
 
   // The workspace's designated catch-all per module: where an item that matches
@@ -718,16 +719,7 @@ export function parseMatchmakerCandidates(content: string): unknown[] | null {
 /** Strip a leading count + unit + "of" from a capture so the name reads clean:
  *  "3 skeins of blue worsted wool" → "Blue worsted wool". */
 function cleanCaptureName(raw: string): string {
-  const s = raw
-    // leading article first — "A spool of black PLA" must still strip to
-    // "Black PLA" (the article used to defeat the unit strip entirely)
-    .replace(/^\s*(a|an|the)\s+/i, "")
-    // …but a leading DECIMAL is part of the name, not a count: "0.9 degree
-    // stepper" must not lose its "0" and become ".9 degree stepper".
-    .replace(/^\s*\d+(?!\.\d)\s*(x|×)?\s*/i, "")
-    .replace(/^(skeins?|balls?|spools?|rolls?|packs?|boxes?|bottles?|cans?|bags?|units?|pcs?|pieces?)\b\s*/i, "")
-    .replace(/^of\s+/i, "")
-    .trim();
+  const s = parseCaptureCount(raw).name;
   // A period ends a clause only when it is NOT a decimal point. Splitting on
   // every "." truncated model numbers to their integer part — "Voron 0.1 3D
   // Printer (partially built)" became "Voron 0" (reported 2026-08-12) — and
@@ -921,6 +913,7 @@ import { contradictedByCategory, fitsTheFloor, orderFits } from "@cobblr/platfor
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { SCAN_REVIEW_CONFIDENCE } from "@cobblr/platform-contract/scan-triage";
 import { receiptLineReadsAsFood } from "./line-is-food.js";
+import { parseCaptureCount } from "./capture-count.js";
 
 const FOOD_EVIDENCE_CONFIDENCE = 0.3;
 const FOOD_EVIDENCE_NOTE = "The receipt suggests food, but its name doesn't say what this is.";
@@ -987,7 +980,7 @@ export function heuristicMatch(
     ? `${item.name ?? ""} ${item.description ?? ""}`.toLowerCase()
     : "";
   const qm = personsWords.match(/(\d+)\s*(skein|ball|spool|roll|pack|box|bottle|can|bag|unit|pcs|piece|x|×)/);
-  const quantity = qm ? Number(qm[1]) : undefined;
+  const quantity = personsWords ? parseCaptureCount(String(item.name ?? "")).quantity ?? (qm ? Number(qm[1]) : undefined) : undefined;
   const name = cleanCaptureName(item.name ?? "");
 
   // Nothing matched a specific table. That is NOT nothing to say: the identify

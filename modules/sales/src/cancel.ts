@@ -13,12 +13,12 @@
 // assistant's undo take the same way back.
 
 import type { Kysely } from "kysely";
-import { platform } from "@cobblr/platform-contract";
 import type { SalesDB, SalesOrderStatus } from "./db.js";
 import { releaseHoldUnderLock } from "./holds.js";
 import { withOrderLock } from "./order-lock.js";
 import { orderHappened } from "./history.js";
 import { orderStockComplete } from "./fulfilment.js";
+import { moveWithReceipt } from "./stock-draw.js";
 
 const SHIPPED: readonly SalesOrderStatus[] = ["shipped", "closed"];
 
@@ -31,23 +31,6 @@ export interface Restocked {
 export type CancelResult =
   | { ok: true; from: SalesOrderStatus; restocked: Restocked[] }
   | { ok: false; code: "not_found" | "already_cancelled" | "ask_returned"; message: string };
-
-export async function adjust(orgId: string, userId: string | null, orderId: string, partId: string, delta: number, why: string): Promise<number> {
-  const res = (await platform().actions.invoke("inventory:adjust-stock", {
-    orgId,
-    userId,
-    entity: { kind: "inventory:part", id: partId },
-    event: {
-      name: "sales.order.cancelled",
-      payload: {},
-      actor: { user_id: userId, display_name: null, auth_method: "session" },
-      timestamp: new Date().toISOString(),
-      trigger_type: "event",
-    },
-    args: { partId, delta, reason: `${why}:${orderId}`, sourceKind: "sales:order", sourceId: orderId },
-  })) as { ok?: boolean; delta?: number } | null;
-  return res?.ok ? Math.abs(Number(res.delta ?? 0)) : 0;
-}
 
 /** Cancel an order. `returned` answers "did a shipped order come back?";
  *  asked of an order that shipped and not given, the answer is a question. */
@@ -83,13 +66,10 @@ export async function cancelOrder(
         // What a customer already sent back is already on the shelf (#8790): put back only what is still out.
         const taken = fulfilled - (Number(l.qty_returned) || 0);
         if (!l.part_id || taken <= 0) continue;
-        const back = await adjust(orgId, userId, orderId, l.part_id, taken, "sale-cancelled");
+        // The receipt is saved before the shelf is asked and settles the line
+        // with it, so a cancel pressed again after a restart puts nothing back twice.
+        const { moved: back } = await moveWithReceipt(db, orgId, userId, orderId, { id: l.id, part_id: l.part_id }, "cancel", taken, fulfilled);
         if (back <= 0) continue;
-        await db
-          .updateTable("sales_order_items")
-          .set({ qty_fulfilled: String(Math.max(0, fulfilled - back)), updated_at: new Date() })
-          .where("id", "=", l.id)
-          .execute();
         restocked.push({ line_id: l.id, part_id: l.part_id, qty: back });
       }
     }
@@ -127,13 +107,8 @@ export async function reinstateOrder(
       const needed = Math.max(0, Number(line.qty) - Number(line.qty_fulfilled));
       const qty = Math.min(r.qty, needed);
       if (!(qty > 0)) continue;
-      const took = await adjust(orgId, userId, orderId, r.part_id, -qty, "sale-reinstated");
+      const { moved: took } = await moveWithReceipt(db, orgId, userId, orderId, { id: r.line_id, part_id: r.part_id }, "reinstate", qty, Number(line.qty_fulfilled) || 0);
       if (took <= 0) continue;
-      await db
-        .updateTable("sales_order_items")
-        .set({ qty_fulfilled: String((Number(line.qty_fulfilled) || 0) + took), updated_at: new Date() })
-        .where("id", "=", r.line_id)
-        .execute();
       retaken.push({ ...r, qty: took });
     }
     const complete = await orderStockComplete(db, orderId);

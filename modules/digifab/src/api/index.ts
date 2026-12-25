@@ -43,6 +43,7 @@ import { extractPlateMetadata } from "../library/extract-metadata.js";
 
 import { registerPrioritizeJobAction } from "./prioritize-job-action.js";
 import { registerRefreshJobAction } from "./refresh-job-action.js";
+import { registerAnswerEndAction } from "./answer-end-action.js";
 import { registerAnswerStartAction } from "./answer-start-action.js";
 import { registerDeleteJobAction } from "./delete-job-action.js";
 import { registerRenamePrintFileAction } from "./rename-print-file-action.js";
@@ -56,6 +57,7 @@ registerDeleteJobAction();
 
 registerRefreshJobAction();
 registerAnswerStartAction();
+registerAnswerEndAction();
 
 registerPrioritizeJobAction();
 import { registerMakePoolAction } from "./make-pool-action.js";

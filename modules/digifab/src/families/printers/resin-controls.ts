@@ -6,7 +6,7 @@ import type { DigifabDB } from "../../db.js";
 import type { MachineDriver, CommandResult } from "../../drivers/types.js";
 import { mayControl, RUN_MACHINES_REFUSAL } from "../../motion-gate.js";
 export async function controlResinPrinter(db: Kysely<DigifabDB>, orgId: string, driver: MachineDriver, deviceId: string, operation: string, connectionId: string): Promise<CommandResult> {
-  if (driver.printProcess !== "resin" || !driver.runControl || !["stop", "pause", "resume"].includes(operation)) return { ok: false, detail: "Choose Stop, Pause or Resume on a connected resin printer." };
+  if (driver.printProcess !== "resin" || !driver.runControl || !["stop", "pause", "resume"].includes(operation)) return { ok: false, noAnswer: false, detail: "Choose Stop, Pause or Resume on a connected resin printer." };
   const stopping = operation === "stop" ? await db.updateTable("digifab_jobs")
     .set({ cancel_requested_at: new Date(), updated_at: new Date() })
     .where("connection_id", "=", connectionId).where("target_device", "=", deviceId)

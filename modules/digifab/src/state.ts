@@ -15,7 +15,7 @@ export function classify(state: string): DeviceClass {
   // of the idle bucket is half the bed-clear safety gate; the other half is the
   // persistent digifab_device_attention flag the assign worker also checks.
   if (/pause|held|hold/.test(s)) return "paused";
-  if (/complete|finish|done/.test(s)) return "complete";
+  if (/complete|finish|done|cancel/.test(s)) return "complete";
   if (/idle|operational|ready|online|standby/.test(s)) return "idle";
   return "unknown";
 }

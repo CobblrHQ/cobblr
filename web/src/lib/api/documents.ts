@@ -100,6 +100,4 @@ export const documentsApi = {
    *  linked to the record, where shared Files refuse it (#5871). */
   copyDocument: (slug: string, kind: string, id: string, doc: { connection_id: string; ref: string; to?: "files" | "vault" }) =>
     request<{ job: { id: string; status: string } }>("POST", `${documentsPath(slug, kind, id)}/copies`, doc),
-  documentThumbPath: (slug: string, doc: { connection_id: string; ref: string }) =>
-    `/orgs/${slug}/modules/core-documents/thumb?connection_id=${encodeURIComponent(doc.connection_id)}&ref=${encodeURIComponent(doc.ref)}`,
 };

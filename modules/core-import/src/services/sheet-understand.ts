@@ -51,6 +51,8 @@ export interface UnderstoodColumn {
   unit?: string | null;
   currency?: string | null;
   code_kind?: "isbn" | "gtin";
+  /** A quantity whose header says so, counted by any word ("0 copies"). */
+  any_word?: boolean;
   date_order?: DateOrder;
   /** Every date in the column reads both ways (03/04 is March or April). */
   date_ambiguous?: boolean;
@@ -166,12 +168,31 @@ const UNITS = [
 ];
 const QTY_RE = new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*(${UNITS.map((u) => u.replace(" ", "\\s")).join("|")})\\.?$`, "i");
 
-export function parseQuantity(raw: string): { amount: number; unit: string | null } | null {
+/** An amount and the word it counts by, whatever the word: "0 copies", "3
+ *  skeins". Read only under a header that says quantity, since "12 Rounds" is
+ *  as likely a name. */
+const COUNTED_RE = /^(-?\d+(?:[.,]\d+)?)\s+(\p{L}[\p{L}\p{M}'-]{0,24}(?: \p{L}[\p{L}\p{M}'-]{0,24})?)$/u;
+
+export function parseQuantity(raw: string, anyWord = false): { amount: number; unit: string | null } | null {
   const t = raw.trim();
   const m = QTY_RE.exec(t);
   if (m) return { amount: Number(m[1]!.replace(",", ".")), unit: normaliseUnit(m[2]!) };
+  const counted = anyWord ? COUNTED_RE.exec(t) : null;
+  if (counted) {
+    const amount = Number(counted[1]!.replace(",", "."));
+    return { amount, unit: countedWord(amount, counted[2]!.trim()) };
+  }
   const n = parseNumber(t);
   return n === null || CURRENCY_RE.test(t) ? null : { amount: n, unit: null };
+}
+
+/** The word a count is kept by: the one thing, not the many. "1 lens" is
+ *  already one, so only a word beside another number is made singular. */
+export function countedWord(amount: number, word: string): string {
+  if (Math.abs(amount) === 1) return word;
+  if (/[^aeiou]ies$/i.test(word) && word.length > 4) return `${word.slice(0, -3)}y`;
+  if (/(ss|x|z|ch|sh)es$/i.test(word)) return word.slice(0, -2);
+  return /[^s]s$/i.test(word) && word.length > 2 ? word.slice(0, -1) : word;
 }
 
 function normaliseUnit(u: string): string {
@@ -284,7 +305,7 @@ function isTitleOnly(row: Array<Cell | null> | undefined): boolean {
   return cells.length > 0 && new Set(cells.map((c) => c.text)).size === 1;
 }
 
-function letterOf(i: number): string {
+export function letterOf(i: number): string {
   let s = "";
   let n = i + 1;
   while (n > 0) {
@@ -332,7 +353,7 @@ const H = {
 };
 
 function norm(header: string): string {
-  return header.toLowerCase().replace(/#/g, " number ").replace(/[^a-z0-9]+/g, " ").trim();
+  return header.toLowerCase().replace(/#/g, " number ").replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim();
 }
 
 function describeColumn(d: ColumnDraft, dateOrderHint: DateOrder): UnderstoodColumn {
@@ -391,7 +412,8 @@ function describeColumn(d: ColumnDraft, dateOrderHint: DateOrder): UnderstoodCol
   const isUrl = (_c: Cell, t: string) => /^https?:\/\/\S+$/i.test(t);
   const isNum = (c: Cell, t: string) => typeof c.v === "number" || parseNumber(t) !== null;
   const isNumOrFree = (c: Cell, t: string) => isNum(c, t) || FREE_RE.test(t);
-  const isQty = (_c: Cell, t: string) => parseQuantity(t) !== null;
+  const anyWord = H.quantity.test(h) && !H.money.test(h);
+  const isQty = (_c: Cell, t: string) => parseQuantity(t, anyWord) !== null;
 
   if (realDates / filled >= FIT) {
     col.type = "date";
@@ -443,9 +465,10 @@ function describeColumn(d: ColumnDraft, dateOrderHint: DateOrder): UnderstoodCol
   }
 
   if (share(isQty) >= FIT) {
-    const units = texts.map((t) => parseQuantity(t)?.unit).filter((u): u is string => Boolean(u));
+    const units = texts.map((t) => parseQuantity(t, anyWord)?.unit).filter((u): u is string => Boolean(u));
     if (units.length > 0) {
       col.type = "quantity";
+      if (anyWord) col.any_word = true;
       col.unit = mostCommon(units);
       oddOf(isQty);
       return col;
@@ -583,7 +606,7 @@ function valueOf(c: Cell | null, col: UnderstoodColumn): Value {
       return t;
     }
     case "quantity": {
-      const q = parseQuantity(t);
+      const q = parseQuantity(t, col.any_word);
       return q ? { ...q, text: t } : t;
     }
     case "date":
@@ -878,6 +901,13 @@ export function understandSheet(raw: RawSheet, opts: UnderstandOptions = {}): Un
 
 function rowText(row: Array<Cell | null> | undefined): string {
   return [...new Set((row ?? []).filter((c): c is Cell => Boolean(c)).map((c) => c.text))].join(" · ");
+}
+
+/** One column read by its own values, for a reader that already knows the
+ *  rows and the other columns (a file of ours a person added a column to). */
+export function understandColumn(index: number, header: string, cells: Array<Cell | null>, order: DateOrder): { column: UnderstoodColumn; values: Value[]; texts: string[] } {
+  const column = describeColumn({ index, header, header_parts: [header], cells }, order);
+  return { column, values: cells.map((c) => valueOf(c, column)), texts: cells.map((c) => (c ? textOf(c) : "")) };
 }
 
 export function understandWorkbook(sheets: RawSheet[], opts: UnderstandOptions = {}): UnderstoodSheet[] {

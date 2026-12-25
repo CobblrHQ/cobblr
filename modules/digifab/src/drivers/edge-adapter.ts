@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { LaserSetupSchema, LaserCommissionSchema, type LaserSetup, type LaserCommission } from "@cobblr/platform-contract/laser-setup";
 import { EdgeUnsupported } from "@cobblr/platform-contract";
-import { DriverSaid, sentenceIn } from "../job-truth.js";
+import { BedNotClear, DriverSaid, sentenceIn } from "../job-truth.js";
 import { ReviewRequired, InterruptedStart } from "./job-review.js";
 import type {
   CommandResult,
@@ -48,7 +48,7 @@ import type {
 import { CORE_STATION_KINDS } from "./types.js";
 import { machineFetch } from "./machine-fetch.js";
 import { edgeInstanceOf } from "@cobblr/platform-contract/edge-bridge-client";
-import { answerOfStartError } from "../start-outcome.js";
+import { bridgeSaidNo, commandFailed } from "../start-outcome.js";
 import { classify } from "../state.js";
 import { uploadTimeoutMs } from "./timeouts.js";
 
@@ -56,6 +56,12 @@ import { uploadTimeoutMs } from "./timeouts.js";
  *  through it (the cloud→edge tunnel) instead of dialing the bridge directly.
  *  Supplied by the caller (which holds platform().edge + the orgId), so this
  *  pure driver stays platform-free. Returns the agent's { status, body }. */
+/** A start waits at the bridge for the printer to show the job. */
+const START_TIMEOUT_MS = 60_000;
+
+const refusal = (status: number, body: unknown, sentence: string): DriverSaid =>
+  (body as { code?: unknown } | null)?.code === "bed_not_clear" ? new BedNotClear(sentence) : new DriverSaid(status, sentence);
+
 export type EdgeRelay = (req: { method: string; path: string; body?: unknown; timeoutMs?: number; file?: { path: string; sha256: string; size: number } }) => Promise<{ status: number; body: unknown }>;
 
 const JOB_STATES = new Set<JobState>([
@@ -264,17 +270,17 @@ export class EdgeAdapterDriver implements MachineDriver {
 
   /** Run a declared control through the bridge. */
   async runControl(_deviceId: string, id: string, params: Record<string, unknown>): Promise<CommandResult> {
-    if (this.laserBackend && !["frame", "pause", "resume", "stop"].includes(id)) return { ok: false, detail: "Choose a direct laser control." };
+    if (this.laserBackend && !["frame", "pause", "resume", "stop"].includes(id)) return { ok: false, noAnswer: false, detail: "Choose a direct laser control." };
     const cutter = await this.jobReviewRequired() && await this.jobReviewKind() === "cutter";
-    if (cutter && !["frame", "pause", "resume", "stop", "confirm-idle"].includes(id)) return { ok: false, detail: "Choose a cutter station control." };
-    if (!this.laserBackend && !cutter && !(this.knownCncReview && ["stop", "cancel", "pause", "resume", "frame"].includes(id)) && await this.jobReviewRequired() && !(await this.jobReviewKind() === "print" && ["stop", "pause", "resume"].includes(id))) return { ok: false, detail: "Approve Start at the machine's station." };
+    if (cutter && !["frame", "pause", "resume", "stop", "confirm-idle"].includes(id)) return { ok: false, noAnswer: false, detail: "Choose a cutter station control." };
+    if (!this.laserBackend && !cutter && !(this.knownCncReview && ["stop", "cancel", "pause", "resume", "frame"].includes(id)) && await this.jobReviewRequired() && !(await this.jobReviewKind() === "print" && ["stop", "pause", "resume"].includes(id))) return { ok: false, noAnswer: false, detail: "Approve Start at the machine's station." };
     const { checkMotionAllowed, ...wireParams } = params;
     const motionGated = (this.laserBackend || cutter) && ["frame", "confirm-idle"].includes(id) || this.knownCncReview && id === "frame";
     const check = motionGated && typeof checkMotionAllowed === "function" ? checkMotionAllowed as () => Promise<void> : undefined;
-    if (motionGated && !check) return { ok: false, detail: "Frame the reviewed queued job at this laser." };
+    if (motionGated && !check) return { ok: false, noAnswer: false, detail: "Frame the reviewed queued job at this laser." };
     try {
       await check?.();
-      let r: { ok?: boolean; ref?: string; detail?: string };
+      let r: { ok?: boolean; ref?: string; detail?: string; noAnswer?: boolean };
       try {
         r = await this.req("POST", "/control", { body: { id, params: wireParams }, ...(this.laserBackend === "galvo" && id === "frame" ? {timeoutMs:65000} : {}) }) as typeof r;
         await check?.();
@@ -282,20 +288,21 @@ export class EdgeAdapterDriver implements MachineDriver {
         if (check) await this.req("POST", "/control", { body: { id: "stop", params: {} } }).catch(() => {});
         throw e;
       }
-      return r?.ok ? { ok: true, ref: r.ref ?? id } : { ok: false, detail: r?.detail ?? "control not accepted" };
+      return r?.ok ? { ok: true, ref: r.ref ?? id } : bridgeSaidNo(r, "control not accepted");
     } catch (e) {
-      return { ok: false, detail: (e as Error).message, ...(answerOfStartError(e) === "unknown" ? { noAnswer: true } : {}) };
+      return commandFailed(e);
     }
   }
 
   /** Start a file already on the machine's storage (no re-upload), via the bridge. */
-  async printFile(_deviceId: string, name: string): Promise<CommandResult> {
-    if (await this.jobReviewRequired()) return { ok: false, detail: "Approve at the laser's station." };
+  async printFile(_deviceId: string, name: string, opts: { bedClear?: boolean } = {}): Promise<CommandResult> {
+    if (await this.jobReviewRequired()) return { ok: false, noAnswer: false, detail: "Approve at the laser's station." };
     try {
-      const r = (await this.req("POST", "/print", { body: { name } })) as { ok?: boolean; ref?: string; detail?: string };
-      return r?.ok ? { ok: true, ref: r.ref } : { ok: false, detail: r?.detail ?? "print not accepted" };
+      const body = { name, ...(opts.bedClear ? { bed_clear: true } : {}) };
+      const r = (await this.req("POST", "/print", { body, timeoutMs: START_TIMEOUT_MS })) as { ok?: boolean; ref?: string; detail?: string; noAnswer?: boolean; code?: string };
+      return r?.ok ? { ok: true, ref: r.ref } : bridgeSaidNo(r, "print not accepted");
     } catch (e) {
-      return { ok: false, detail: (e as Error).message, ...(answerOfStartError(e) === "unknown" ? { noAnswer: true } : {}) };
+      return commandFailed(e);
     }
   }
 
@@ -368,7 +375,7 @@ export class EdgeAdapterDriver implements MachineDriver {
         // that did not answer). Keep its words; a 403 from the bridge is not a
         // refused key.
         const said = sentenceIn(r.body);
-        throw said ? new DriverSaid(r.status, said) : new Error(`adapter ${method} ${this.tunnelPrefix + path} → ${r.status} (tunnel)`);
+        throw said ? refusal(r.status, r.body, said) : new Error(`adapter ${method} ${this.tunnelPrefix + path} → ${r.status} (tunnel)`);
       }
       return r.body ?? null;
     }
@@ -385,7 +392,7 @@ export class EdgeAdapterDriver implements MachineDriver {
     const res = await machineFetch(this.base + path, { method, headers, body: fetchBody, signal: AbortSignal.timeout(opts.timeoutMs ?? 15_000) });
     if (!res.ok) {
       const body = await res.json().catch(() => null);
-      throw new DriverSaid(res.status, sentenceIn(body) || `The bridge refused the request (HTTP ${res.status}).`);
+      throw refusal(res.status, body, sentenceIn(body) || `The bridge refused the request (HTTP ${res.status}).`);
     }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
@@ -509,7 +516,8 @@ export class EdgeAdapterDriver implements MachineDriver {
     let data: { jobId?: string; queued?: boolean } | undefined;
     try {
       data = await this.req("POST", "/submit", {
-        body: { ...(args.approval ? { approval: args.approval } : {}), fileId: args.fileId, target: args.deviceId ?? args.tag ?? null, ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}) },
+        timeoutMs: START_TIMEOUT_MS,
+        body: { ...(args.approval ? { approval: args.approval } : {}), fileId: args.fileId, target: args.deviceId ?? args.tag ?? null, ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}), ...(args.bedClear ? { bed_clear: true } : {}) },
       }) as typeof data;
       await check?.();
     } catch (e) {
@@ -546,19 +554,19 @@ export class EdgeAdapterDriver implements MachineDriver {
   // handler, which only reads `ok`). This is what makes an `edge_adapter`
   // connection a valid target of the digifab:run-command action.
   async runCommand(command: string, params: Record<string, unknown>): Promise<CommandResult> {
-    if (command === "kiln_start" || command === "kiln_stop") return { ok: false, detail: "Use the authorized kiln station." };
+    if (command === "kiln_start" || command === "kiln_stop") return { ok: false, noAnswer: false, detail: "Use the authorized kiln station." };
 
-    if (await this.jobReviewRequired()) return { ok: false, detail: "Approve at the laser's station." };
+    if (await this.jobReviewRequired()) return { ok: false, noAnswer: false, detail: "Approve at the laser's station." };
     try {
       const data = (await this.req("POST", "/command", {
         body: { command, params },
-      })) as { ok?: unknown; ref?: unknown; detail?: unknown } | null;
+      })) as { ok?: unknown; ref?: unknown; detail?: unknown; noAnswer?: unknown } | null;
       if (data && data.ok === false) {
-        return { ok: false, detail: data.detail != null ? String(data.detail) : "adapter reported failure" };
+        return bridgeSaidNo(data, "adapter reported failure");
       }
       return { ok: true, ref: data?.ref != null ? String(data.ref) : undefined };
     } catch (e) {
-      return { ok: false, detail: (e as Error).message };
+      return commandFailed(e);
     }
   }
 }

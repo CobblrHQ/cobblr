@@ -13,7 +13,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "knowledge",
-  version: "0.1.13",
+  version: "0.1.14",
   maturity: "beta",
   displayName: "Knowledge Base",
   description:
@@ -52,7 +52,7 @@ export default defineModule({
           { name: "code", type: "text" }, // owned code → barcode renderer (later)
           { name: "metadata", type: "object" },
         ],
-        exposableFields: ["title", "body", "kind", "pinned", "code"],
+        exposableFields: ["title", "body", "kind", "pinned", "code", "metadata"],
         detailRoute: "/knowledge/{id}",
         getEndpoint: "/entries/{id}",
         createEndpoint: "/entries",

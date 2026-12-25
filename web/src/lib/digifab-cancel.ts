@@ -16,6 +16,15 @@ export function cancelOutcome(r: CancelResult): { tone: "success" | "info"; text
   return { tone: "success", text: "Cancelled. It hadn't reached a printer yet." };
 }
 
+/** What a pause or a resume did. `waiting`: it was sent, and the printer has not said it obeyed. */
+export interface PauseResult { status: string; waiting?: boolean; message?: string }
+
+export function pauseOutcome(action: "pause" | "resume", r: PauseResult): { tone: "success" | "info"; text: string } {
+  if (r.waiting) return { tone: "info", text: r.message ?? "Sent; the printer has not confirmed it yet." };
+  if (r.status !== (action === "pause" ? "paused" : "printing")) return { tone: "info", text: `This print is ${r.status}.` };
+  return { tone: "success", text: action === "pause" ? "Paused" : "Resumed" };
+}
+
 export function canCancelJob(job: { status: string; external?: boolean; embroidery_run?: boolean; target_device: string | null; remote_job_id: string | null }): boolean {
   return !job.embroidery_run && !["completed", "failed", "cancelled"].includes(job.status) && !job.external && !(job.target_device === "lightburn" && !!job.remote_job_id);
 }

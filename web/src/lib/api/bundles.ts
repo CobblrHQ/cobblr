@@ -413,7 +413,7 @@ export interface PlatformBundleInstance {
   /** One line under the table's title saying what goes in it. */
   hint?: string;
   /** The links a record in this table makes, in words (#3875). */
-  links?: Array<{ kind: string; label: string; inverse: string; to: string[]; date_summary?: import("@cobblr/platform-contract/link-date-summary").LinkDateSummary }>;
+  links?: Array<{ kind: string; label: string; inverse: string; to: string[]; date_summary?: import("@cobblr/platform-contract/link-date-summary").LinkDateSummary; entries?: import("@cobblr/platform-contract/link-entries").LinkEntries }>;
   /** Words the person may pick for what the table holds or counts (#3650). */
   noun?: import("@cobblr/platform-contract/kind-label").NounChoiceDecl;
   /** Each file dropped on the table becomes a record (FileIntakeDecl). */

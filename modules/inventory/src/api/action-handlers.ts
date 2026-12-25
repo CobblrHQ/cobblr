@@ -1,4 +1,5 @@
 import { assertStorageReady } from "./storage.js";
+import { ownerOfFields, sameStockOwner } from "@cobblr/platform-contract/stock-free";
 import { PART_EDITABLE_KEYS, updatePartFields } from "./update-fields.js";
 import { recordName } from "@cobblr/platform-contract/record-name";
 import { readRecordDisposition } from "@cobblr/platform-contract/disposition";
@@ -51,6 +52,7 @@ import {
   reconcileToQty,
   visibleFrom,
   expiryFor,
+  withoutLots,
   type Batch,
 } from "../batches.js";
 import { observation, swapFreshObservations, type StockObservation } from "../observations.js";
@@ -286,7 +288,7 @@ const NO_SUCH_LOT = "That lot is not there any more. Refresh the list and try ag
  *  opt-out. A non-zero `delta` is assumed (callers guard). */
 export async function applyStockDelta(
   orgId: string,
-  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string },
+  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean },
 ): Promise<Record<string, unknown>> {
   const { delta } = p;
   if (p.operationKey !== undefined && (typeof p.operationKey !== "string" || !p.operationKey.trim() || p.operationKey.length > 200 || delta >= 0)) {
@@ -297,7 +299,7 @@ export async function applyStockDelta(
   return afterStockDelta(db, orgId, p.reason, movement);
 }
 
-type StockMovement = Record<string, unknown> & { updated?: { id: string; name: string; qty: unknown; min_qty: unknown }; applied?: number; requested?: number; verdict?: { kind: string; note?: string } };
+export type StockMovement = Record<string, unknown> & { updated?: { id: string; name: string; qty: unknown; min_qty: unknown }; applied?: number; requested?: number; verdict?: { kind: string; note?: string } };
 
 /** The stock write itself, on the caller's transaction: the row lock, the
  *  floor, the new count and its ledger line. Nothing here may reach for a
@@ -306,7 +308,7 @@ type StockMovement = Record<string, unknown> & { updated?: { id: string; name: s
 export async function stockDeltaIn(
   trx: Transaction<InventoryDB>,
   orgId: string,
-  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean },
+  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean; byUser?: string | null },
 ): Promise<StockMovement> {
   const { partId, delta, reason } = p;
   // Externally-tracked stock (e.g. a Spoolman spool, metadata.tracked_by): the
@@ -371,7 +373,7 @@ export async function stockDeltaIn(
     .executeTakeFirst();
   if (!updated) return { ok: false, error: "This item is no longer available to this usage tracker." };
 
-  await recordConsumption(trx, { partId: updated.id, delta: applied, reason, sourceKind: p.sourceKind ?? null, sourceId: p.sourceId ?? null, kind: p.correction ? "correction" : null, operationKey: p.operationKey, ...(p.takesBack ? { takesBack: true } : {}) });
+  await recordConsumption(trx, { partId: updated.id, delta: applied, reason, sourceKind: p.sourceKind ?? null, sourceId: p.sourceId ?? null, kind: p.correction ? "correction" : null, operationKey: p.operationKey, ...(p.byUser ? { byUser: p.byUser } : {}), ...(p.takesBack ? { takesBack: true } : {}) });
   return { updated, applied, verdict, requested: delta };
 }
 
@@ -415,9 +417,15 @@ export async function afterStockDelta(db: Kysely<InventoryDB>, orgId: string, re
 
 /** Lock in part order so overlapping recipes cannot deadlock or share a draw.
  * The ledger commits with the quantities; listeners hear only committed moves. */
-async function applyStockDraws(orgId: string, draws: StockDraw[], reason: string): Promise<Record<string, unknown>> {
+/** `receipt`: the draws belong to one saved request (a build run). Asked
+ *  again with the same key, they give back what the first ask took and take
+ *  nothing: a row in the ledger under this key is the whole answer. */
+async function applyStockDraws(orgId: string, draws: StockDraw[], reason: string, receipt?: { operationKey: string; sourceKind?: string; sourceId?: string }): Promise<Record<string, unknown>> {
   if (!Array.isArray(draws) || draws.some(d => !d || typeof d.partId !== "string" || !d.partId || !Number.isFinite(d.quantity) || d.quantity <= 0 || typeof d.optional !== "boolean")) {
     throw new ActionRefusal("Choose stock records and positive quantities for the draw.");
+  }
+  if (receipt && (typeof receipt.operationKey !== "string" || !receipt.operationKey.trim() || receipt.operationKey.length > 200 || !receipt.sourceKind || !receipt.sourceId)) {
+    throw new ActionRefusal("A stock draw receipt needs a key of at most 200 characters and the source it belongs to.");
   }
   const grouped = new Map<string, StockDraw>();
   for (const d of draws) {
@@ -425,20 +433,30 @@ async function applyStockDraws(orgId: string, draws: StockDraw[], reason: string
     grouped.set(d.partId, { ...d, quantity: d.quantity + (old?.quantity ?? 0), optional: d.optional && (old?.optional ?? true) });
   }
   const db = await platform().tenants.getDb(orgId) as Kysely<InventoryDB>;
-  const movements = await db.transaction().execute(async trx => {
+  const taken = await db.transaction().execute(async trx => {
+    if (receipt) {
+      // The draws commit together, so any line under this key means all of
+      // them were taken; an optional line that took nothing wrote none.
+      const prior = await trx.selectFrom("inventory_consumption").select(["part_id", "delta", "source_kind", "source_id"]).where("operation_key", "=", receipt.operationKey).execute();
+      if (prior.length) {
+        if (prior.some(r => r.source_kind !== receipt.sourceKind || r.source_id !== receipt.sourceId)) throw new ActionRefusal("Stock operation belongs to another source");
+        return { replayed: prior.map(r => ({ part_id: r.part_id, quantity: -Number(r.delta) })) };
+      }
+    }
     const out = [];
     for (const d of [...grouped.values()].sort((a, b) => a.partId.localeCompare(b.partId))) {
-      const p = { partId: d.partId, delta: -d.quantity, reason, exact: !d.optional, optional: d.optional };
+      const p = { partId: d.partId, delta: -d.quantity, reason, exact: !d.optional, optional: d.optional, ...(receipt ? { operationKey: receipt.operationKey, sourceKind: receipt.sourceKind, sourceId: receipt.sourceId } : {}) };
       const movement = await stockDeltaIn(trx, orgId, p);
       if (!movement.updated && !d.optional) {
         throw new ActionRefusal(movement.error === "part_not_found" ? "A required component is no longer available." : String(movement.error || "A required component could not be drawn from stock."));
       }
       out.push({ p, movement });
     }
-    return out;
+    return { movements: out };
   });
+  if ("replayed" in taken) return { ok: true, consumed: taken.replayed, replayed: true };
   const consumed = [];
-  for (const { p, movement } of movements) {
+  for (const { p, movement } of taken.movements) {
     await afterStockDelta(db, orgId, p.reason, movement);
     if (movement.updated) consumed.push({ part_id: p.partId, quantity: -(movement.applied as number) });
   }
@@ -898,6 +916,13 @@ export async function moveStockIn(
   if (m.fromId === m.toId) throw new MoveRefused("same_place", "That is where it already is.");
   // The order every mover locks in, so two moves in opposite directions cannot wait on each other.
   await trx.selectFrom("inventory_parts").select("id").where("id", "in", [m.fromId, m.toId]).orderBy("id").forUpdate().execute();
+  // Somebody else's stock (a customer's parts) never joins ours or another's.
+  // Read as JSON so a workspace whose table has no owner columns reads none.
+  const owners = await sql<{ id: string; fields: Record<string, unknown> }>`select id, to_jsonb(p) as fields from inventory_parts p where id in (${m.fromId}, ${m.toId})`.execute(trx);
+  const ownerOfRow = (id: string) => ownerOfFields(owners.rows.find((r) => r.id === id)?.fields);
+  if (!sameStockOwner(ownerOfRow(m.fromId), ownerOfRow(m.toId))) {
+    throw new MoveRefused("different_owner", "That stock belongs to someone else, so it cannot be moved onto stock that is not theirs.");
+  }
   let moved: Batch[] = [];
   const state: { refused: MoveRefused | null } = { refused: null };
   const from = await withBatchesIn(
@@ -1040,7 +1065,7 @@ export function registerInventoryActionHandlers(): void {
 
   platform().actions.registerHandler("inventory.adjust-stock", (ctx) => {
     const args = (ctx.args as AdjustStockPayload | null) ?? {};
-    if (args.draws !== undefined) return applyStockDraws(ctx.orgId, args.draws, args.reason ?? "Stock draw");
+    if (args.draws !== undefined) return applyStockDraws(ctx.orgId, args.draws, args.reason ?? "Stock draw", args.operationKey === undefined ? undefined : { operationKey: args.operationKey, sourceKind: args.sourceKind, sourceId: args.sourceId });
     return withPartUndo(ctx, async () => {
       // Args take precedence (an admin can hardwire a wire to "always
       // add 1"); otherwise we pull from the event payload. The one thing that
@@ -1072,7 +1097,7 @@ export function registerInventoryActionHandlers(): void {
       const inUnit = takeBack || restoreSource ? { ok: true as const, delta: stated } : await inPartUnit(ctx.orgId, partId, stated, args.unit ?? ev.unit);
       if (!inUnit.ok) return { ok: true, skipped: true, reason: inUnit.reason };
       if (args.operationKey !== undefined) {
-        return applyStockDelta(ctx.orgId, { partId, delta: inUnit.delta, reason, sourceKind: args.sourceKind, sourceId: args.sourceId, operationKey: args.operationKey });
+        return applyStockDelta(ctx.orgId, { partId, delta: inUnit.delta, reason, sourceKind: args.sourceKind, sourceId: args.sourceId, operationKey: args.operationKey, exact: (args.exact ?? ev.exact) === true });
       }
       const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<InventoryDB>;
       const once = (args.once ?? ev.once) === true && !!sourceKind && !!sourceId;
@@ -2065,52 +2090,74 @@ export function registerInventoryActionHandlers(): void {
     if (!partId) return { ok: false, error: "missing partId" };
 
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<InventoryDB>;
-    const src = await db
-      .selectFrom("inventory_parts")
-      .select([
-        "id", "name", "qty", "unit", "instance",
-        "manufacturer", "location_id", "image_path", "metadata",
-        "notes", "supplier_url", "cost",
-      ])
-      .where("id", "=", partId)
-      .executeTakeFirst();
-    if (!src) return { ok: false, error: "part_not_found" };
-
-    const srcQty = Number(src.qty);
-    if (!Number.isFinite(srcQty) || srcQty - splitQty < 1) {
-      return {
-        ok: false,
-        error: "nothing_to_split",
-        message: `The lot must keep at least 1 after the split (have ${srcQty}, splitting ${splitQty}).`,
-      };
+    // Read before the transaction takes its connection; the same record's
+    // field roles serve the new one, which is made in its image.
+    const prep = await prepareBatches(ctx.orgId, partId, { userId: ctx.userId });
+    // One transaction, on the lots: the new record is made, the units leave
+    // the lot and land on it, and either side refusing leaves nothing behind
+    // (it used to take the units off first and add the record after, so a
+    // failed insert lost them, and copied every lot to the new record).
+    let split: { src: { id: string; name: string; qty: unknown; location_id: string | null }; created: { id: string }; runs: StockMoveRuns };
+    try {
+      split = await db.transaction().execute(async (trx) => {
+        const src = await trx
+          .selectFrom("inventory_parts")
+          .select([
+            "id", "name", "qty", "unit", "instance",
+            "manufacturer", "location_id", "image_path", "metadata",
+            "notes", "supplier_url", "cost",
+          ])
+          .where("id", "=", partId)
+          .forUpdate()
+          .executeTakeFirst();
+        if (!src) throw new MoveRefused("part_not_found", "part_not_found");
+        const have = Number(src.qty);
+        if (!Number.isFinite(have) || have - splitQty < 1) {
+          throw new MoveRefused("nothing_to_split", `The lot must keep at least 1 after the split (have ${have}, splitting ${splitQty}).`);
+        }
+        // Create the split-off item: same instance and fields, none of the
+        // lots (the move gives it the ones that leave).
+        // check-then-insert: the only key is the spoolman link, which this insert never sets
+        const created = await trx
+          .insertInto("inventory_parts")
+          .values({
+            name: src.name,
+            qty: "0",
+            unit: src.unit,
+            instance: src.instance as never,
+            manufacturer: src.manufacturer ?? null,
+            notes: src.notes,
+            supplier_url: src.supplier_url,
+            cost: src.cost,
+            image_path: src.image_path ?? null,
+            metadata: sql`${JSON.stringify(withoutLots((src.metadata as Record<string, unknown> | null) ?? {}, prep.roles?.expiry))}::jsonb` as never,
+          })
+          .returning(["id"])
+          .executeTakeFirstOrThrow();
+        // Somebody else's stock splits into somebody else's stock: the new
+        // record is theirs too, or the move below would refuse to join them.
+        // Read as JSON so a workspace whose table has no owner columns reads none.
+        const own = await sql<{ fields: Record<string, unknown> }>`select to_jsonb(p) as fields from inventory_parts p where id = ${partId}`.execute(trx);
+        const ownerFields = own.rows[0]?.fields;
+        if (ownerOfFields(ownerFields)) {
+          for (const column of ["owner_name", "owner_kind", "owner_id"] as const) {
+            if (column in ownerFields!) await sql`update inventory_parts set ${sql.ref(column)} = (jsonb_populate_record(null::inventory_parts, ${JSON.stringify(ownerFields)}::jsonb)).${sql.ref(column)} where id = ${created.id}`.execute(trx);
+          }
+        }
+        const runs = await moveStockIn(trx, ctx.orgId, { fromId: partId, toId: created.id, qty: splitQty, fromReason: "split-lot", toReason: "split-lot", userId: ctx.userId, sourceKind: "inventory:part" }, { from: prep, to: prep });
+        return { src, created, runs };
+      });
+    } catch (error) {
+      if (error instanceof MoveRefused) {
+        return error.code === "part_not_found" ? { ok: false, error: "part_not_found" } : { ok: false, error: "nothing_to_split", message: error.message };
+      }
+      throw error;
     }
-
-    // 1. Decrement the lot.
-    await db
-      .updateTable("inventory_parts")
-      .set({ qty: sql<string>`qty - ${splitQty}::numeric`, updated_at: new Date() })
-      .where("id", "=", partId)
-      .execute();
-
-    // 2. Create the split-off item — same instance + fields, its own qty.
-    // check-then-insert: the only key is the spoolman link, which this insert never sets
-    const created = await db
-      .insertInto("inventory_parts")
-      .values({
-        name: src.name,
-        qty: String(splitQty),
-        unit: src.unit,
-        instance: src.instance as never,
-        manufacturer: src.manufacturer ?? null,
-        notes: src.notes,
-        supplier_url: src.supplier_url,
-        cost: src.cost,
-        image_path: src.image_path ?? null,
-        metadata: sql`${JSON.stringify((src.metadata as Record<string, unknown> | null) ?? {})}::jsonb` as never,
-      })
-      .returning(["id"])
-      .executeTakeFirst();
-    if (!created) return { ok: false, error: "create_failed" };
+    const { src, created, runs } = split;
+    const srcQty = Number(src.qty);
+    // Moved, not used: no statement line (the burn rate would read it as use).
+    await finishBatches(db, ctx.orgId, runs.from);
+    await finishBatches(db, ctx.orgId, runs.to);
 
     // The split-off item inherits the lot's home via the placement seam
     // (placement-cutover-plan step 1); fallback: direct column write.
@@ -2142,12 +2189,7 @@ export function registerInventoryActionHandlers(): void {
       linkedToType = true;
     }
 
-    // 4. Events: the lot's stock fell; a new item exists.
-    // Moved, not used: no statement line (the burn rate would read it as
-    // use) and no low stock (the split-off record still holds it).
-    await stockMoved(db, ctx.orgId, {
-      partId, delta: -splitQty, newQty: srcQty - splitQty, minQty: null, reason: "split-lot", ledger: false, announceLow: false,
-    });
+    // 4. A new item exists.
     await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: created.id });
 
     return { ok: true, sourceId: partId, newId: created.id, newQty: srcQty - splitQty, splitQty, linkedToType };

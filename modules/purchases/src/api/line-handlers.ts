@@ -8,7 +8,7 @@
 // deleting a line by voice is the kind of thing you want to see before it
 // happens. Editing the order in the app is one tap.
 
-import { receiveIfArrived } from "../receive.js";
+import { receiveIfArrived, takeLineStockBack } from "../receive.js";
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { PurchasesDB } from "../db.js";
@@ -110,6 +110,12 @@ function registerUndos(): void {
     const id = String((ctx.args as { line_id?: unknown } | null)?.line_id ?? "").trim();
     if (!id) return { ok: false, error: "missing line_id" };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<PurchasesDB>;
+    // A line that arrived put its stock on the shelf (an add to an order that
+    // had already arrived does): take that back through the same queue first,
+    // and only drop the line once the shelf has it back, or say why not (TRUTH-09).
+    if ((await takeLineStockBack(db, ctx.orgId, id)) === "waiting") {
+      return { ok: false, error: "The stock for that line is still being taken off the shelf and the inventory did not answer just now. Nothing is lost: it keeps trying by itself, and pressing Remove again tries it right away. The line goes once the stock is off." };
+    }
     const row = await db.deleteFrom("purchases_order_items").where("id", "=", id).returning(["id", "description"]).executeTakeFirst();
     if (!row) return { ok: true, skipped: true, reason: "already gone" };
     return { ok: true, summary: `Removed the line${row.description ? ` for ${row.description}` : ""}.`, removed: row.id };

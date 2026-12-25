@@ -1,17 +1,17 @@
 // Which Bambu firmware still takes a print start over the cloud. Bambu's
 // Authorization Control refuses third-party print initiation from a firmware
 // release on; before it, the cloud broker obeys a start. The threshold is per
-// model, in ONE table. Only the P1 series is confirmed (01.08); a model with no
+// model, in ONE table, from Bambu's release notes; a model with no
 // row, a printer whose firmware is unknown, and any firmware at or after the
 // threshold stay blocked.
 
 /** The first firmware that carries the lock, by model (normalised: upper case,
- *  no spaces). Add a row only for a threshold that has been confirmed on a
- *  printer; the A1 and X1 lines arrived with the same release train but their
- *  versions are not confirmed, so they are not here and stay blocked. */
+ *  no spaces). Add a row only for a threshold Bambu's release notes give or a
+ *  printer has confirmed; the other models stay blocked. */
 export const CLOUD_START_LOCKED_FROM: Readonly<Record<string, string>> = {
-  P1P: "01.08.00.00",
-  P1S: "01.08.00.00",
+  P1P: "01.08.02.00",
+  P1S: "01.08.02.00",
+  A1: "01.05.00.00",
 };
 
 export const CONTROL_BLOCKED =

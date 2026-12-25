@@ -2,7 +2,9 @@ import { Router } from "express";
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { machinesRouter } from "./machines.js";
-import { registerMachinesResolvers } from "./resolvers.js";
+import { GONE_STATES, registerMachinesResolvers } from "./resolvers.js";
+import { unitIdsIn } from "./units.js";
+import type { MachinesDB } from "../db.js";
 import { registerMachinesActionHandlers } from "./action-handlers.js";
 import { registerMachinesWriter } from "./sync-writer.js";
 import { registerSetVersionTargetAction } from "./set-version-target-action.js";
@@ -53,6 +55,19 @@ platform().instances.registerItemCounter("machines", async (orgId, instance) => 
   const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
   const r = await sql<{ c: number }>`select count(*)::int as c from machines_machines where instance = ${instance}`.execute(db);
   return r.rows[0]?.c ?? 0;
+}, async (orgId, instance) => {
+  // The rule the page's list reads by (machines.ts): no unit of another
+  // machine, and nothing sold, lost, given away or scrapped.
+  const db = (await platform().tenants.getDb(orgId)) as Kysely<MachinesDB>;
+  const units = await unitIdsIn(db, orgId, instance);
+  const r = await db
+    .selectFrom("machines_machines")
+    .select(sql<number>`count(*)::int`.as("c"))
+    .where("instance", "=", instance)
+    .$if(units.length > 0, (q) => q.where("id", "not in", units))
+    .where(sql<boolean>`lower(coalesce(state, '')) not in (${sql.join([...GONE_STATES])})`)
+    .executeTakeFirst();
+  return r?.c ?? 0;
 });
 
 const router: Router = Router({ mergeParams: true });

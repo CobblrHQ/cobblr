@@ -32,6 +32,7 @@ export async function cameraTestDb() {
   await pg.exec(migration("0031_failure_detection.sql"));
   await pg.exec(migration("0116_failure_watch_tripped.sql"));
   await pg.exec(migration("0125_failure_watch_recent.sql"));
+  await pg.exec(migration("0130_job_idle_since.sql"));
   await pg.exec(migration("0101_printer_cameras.sql"));
   await pg.exec(migration("0124_camera_access_ask.sql"));
   await pg.exec(migration("0126_printer_reported_address.sql"));

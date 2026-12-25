@@ -16,6 +16,7 @@ import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
+import { sendPrinterControl } from "../../control-guard.js";
 import { TEMPLATE_KIND, asTemplate, postToPrinterChannel, printerSubject } from "./discord-template.js";
 import { printerTraits, scopeMatches, type PrinterTraits } from "./print-rule-scope.js";
 import { keepPost, noticeOutsidePost } from "./print-rule-posts.js";
@@ -43,7 +44,11 @@ async function runSteps(orgId: string, connectionId: string, serial: string, ste
     if ("wait_ms" in s) { await sleep(s.wait_ms); continue; }
     try {
       const driver = await bambuLanDriverFor(orgId, connectionId, serial);
-      if (driver?.runControl) await driver.runControl(serial, s.control, s.params ?? {});
+      // The same guard as the card's buttons: a step that moves or heats never reaches a printer that is printing.
+      if (!driver?.runControl) continue;
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
+      const sent = await sendPrinterControl(db, { connectionId, deviceId: serial, id: s.control, params: s.params, driver });
+      if (!sent.ok) console.warn(`[digifab] print rule step "${s.control}" (${serial}): ${sent.message}`);
     } catch {
       /* a hook step failing never blocks the rest */
     }

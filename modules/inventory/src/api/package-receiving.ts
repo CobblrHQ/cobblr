@@ -117,15 +117,18 @@ export function registerPackageReceiving() {
     if (!received.already_received) {
       await stockMoved(db, ctx.orgId, { partId: received.part_id, delta: received.quantity, newQty: received.newQty, minQty: received.minQty, reason: "Package received", ledger: false });
       if (!p.partId) await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: received.part_id });
-      // The label names who sold it and the buyer's PO, so whoever recorded the
-      // order can mark its line received without a second, manual step.
-      await platform().events.emit("inventory.package.received", {
-        orgId: ctx.orgId, receiptKey, partId: received.part_id, typeId: received.type_id, mpn: identity.trim(), manufacturer, quantity: received.quantity,
-        distributor: typeof fields.distributor === "string" ? fields.distributor : null,
-        purchaseOrder: typeof fields.purchase_order === "string" ? fields.purchase_order : null,
-        receivedBy: ctx.userId ?? null,
-      });
     }
+    // Told on every read of the label, not only the first: the package commits
+    // before this event goes out, so a restart in between would otherwise leave
+    // the order line uncounted for good. The order counts a receipt key once.
+    // The label names who sold it and the buyer's PO, so whoever recorded the
+    // order can mark its line received without a second, manual step.
+    await platform().events.emit("inventory.package.received", {
+      orgId: ctx.orgId, receiptKey, partId: received.part_id, typeId: received.type_id, mpn: identity.trim(), manufacturer, quantity: received.quantity,
+      distributor: typeof fields.distributor === "string" ? fields.distributor : null,
+      purchaseOrder: typeof fields.purchase_order === "string" ? fields.purchase_order : null,
+      receivedBy: ctx.userId ?? null,
+    });
     return { ok: true, changed: !received.already_received, data: received };
   });
 }

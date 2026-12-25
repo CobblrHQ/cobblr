@@ -54,6 +54,7 @@ import { modelWords } from "../lib/ai-chain";
 import { promptCacheWords } from "../lib/ai-prompt-cache";
 import { ModelChoiceOptions } from "../components/ModelChoiceOptions";
 import { PayloadView, usageLine } from "../components/PayloadView";
+import { HowCobbDid } from "../components/HowCobbDid";
 import { FEED_SCROLL, FEED_SCROLL_INNER } from "../lib/feed";
 import { NO_AI_HERE } from "@cobblr/platform-contract/no-ai-words";
 import { errorSentence } from "@cobblr/platform-web";
@@ -269,6 +270,7 @@ export function AiPage() {
             </div>
           </>
         )}
+        <HowCobbDid counts={summaryQ.data?.cobb} />
       </section>
 
       <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4">

@@ -13,7 +13,8 @@ export {
   type CodeModeContext,
   type CodeModeTool,
 } from "./tools.js";
-export { DEFAULT_LIMITS, runScript, type LimitName, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
+export { DEFAULT_LIMITS, runScript, headingsIn, type LimitName, type RunEvent, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
+export { mcpAnswerOf, progressTeller, RUN_META, type McpAnswer, type ProgressParams } from "./mcp-answer.js";
 export { RunLimiter, type RunLimiterOptions } from "./run-limiter.js";
 export { interfaceNameOf, kindDeclaration, toolsDeclaration } from "./declarations.js";
 

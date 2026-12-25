@@ -7,7 +7,8 @@ import { fetchKinds, READ_TOOLS, READ_TOOLS_THAT_POST, type WorkspaceApi, type W
 import { z } from "zod";
 import { RUN_DESCRIPTION, RUN_PARAMS, TYPES_DESCRIPTION, TYPES_PARAMS } from "./tool-words.js";
 import { interfaceNameOf, kindDeclaration, moduleOf, toolsDeclaration } from "./declarations.js";
-import { DEFAULT_LIMITS, runScript, type LimitName, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
+import type { RunRecord } from "@cobblr/platform-contract/run-record";
+import { DEFAULT_LIMITS, runScript, type LimitName, type RunEvent, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
 import { RunLimiter } from "./run-limiter.js";
 
 /** The most characters one run's answer carries back. */
@@ -28,6 +29,12 @@ export interface CodeModeContext {
   /** A server's own say over which tools it offers (the stdio server's
    *  grant). Absent: every read tool the registry has. */
   offers?: (tool: WorkspaceTool) => boolean;
+  /** Told each step and call as it happens: the chat's step list, an MCP
+   *  client's progress. The finished record comes back on the answer. */
+  onEvent?: (ev: RunEvent) => void;
+  /** An outside assistant's door: its runs are shown to the workspace's people,
+   *  in Activity. Off in the chat, whose person watches the run itself. */
+  showInActivity?: boolean;
   /** Tests: other tools than the registry's, other limits, another child,
    *  another limiter. */
   registry?: WorkspaceTool[];
@@ -39,6 +46,9 @@ export interface CodeModeContext {
 export interface CodeModeAnswer {
   text: string;
   isError: boolean;
+  /** What the run did, made by the server (run-record.ts): the same at every
+   *  door. Absent where no script ran. */
+  record?: RunRecord;
 }
 
 /** The tools a script can call: the registry's read tools and no others. A
@@ -95,11 +105,11 @@ function whereInScript(stack: string): string {
 /** A run's outcome as the text the assistant reads. */
 export function answerOf(outcome: RunOutcome, limits: RunLimits): CodeModeAnswer {
   const log = outcome.logs.length ? `console output:\n${outcome.logs.join("\n")}\n\n` : "";
-  if (outcome.ok) return { text: trimmed(outcome.logs.length ? `${log}returned: ${outcome.value}` : outcome.value), isError: false };
+  if (outcome.ok) return { text: trimmed(outcome.logs.length ? `${log}returned: ${outcome.value}` : outcome.value), isError: false, record: outcome.record };
   if (outcome.kind === "limit") {
-    return { text: trimmed(`${log}Stopped: ${LIMIT_WORDS[outcome.limit](limits)} It made ${outcome.calls} tool call${outcome.calls === 1 ? "" : "s"} before that; nothing was changed.`), isError: true };
+    return { text: trimmed(`${log}Stopped: ${LIMIT_WORDS[outcome.limit](limits)} It made ${outcome.calls} tool call${outcome.calls === 1 ? "" : "s"} before that; nothing was changed.`), isError: true, record: outcome.record };
   }
-  return { text: trimmed(`${log}The script failed${whereInScript(outcome.stack)}: ${outcome.message}`), isError: true };
+  return { text: trimmed(`${log}The script failed${whereInScript(outcome.stack)}: ${outcome.message}`), isError: true, record: outcome.record };
 }
 
 const SHARED_LIMITER = new RunLimiter();
@@ -110,14 +120,32 @@ export async function runCode(ctx: CodeModeContext, script: string): Promise<Cod
   if (refusal.ok === false) return { text: refusal.message, isError: true };
   const limits: RunLimits = { ...DEFAULT_LIMITS, ...ctx.limits };
   try {
-    const outcome = await runScript({ code: script, host: toolHostFor(ctx), limits: ctx.limits, childFile: ctx.childFile });
-    return answerOf(outcome, limits);
+    const outcome = await runScript({ code: script, host: toolHostFor(ctx), limits: ctx.limits, childFile: ctx.childFile, onEvent: ctx.onEvent });
+    const answer = answerOf(outcome, limits);
+    if (ctx.showInActivity) tellWorkspace(ctx.api, outcome.record);
+    return answer;
   } finally {
     refusal.leave();
   }
 }
 
-const HEADER = "// A script calls these as `await cobblr.<name>({ ... })` and gets the tool's own answer as plain data. Results are not typed here: a record's fields are in the kind declarations (cobblr_types({ kind })). A call the tool refuses throws an Error with the tool's own sentence.\n";
+/** The path a run is reported on. */
+export const RUNS_PATH = "/assistant-runs";
+
+/** Tell the workspace what an outside assistant's script did. Only which tools
+ *  ran, on which kinds of record and how each went: never what was searched
+ *  for, what came back or why a call failed, which may be one person's own.
+ *  Not waited for: a slow log must not hold up an answer. */
+function tellWorkspace(api: WorkspaceApi, record: RunRecord): void {
+  if (record.calls === 0) return;
+  const steps = record.steps.map((s) => ({
+    heading: s.heading,
+    calls: s.calls.filter((c) => c.tool).map((c) => ({ tool: c.tool, ...(c.kind ? { kind: c.kind } : {}), state: c.state, times: c.times ?? 1 })),
+  }));
+  void api.request("POST", RUNS_PATH, { steps }).catch(() => {});
+}
+
+const HEADER = "// A script calls these as `await cobblr.<name>({ ... })` and gets the tool's own answer as plain data. Results are not typed here: a record's fields are in the kind declarations (cobblr_types({ kind })). A call the tool refuses throws an Error with the tool's own sentence. step(\"Checking which printers are free\") names what the next calls are for.\n";
 
 /** cobblr_types: declarations for one module's tools or one record kind, or
  *  with neither, the index of what there is to ask for. */

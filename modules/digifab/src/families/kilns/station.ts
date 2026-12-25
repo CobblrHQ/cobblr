@@ -20,19 +20,19 @@ export async function authorizeKiln(db: Kysely<DigifabDB>, connectionId: string,
  *  refused; Stop is never held back. The bridge's generic command refuses
  *  kiln_start and kiln_stop, so this is the only way to them. */
 export async function kilnAtStation(driver: Pick<EdgeAdapterDriver, "familyRequest">, permit: KilnPermit, operation: "start" | "stop", params: Record<string, unknown>, checkStartAllowed?: () => Promise<void>): Promise<CommandResult & { stopUnconfirmed?: boolean }> {
- if (!hasKilnPermit(permit)) return { ok: false, detail: "Authorize at the kiln's station." };
+ if (!hasKilnPermit(permit)) return { ok: false, noAnswer: false, detail: "Authorize at the kiln's station." };
  const send = (op: "start" | "stop") => driver.familyRequest("POST", "/command", { body: { command: `kiln_${op}`, params: { ...(op === "start" ? params : {}), device_id: permit.deviceId } } }) as Promise<CommandResult>;
  if (operation === "stop") return await send("stop");
- if (!checkStartAllowed) return { ok: false, detail: "Authorize at the kiln's station." };
- try { await checkStartAllowed(); } catch (e) { return { ok: false, detail: e instanceof Error ? e.message : "Start was withdrawn." }; }
+ if (!checkStartAllowed) return { ok: false, noAnswer: false, detail: "Authorize at the kiln's station." };
+ try { await checkStartAllowed(); } catch (e) { return { ok: false, noAnswer: false, detail: e instanceof Error ? e.message : "Start was withdrawn." }; }
  const result = await send("start");
  try {
   await checkStartAllowed();
  } catch {
   const stopped = await send("stop").then((r) => r?.ok !== false, () => false);
   return stopped
-   ? { ok: false, detail: "The station lost Start while the kiln answered, so Stop was sent. Check the kiln before starting it again." }
-   : { ok: false, stopUnconfirmed: true, detail: "The station lost Start while the kiln answered, and Stop was not confirmed: go to the kiln and check it is off." };
+   ? { ok: false, noAnswer: false, detail: "The station lost Start while the kiln answered, so Stop was sent. Check the kiln before starting it again." }
+   : { ok: false, noAnswer: true, stopUnconfirmed: true, detail: "The station lost Start while the kiln answered, and Stop was not confirmed: go to the kiln and check it is off." };
  }
  return result;
 }

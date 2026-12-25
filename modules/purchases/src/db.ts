@@ -151,6 +151,8 @@ export interface PurchasesReceiveOutboxTable {
   next_attempt_at: Generated<Date>;
   /** Failed deliveries so far; the next waits a minute doubled this often (0019). */
   attempts: Generated<number>;
+  /** The event this row delivers: a receipt, or its way back (0021). */
+  event_name: Generated<string>;
   completed_at: Date | null;
   last_error: string | null;
   created_at: Generated<Date>;

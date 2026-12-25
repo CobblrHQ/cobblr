@@ -1,7 +1,9 @@
+import { readServerDump } from "./platform/server-dump.js";
 import { argumentRefusal } from "@cobblr/platform-contract";
 import { GateProbeStop, stopAtGate } from "./lib/gate-probe.js";
 import { observeRolePasses } from "@cobblr/platform-contract/org-roles";
 import { startRequest } from "./platform/compute-ledger.js";
+import { alreadyThere } from "./lib/already-there.js";
 import { answerServerError } from "./lib/server-error.js";
 import { tenantTeardownErrors } from "./middleware/tenant-errors.js";
 import { appliedBudget, connectionRefusals, lastConnectionRefusal } from "./db/connection-budget.js";
@@ -122,6 +124,7 @@ import { recordStreamRouter } from "./routes/record-stream.js";
 import { instancesRouter, overridesRouter } from "./routes/instances.js";
 import { navHeadingsRouter } from "./routes/nav-headings.js";
 import { discordServersRouter, discordServerCallbackRouter } from "./routes/discord-servers.js";
+import { assistantRunsRouter } from "./routes/assistant-runs.js";
 import { approvalRequestsRouter } from "./routes/approval-requests.js";
 import { recordMoveRouter } from "./routes/record-move.js";
 import { requireAuth } from "./auth/middleware.js";
@@ -383,6 +386,10 @@ export function createApp(): AppHandles {
       // the install route names it when an id is unknown (#2922).
       registry: externalRegistry(),
       catalog_bundles: listFlagshipManifests("all").length,
+      // The newest nightly database dump on a stack that makes one: its age
+      // and whether it is overdue (platform/server-dump.ts). A failing backup
+      // container used to be visible only in its own log.
+      server_dump: await readServerDump(),
       time: new Date().toISOString(),
     });
   });
@@ -613,6 +620,7 @@ export function createApp(): AppHandles {
   v1.use("/orgs/:slug/discord", discordServersRouter);
   v1.use(discordServerCallbackRouter);
   v1.use("/orgs/:slug/approval-requests", approvalRequestsRouter);
+  v1.use("/orgs/:slug/assistant-runs", assistantRunsRouter);
   v1.use("/orgs/:slug/record-move", recordMoveRouter);
   // /invites/:token + accept don't take a tenant slug — auth-only.
   v1.use(invitesRootRouter);
@@ -706,6 +714,15 @@ export function completeApp(app: Application): void {
       // the second hears what it would have heard a moment later.
       if ((err as { code?: string; constraint?: string }).code === "23505" && (err as { constraint?: string }).constraint === "users_email_key") {
         res.status(409).json({ error: { code: "email_taken", message: "That email is already registered." } });
+        return;
+      }
+      // Any other unique column: what they saved is already there, said in words
+      // for every create and rename at once (lib/already-there.ts). Kept in the
+      // log, since a clash on a column nobody types into is ours to look at.
+      const clash = alreadyThere(err);
+      if (clash) {
+        console.warn(`[cobblr-api] already there ${req.method} ${req.originalUrl}: ${(err as { constraint?: string }).constraint ?? "unique"}`);
+        res.status(409).json({ error: clash });
         return;
       }
       // A thing saved into a place that is not there, or that was deleted as

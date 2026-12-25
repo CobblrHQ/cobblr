@@ -22,10 +22,11 @@ import { requireRole } from "./util.js";
 import type { ImportDb } from "../db.js";
 import { ImportRefused, Ledger, prepareRun, SHEET_IMPORT_QUEUE, undoRun } from "../services/sheet-import.js";
 import { locationPaths } from "../services/sheet-plan.js";
-import { fetchSheetsLink, formatOf, readWorkbook, SheetReadError, MAX_FILE_BYTES } from "../services/sheet-read.js";
-import { understandWorkbook, type UnderstoodSheet } from "../services/sheet-understand.js";
+import { fetchSheetsLink, formatOf, readWorkbook, SheetReadError, MAX_FILE_BYTES, type RawSheet } from "../services/sheet-read.js";
+import { defaultDateOrder, understandWorkbook, type DateOrder, type UnderstoodSheet } from "../services/sheet-understand.js";
 import { planSheet, scoreTargets, chooseTarget, type Destination, type SheetOverrides, type SheetPlan } from "../services/sheet-plan.js";
-import { existingRecords, newCollectionTarget, workspacePicture } from "../services/sheet-workspace.js";
+import { existingRecords, exportedFrom, newCollectionTarget, workspacePicture } from "../services/sheet-workspace.js";
+import { readOwnExport } from "../services/sheet-own-export.js";
 import { nameColumnsWithAi } from "../services/sheet-ai-names.js";
 import { selfOrigin } from "@cobblr/platform-contract/self-api";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
@@ -119,7 +120,7 @@ async function readUpload(
   input: z.infer<typeof Source>,
   orgId: string,
   acceptLanguage: string | undefined,
-): Promise<{ source: "file" | "link"; filename: string; sheets: UnderstoodSheet[] }> {
+): Promise<{ source: "file" | "link"; filename: string; raws: RawSheet[]; sheets: UnderstoodSheet[]; order: DateOrder }> {
   let buf: Uint8Array;
   let filename: string;
   let source: "file" | "link";
@@ -132,7 +133,8 @@ async function readUpload(
     source = "file";
   }
   const locale = input.locale ?? acceptLanguage?.split(",")[0]?.trim();
-  return { source, filename, sheets: understandWorkbook(readWorkbook(buf, filename), { locale }) };
+  const raws = readWorkbook(buf, filename);
+  return { source, filename, raws, sheets: understandWorkbook(raws, { locale }), order: defaultDateOrder(locale) };
 }
 
 export async function understandUpload(
@@ -180,11 +182,11 @@ interface PlanCtx {
 /** Every sheet's whole plan, and the workspace it was made against: what the
  *  dry run shows and what an import carries out come from this one call. */
 async function buildPlans(input: z.infer<typeof PlanBody>, ctx: PlanCtx) {
-  const { source, filename, sheets } = await readUpload(input, ctx.orgId, ctx.acceptLanguage);
+  const { source, filename, raws, sheets, order } = await readUpload(input, ctx.orgId, ctx.acceptLanguage);
   // Heuristics first: only a sheet with no header row, and only the columns
   // its values could not name, are shown to a model (a few rows, one call).
-  for (const sheet of sheets) {
-    if (!sheet.headerless) continue;
+  const nameHeaderless = async (sheet: UnderstoodSheet) => {
+    if (!sheet.headerless) return;
     await nameColumnsWithAi(sheet, async (prompt) => {
       const r = await platform().ai.invoke({
         orgId: ctx.orgId,
@@ -195,10 +197,11 @@ async function buildPlans(input: z.infer<typeof PlanBody>, ctx: PlanCtx) {
       });
       return r.text ?? null;
     });
-  }
+  };
   const picture = await workspacePicture(ctx.orgId, ctx.token ? { base: INTERNAL_API, slug: ctx.slug, token: ctx.token } : null);
   const plans: SheetPlan[] = [];
-  for (const sheet of sheets) {
+  const viewer = { userId: ctx.userId ?? undefined, role: ctx.role ?? undefined };
+  for (const [i, sheet] of sheets.entries()) {
     const raw = input.overrides?.[sheet.name];
     const overrides: SheetOverrides = {
       ...(raw?.include !== undefined ? { include: raw.include } : {}),
@@ -211,9 +214,27 @@ async function buildPlans(input: z.infer<typeof PlanBody>, ctx: PlanCtx) {
     };
     const fresh = newCollectionTarget(sheet.name, picture.targets);
     const targets = fresh ? [...picture.targets, fresh] : picture.targets;
-    const scores = scoreTargets(sheet, filename, targets);
+    let scores = scoreTargets(sheet, filename, targets);
+    // A file exported from here is compared with what is here, not guessed at.
+    const from = await exportedFrom({ orgId: ctx.orgId, viewer, raw: raws[i]!, filename, targets: scores.map((s) => s.target), ...(overrides.target ? { wanted: overrides.target } : {}) });
+    const records = from ? await platform().entities.exportRecords(ctx.orgId, from.target.kind, viewer) : null;
+    if (from && records) {
+      const mine = readOwnExport({ raw: raws[i]!, at: from.at, records, order, chosen: overrides.columns ?? {} });
+      const plan = planSheet({
+        sheet: mine.sheet, filename, targets, locations: picture.locations, scores, own: mine.own,
+        overrides: { ...overrides, target: from.target.id, columns: { ...mine.columns, ...overrides.columns }, keep_identical_apart: true },
+      });
+      for (const c of plan.columns) if (mine.columns[c.column] && !overrides.columns?.[c.column]) c.why = `its own column in ${from.target.label}`;
+      if (!overrides.target) plan.why_target = "it was exported from there";
+      plans.push(plan);
+      continue;
+    }
+    if (sheet.headerless) {
+      await nameHeaderless(sheet);
+      scores = scoreTargets(sheet, filename, targets);
+    }
     const chosen = (overrides.target ? scores.find((s) => s.target.id === overrides.target) : undefined) ?? chooseTarget(scores);
-    const existing = chosen.target.status === "existing" ? await existingRecords(ctx.orgId, chosen.target.kind, { userId: ctx.userId ?? undefined, role: ctx.role ?? undefined }) : [];
+    const existing = chosen.target.status === "existing" ? await existingRecords(ctx.orgId, chosen.target.kind, viewer) : [];
     plans.push(planSheet({ sheet, filename, targets, locations: picture.locations, existing, overrides, scores }));
   }
   return { source, filename, plans, picture };

@@ -9,6 +9,7 @@ import "./db.js";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod";
 import { platform } from "@cobblr/platform-contract";
+import { stockWrite } from "@cobblr/platform-contract/stock-write";
 import { actionActed } from "@cobblr/platform-contract/action-result";
 import type { CellEventPage, CellState } from "@cobblr/platform-contract/robot-cell";
 import type { DigifabDB } from "../../../db.js";
@@ -222,7 +223,7 @@ async function countParts(db: Kysely<DigifabDB>, orgId: string, cell: Cell) {
     const perCycle = Number((job.definition as { parts_per_cycle?: unknown }).parts_per_cycle ?? 0);
     if (!cell.output_part_id || perCycle <= 0) { await db.updateTable("digifab_cell_jobs").set({ stock_cycles: job.cycles }).where("id", "=", job.id).execute(); continue; }
     for (let n = job.stock_cycles + 1; n <= job.cycles; n++) {
-      const added = await platform().actions.invoke("inventory:adjust-stock", { orgId, userId: job.started_by, entity: { kind: "inventory:part", id: cell.output_part_id }, args: { partId: cell.output_part_id, delta: perCycle, once: true, reason: `Cell job ${job.label || job.id.slice(0, 8)}, cycle ${n}`, sourceKind: "digifab:cell-job", sourceId: `${job.id}:${n}` }, event: { name: "digifab.cell.cycle", payload: { jobId: job.id, cycle: n }, actor: { user_id: job.started_by, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "event" } });
+      const added = await stockWrite({ orgId, userId: job.started_by, entity: { kind: "inventory:part", id: cell.output_part_id }, args: { partId: cell.output_part_id, delta: perCycle, reason: `Cell job ${job.label || job.id.slice(0, 8)}, cycle ${n}` }, key: { once: true, sourceKind: "digifab:cell-job", sourceId: `${job.id}:${n}` }, event: { name: "digifab.cell.cycle", payload: { jobId: job.id, cycle: n } } });
       if (!actionActed(added)) throw new Error(`The cell's parts for cycle ${n} were not added to stock; the next pass tries again.`);
       await db.updateTable("digifab_cell_jobs").set({ stock_cycles: n }).where("id", "=", job.id).where("stock_cycles", "=", n - 1).execute();
     }

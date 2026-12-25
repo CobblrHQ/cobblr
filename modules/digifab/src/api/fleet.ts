@@ -8,7 +8,7 @@ import { freshReadingOf, markBedClear, readBedFor, recordPartsFor, runClearThisB
 import { machineHoldRefusal } from "../core/holds.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
-import { checkedParams, controlRefusal, movesOrHeats, recordStopOnJob } from "../control-guard.js";
+import { CONTROL_UNKNOWN_NOTE, recordStopOnJob, sendPrinterControl } from "../control-guard.js";
 import { DriverSaid, plainDriverError } from "../job-truth.js";
 import { CAMERA_UNREACHABLE } from "./driver-said.js";
 import { runBench } from "../bench.js";
@@ -34,7 +34,7 @@ import { platform } from "@cobblr/platform-contract";
 import { tenantDb, tenantContext, sessionUser } from "../db.js";
 import { asyncHandler, requireRole } from "./util.js";
 import { putSnapshot, getSnapshot, freshSnapshotKeys } from "../snapshot-store.js";
-import { managerName, buildDriverById, runControlWithCloudFallback, recordJobOutcome } from "../jobs-core.js";
+import { managerName, buildDriverById, recordJobOutcome } from "../jobs-core.js";
 import { familyOneGrab, familyOutcome } from "../core/families.js";
 import { ReviewRequired } from "../drivers/job-review.js";
 import { openObservedPrints, outsidePrintOf, isPrintingNow } from "../outside-print.js";
@@ -186,7 +186,7 @@ fleetRouter.get(
     // AI failure-watch state per device (one query for the whole floor).
     const failureRows = await db
       .selectFrom("digifab_failure_watch")
-      .select(["connection_id", "device_id", "score", "paused_at", "pause_failed_at", "watch_at"])
+      .select(["connection_id", "device_id", "score", "paused_at", "pause_seen_at", "pause_failed_at", "watch_at"])
       .execute();
     // Printers an external detector owns — Cobblr stands down its camera pull for
     // them (the detector handles detection); one query for the whole floor.
@@ -317,7 +317,7 @@ fleetRouter.get(
                 ? { reason: att.reason, since: att.created_at, plate_qty: att.job_id ? (plateQty.get(att.job_id) ?? null) : null }
                 : null,
               // AI failure watch: live score while printing + whether it auto-paused.
-              failure: fw && (fw.watch_at || fw.paused_at) ? { score: Number(fw.score), watching: !!fw.watch_at, paused: !!fw.paused_at, pause_failed: !!fw.pause_failed_at && !fw.paused_at } : null,
+              failure: fw && (fw.watch_at || fw.paused_at) ? { score: Number(fw.score), watching: !!fw.watch_at, paused: !!fw.pause_seen_at, pause_failed: !!fw.pause_failed_at && !fw.paused_at } : null,
               active_job: job
                 ? { id: job.id, file_ref: job.file_ref, metadata: job.metadata, status: job.status, progress: job.progress, priority: job.priority, attempts: job.attempts, max_attempts: job.max_attempts, eta_sec: job.eta_sec }
                 : null,
@@ -844,32 +844,20 @@ fleetRouter.post(
     const own = await familyControlFor(driver, parsed.data.id);
     if (driver && own) {
       const result = await own.run(tenantDb(req), orgId, driver, req.params.deviceId!, parsed.data.id, parsed.data.params ?? {}, req.params.connectionId!);
-      if (!result.ok) return void res.status(502).json({ error: { code: "control_failed", message: result.detail } });
-      await recordStopOnJob(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id });
+      await recordStopOnJob(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id, result });
+      if (!result.ok) return void res.status(502).json({ error: result.noAnswer ? { code: "control_unknown", message: `${result.detail ?? "The machine did not answer."} ${CONTROL_UNKNOWN_NOTE}` } : { code: "control_failed", message: result.detail } });
       return void res.json(result);
     }
-    if (!driver?.runControl) return void res.status(501).json({ error: { code: "unsupported", message: "this printer can't be controlled here" } });
-    let controlParams = parsed.data.params ?? {};
-    const def = (await Promise.resolve(driver.listControls?.(req.params.deviceId!)).catch(() => undefined))?.find((c) => c.id === parsed.data.id);
-    if (movesOrHeats(parsed.data.id, def)) {
-      const checked = checkedParams(parsed.data.id, controlParams, def);
-      if (!checked.ok) return void res.status(400).json({ error: { code: "bad_control_value", message: checked.message } });
-      controlParams = checked.params;
-      const refused = await controlRefusal(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id, driver });
-      if (refused) return void res.status(409).json({ error: { code: "printer_not_idle", message: refused } });
-    }
-    const r = await runControlWithCloudFallback({
-      primary: driver,
-      lanPrimary: !!lan,
+    const r = await sendPrinterControl(tenantDb(req), {
+      connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id, params: parsed.data.params, driver, lanPrimary: !!lan,
       buildCloud: () => buildDriverById(tenantDb(req), orgId, req.params.connectionId!),
-      deviceId: req.params.deviceId!,
-      id: parsed.data.id,
-      params: controlParams,
       onFallback: (detail) =>
         console.warn(`[digifab] control "${parsed.data.id}" — LAN/bridge failed (${detail ?? "?"}); sent via cloud instead`),
     });
-    if (!r.ok) return void res.status(502).json({ error: { code: "control_failed", message: r.detail ?? "command not accepted by the printer" } });
-    await recordStopOnJob(tenantDb(req), { connectionId: req.params.connectionId!, deviceId: req.params.deviceId!, id: parsed.data.id });
+    if (!r.ok) {
+      const status = { unsupported: 501, bad_control_value: 400, printer_not_idle: 409, control_failed: 502, control_unknown: 502 }[r.code];
+      return void res.status(status).json({ error: { code: r.code, message: r.message } });
+    }
     res.json({ ok: true, ref: r.ref });
   }),
 );

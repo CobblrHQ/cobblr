@@ -34,6 +34,7 @@ import { BundleDetailModal } from "./BundleDetailModalLazy";
 import { BundleSection, BundleTile, splitCatalog } from "./BundleBrowse";
 import { AiOffNotice, useAiStatus } from "./AiStatusNotice";
 import { FirstScanCard } from "./FirstScanCard";
+import { useFirstRunQuiet } from "../lib/workspaceContent";
 import { isSandboxSession } from "../lib/sandbox-session";
 import { DEMO_BARCODE } from "../lib/demo-barcode";
 import { useIsTouch } from "../lib/useIsTouch";
@@ -178,6 +179,7 @@ export function WhatToDoPanel({
   const navigate = useNavigate();
   const qc = useQueryClient();
   const aiStatus = useAiStatus();
+  const firstRunQuiet = useFirstRunQuiet(slug);
   // Capture-first funnel: the building-blocks / all-trackers columns stay
   // hidden until asked for, so the first screen is one question + capture +
   // a short tracker strip (launch-simplification.md §4).
@@ -687,6 +689,7 @@ export function WhatToDoPanel({
           {captures.length > 1 ? <button type="button" aria-expanded={open} aria-controls={`captures-${it.id}`} aria-label={`${open ? "Collapse" : "Expand"} ${title}`} onClick={() => setExpanded(prev => { const next = new Set(prev); if (open) next.delete(it.id); else next.add(it.id); return next; })} className="flex w-full min-w-0 items-center gap-1 text-left text-sm font-medium text-content hover:text-accent">
             <span className="line-clamp-2 min-w-0 break-words sm:line-clamp-1">{name}</span><span className="shrink-0"> ×{captures.length}</span>{open ? <ChevronUp size={12} className="shrink-0" /> : <ChevronDown size={12} className="shrink-0" />}
           </button> : <Link to={`/scan?item=${it.id}`} data-testid="captured-item-link" className="line-clamp-2 break-words sm:line-clamp-1 text-sm font-medium text-content hover:text-accent">{name}</Link>}
+          {captures.length === 1 && (it.suggested_candidates?.[0]?.quantity ?? 1) > 1 && <span data-testid="capture-quantity" className="mt-1 mr-1 inline-block rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted dark:bg-slate-800">{it.suggested_candidates![0]!.quantity} of them</span>}
           {label !== headerLabel && <span data-testid="capture-destination" className="mt-1 inline-block max-w-full truncate rounded bg-subtle px-1.5 py-0.5 text-[11px] text-muted dark:bg-slate-800">{label}</span>}
           {enriching && <span data-testid="captured-item-progress" className="block truncate text-[11px] text-faint">{d ? "still filling in…" : it.suggested_name ? "looking it up…" : "finding a home…"}</span>}
         </div>
@@ -750,9 +753,11 @@ export function WhatToDoPanel({
       {/* One line, and it can be put away: four lines of it led the first
           screen, before anything to do (#7199). A reason with its own
           sentence (no AI on this plan, switched off) still says it whole. */}
-      <AiOffNotice status={aiStatus} compact dismissible={`cobblr:ai-notice-hidden:${slug}`} ctaLabel={"Connect AI for the builder and Cobb \u2192"}>
-        <strong>{aiStatus?.identify_available ? "Scanning and identifying work now" : "Scanning works now"}</strong>{" · "}
-      </AiOffNotice>
+      {!firstRunQuiet && (
+        <AiOffNotice status={aiStatus} compact dismissible={`cobblr:ai-notice-hidden:${slug}`} ctaLabel={"Connect AI for the builder and Cobb \u2192"}>
+          <strong>{aiStatus?.identify_available ? "Scanning and identifying work now" : "Scanning works now"}</strong>{" · "}
+        </AiOffNotice>
+      )}
       {showBody && (<>
       {/* Capture-first: the reactive add/capture surface is the hero and the
           whole compact panel. Everything else (ready-made setups, the AI

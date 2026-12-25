@@ -5,8 +5,9 @@
 // build step or the parent's type loader.
 //
 // What the script can reach is what QuickJS has and nothing the host adds
-// except two functions, kept in a closure the script cannot name: one that
-// asks the parent to call a tool, one that records a console line. There is no
+// except three functions, kept in a closure the script cannot name: one that
+// asks the parent to call a tool, one that records a console line, one that
+// opens a step (a heading, which the parent checks and cuts). There is no
 // process, no require, no fetch, no import; the file system and the network
 // are not in QuickJS at all.
 //
@@ -19,6 +20,11 @@
 // builds (debug and asyncify among them) and eight megabytes the image would hold.
 import variant from "@jitl/quickjs-wasmfile-release-sync";
 import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
+
+// The most steps, and characters of one, that leave the sandbox. The parent
+// holds its own smaller limits (platform-contract run-record.ts).
+const STEPS_SENT_MAX = 60;
+const STEP_CHARS_SENT_MAX = 400;
 
 const send = (m) => new Promise((resolve) => process.send(m, () => resolve()));
 
@@ -100,6 +106,16 @@ async function run(m) {
   ctx.setProp(ctx.global, "__log", logFn);
   logFn.dispose();
 
+  // Counted and cut out here, not in the prelude: a script can change what
+  // its own strings do, and must not turn a heading into megabytes.
+  let stepsSent = 0;
+  const stepFn = ctx.newFunction("__step", (textH) => {
+    if (++stepsSent > STEPS_SENT_MAX) return;
+    process.send({ t: "step", text: ctx.getString(textH).slice(0, STEP_CHARS_SENT_MAX) });
+  });
+  ctx.setProp(ctx.global, "__step", stepFn);
+  stepFn.dispose();
+
   process.on("message", (r) => {
     if (!r || r.t !== "result") return;
     const deferred = pending.get(r.id);
@@ -122,14 +138,18 @@ async function run(m) {
     (() => {
       const call = globalThis.__call;
       const log = globalThis.__log;
+      const step = globalThis.__step;
       delete globalThis.__call;
       delete globalThis.__log;
+      delete globalThis.__step;
       const show = (x) => {
         if (typeof x === "string") return x;
         try { const s = JSON.stringify(x); return s === undefined ? String(x) : s; } catch (e) { return String(x); }
       };
       const say = (...a) => { log(a.map(show).join(" ")); };
       globalThis.console = Object.freeze({ log: say, info: say, warn: say, error: say, debug: say });
+      const open = (text) => { if (typeof text === "string") step(text); };
+      Object.defineProperty(globalThis, "step", { value: Object.freeze(open), enumerable: true });
       const cobblr = {};
       for (const name of ${JSON.stringify(tools)}) {
         cobblr[name] = async (args) => {

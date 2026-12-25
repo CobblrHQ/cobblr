@@ -43,6 +43,11 @@ export const BOOKKEEPING_BAG_KEYS: ReadonlySet<string> = new Set(["origin_ref", 
 /** True for a field no person sees or edits as such (INTERNAL_FIELDS). */
 export const isInternalField = (field: string): boolean => INTERNAL_FIELDS.has(field);
 
+/** Bag keys the platform works out again whenever a count changes: the lots
+ *  under it. Beside a new count they are the same change, so only the count is
+ *  told; lots changed on their own are. */
+const FOLLOWS_THE_COUNT: ReadonlySet<string> = new Set(["batches"]);
+
 const bagOf = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 const same = (a: unknown, b: unknown): boolean => {
@@ -69,9 +74,11 @@ export function changesOf(before: unknown, patch: unknown): ActivityChange[] {
     if (!same(was[field], to)) out.push({ field, from: plain(was[field]), to: plain(to) });
   }
   const wasBag = bagOf(was.metadata);
+  const counted = out.some((c) => c.field === "qty");
   for (const key of ["metadata", "fields"]) {
     for (const [field, to] of Object.entries(bagOf(now[key]))) {
       if (to === undefined || BOOKKEEPING_BAG_KEYS.has(field)) continue;
+      if (counted && FOLLOWS_THE_COUNT.has(field)) continue;
       if (!same(wasBag[field], to)) out.push({ field, custom: true, from: plain(wasBag[field]), to: plain(to) });
     }
   }

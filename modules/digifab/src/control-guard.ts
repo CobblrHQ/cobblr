@@ -4,7 +4,8 @@
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "./db.js";
 import { machineHoldRefusal } from "./core/holds.js";
-import type { ControlDef, MachineDriver } from "./drivers/types.js";
+import type { CommandResult, ControlDef, MachineDriver } from "./drivers/types.js";
+import { runControlWithCloudFallback } from "./jobs-core.js";
 import { isStopControl } from "./motion-gate.js";
 import { classify } from "./state.js";
 
@@ -53,12 +54,48 @@ export async function controlRefusal(db: Kysely<DigifabDB>, args: { connectionId
   return "Cobblr cannot tell that this printer is idle, so it will not move or heat it. Check the printer and try again.";
 }
 
+/** The controls that end a print, under every name a driver gives them. */
+const ENDS_A_PRINT: ReadonlySet<string> = new Set(["stop", "cancel", "abort"]);
+
 /** A Stop pressed on the floor ends the job running there: the job learns the stop was Cobblr's own, so a printer that reports a
- *  stopped print as failed (a Bambu does) reads as cancelled, not as a failure to retry onto the same plate. Only a stop that
- *  the machine accepted; a pause is not one. */
-export async function recordStopOnJob(db: Kysely<DigifabDB>, args: { connectionId: string; deviceId: string; id: string }): Promise<void> {
-  if (args.id !== "stop" && args.id !== "abort") return;
+ *  stopped print as failed (a Bambu does) reads as cancelled, not as a failure to retry onto the same plate. A stop the printer
+ *  refused is not recorded; one nobody answered is, because it may have arrived. It says only that a stop was ASKED: the job is
+ *  cancelled when the printer says it stopped, and completed when the printer finished the print first (job-truth.ts). */
+export async function recordStopOnJob(db: Kysely<DigifabDB>, args: { connectionId: string; deviceId: string; id: string; result: CommandResult }): Promise<void> {
+  if (!ENDS_A_PRINT.has(args.id) || (!args.result.ok && !args.result.noAnswer)) return;
   await db.updateTable("digifab_jobs").set({ cancel_requested_at: new Date(), updated_at: new Date() })
     .where("connection_id", "=", args.connectionId).where("target_device", "=", args.deviceId)
     .where("status", "in", ["sent", "printing", "paused"]).where("cancel_requested_at", "is", null).execute();
+}
+
+export type ControlSent =
+  | { ok: true; ref?: string }
+  | { ok: false; code: "unsupported" | "bad_control_value" | "printer_not_idle" | "control_failed" | "control_unknown"; message: string };
+
+/** What a person reads when a command got no answer. */
+export const CONTROL_UNKNOWN_NOTE = "The printer did not answer, so the command may have run. Look at the printer before sending it again.";
+
+/** THE ONE WAY a printer is sent a control: the card's buttons, a print-update rule's steps, anything later. It checks the values,
+ *  reads the printer fresh before a move or a heat, lets a stop or a pause through whatever the printer is doing, and says
+ *  which of the three results came back. every-door-that-sends-a-control-asks-the-guard.test.ts holds the callers to it. */
+export async function sendPrinterControl(db: Kysely<DigifabDB>, args: { connectionId: string; deviceId: string; id: string; params?: Record<string, unknown>; driver: MachineDriver | null; lanPrimary?: boolean; buildCloud?: () => Promise<MachineDriver | null>; onFallback?: (detail: string | undefined) => void }): Promise<ControlSent> {
+  const { connectionId, deviceId, id, driver } = args;
+  if (!driver?.runControl) return { ok: false, code: "unsupported", message: "this printer can't be controlled here" };
+  let params = args.params ?? {};
+  // A stop or a pause is sent at once: no reading, no list of controls, nothing in front of it that can be slow or fail.
+  if (!isStopControl(id)) {
+    const def = (await Promise.resolve(driver.listControls?.(deviceId)).catch(() => undefined))?.find((c) => c.id === id);
+    if (movesOrHeats(id, def)) {
+      const checked = checkedParams(id, params, def);
+      if (!checked.ok) return { ok: false, code: "bad_control_value", message: checked.message };
+      params = checked.params;
+      const refused = await controlRefusal(db, { connectionId, deviceId, id, driver });
+      if (refused) return { ok: false, code: "printer_not_idle", message: refused };
+    }
+  }
+  const result = await runControlWithCloudFallback({ primary: driver, lanPrimary: args.lanPrimary === true, buildCloud: args.buildCloud ?? (async () => null), deviceId, id, params, onFallback: args.onFallback });
+  await recordStopOnJob(db, { connectionId, deviceId, id, result });
+  if (result.ok) return { ok: true, ...(result.ref ? { ref: result.ref } : {}) };
+  if (result.noAnswer) return { ok: false, code: "control_unknown", message: CONTROL_UNKNOWN_NOTE };
+  return { ok: false, code: "control_failed", message: result.detail ?? "command not accepted by the printer" };
 }

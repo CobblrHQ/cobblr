@@ -14,8 +14,8 @@ import { localMinuteOfDay } from "./delivery-windows.js";
 import { countOf } from "@cobblr/platform-contract/plural";
 const RANK: Record<NotificationPriority, number> = { low: 0, normal: 1, high: 2, urgent: 3 };
 
-/** A new device's threshold: the phone buzzes for what is actionable, and the
- *  bell keeps the rest (the owner's standing rule). */
+/** A device's threshold unless the person chose another. Whatever would have been a Discord message reaches the
+ *  phone as well (notifications.ts, #10065), so this is what people without Discord get. */
 export const DEFAULT_PUSH_MIN_PRIORITY: NotificationPriority = "high";
 
 export interface PushSettings {
@@ -23,6 +23,10 @@ export interface PushSettings {
   quiet_start_minute: number | null;
   quiet_end_minute: number | null;
   timezone: string;
+  /** The person picked the threshold: then it alone says what the phone gets. */
+  chosen?: boolean;
+  /** Discord messages too, for what the phone accepted. */
+  discord_too?: boolean;
 }
 
 export const DEFAULT_PUSH_SETTINGS: PushSettings = {
@@ -64,7 +68,7 @@ export function pushTtlSec(priority: NotificationPriority): number {
 }
 
 /** The fields a push carries, and no others. A test holds the builder to it. */
-export const PUSH_PAYLOAD_FIELDS = ["id", "title", "body", "url", "tag", "badge", "priority"] as const;
+export const PUSH_PAYLOAD_FIELDS = ["id", "title", "body", "url", "tag", "badge", "priority", "button"] as const;
 export type PushPayload = { [K in (typeof PUSH_PAYLOAD_FIELDS)[number]]: K extends "badge" ? number | null : string };
 
 /** The line a private notification shows instead of its own words. */
@@ -96,6 +100,8 @@ export interface PushSource {
   title: string;
   /** The person's unread count, for the Home Screen badge. */
   unread: number | null;
+  /** The message asks something: the push offers a button to the page that answers. */
+  asks?: boolean;
   /** A digest of several: one push, no single link. */
   digestCount?: number;
 }
@@ -113,5 +119,7 @@ export function buildPushPayload(src: PushSource): PushPayload {
     tag: digest ? "cobblr-digest" : `cobblr-${src.notificationId}`,
     badge: src.unread,
     priority: src.priority,
+    // It opens the page; a push cannot answer by itself (no sign-in there), so it is never named after an answer.
+    button: src.asks && !digest ? "Answer" : "",
   };
 }

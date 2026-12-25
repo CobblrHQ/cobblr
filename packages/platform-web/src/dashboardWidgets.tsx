@@ -23,6 +23,8 @@ export interface DashboardInstance {
   is_default: boolean;
   /** Primary-item count for this instance; null/undefined if the module reports none. */
   item_count?: number | null;
+  /** How many it holds, archived, sold and lost ones included. */
+  held_count?: number | null;
   /** This instance is a TYPE collection shown together with the collection of
    *  its things (Filament Types + Spools): one tile for both, labelled
    *  `label`, counting both. The child collection gets no tile of its own. */

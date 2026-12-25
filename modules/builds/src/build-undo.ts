@@ -5,11 +5,12 @@
 
 export interface BuildUndoStep {
   action_id: "builds:reverse-one";
-  args: { build_id: string; qty: number };
+  args: { build_id: string; qty: number; run_id?: string };
   entity_kind: "builds:build";
   entity_id: string;
 }
 
-export function buildUndoStep(buildId: string, qty: number, entityId: string = buildId): BuildUndoStep {
-  return { action_id: "builds:reverse-one", args: { build_id: buildId, qty }, entity_kind: "builds:build", entity_id: entityId };
+/** The Undo names the run it takes back: a later run of the same build is not its to undo. */
+export function buildUndoStep(buildId: string, qty: number, entityId: string = buildId, runId?: string): BuildUndoStep {
+  return { action_id: "builds:reverse-one", args: { build_id: buildId, qty, ...(runId ? { run_id: runId } : {}) }, entity_kind: "builds:build", entity_id: entityId };
 }

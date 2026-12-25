@@ -21,6 +21,8 @@ import type {
   SubmitResult,
   UploadResult,
 } from "./types.js";
+import { refusedCommand, unansweredCommand } from "./types.js";
+import { answerOfStatus, commandFailed } from "../start-outcome.js";
 
 // Known control ids → their UI shape. A manifest command whose name matches gets
 // the right label/grouping; any OTHER command shows as a generic action button
@@ -35,7 +37,8 @@ const KNOWN_CONTROLS: Record<string, ControlDef> = {
   light_off: { id: "light_off", label: "Light off", kind: "action", group: "accessory" },
 };
 import type { DriverManifest } from "./manifest.js";
-import { statusFromModel } from "./rrf-object-model.js";
+import { DriverSaid } from "../job-truth.js";
+import { oldStatus, statusFromModel, stoppedInWords } from "./rrf-object-model.js";
 import { machineFetch } from "./machine-fetch.js";
 import { frameFromAddress } from "../camera-frame.js";
 import { REQUEST_TIMEOUT_MS, uploadTimeoutMs } from "./timeouts.js";
@@ -50,7 +53,15 @@ const CAMERA_MISSING_MS = 2 * 60_000;
 const cameraAddresses = new Map<string, { at: number; url: string | null }>();
 const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\]|0\.0\.0\.0)$/i;
 
+/** How long a command waits for the state its `first` asks for: a print pauses when the moves already queued are done. */
+const FIRST_LIMIT_MS = 25_000;
+/** Duets whose last print was cut short, by address, until they print again. A board says it once, and whoever reads it
+ *  first (a command, or the job's status) may not be the one who needs it. */
+const cutShort = new Set<string>();
+type CommandFirst = NonNullable<NonNullable<DriverManifest["commands"]>[string]["first"]>;
+
 const JOB_STATES = new Set<JobState>([
+  "idle",
   "queued", "printing", "paused", "completed", "failed", "cancelled", "awaiting-assignment", "unknown",
 ]);
 
@@ -144,6 +155,11 @@ export class DeclarativeDriver implements MachineDriver {
   private async json(method: string, path: string, init?: RequestInit, timeoutMs?: number): Promise<unknown> {
     const model = await this.fromObjectModel(method, path);
     if (model) return model;
+    if (this.manifest.objectModel === "rrf" && path.startsWith(`${this.base}/rr_status?`)) {
+      const res = await this.req(method, path, init, timeoutMs);
+      if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      return oldStatus(await res.json().catch(() => null));
+    }
     const res = await this.req(method, path, init, timeoutMs);
     if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
     return res.status === 204 ? null : res.json().catch(() => null);
@@ -287,6 +303,8 @@ export class DeclarativeDriver implements MachineDriver {
   private deviceState(spec: DriverManifest["listDevices"]["map"]["state"], d: unknown): string | null {
     if (!spec) return null;
     if (typeof spec === "string") return this.extract(spec, d);
+    const over = spec.over && spec.over.map[this.extract(spec.over.from, d)];
+    if (over) return over;
     const word = this.extract(spec.from, d);
     return spec.map[word] ?? word;
   }
@@ -335,10 +353,13 @@ export class DeclarativeDriver implements MachineDriver {
     if (!m) throw new Error("this driver has no submit step (actuator-only manifest)");
     // For raw-upload managers the "fileId" IS the filename, so expose both.
     const vars = { fileId: args.fileId, filename: args.fileId, deviceId: args.deviceId ?? "", tag: args.tag ?? "" };
+    if (this.manifest.reply) await this.replied().catch(() => ""); // an answer to something older
     const data = await this.json(m.method, this.path(m.path, vars), {
       headers: m.body ? { "content-type": "application/json" } : {},
       body: m.body ? JSON.stringify(this.fillBody(m.body, vars)) : undefined,
     });
+    const refused = await this.refusal();
+    if (refused) throw new DriverSaid(422, refused);
     const jobId = this.extract(m.result.jobId, data, vars) || null;
     const queued = m.result.queued ? this.extract(m.result.queued, data, vars) === "true" : !!jobId;
     return { jobId, deviceId: args.deviceId ?? null, queued, status: queued ? "queued" : "awaiting-assignment" };
@@ -351,7 +372,9 @@ export class DeclarativeDriver implements MachineDriver {
     let upstream: string;
     let progressStr: string | null = null;
     let message: string | null = null;
+    let fileName: string | null = null;
     let raw: unknown;
+    let over: string | undefined;
     if (m.parse === "text") {
       // Plain-text status (GRBL `<Idle|MPos:..>` etc.): `from`/`progress` are
       // REGEXES; use the first capture group against the raw body.
@@ -367,8 +390,17 @@ export class DeclarativeDriver implements MachineDriver {
       upstream = this.extract(m.result.state.from, data, { jobId });
       if (m.result.progress) progressStr = this.extract(m.result.progress, data, { jobId });
       if (m.result.message) message = this.extract(m.result.message, data, { jobId }) || null;
+      if (m.result.file) fileName = this.extract(m.result.file, data, { jobId }) || null;
+      if (this.manifest.objectModel === "rrf") {
+        if (upstream !== "I") cutShort.delete(this.base);
+        else if (!progressStr) await this.replied().catch(() => "");
+        if (cutShort.has(this.base)) progressStr = "0";
+      }
+      const o = m.result.state.over;
+      over = o && o.map[this.extract(o.from, data, { jobId })];
+      if (over && o?.message) message = this.extract(o.message, data, { jobId }) || message;
     }
-    const mapped = m.result.state.map[upstream] ?? "unknown";
+    const mapped = over ?? m.result.state.map[upstream] ?? "unknown";
     const state = (JOB_STATES.has(mapped as JobState) ? mapped : "unknown") as JobState;
     let progress: number | null = null;
     if (progressStr != null && progressStr !== "") {
@@ -376,7 +408,7 @@ export class DeclarativeDriver implements MachineDriver {
       const scale = m.result.progressScale;
       if (Number.isFinite(p)) progress = scale === 100 ? p / 100 : scale === 1 ? p : p > 1 ? p / 100 : p;
     }
-    return { jobId, state, progress, message, deviceId: null, raw };
+    return { jobId, state, progress, message, fileName, deviceId: null, raw };
   }
 
   // ── ActuatorDriver (the command-and-forget shape) ────────────────────────
@@ -385,7 +417,7 @@ export class DeclarativeDriver implements MachineDriver {
    *  the command's params (the wire's per-entity args). No file, no job. */
   async runCommand(command: string, params: Record<string, unknown>): Promise<CommandResult> {
     const c = this.manifest.commands?.[command];
-    if (!c) return { ok: false, detail: `unknown command "${command}"` };
+    if (!c) return { ok: false, noAnswer: false, detail: `unknown command "${command}"` };
     const vars: Record<string, string> = {};
     for (const [k, v] of Object.entries(params)) vars[k] = v == null ? "" : String(v);
     try {
@@ -393,25 +425,65 @@ export class DeclarativeDriver implements MachineDriver {
         const data = await this.json(c.resolve.method, this.path(c.resolve.path, vars));
         for (const [k, expr] of Object.entries(c.resolve.vars)) {
           const v = this.extract(expr, data, vars);
-          if (!v) return { ok: false, detail: `the manager reported no ${k} to ${command}` };
+          if (!v) return { ok: false, noAnswer: false, detail: `the manager reported no ${k} to ${command}` };
           vars[k] = v;
         }
       }
     } catch (e) {
-      return { ok: false, detail: (e as Error).message };
+      return refusedCommand((e as Error).message);
     }
     const url = this.path(c.path, vars);
     try {
+      if (c.first) {
+        const stopped = await this.bringTo(c.first, vars);
+        if (stopped) return stopped;
+      }
+      if (this.manifest.reply) await this.replied().catch(() => ""); // an answer to something older
       const res = await this.req(c.method, url, {
         headers: c.body ? { "content-type": "application/json" } : {},
         body: c.body ? JSON.stringify(this.fillBody(c.body, vars)) : undefined,
       });
-      return res.ok
-        ? { ok: true, ref: `${c.method} ${url}` }
-        : { ok: false, detail: `status ${res.status}` };
+      if (!res.ok) return answerOfStatus(res.status) === "unknown" ? unansweredCommand(`status ${res.status}`) : refusedCommand(`status ${res.status}`);
+      const refused = await this.refusal();
+      return refused ? refusedCommand(refused) : { ok: true, ref: `${c.method} ${url}` };
     } catch (e) {
-      return { ok: false, detail: (e as Error).message };
+      return commandFailed(e);
     }
+  }
+
+  private async replied(): Promise<string> {
+    const res = await this.req("GET", this.path(this.manifest.reply!.path));
+    const said = res.ok ? (await res.text()).trim() : "";
+    if (this.manifest.objectModel === "rrf" && stoppedInWords(said)) cutShort.add(this.base);
+    return said;
+  }
+
+  /** Why the manager refused the command just sent, or null. One that works says nothing, or only when it is over (a long
+   *  move), so silence is not waited for long. */
+  private async refusal(): Promise<string | null> {
+    if (!this.manifest.reply) return null;
+    for (let i = 0; i < 5; i++) {
+      const said = await this.replied().catch(() => "");
+      const why = new RegExp(this.manifest.reply.error, "m").exec(said)?.[1];
+      if (why) return why.trim().slice(0, 240);
+      if (said) return null;
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    return null;
+  }
+
+  /** Carry out a command's `first`. Null when the command can go; else what to answer instead of sending it. */
+  private async bringTo(first: CommandFirst, vars: Record<string, string>): Promise<CommandResult | null> {
+    const state = async () => this.extract(first.state.from, await this.json(first.state.method, this.path(first.state.path, vars)));
+    let now = await state();
+    if (!first.when.includes(now)) return null;
+    const res = await this.req(first.method, this.path(first.path, vars));
+    if (!res.ok) return answerOfStatus(res.status) === "unknown" ? unansweredCommand(`status ${res.status}`) : refusedCommand(`status ${res.status}`);
+    for (const end = Date.now() + FIRST_LIMIT_MS; !first.until.includes(now); now = await state()) {
+      if (Date.now() > end) return refusedCommand(first.otherwise); // the command itself was never sent
+      await new Promise((r) => setTimeout(r, 400));
+    }
+    return null;
   }
 
   // The controls a declarative manager exposes ARE its manifest commands — so a

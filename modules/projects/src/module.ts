@@ -18,6 +18,7 @@ export default defineModule({
     "Projects and their tasks, with what each task is waiting for.",
   icon: "layers",
   band: "stock",
+  firstStarts: ["shop"],
   instanceability: "multi",
 
   schema: {

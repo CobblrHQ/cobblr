@@ -1,5 +1,5 @@
 import { lentPrinterRefusal } from "./lent-machines.js";
-import { bedReports, claimBedForStart, recordPrintEnded, withdrawStart } from "./bed-state.js";
+import { bedFoundFull, bedReports, claimBedForStart, clearedSinceLastEnd, recordPrintEnded, withdrawStart } from "./bed-state.js";
 import { CHECK_PRINTER_NOTE, refusalOf, refusedStart } from "./start-outcome.js";
 import { autoClearWhereEnabled } from "./bed-clear-procedure.js";
 import {verifyLargePrint} from "./large-format/service.js";
@@ -9,7 +9,9 @@ import { verifyCutterPlan } from "./cutter-plans.js";
 // polling a job's status. No express dependency, so both the HTTP route
 // and the core-queue poll worker use the same code.
 
-import { interpretReport, plainDriverError, unreachablePlan, POLL_MS } from "./job-truth.js";
+import { followsPrinter, otherPrintOn, SAY_HOW_IT_ENDED, statusFromPrinter } from "./follow-by-printer.js";
+import { followOtherPrint } from "./observed-end.js";
+import { interpretReport, plainDriverError, unreachablePlan, POLL_MS, BedNotClear } from "./job-truth.js";
 import { persistResinStart } from "./resin-start.js";
 import { enqueuePoll } from "./poll-worker.js";
 import { extractPlateMetadata } from "./library/extract-metadata.js";
@@ -159,7 +161,7 @@ export async function markJobTerminal(
     const r = await trx
       .updateTable("digifab_jobs")
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      .set({ status, updated_at: new Date(), start_unknown_at: null, ...extra } as any)
+      .set({ status, updated_at: new Date(), start_unknown_at: null, idle_since: null, ...extra } as any)
       .where("id", "=", prev.id)
       .where("status", "not in", [...TERMINAL])
       .executeTakeFirst();
@@ -381,6 +383,11 @@ export function buildEdgeRelay(
   };
 }
 
+/** Ask for a poll after an unanswered start. A queue that is down must not turn "nobody knows" into "the send failed": the job list asks again. */
+async function pollSoon(orgId: string, jobId: string): Promise<void> {
+  try { await enqueuePoll(orgId, jobId); } catch (e) { console.warn(`[digifab] poll of job ${jobId} not scheduled:`, (e as Error).message); }
+}
+
 /** Poll one job: getJobStatus → persist → emit on terminal. Returns the
  *  new status + whether it's terminal (so the worker stops re-enqueuing) +
  *  the driver-appropriate re-poll interval. */
@@ -403,11 +410,14 @@ export async function pollJob(
     if (job.material_pending) await requireFamilyPrinting().drawCompleted(db, orgId, job);
     return { status: job.status, terminal: true, intervalMs: 0 };
   }
-  if (!job.remote_job_id || !job.connection_id) return null;
+  // A print with no id of its own (a start nobody answered, a manager that named none) is followed by what its printer reads.
+  const byPrinter = followsPrinter(job);
+  if ((!job.remote_job_id && !byPrinter) || !job.connection_id) return null;
   const conn = await platform().devices.connections().getInternal(orgId, job.connection_id);
   const { intervalMs, fast } = pollTuning(conn ?? null);
   const driver = await buildDriverById(db, orgId, job.connection_id);
   if (!driver) return null;
+  if (byPrinter && !usesBedGate(driver)) return null;
 
   // F-12: a single transient poll error must NOT flip a live print to a
   // permanent `failed` (which fires the failure wires + frees the printer). A
@@ -418,9 +428,19 @@ export async function pollJob(
   let error: string | null = null;
   let etaSec: number | null = null;
   let elapsedSec: number | null = null;
+  let idleSince: Date | null = job.idle_since ?? null;
+  let otherFile: string | null = null;
   const manager = await managerName(orgId, job.connection_id);
   try {
-    const st = await driver.getJobStatus(job.remote_job_id);
+    const st = job.remote_job_id ? await driver.getJobStatus(job.remote_job_id) : await statusFromPrinter(driver, job);
+    // A start nobody answered is settled by the printer's own word only when it reads printing. Anything else is a person's to say.
+    if (job.start_unknown_at && !job.remote_job_id && st.state !== "printing" && st.state !== "paused") {
+      await db.updateTable("digifab_jobs").set({ last_polled_at: new Date() }).where("id", "=", jobId).execute();
+      return { status: job.status, terminal: false, intervalMs };
+    }
+    // Another file is running where ours was: ours is no longer on the printer, and nothing the other print does is its own.
+    otherFile = otherPrintOn(st, job.remote_job_id);
+    if (otherFile) throw new AnotherPrint(otherFile);
     await familyRecordPoll(db, job, st.raw);
     progress = st.progress ?? null;
     etaSec = st.timeRemainingSec ?? null;
@@ -434,17 +454,23 @@ export async function pollJob(
       progress,
       prevStatus: job.status,
       cancelRequested: job.cancel_requested_at != null,
-      sentAt: job.sent_at ?? null,
+      // "Never started" is judged from a print's own status; the printer's word about itself cannot say that.
+      sentAt: byPrinter ? null : job.sent_at ?? null,
       now: new Date(),
     });
     status = truth.status;
     error = truth.note;
+    if (truth.endUnknown || ("ended" in st && st.ended && !TERMINAL.has(status))) {
+      idleSince ??= new Date();
+      error = SAY_HOW_IT_ENDED;
+    } else if (st.state !== "unknown") idleSince = null;
     if(job.cnc_setup && (status === "paused"||st.state === "unknown") && !job.cancel_requested_at) error=st.message?.trim().slice(0,300)||"Paused at the CNC controller.";
     if (status === "failed" && !error) {
       const said = st.message?.trim();
       error = said ? `${manager} reported: ${said.slice(0, 240)}` : `${manager} reported an error and didn't say which.`;
     }
   } catch (e) {
+    if (e instanceof AnotherPrint) return await endJob(db, orgId, job, driver, { status: "cancelled", progress: null, etaSec: null, elapsedSec: null, error: `Another print (${e.file.slice(0, 120)}) is running on this printer, so this one is no longer on it. It is recorded as cancelled.`, intervalMs, otherFile: e.file });
     const errs = (job.poll_errors ?? 0) + 1;
     const now = new Date();
     const since = job.unreachable_since ?? now;
@@ -475,7 +501,7 @@ export async function pollJob(
     const max = job.cnc_setup ? 1 : job.max_attempts ?? 1;
     if (att < max) {
       const note = `auto-retry ${att}/${max} waiting for bed clear: ${error ?? "failed"}`.slice(0, 300);
-      const base = { status: "queued", attempts: att, remote_job_id: null, remote_file_id: null, progress: 0, error: note, poll_errors: 0, unreachable_since: null, last_polled_at: new Date(), updated_at: new Date() };
+      const base = { status: "queued", attempts: att, remote_job_id: null, remote_file_id: null, progress: 0, error: note, poll_errors: 0, unreachable_since: null, idle_since: null, last_polled_at: new Date(), updated_at: new Date() };
       // The requeue names the attempt it read (status, attempts, the printer's job id): of two polls that both saw this failure only the
       // first moves the job, so it is not reset twice and sent to a second printer.
       const requeue = db.updateTable("digifab_jobs")
@@ -499,11 +525,36 @@ export async function pollJob(
     }
   }
 
+  return endJob(db, orgId, job, driver, { status, progress, etaSec, elapsedSec, error, intervalMs, idleSince });
+}
+
+/** The printer reports a file that is not this job's. */
+class AnotherPrint extends Error { constructor(readonly file: string) { super("another print is running"); } }
+
+export interface JobVerdict {
+  status: string;
+  progress: number | null;
+  etaSec: number | null;
+  elapsedSec: number | null;
+  error: string | null;
+  intervalMs: number;
+  idleSince?: Date | null;
+  /** Another print is running on this printer now (its file): this job ends without touching the bed, and that print takes it. */
+  otherFile?: string | null;
+  /** A person said how it ended. The removal switch never runs on their word: they are standing at the printer. */
+  saidByPerson?: boolean;
+}
+
+/** Write what was learnt about a job, and when that ends it do everything an end owes: the bed, the material, the price, the Make,
+ *  the build, the messages. A poll, a print found gone, and a person's answer to "how did it end" all come here. */
+export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectable<DigifabDB["digifab_jobs"]>, driver: MachineDriver, v: JobVerdict): Promise<{ status: string; terminal: boolean; intervalMs: number }> {
+  const { status, progress, etaSec, elapsedSec, error, intervalMs, otherFile } = v;
+  const jobId = job.id;
   const terminal = TERMINAL.has(status);
   const linkedMachineId = status === "completed" ? await machineOfJob(db, job) : job.linked_machine_id;
   // A print that stops reports no progress on its last poll; it keeps how far it
   // got, which is the share of a recipe it used up (#8758).
-  const fields = { ...(status === "completed" ? { linked_machine_id: linkedMachineId } : {}), progress: progress ?? (terminal && status !== "completed" ? (job.progress ?? null) : null), error, eta_sec: etaSec != null ? Math.round(etaSec) : null, poll_errors: 0, unreachable_since: null, last_polled_at: new Date() };
+  const fields = { ...(status === "completed" ? { linked_machine_id: linkedMachineId } : {}), progress: progress ?? (terminal && status !== "completed" ? (job.progress ?? null) : null), error, eta_sec: etaSec != null ? Math.round(etaSec) : null, poll_errors: 0, unreachable_since: null, last_polled_at: new Date(), ...(terminal ? {} : { idle_since: v.idleSince ?? null, start_unknown_at: null }) };
   const cutterJob = terminal && (!!await db.selectFrom("digifab_large_prints").select("job_id").where("job_id", "=", jobId).executeTakeFirst() || !!await db.selectFrom("digifab_cutter_plans").select("id").where("job_id", "=", jobId).executeTakeFirst());
   // A print that stopped draws only what its printer's firmware counted it used (no slicer
   // grams for a print that did not finish): a plan only when the printer counted.
@@ -514,13 +565,15 @@ export async function pollJob(
     // Status flip + bed-clear row, one transaction — see markJobTerminal. A
     // concurrent poll that already ended the job wins; this one emits nothing,
     // so a finish is announced, and a spool charged, exactly once.
-    const claimed = await markJobTerminal(db, job as never, status as "completed" | "failed" | "cancelled", { ...fields, ...(materialPlan ? { material_plan: JSON.stringify(materialPlan), material_pending: materialPlan.draws.length > 0, material_drawn: JSON.stringify([]) } : {}) });
+    // With another print on the bed, the bed is that print's: this job ends as one that holds none, and the bed follows the printer.
+    const claimed = await markJobTerminal(db, (otherFile ? { ...job, status: "queued" } : job) as never, status as "completed" | "failed" | "cancelled", { ...fields, ...(materialPlan ? { material_plan: JSON.stringify(materialPlan), material_pending: materialPlan.draws.length > 0, material_drawn: JSON.stringify([]) } : {}) });
     if (!claimed) {
       const now = await db.selectFrom("digifab_jobs").select("status").where("id", "=", jobId).executeTakeFirst();
       return { status: now?.status ?? status, terminal: true, intervalMs };
     }
     // Where the printer's removal switch is on, "clear this bed" runs on its own; where it is off this reads one row and stops.
-    if (job.connection_id && job.target_device) void autoClearWhereEnabled(db, { connectionId: job.connection_id, deviceId: job.target_device }, () => buildDriverById(db, orgId, job.connection_id!));
+    if (otherFile && job.connection_id && job.target_device) await followOtherPrint(db, { connectionId: job.connection_id, deviceId: job.target_device }, otherFile);
+    else if (!v.saidByPerson && job.connection_id && job.target_device) void autoClearWhereEnabled(db, { connectionId: job.connection_id, deviceId: job.target_device }, () => buildDriverById(db, orgId, job.connection_id!));
   } else {
     const updated=await db
       .updateTable("digifab_jobs")
@@ -1114,7 +1167,8 @@ async function sendClaimed(
       const cancelledNow = !!cur?.cancel_requested_at && (!cur.send_claimed_at || cur.cancel_requested_at >= cur.send_claimed_at);
       if (!cur || cur.send_token !== token || cancelledNow || TERMINAL.has(cur.status)) throw new ReviewRequired("This job was cancelled while its file was being sent, so it was not started.");
     };
-    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed }, stationPermit, stillMine));
+    const bedClear = !!deviceId && await clearedSinceLastEnd(db, { connectionId, deviceId });
+    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed, bedClear }, stationPermit, stillMine));
   } catch (e) {
     if(e instanceof InterruptedStart){
       await db.updateTable("digifab_jobs").set({remote_file_id:approval?.fileId??null,remote_job_id:e.remoteJobId,status:"sent",sent_at:new Date(),cancel_requested_at:new Date(),send_token:null,send_claimed_at:null,error:e.message,updated_at:new Date()}).where("id","=",jobId).execute();
@@ -1138,11 +1192,17 @@ async function sendClaimed(
       // The start was sent and nothing came back: the part may be on the plate. The bed stays Printing and the job waits
       // for a person (or the printer's own report) to say which it was.
       await db.updateTable("digifab_jobs").set({ status: "sent", sent_at: new Date(), start_unknown_at: new Date(), send_token: null, send_claimed_at: null, error: `${message} ${CHECK_PRINTER_NOTE}`.slice(0, 500), updated_at: new Date() }).where("id", "=", jobId).execute();
+      // The printer's own word may settle it before anyone looks: the poll follows the printer until it reads printing.
+      await pollSoon(orgId, jobId);
       return { ok: false, code: "start_unknown", message: `${message} ${CHECK_PRINTER_NOTE}` };
     }
     await markJobTerminal(db, job, "failed", { error: message });
     // A send the printer refused leaves the bed as it was (a half-landed upload already moved it to Needs clearing).
     if (gatedDevice && refused) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId, refused);
+    if (gatedDevice && e instanceof BedNotClear) {
+      await bedFoundFull(db, { connectionId, deviceId: gatedDevice });
+      return { ok: false, code: "bed_not_clear", message };
+    }
     return { ok: false, code: "send_failed", message };
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";
@@ -1151,7 +1211,9 @@ async function sendClaimed(
   // forever with nothing on the row saying why. Surface it so the user knows to
   // track it at the manager (manual poll can't help either).
   const remoteJobId = sub.jobId ? String(sub.jobId) : null;
-  const untrackable = sub.queued && !remoteJobId;
+  // On a printer whose bed is ours to gate, a job with no id is followed by what the printer reads (follow-by-printer.ts).
+  const followed = sub.queued && !remoteJobId && !!gatedDevice;
+  const untrackable = sub.queued && !remoteJobId && !followed;
   const sentFields = {
       ...(sub.interrupted ? {cancel_requested_at: new Date()} : {}),
       remote_file_id: up.fileId,
@@ -1168,6 +1230,7 @@ async function sendClaimed(
       error: untrackable ? "the manager accepted the job but returned no job id. Cobblr can't track it to completion" : null,
       poll_errors: 0,
       unreachable_since: null,
+      idle_since: null,
       updated_at: new Date(),
     };
   if (sendDriver.printProcess === "resin") {
@@ -1207,7 +1270,7 @@ async function sendClaimed(
     remoteJobId,
     placement: sub,
     uploadedBytes: fileBytes.byteLength,
-    shouldPoll: !!(sub.queued && remoteJobId),
+    shouldPoll: !!(sub.queued && (remoteJobId || followed)),
   };
 }
 
@@ -1304,16 +1367,22 @@ export async function assignJob(
       }
       gated = true;
     }
-    sub = await driver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token });
+    const bedClear = await clearedSinceLastEnd(db, { connectionId: job.connection_id, deviceId });
+    sub = await driver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token, bedClear });
   } catch (e) {
     const refused = refusalOf(e);
     if (gated && !refused) {
       const message = `${plainDriverError(e, await managerName(orgId, job.connection_id), "starting the print").slice(0, 300)} ${CHECK_PRINTER_NOTE}`;
-      await db.updateTable("digifab_jobs").set({ start_unknown_at: new Date(), send_token: null, send_claimed_at: null, error: message.slice(0, 500), updated_at: new Date() }).where("id", "=", jobId).execute();
+      await db.updateTable("digifab_jobs").set({ target_device: deviceId, target_tag: null, sent_at: new Date(), start_unknown_at: new Date(), send_token: null, send_claimed_at: null, error: message.slice(0, 500), updated_at: new Date() }).where("id", "=", jobId).execute();
+      await pollSoon(orgId, jobId);
       return { ok: false, code: "start_unknown", message };
     }
     await releaseSend(db, jobId, token);
     if (gated && refused) await withdrawStart(db, { connectionId: job.connection_id, deviceId }, jobId, refused);
+    if (gated && e instanceof BedNotClear) {
+      await bedFoundFull(db, { connectionId: job.connection_id, deviceId });
+      return { ok: false, code: "bed_not_clear", message: e.message };
+    }
     throw e;
   }
   const status = sub.queued ? "sent" : "awaiting-assignment";
@@ -1328,9 +1397,10 @@ export async function assignJob(
       send_token: null,
       send_claimed_at: null,
       sent_at: new Date(),
-      error: sub.queued && !remoteJobId ? "the manager accepted the job but returned no job id. Cobblr can't track it to completion" : null,
+      error: sub.queued && !remoteJobId && !gated ? "the manager accepted the job but returned no job id. Cobblr can't track it to completion" : null,
       poll_errors: 0,
       unreachable_since: null,
+      idle_since: null,
       updated_at: new Date(),
     })
     .where("id", "=", jobId)
@@ -1342,5 +1412,5 @@ export async function assignJob(
     const cam = await cameraFor(db, job.connection_id, placed);
     void notifyPrint(orgId, { kind: "started", jobId, fileRef: job.file_ref, device: placed, cameraUrl: cam, gramsUsed: job.material_grams != null ? Number(job.material_grams) : null });
   }
-  return { ok: true, status, remoteJobId, placement: sub, shouldPoll: !!(sub.queued && remoteJobId) };
+  return { ok: true, status, remoteJobId, placement: sub, shouldPoll: !!(sub.queued && (remoteJobId || gated)) };
 }

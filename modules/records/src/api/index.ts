@@ -3,8 +3,12 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { recordsRouter } from "./records.js";
 import { registerRecordsResolvers } from "./resolvers.js";
+import { registerAddEntry } from "./add-entry-action.js";
+import { registerRemoveEntry } from "./remove-entry-action.js";
 
 registerRecordsResolvers();
+registerAddEntry();
+registerRemoveEntry();
 // Declare records:record as a scan target. No qtyField — a record has no
 // quantity; each row is one entry in the collection.
 platform().entities.registerScannable("records:record", {

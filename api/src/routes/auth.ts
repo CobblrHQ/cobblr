@@ -73,6 +73,8 @@ import { provisionAppWorkspace, ProvisionAppError } from "../platform/provision-
 import { getManagedApp } from "../platform/managed-apps.js";
 import { planIdentityWorkspace } from "../platform/identity-provision.js";
 import { recordSignup } from "../platform/signup-source.js";
+import { FIRST_STARTS } from "@cobblr/platform-contract";
+import { applyFirstStart } from "../platform/first-start.js";
 import type { OrgRole } from "../db/schema.js";
 
 class SkipNotify extends Error {}
@@ -130,6 +132,9 @@ const SignupBody = z.object({
    *  (caller-supplied for now; server-side registry fetch is the follow-up). */
   app: z.string().min(1).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   manifest: z.unknown().optional(),
+  /** What the person runs with Cobblr, asked once at sign-up: a home or a shop.
+   *  The new workspace turns on what that start needs (platform/first-start.ts). */
+  start: z.enum(FIRST_STARTS).optional(), // none-refused-ok: not stored; it only decides which modules the new workspace starts with
 });
 
 const LoginBody = z.object({
@@ -633,6 +638,12 @@ authRouter.post("/signup", async (req, res, next) => {
     // Lifecycle seam: the hosted overlay attaches here. No-op in open core.
     await fireSignup({ userId, email, orgId: provisioned.orgId });
     recordSignup({ orgId: provisioned.orgId, userId, via: "form", source: body.source });
+
+    // The start the person chose: turn on what a home or a shop needs. A
+    // managed app and a premade workspace already say what they hold.
+    if (body.start && !body.app && !invite?.blueprint) {
+      await applyFirstStart(provisioned.orgId, userId, body.start).catch((err) => console.error("[signup] first start failed:", err));
+    }
 
     // Premade workspace: the invite carried a blueprint — apply it so the
     // invitee lands in a workspace already configured for them (modules,

@@ -15,6 +15,7 @@ import { placeGone, type MergedInto } from "./place-gone.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { movePlace, PlaceMoveRefused } from "./place-move.js";
 import { LocationCreate, LocationUpdate } from "./location-fields.js";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { byName } from "@cobblr/platform-contract/name-order";
 import { testPauseHere } from "@cobblr/platform-contract/test-faults";
 
@@ -163,7 +164,7 @@ locationsRouter.post(
     // betray here — nothing existed to change. The refusal below is on UPDATE,
     // where a caller IS asking to change a stored value and would otherwise be
     // told it worked.
-    const parsed = LocationCreate.safeParse(req.body);
+    const parsed = LocationCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(LocationCreate.shape), "core-locations:location"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -307,7 +308,7 @@ locationsRouter.patch(
       res.status(400).json({ error: refused });
       return;
     }
-    const parsed = LocationUpdate.safeParse(req.body);
+    const parsed = LocationUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(LocationUpdate.shape), "core-locations:location"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);

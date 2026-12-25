@@ -1,0 +1,10 @@
+{
+  "lint": "lint:door-parity",
+  "run": "node scripts/lint-door-parity.ts",
+  "rows": [
+    "assistant-tool"
+  ],
+  "ms": 1000,
+  "recorded": "2026-12-24",
+  "source": "an estimate from lint:tool-descriptions, which loads the same registry; not run where it was written, replaced from its first CI measurement"
+}

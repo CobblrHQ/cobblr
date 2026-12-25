@@ -31,11 +31,13 @@ export function PushHandoffPrompt({ handoff, onDone }: { handoff: MePushHandoff;
   const skip = useMutation({ mutationFn: () => api.skipPushHandoff(), onSuccess: onDone, onError: onDone });
 
   return (
-    <Modal open onClose={() => skip.mutate()} size="sm" title="Notifications are on here">
+    <Modal open onClose={() => skip.mutate()} size="sm" title="Your phone gets notifications">
       <div className="space-y-4 text-sm" data-testid="push-handoff">
         {handoff.channels.length > 0 && (
           <div className="space-y-2">
-            <p className="text-content dark:text-mortar-200">These still send you your workspace updates. Tick any you want to turn off:</p>
+            <p className="text-content dark:text-mortar-200">
+              These still send you your workspace updates. Tick any you want to turn off{handoff.channels.some((c) => c.channel === "discord_dm") ? " (Save with Discord messages left on to get both)" : ""}:
+            </p>
             <ul className="space-y-1.5">
               {handoff.channels.map((c) => (
                 <li key={c.channel}>

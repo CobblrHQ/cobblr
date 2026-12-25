@@ -12,6 +12,7 @@
 // for the 3D Printers / Laser Cutters / CNC Machines / Workshop Mods
 // bundles that used to be modules.
 
+import { holdsNothing } from "@cobblr/platform-contract/instances";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { mayRead } from "../lib/acting-role";
@@ -184,7 +185,7 @@ export function defaultModuleEntriesToHide(
   for (const [moduleName, insts] of byModule) {
     const def = insts.find((i) => i.is_default);
     const hasNamed = insts.some((i) => !i.is_default);
-    if (hasNamed && def && def.item_count === 0 && !nestedUnder.has(moduleName)) hide.add(moduleName);
+    if (hasNamed && def && holdsNothing(def) && !nestedUnder.has(moduleName)) hide.add(moduleName);
   }
   return hide;
 }

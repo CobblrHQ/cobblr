@@ -141,6 +141,13 @@ export function DesktopAppCard() {
     retry: false,
   });
 
+  const openSettings = useMutation({
+    mutationFn: async () => {
+      // An older app refuses this page, in its framework's own words.
+      await appInvoke()?.("open_app_settings").catch(() => { throw new Error("Update the app and try again."); });
+    },
+  });
+
   const probe = useMutation({
     mutationFn: async (p: AppPrinter) => {
       type Res = { ok: boolean; channel?: number; replyBytes?: number; error?: string };
@@ -205,6 +212,8 @@ export function DesktopAppCard() {
   }
 
   const invoke = appInvoke();
+  // A phone has no bridge to pair and no printer to test, and its app refuses both.
+  const phone = app.data.platform === "ios" || app.data.platform === "android";
   const busy = probe.isPending;
   const res = probe.data;
 
@@ -212,13 +221,13 @@ export function DesktopAppCard() {
     <li className="rounded-lg border border-line dark:border-slate-800 px-3 py-2 text-sm space-y-2">
       <div className="flex items-center gap-3">
         <Laptop size={15} className="text-accent shrink-0" />
-        <span className="font-medium text-content dark:text-mortar-100">{productName()} desktop app</span>
+        <span className="font-medium text-content dark:text-mortar-100">{productName()} {phone ? "app" : "desktop app"}</span>
         <span className="text-[10px] uppercase tracking-wider text-muted dark:text-slate-400 border border-line dark:border-slate-700 rounded-full px-2 py-0.5">
-          this computer
+          {phone ? "this phone" : "this computer"}
         </span>
         <span className="text-xs text-faint dark:text-slate-400 flex-1">
           v{app.data.version} · {app.data.platform}
-          {app.data.bluetooth ? " · Bluetooth Classic" : " · no Bluetooth helper"}
+          {phone ? "" : app.data.bluetooth ? " · Bluetooth Classic" : " · no Bluetooth helper"}
         </span>
         {/* The app's OWN settings — which Cobblr it loads, and updates.
             Reachable from here because that is where someone looks for the
@@ -230,14 +239,16 @@ export function DesktopAppCard() {
         {invoke && (
           <button
             type="button"
-            onClick={() => void invoke("open_app_settings").catch(() => {})}
+            disabled={openSettings.isPending}
+            onClick={() => openSettings.mutate()}
             className="shrink-0 text-xs text-accent hover:underline"
           >
             App settings
           </button>
         )}
       </div>
-      <LightBurnPairing method="desktop" />
+      <MutationError mutation={openSettings} className="block">Couldn't open the app's settings.</MutationError>
+      {!phone && <LightBurnPairing method="desktop" />}
 
       {(printers.data ?? []).length > 0 && (
         <ul className="space-y-1 pl-6">

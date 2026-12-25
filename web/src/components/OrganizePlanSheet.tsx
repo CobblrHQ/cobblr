@@ -21,6 +21,7 @@
 //   - a hint box + Re-plan re-runs the plan with your ground truth folded in
 //     (already-applied groups stay filed; the remainder regroups).
 
+import { CreatePlaceInline } from "./CreatePlaceInline";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CheckCircle2, ChevronDown, FolderPlus, MapPin, Pencil, RotateCcw, Sparkles, Wand2, X } from "lucide-react";
@@ -432,7 +433,7 @@ export function SortingPlanView({
     [plan, applied, overrides],
   );
 
-  const apply = async (groupIds: string[]) => {
+  const apply = async (groupIds: string[], newPlaces?: Map<string, string>) => {
     if (!plan || groupIds.length === 0) return;
     setBusy(true);
     try {
@@ -452,6 +453,7 @@ export function SortingPlanView({
             } = { group_id: gid };
             const parent = newParents.get(gid);
             if (overrides.has(gid)) o.location_id = overrides.get(gid)!;
+            else if (newPlaces?.has(gid)) o.new_location = { name: newPlaces.get(gid)! };
             else if (
               g?.destination.kind === "new" &&
               ((rename && rename !== g.destination.name) || parent)
@@ -820,6 +822,9 @@ export function SortingPlanView({
                     </>
                   )}
                 </div>
+                {g.destination.kind === "unassigned" && !override && !isApplied && !done && (
+                  <CreatePlaceInline busy={busy} onCreate={(name) => void apply([g.id], new Map([[g.id, name]]))} />
+                )}
                 {pickerFor === g.id && !isApplied && !done && (
                   <div className="mt-2 rounded-lg border border-accent/40 bg-subtle/40 dark:bg-slate-900/40 p-2">
                     <LocationTreePicker

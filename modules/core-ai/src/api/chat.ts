@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mayApplyUnasked } from "./asked-for-a-change.js";
+import { setsOff, setsOffSentence } from "./sets-off.js";
 import { stripStageDirections } from "./stage-directions.js";
 import { asksWhatCobbCanDo, keptThePlan, phraseRequest, sayWhatCobbCanDo, whatCobbCanDo, type ActionRow } from "./what-cobb-can-do.js";
 import { EDITED_FROM_HEADER, encodeEditedFrom, type EditedFrom } from "@cobblr/platform-contract/edited-from";
@@ -14,6 +15,7 @@ import { EDITED_FROM_HEADER, encodeEditedFrom, type EditedFrom } from "@cobblr/p
 // ignores the field) degrade to the legacy one-JSON-move protocol below.
 
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
+import { STEPS_MAX, STEP_TEXT_MAX } from "@cobblr/platform-contract/run-record";
 import { theirDay } from "@cobblr/platform-contract/day";
 import { requireAPerson } from "@cobblr/platform-contract/person-door";
 import { Router, type Response } from "express";
@@ -70,8 +72,16 @@ import {
   type WorkspaceApi,
   requestHeaders,
 } from "@cobblr/workspace-tools";
+import { CODE_MODE_TOOLS, codeDoorHeaders } from "@cobblr/code-mode";
 import { actionToolCall } from "./action-tool-call.js";
-import { runAgentLoop, type AgentLoopDeps, type AgentLoopOutcome, type AppliedWrite } from "./agent-loop.js";
+import { SCRIPT_MODELS, scriptsFor } from "./script-models.js";
+import { chatScripts } from "./chat-scripts.js";
+import { runAgentLoop, type AgentLoopDeps, type AgentLoopOutcome, type AppliedWrite, alikeAskedFor, callKey } from "./agent-loop.js";
+import type { Request } from "express";
+import type { Kysely } from "kysely";
+import type { CoreAiDB } from "../db.js";
+import { alreadyRelayed, relayedWritesOf, relayKeyOf, relayQueueOf } from "./relayed-writes.js";
+import { serializeByKey } from "./serialize-by-key.js";
 import { recordsFromToolResult, withMentions, type ChatMention } from "./mentions.js";
 import { changesByTurn, createTurn, emitTurnEvent, finishTurn, readTurn, eventsAfter, openTurnFor, subscribe, sweepTurns } from "./turns.js";
 import { answerOffer, claimOffer, offerAnsweredSentence, readConversation, readOffers, sweepOffers, withOffers, writeConversation } from "./offers.js";
@@ -210,7 +220,7 @@ const WRITE_NAMES = new Set(WRITE_TOOLS.filter((t) => !t.consentBy).map((t) => t
 
 /** The registry's transport seam, bound to this request's workspace + auth —
  *  read tools run with exactly the caller's permissions. */
-export function chatWorkspaceApi(c: Ctx, opened?: EditedFrom): WorkspaceApi {
+export function chatWorkspaceApi(c: Ctx, opened?: EditedFrom, marks: Record<string, string> = {}): WorkspaceApi {
   return {
     // The chat is read in the app, on this origin: same-origin paths open.
     link: workspaceLinks({ apiBase: "/api/v1", appOrigin: "" }, c.slug),
@@ -222,6 +232,7 @@ export function chatWorkspaceApi(c: Ctx, opened?: EditedFrom): WorkspaceApi {
       const headers = {
         ...requestHeaders(opts),
         ...(method === "PATCH" && opened ? { [EDITED_FROM_HEADER]: encodeEditedFrom(opened) } : {}),
+        ...marks,
       };
       return callApi(c, method, path, body, Object.keys(headers).length ? headers : undefined);
     },
@@ -288,14 +299,25 @@ async function chatPrefsOf(req: Parameters<typeof tenantDb>[0]): Promise<ChatToo
   }
 }
 
+export interface ToolDefsOpts {
+  services?: boolean;
+  "scan-stations"?: boolean;
+  modules?: ReadonlySet<string> | null;
+  /** This chat's model is given scripts (script-models.ts). */
+  scripts?: boolean;
+}
+
 /** Neutral tool defs for the providers, FILTERED by the user's consent. Write
  *  tool descriptions match the mode (propose vs apply-with-undo). Read off +
  *  write off → [] → no tools sent, pure conversation. Exported for tests. */
 export function toolDefsFor(
   prefs: ChatToolPrefs,
-  opts: { services?: boolean; "scan-stations"?: boolean; modules?: ReadonlySet<string> | null } = {},
+  opts: ToolDefsOpts = {},
 ): Array<{ name: string; description: string; parameters: unknown }> {
-  return WORKSPACE_TOOLS.filter((t) => !t.sentWhen || !!opts[t.sentWhen])
+  // Code mode reads, so it follows the read switch; and it goes only to a
+  // model listed for it (script-models.ts).
+  const scripts = opts.scripts && prefs.read_tools ? CODE_MODE_TOOLS.map((t) => ({ name: t.name as string, description: t.description, parameters: jsonSchemaOf(t.params) })) : [];
+  return [...WORKSPACE_TOOLS.filter((t) => !t.sentWhen || !!opts[t.sentWhen])
     // A module's tools only where the module is on. Not knowing which are on
     // (the read failed) sends them all: a tool too many costs characters, a
     // tool hidden costs the person the answer.
@@ -316,7 +338,27 @@ export function toolDefsFor(
           : t.description,
       parameters: jsonSchemaOf(t.params),
     }),
-  );
+  ), ...scripts];
+}
+
+/** Whether this person's chat is given scripts: every model that could answer
+ *  it is listed for them. */
+async function chatHasScripts(prefs: ChatToolPrefs, orgId: string, userId: string): Promise<boolean> {
+  if (SCRIPT_MODELS.length === 0 || !prefs.read_tools) return false;
+  try {
+    const chains = await Promise.all((["chat", "plan-changes"] as const).map((job) => platform().ai.chainFor(orgId, userId || null, job)));
+    const asked = chains.flatMap((ch) => ch.steps.filter((st) => st.asked).map((st) => ({ provider_id: st.provider_id, model: st.model })));
+    if (prefs.model) {
+      // A personal connection is picked by its credential; its provider is on
+      // the chain's own row for it.
+      const provider = prefs.provider_id ?? chains[0]!.steps.find((st) => st.credential_id === prefs.credential_id)?.provider_id;
+      if (!provider) return false;
+      asked.push({ provider_id: provider, model: prefs.model });
+    }
+    return scriptsFor(asked);
+  } catch {
+    return false;
+  }
 }
 
 async function createPathFor(c: Ctx, kind: string): Promise<string | null> {
@@ -649,8 +691,10 @@ async function asOnePlan(c: Ctx, result: unknown, asked: string): Promise<unknow
   return withCards(r, [{ summary: title, proposal: { kind: "plan", title, steps } }]);
 }
 
-/** Turn one WRITE tool call into a user-facing proposal — or an honest error
- *  when the call couldn't succeed on confirm (undeclared kind, missing args). */
+/** Turn one WRITE tool call into a user-facing proposal, or an honest error
+ *  when the call couldn't succeed on confirm (undeclared kind, missing args).
+ *  Its words say what automation the change may start that does not come back
+ *  with it (sets-off.ts). */
 export async function proposalOf(
   c: Ctx,
   wsApi: WorkspaceApi,
@@ -658,6 +702,19 @@ export async function proposalOf(
   call: ToolCall,
   /** The person's own words, to tell a value they gave from one Cobb chose. */
   said = "",
+): Promise<{ summary: string; proposal: Record<string, unknown> } | { error: string }> {
+  const out = await proposalFor(c, wsApi, kinds, call, said);
+  if ("error" in out) return out;
+  const then = setsOffSentence((await setsOff(wsApi, writeRequestsOf(call))) ?? []);
+  return then ? { ...out, summary: out.summary + then } : out;
+}
+
+async function proposalFor(
+  c: Ctx,
+  wsApi: WorkspaceApi,
+  kinds: KindRec[],
+  call: ToolCall,
+  said: string,
 ): Promise<{ summary: string; proposal: Record<string, unknown> } | { error: string }> {
   const a = call.args ?? {};
   const titleOf = async (k: string, id: string): Promise<string | null> => {
@@ -984,11 +1041,16 @@ async function answerTurn(
       ? new Set((r.body.items as Array<{ name?: string; enabled?: boolean; enabled_at?: string | null; parts?: Array<{ id: string; on: boolean }> }>).filter((m) => m.enabled === true || !!m.enabled_at).flatMap((m) => [String(m.name), ...(m.parts ?? []).filter((p) => p.on).map((p) => `${m.name}/${p.id}`)]))
       : null))
     .catch(() => null);
-  const toolDefs = toolDefsFor(prefs, { services: hasServices, "scan-stations": hasStations, modules: enabledModules });
+  const scripts = await chatHasScripts(prefs, orgId, sessionUserId(req) ?? "");
+  const toolDefs = toolDefsFor(prefs, { services: hasServices, "scan-stations": hasStations, modules: enabledModules, scripts });
+  const sent = new Set(toolDefs.map((t) => t.name));
   // Service jobs are started on Cobb's door, not the person's: the header
   // makes the api stamp them as Cobb's, so they follow Cobb's consent.
   const cobbApi = chatWorkspaceApi({ ...c, client: "cobb" });
   const readApi = chatWorkspaceApi({ ...c, reader: "assistant" });
+  // A script's requests say they are a script's, so the api holds them to
+  // what a script may do whatever the person's own switches allow.
+  const scriptApi = chatWorkspaceApi({ ...c, reader: "assistant" }, undefined, codeDoorHeaders());
   const serviceJobs: Array<{ job_id: string; capability?: string; status?: string }> = [];
   // The consent + auto-mode sentences ride in the prompt the caller built
   // (system-prompt.ts consentLine): a prompt assembled in two places is one
@@ -1009,6 +1071,19 @@ async function answerTurn(
   // (ask-dont-rank.ts). When they did not, the turn carries the candidates
   // as taps; the reply below says so.
   const ambiguity = askDontRank(askedFor);
+  /** One read of the turn, made by the model or by its script. */
+  const noteRead = (name: string, args: Record<string, unknown>, result: unknown): void => {
+    // What it read, kept: the reply is named by these and nothing else.
+    for (const r of recordsFromToolResult(result)) reads.push(r);
+    ambiguity.onRead(name, args, result);
+    // The escort tool (tier 1.5) rides the read rail (it mutates nothing),
+    // but its OUTPUT is for the widget, not only the model: collect the
+    // destinations so the response can move the user's screen there.
+    // read_view opens the view it read, its inputs set (#6897).
+    if (name !== "take_user_to" && name !== "read_view") return;
+    const answer = result as { ok?: boolean; data?: { escort?: { path: string; label: string } } | null };
+    if (answer.ok && answer.data?.escort) escorts.push(answer.data.escort);
+  };
   // The kinds, read once per turn and only when a record write needs them.
   let kindsForWrites: Promise<KindRec[]> | null = null;
   const kindsOnce = () => (kindsForWrites ??= fetchKinds(wsApi).catch(() => [] as KindRec[]));
@@ -1112,19 +1187,19 @@ async function answerTurn(
           if (bounce) return { ok: false, error: bounce };
         }
         const result = await tool.execute(readApi, args);
-        // What it read, kept: the reply is named by these and nothing else.
-        for (const r of recordsFromToolResult(result)) reads.push(r);
-        ambiguity.onRead(name, args, result);
-        // The escort tool (tier 1.5) rides the read rail — it mutates nothing
-        // — but its OUTPUT is for the widget, not only the model: collect the
-        // destinations so the response can move the user's screen there.
-        // read_view opens the view it read, its inputs set (#6897).
-        if ((name === "take_user_to" || name === "read_view") && result.ok) {
-          const esc = (result.data as { escort?: { path: string; label: string } } | null)?.escort;
-          if (esc) escorts.push(esc);
-        }
+        noteRead(name, args, result);
         return result;
       },
+      ...(scripts
+        ? {
+            codeMode: chatScripts({
+              api: scriptApi,
+              slug: c.slug,
+              sent,
+              onRead: noteRead,
+            }),
+          }
+        : {}),
       isWrite: (name) => WRITE_NAMES.has(name),
       validateWrite: async (call, seenNames) => {
         // An add tidied, or handed back with no name (add-thing-checked.ts).
@@ -1272,6 +1347,9 @@ async function answerTurn(
               describedInsteadOfActing(said, reply, await actionLabels(c), reads.includes("list_actions")),
           }
         : {}),
+      // A failed read of it fails the turn: a guess of "none" is what made a
+      // change twice.
+      ...(turnId ? { relayedWrites: () => relayedWritesOf(ldb, turnId) } : {}),
       // A failed step's reason is shown to the person under the step: their
       // half of it, never the hint meant for the model (#5067).
       ...(onEvent
@@ -1295,6 +1373,10 @@ async function answerTurn(
               // record (a note, a scanned label, an imported row) are not
               // the person, however they are worded (asked-for-a-change.ts).
               if (!mayApplyUnasked(askedFor, call, await kindsOnce())) return null;
+              // Undo takes back the change, not what an automation did because
+              // of it: one that would start something outside waits, and so
+              // does one nobody could check (sets-off.ts).
+              if ((await setsOff(wsApi, ws))?.length !== 0) return null;
               if (turnId && turnsGivenUp.has(turnId)) return null;
               autoWrites++;
               if (ws.length > 1) {
@@ -1817,6 +1899,29 @@ chatRouter.get(
   }),
 );
 
+const RunRecordShape = z.object({
+  steps: z
+    .array(
+      z.object({
+        heading: z.string().max(STEP_TEXT_MAX * 2).nullable(),
+        calls: z
+          .array(
+            z.object({
+              tool: z.string().max(80),
+              kind: z.string().max(80).optional(),
+              text: z.string().max(200),
+              state: z.enum(["done", "failed"]),
+              why: z.string().max(200).optional(),
+              times: z.number().int().min(1).max(1_000).optional(),
+            }),
+          )
+          .max(200),
+      }),
+    )
+    .max(STEPS_MAX + 2),
+  calls: z.number().int().min(0).max(1_000),
+});
+
 // POST /chat/turns/open/steps   → record ONE step against my own open turn.
 //
 // The gap this fills: when the assistant is a personal connection reached over
@@ -1888,84 +1993,122 @@ chatRouter.post(
     // change teaches the workspace exactly as an in-app one does.
     const turn = await openTurnFor(db, userId);
 
-    // A change that may not apply on its own (Changes is Ask, a delete, an
-    // action that cannot be undone or acts outside the workspace) is OFFERED,
-    // not refused. This door is always an in-app chat turn with a person
-    // watching it, so the change becomes the same confirm card the built-in
-    // path makes, on that turn: "this connection has no way to show you a
-    // confirm step" was never true of it (the owner, 2026-10-02, on the
-    // Claude bridge). The model is told it was offered and nothing changed.
-    let hold = prefs.write_mode !== "auto" || (ws[0]?.tool !== "action" && autoWriteMustHold(ws));
-    // The person's words are on the turn when there is one: a change they
-    // did not ask for waits for them, whatever the relayed assistant read
-    // (asked-for-a-change.ts). With no turn there is nothing of theirs to
-    // judge, and the assistant on the other side holds its own consent.
-    if (!hold && turn?.prompt) {
-      const kinds = await fetchKinds(chatWorkspaceApi(ctxOf(req))).catch(() => [] as KindRec[]);
-      if (!mayApplyUnasked(turn.prompt, { name: body.data.tool, args: body.data.args as Record<string, unknown> }, kinds)) hold = true;
-    }
-    if (!hold && ws[0]?.tool === "action") {
-      const actionId = String((body.data.args as Record<string, unknown>).action_id ?? "");
-      hold = !actionRunsUnconfirmed(await actionCopy(ctxOf(req), actionId));
-    }
-    if (hold) {
-      const wsApiOffer = chatWorkspaceApi(ctxOf(req));
-      const kinds = await fetchKinds(wsApiOffer).catch(() => [] as KindRec[]);
-      const built = await proposalOf(ctxOf(req), wsApiOffer, kinds, { id: "relay", name: body.data.tool, args: body.data.args as Record<string, unknown> }, turn?.prompt ?? "");
-      if ("error" in built) {
-        // Adding several at once has no single card yet; say so in words the
-        // assistant can pass on, never "an operation I don't have".
-        const message =
-          body.data.tool === "create_records"
-            ? "Adding several at once needs Changes set to Auto in this chat for now. Offer them one at a time instead, each as its own change for the person to confirm."
-            : built.error;
-        res.status(400).json({ ok: false, message, error: { code: "not_offerable", message } });
-        return;
-      }
-      const kept = (await withOffers(db, userId, turn?.id ?? null, { type: "proposal", summary: built.summary, proposal: built.proposal })) as { offer_id?: string };
-      if (turn) await emitTurnEvent(db, turn.id, "tool-result", { name: body.data.tool, ok: true, summary: `Offered: ${built.summary}` }).catch(() => {});
-      res.json({
-        ok: true,
-        offered: true,
-        offer_id: kept.offer_id ?? null,
-        summary: built.summary,
-        message: `Offered for the person to confirm: ${built.summary}. Nothing has changed yet. A Confirm card shows under your reply, so tell them in one sentence what it will do.`,
-      });
-      return;
-    }
-
-    const opts = {
-      auto: true,
-      orgId: tenantContext(req).org.id,
-      ...(turn?.prompt ? { prompt: turn.prompt } : {}),
-      ...(turn?.id ? { turnId: turn.id } : {}),
-    };
-    const wsApi = chatWorkspaceApi(ctxOf(req));
-    const out =
-      ws.length > 1
-        ? await performWrites(wsApi, db, userId, ws, opts)
-        : await performWrite(wsApi, db, userId, ws[0]!, opts);
-    // Carry the ledger handle onto the turn, because that is what the panel
-    // builds an Undo out of. Without it the change is tracked and the person
-    // watching still has no way to reach it.
-    if (turn && out.ok) {
-      const ids = "ledger_ids" in out ? out.ledger_ids : out.ledger_id ? [out.ledger_id] : [];
-      await emitTurnEvent(db, turn.id, "applied", {
-        name: body.data.tool,
-        summary: out.message,
-        ...(ids.length === 1 ? { ledger_id: ids[0] } : {}),
-        // A bulk write is ONE thing the person asked for, so it is one card
-        // with one Undo — which presses every handle it made.
-        ...(ids.length > 1 ? { ledger_ids: ids, count: "count" in out ? out.count : ids.length } : {}),
-        undoable: out.undoable === true,
-        ...("entity" in out && out.entity?.id && out.entity.label ? { entity: out.entity } : {}),
-        ...("touched" in out && out.touched?.length ? { touched: out.touched } : {}),
-        ...(out.destination ? { destination: out.destination } : {}),
-      }).catch(() => {});
-    }
-    sendWriteOutcome(res, out);
+    // One at a time within a turn, so two alike sent together are seen as such.
+    const write = { tool: body.data.tool, args: body.data.args as Record<string, unknown>, ws, writeMode: prefs.write_mode, db, userId, turn };
+    if (turn) await serializeByKey(relayQueueOf(turn.id), () => offerOrApply(req, res, write));
+    else await offerOrApply(req, res, write);
   }),
 );
+
+interface RelayedWrite {
+  tool: string;
+  args: Record<string, unknown>;
+  ws: WriteRequest[];
+  writeMode: string;
+  db: Kysely<CoreAiDB>;
+  userId: string;
+  turn: Awaited<ReturnType<typeof openTurnFor>>;
+}
+
+async function offerOrApply(req: Request, res: Response, write: RelayedWrite): Promise<void> {
+  const { tool, args, ws, writeMode, db, userId, turn } = write;
+  // The same change again in one turn is the first one, not a second.
+  const call: ToolCall = { id: "relay", name: tool, args };
+  const key = relayKeyOf(callKey(call));
+  const before = turn ? await alreadyRelayed(db, turn.id, key, alikeAskedFor(turn.prompt ?? "", call)) : null;
+  if (before) {
+    res.json({
+      ok: true,
+      repeated: true,
+      summary: before.summary,
+      message:
+        before.how === "applied"
+          ? `Already done this turn, and not done again: ${before.summary}.`
+          : `Already offered this turn, and not offered again: ${before.summary}. The person has one Confirm card for it.`,
+    });
+    return;
+  }
+
+  // A change that may not apply on its own (Changes is Ask, a delete, an
+  // action that cannot be undone or acts outside the workspace) is OFFERED,
+  // not refused. This door is always an in-app chat turn with a person
+  // watching it, so the change becomes the same confirm card the built-in
+  // path makes, on that turn: "this connection has no way to show you a
+  // confirm step" was never true of it (the owner, 2026-10-02, on the
+  // Claude bridge). The model is told it was offered and nothing changed.
+  let hold = writeMode !== "auto" || (ws[0]?.tool !== "action" && autoWriteMustHold(ws));
+  // The person's words are on the turn when there is one: a change they
+  // did not ask for waits for them, whatever the relayed assistant read
+  // (asked-for-a-change.ts). With no turn there is nothing of theirs to
+  // judge, and the assistant on the other side holds its own consent.
+  if (!hold && turn?.prompt) {
+    const kinds = await fetchKinds(chatWorkspaceApi(ctxOf(req))).catch(() => [] as KindRec[]);
+    if (!mayApplyUnasked(turn.prompt, call, kinds)) hold = true;
+  }
+  if (!hold && ws[0]?.tool === "action") {
+    const actionId = String(args.action_id ?? "");
+    hold = !actionRunsUnconfirmed(await actionCopy(ctxOf(req), actionId));
+  }
+  if (!hold) hold = (await setsOff(chatWorkspaceApi(ctxOf(req)), ws))?.length !== 0;
+  if (hold) {
+    const wsApiOffer = chatWorkspaceApi(ctxOf(req));
+    const kinds = await fetchKinds(wsApiOffer).catch(() => [] as KindRec[]);
+    const built = await proposalOf(ctxOf(req), wsApiOffer, kinds, call, turn?.prompt ?? "");
+    if ("error" in built) {
+      // Adding several at once has no single card yet; say so in words the
+      // assistant can pass on, never "an operation I don't have".
+      const message =
+        tool === "create_records"
+          ? "Adding several at once needs Changes set to Auto in this chat for now. Offer them one at a time instead, each as its own change for the person to confirm."
+          : built.error;
+      res.status(400).json({ ok: false, message, error: { code: "not_offerable", message } });
+      return;
+    }
+    const kept = (await withOffers(db, userId, turn?.id ?? null, { type: "proposal", summary: built.summary, proposal: built.proposal })) as { offer_id?: string };
+    if (turn) await emitTurnEvent(db, turn.id, "tool-result", { name: tool, ok: true, summary: `Offered: ${built.summary}`, relayed: "offered", call_key: key }).catch(() => {});
+    res.json({
+      ok: true,
+      offered: true,
+      offer_id: kept.offer_id ?? null,
+      summary: built.summary,
+      message: `Offered for the person to confirm: ${built.summary}. Nothing has changed yet. A Confirm card shows under your reply, so tell them in one sentence what it will do.`,
+    });
+    return;
+  }
+
+  const opts = {
+    auto: true,
+    orgId: tenantContext(req).org.id,
+    ...(turn?.prompt ? { prompt: turn.prompt } : {}),
+    ...(turn?.id ? { turnId: turn.id } : {}),
+  };
+  const wsApi = chatWorkspaceApi(ctxOf(req));
+  const out =
+    ws.length > 1
+      ? await performWrites(wsApi, db, userId, ws, opts)
+      : await performWrite(wsApi, db, userId, ws[0]!, opts);
+  // Carry the ledger handle onto the turn, because that is what the panel
+  // builds an Undo out of. Without it the change is tracked and the person
+  // watching still has no way to reach it.
+  if (turn && out.ok) {
+    const ids = "ledger_ids" in out ? out.ledger_ids : out.ledger_id ? [out.ledger_id] : [];
+    await emitTurnEvent(db, turn.id, "applied", {
+      name: tool,
+      summary: out.message,
+      relayed: "applied",
+      call_key: key,
+      ...(ids.length === 1 ? { ledger_id: ids[0] } : {}),
+      // A bulk write is ONE thing the person asked for, so it is one card
+      // with one Undo — which presses every handle it made.
+      ...(ids.length > 1 ? { ledger_ids: ids, count: "count" in out ? out.count : ids.length } : {}),
+      undoable: out.undoable === true,
+      ...("entity" in out && out.entity?.id && out.entity.label ? { entity: out.entity } : {}),
+      ...("touched" in out && out.touched?.length ? { touched: out.touched } : {}),
+      ...(out.destination ? { destination: out.destination } : {}),
+    }).catch(() => {});
+  }
+  sendWriteOutcome(res, out);
+}
 
 // AI-REACH: exempt — this is the assistant TELLING the panel what it is doing,
 // not a capability for it to choose. It writes no workspace data; the whole of
@@ -1977,8 +2120,14 @@ chatRouter.post(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const body = z
       .object({
-        kind: z.enum(["tool", "tool-result", "applied"]),
+        kind: z.enum(["step", "tool", "tool-result", "applied"]),
         name: z.string().trim().min(1).max(80),
+        // A script's own: its heading, a call's number and words, and the
+        // finished run (run-record.ts).
+        heading: z.string().max(STEP_TEXT_MAX * 2).nullable().optional(),
+        call: z.number().int().min(1).max(1_000).optional(),
+        text: z.string().max(200).optional(),
+        run: RunRecordShape.optional(),
         write: z.boolean().optional(),
         ok: z.boolean().optional(),
         summary: z.string().max(400).optional(),
@@ -1996,7 +2145,7 @@ chatRouter.post(
       return;
     }
     const { kind, ...payload } = body.data;
-    await emitTurnEvent(db, turn.id, kind, payload);
+    await emitTurnEvent(db, turn.id, kind, kind === "applied" ? { ...payload, relayed: "applied" } : payload);
     res.json({ recorded: true });
   }),
 );
@@ -2121,7 +2270,10 @@ chatRouter.get(
   "/prefs",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    res.json(await chatPrefsOf(req));
+    const prefs = await chatPrefsOf(req);
+    // The relay's tool list is this chat's, so it asks here (hosted-mcp.ts).
+    const scripts = await chatHasScripts(prefs, tenantContext(req).org.id, sessionUserId(req) ?? "");
+    res.json({ ...prefs, ...(scripts ? { scripts: true } : {}) });
   }),
 );
 

@@ -4,7 +4,8 @@
 // actions Cobb reaches all ask here, so a member is never refused a stop and never resumes a laser.
 import { platform } from "@cobblr/platform-contract";
 
-export const STOP_CONTROLS: ReadonlySet<string> = new Set(["stop", "pause", "abort", "output-off"]);
+/** `cancel` is what OctoPrint, Klipper, PrusaLink and Duet call the Stop on their card. */
+export const STOP_CONTROLS: ReadonlySet<string> = new Set(["stop", "cancel", "pause", "abort", "output-off"]);
 
 /** The capability a control past a stop needs. */
 export const RUN_MACHINES = "digifab:operate";

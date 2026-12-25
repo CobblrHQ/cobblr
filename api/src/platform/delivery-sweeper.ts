@@ -13,7 +13,9 @@ import { meta } from "../db/meta.js";
 import { runExclusive } from "./exclusive.js";
 import { pushSettingsFor } from "./push-delivery.js";
 import { inQuietHours } from "./push-policy.js";
-import { REGISTRY } from "./notifications.js";
+import { REGISTRY, resolveAccountPrefs } from "./notifications.js";
+import { channelsOffFor } from "./push-handoff.js";
+import { kindChoiceFor } from "./notification-kind-choice.js";
 import {
   composeDigest,
   destinationBatches,
@@ -102,6 +104,21 @@ interface SweepDB {
   };
   orgs: { id: string; name: string; slug: string };
   notification_subscriptions: { user_id: string; org_id: string; channel: string; event_type: string; enabled: boolean; config: unknown };
+}
+
+/** Discord for a push that could not be sent, when this person would have had the message there. */
+export async function discordInstead(userId: string, eventType: string, event: Parameters<NonNullable<(typeof REGISTRY)["discord_dm"]>["deliver"]>[0]): Promise<boolean> {
+  try {
+    if ((await channelsOffFor(userId)).has("discord_dm")) return false;
+    // Somebody who takes both already had the message there.
+    if ((await pushSettingsFor(userId)).discord_too) return false;
+    const choice = await kindChoiceFor(userId, eventType);
+    if (choice ? !choice.includes("discord_dm") : !(await resolveAccountPrefs(userId, eventType)).discord_dm) return false;
+    return (await REGISTRY.discord_dm?.deliver(event)) === true;
+  } catch (err) {
+    console.error(`[notify] Discord in place of a push for ${userId} failed:`, (err as Error).message);
+    return false;
+  }
 }
 
 export async function deliveryTick(
@@ -289,9 +306,15 @@ export async function deliveryTick(
             payload: { digest_count: batch.length },
             actions: null,
           });
+          // A held push the phone never took goes as the Discord message it stood in for.
+          const viaDiscord = !ok && channel === "browser_push" && (await discordInstead(user_id, first.event_type, {
+            notificationId: first.notification_id, orgId: first.org_id ?? "", userId: user_id, eventType: first.event_type,
+            message: composeDigest(items, { workspace: org?.name, workspaces: new Set(batch.map((r) => r.org_id)).size }),
+            link_url: digestLink(batch, org?.slug ?? null), priority: "normal", subscriptionConfig: null, actions: null,
+          }));
           // Clear only on success. A failed send leaves its rows, so the next
           // tick retries rather than silently eating the day's mail.
-          if (!ok) {
+          if (!ok && !viaDiscord) {
             allSent = false;
             await db.updateTable("notification_deferred").set({ claimed_at: null }).where("id", "in", batch.map((r) => r.id)).execute();
             continue;

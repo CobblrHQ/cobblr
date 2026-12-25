@@ -16,6 +16,7 @@
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { platform } from "@cobblr/platform-contract";
+import { stockWrite } from "@cobblr/platform-contract/stock-write";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { MACHINE_KIND, machineOfJob, type Draw, type MaterialPlan } from "../../core/printing.js";
@@ -140,9 +141,11 @@ export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, 
         return false;
       }
       const event = { name: "digifab.print.consumed", payload: { jobId: job.id, slot: next.slot }, actor: { user_id: null, display_name: null, auth_method: "system" as const }, timestamp: new Date().toISOString(), trigger_type: "event" as const };
-      const byGrams = async () => normaliseActionResult(await platform().actions.invoke("inventory:adjust-stock", {
+      const byGrams = async () => normaliseActionResult(await stockWrite({
         orgId, userId: null, entity: { kind: THING_KIND, id: next.part_id },
-        args: { partId: next.part_id, delta: -next.grams, unit: "g", once: true, reason: `Print: ${row.file_ref}`, sourceKind: "digifab:job", sourceId: job.id }, event,
+        args: { partId: next.part_id, delta: -next.grams, unit: "g", reason: `Print: ${row.file_ref}` },
+        key: { once: true, sourceKind: "digifab:job", sourceId: job.id },
+        event: { name: event.name, payload: event.payload, authMethod: "system" },
       }), "inventory:adjust-stock");
       // The firmware's own extruded length goes through inventory's use-by-length; when that
       // refuses (the spool's density or diameter is not set there), the grams worked out from

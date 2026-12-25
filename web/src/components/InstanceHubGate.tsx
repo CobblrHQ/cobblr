@@ -50,7 +50,7 @@ export function InstanceHubGate({
   const items = q.data?.items ?? [];
   const named = namedInstances(items);
   const def = items.find((i) => i.is_default);
-  const showHub = named.length > 0 && (def?.item_count ?? 0) === 0;
+  const showHub = named.length > 0 && (def?.held_count ?? def?.item_count ?? 0) === 0;
 
   // Until we know, and whenever the default has its own items or there are no
   // named instances, show the module's normal base page.

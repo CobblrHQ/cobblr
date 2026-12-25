@@ -23,7 +23,18 @@ export interface InstanceInfo {
   instance_name: string;
   display_name: string;
   is_default: boolean;
+  /** How many records its list shows. */
   item_count: number | null;
+  /** How many it holds, archived, sold and lost ones included: 0 is the only
+   *  honest "empty". */
+  held_count?: number | null;
+}
+
+/** Whether a collection holds no record at all, a sold or archived one
+ *  included: the test for hiding it or offering to take it away. A count
+ *  nobody could give is not "empty". */
+export function holdsNothing(inst: { item_count?: number | null; held_count?: number | null }): boolean {
+  return (inst.held_count ?? inst.item_count) === 0;
 }
 
 /** How a module moves its own records between its own instances. Registering
@@ -65,9 +76,14 @@ export interface InstanceMoverContract {
 }
 
 export interface PlatformInstances {
+  /** `held` counts every record in the collection. A module whose list leaves
+   *  some out by default (archived, sold, lost) also gives `listed`, the same
+   *  rule its list reads by, so the number beside a collection is the number
+   *  of rows a person finds in it. */
   registerItemCounter(
     moduleName: string,
-    counter: (orgId: string, instanceName: string) => Promise<number>,
+    held: (orgId: string, instanceName: string) => Promise<number>,
+    listed?: (orgId: string, instanceName: string) => Promise<number>,
   ): void;
   /** Opt this module into moving records between its instances. */
   registerMover(moduleName: string, mover: InstanceMoverContract): void;

@@ -8,7 +8,7 @@
 //
 // See docs/architecture/blueprint-backup-export.md.
 
-import { errorSentence } from "@cobblr/platform-web";
+import { errorSentence, Code } from "@cobblr/platform-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Download, Upload, FileArchive, Layers, Loader2, AlertTriangle, HardDrive, Play, Trash2, Plus, Clock } from "lucide-react";
 import { getToken } from "../lib/api";
@@ -46,11 +46,15 @@ interface Destination {
   last_run_at: string | null;
   last_status: string | null;
   next_run_at: string | null;
+  last_success_at: string | null;
+  consecutive_failures: number;
+  late: boolean;
 }
 interface DriverInfo {
   id: string;
   label: string;
   available: boolean;
+  unavailable_reason: string | null;
   configFields: Array<{ key: string; label: string; required: boolean; placeholder?: string; secret?: boolean }>;
 }
 
@@ -211,11 +215,18 @@ export function BackupPage() {
       if (!res.ok) throw new Error((await uploadErrorOf(res, bkPlan.file)).message);
       const body = await res.json();
       const r = body.restored as
-        | { rows?: number; files?: number; workspace_rows?: number; refused?: Array<{ count: number; why: string }> }
+        | { rows?: number; files?: number; workspace_rows?: number; refused?: Array<{ count: number; why: string }>; not_restored?: Array<{ table: string; rows: number }>; reenter?: Array<{ table: string; field: string }> }
         | undefined;
       const records = r?.rows ?? 0;
       const linksAndSettings = r?.workspace_rows ?? 0;
       toast.success(`Restored ${records} saved items, ${linksAndSettings} links and settings, and ${r?.files ?? 0} files.`);
+      if (r?.reenter?.length) {
+        const names = [...new Set(r.reenter.map((x) => `${x.table} ${x.field}`))].slice(0, 8).join(", ");
+        toast.info(`${r.reenter.length} secret${r.reenter.length === 1 ? "" : "s"} came from another server and could not be opened, so they are empty: enter them again (${names}).`, { duration: 0 });
+      }
+      for (const gone of r?.not_restored ?? []) {
+        toast.info(`${gone.rows} row${gone.rows === 1 ? "" : "s"} of ${gone.table} not restored: nothing in this workspace holds that table. Turn its module on and restore again.`, { duration: 0 });
+      }
       for (const refused of r?.refused ?? []) {
         toast.info(`${refused.count} not restored: ${refused.why}.`, { duration: 0 });
       }
@@ -354,6 +365,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
   // A list that failed to load must not read as "no destinations set up".
   const [loadError, setLoadError] = useState<string | null>(null);
   const [drivers, setDrivers] = useState<DriverInfo[]>([]);
+  const [serverDump, setServerDump] = useState<{ configured: boolean; last_dump_at: string | null; problem: string | null } | null>(null);
   const [adding, setAdding] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [form, setForm] = useState<{ driver: string; label: string; schedule: Destination["schedule"]; retention: number; config: Record<string, string> }>(
@@ -372,6 +384,7 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       setLoadError(null);
       setDests(j.destinations ?? []);
       setDrivers(j.drivers ?? []);
+      setServerDump(j.server_dump ?? null);
     } catch (e) {
       setLoadError(`The backup destinations did not load. ${errorSentence(e, "")}`.trim());
     }
@@ -405,9 +418,20 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
 
   // A live listing of the backups that actually exist in a destination — one
   // open at a time. Replaces the uninformative "last: ok" with the real files.
-  type BackupFile = { name: string; size: number | null; created_at: string | null; ref: string };
+  type BackupFile = { name: string; size: number | null; created_at: string | null; ref: string; managed?: boolean };
   const [openBackupsId, setOpenBackupsId] = useState<string | null>(null);
   const [backupFiles, setBackupFiles] = useState<BackupFile[] | "loading" | "error">("loading");
+  async function deleteOlder(d: Destination, f: BackupFile) {
+    if (!window.confirm(`Delete ${f.name} from ${d.label}? This cannot be undone.`)) return;
+    try {
+      const res = await fetch(`${base}/backup/destinations/${d.id}/backups?ref=${encodeURIComponent(f.ref)}`, { method: "DELETE", headers: auth() });
+      const j = await res.json().catch(() => null);
+      if (!res.ok) throw new Error(j?.error?.message ?? `HTTP ${res.status}`);
+      setBackupFiles((cur) => (Array.isArray(cur) ? cur.filter((x) => x.ref !== f.ref) : cur));
+    } catch (e) {
+      toast.error(errorSentence(e, "Couldn't delete that backup"));
+    }
+  }
   async function toggleBackups(d: Destination) {
     if (openBackupsId === d.id) {
       setOpenBackupsId(null);
@@ -517,6 +541,13 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
       </p>
 
       {loadError && <p role="alert" className="text-sm text-ember-600 dark:text-ember-400">{loadError}</p>}
+      {serverDump?.configured && (
+        <p role="status" className={`text-sm ${serverDump.problem ? "text-ember-600 dark:text-ember-400" : "text-muted"}`}>
+          {serverDump.problem ??
+            `This server's own nightly database dump last finished ${serverDump.last_dump_at ? backupWhen(serverDump.last_dump_at) : "at an unknown time"}.`}{" "}
+          Uploaded files are not part of that dump: copy the files folder off this machine too, or send backups to a destination below.
+        </p>
+      )}
       {dests.length > 0 && (
         <ul className="space-y-2">
           {dests.map((d) => (
@@ -544,6 +575,11 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
                 </label>
                 {d.schedule !== "off" && d.next_run_at && (
                   <span className="text-faint">next: {shortWhen(d.next_run_at)}</span>
+                )}
+                {d.late && (
+                  <span className="text-red-600" role="status">
+                    Late: no backup has succeeded{d.last_success_at ? ` since ${shortWhen(d.last_success_at)}` : " yet"}
+                  </span>
                 )}
                 {d.last_status && (
                   <span className={d.last_status === "ok" ? "text-emerald-600" : "text-red-600"}>
@@ -606,15 +642,35 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
                         {backupFiles.length} backup{backupFiles.length === 1 ? "" : "s"} in {d.label}
                       </div>
                       <ul className="divide-y divide-line/70 dark:divide-slate-700/70">
-                        {backupFiles.map((f) => (
+                        {backupFiles.filter((f) => f.managed !== false).map((f) => (
                           <li key={f.ref} className="flex items-center gap-3 px-1 py-1.5">
                             <FileArchive className="h-3.5 w-3.5 text-faint shrink-0" />
                             <span className="text-content dark:text-mortar-100">{backupWhen(f.created_at)}</span>
-                            <span className="text-faint font-mono truncate">{f.name}</span>
-                            {f.size != null && <span className="ml-auto text-faint font-mono shrink-0">{fmtBytes(f.size)}</span>}
+                            <Code className="text-faint truncate">{f.name}</Code>
+                            {f.size != null && <span className="ml-auto text-faint shrink-0">{fmtBytes(f.size)}</span>}
                           </li>
                         ))}
                       </ul>
+                      {backupFiles.some((f) => f.managed === false) && (
+                        <>
+                          <div className="text-[10px] uppercase tracking-widest text-faint px-1 pt-3 pb-1">
+                            Older backups, not cleaned up automatically
+                          </div>
+                      <ul className="divide-y divide-line/70 dark:divide-slate-700/70">
+                        {backupFiles.filter((f) => f.managed === false).map((f) => (
+                          <li key={f.ref} className="flex items-center gap-3 px-1 py-1.5">
+                            <FileArchive className="h-3.5 w-3.5 text-faint shrink-0" />
+                            <span className="text-content dark:text-mortar-100">{backupWhen(f.created_at)}</span>
+                            <Code className="text-faint truncate">{f.name}</Code>
+                            {f.size != null && <span className="ml-auto text-faint shrink-0">{fmtBytes(f.size)}</span>}
+                            <button className={ghost} onClick={() => void deleteOlder(d, f)} aria-label={`Delete ${f.name}`} title={`Delete ${f.name}`}>
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                        </>
+                      )}
                     </>
                   )}
                 </div>
@@ -655,6 +711,11 @@ function DestinationsSection({ base, auth }: { base: string; auth: () => Record<
                 </button>
               );
             })()}
+          {drivers.filter((x) => !x.available && x.unavailable_reason).map((x) => (
+            <span key={x.id} className="basis-full text-xs text-red-600 dark:text-red-400" role="status">
+              {x.label}: {x.unavailable_reason}
+            </span>
+          ))}
           {googleDriver && !googleDriver.available && (
             <span className="text-xs text-faint self-center">Google Drive needs server setup (GOOGLE_OAUTH_*).</span>
           )}

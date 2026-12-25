@@ -226,6 +226,8 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   /^\/modules\/digifab\/laser\/design\/[A-Za-z0-9-]+$/,
   /^\/entities\//,
   "/pairings",
+  // a record's dated entries (list_entries)
+  "/pairings/entries",
   // One person's things across every collection ("what does Alex own").
   "/people/things",
   // what is inside a container and where a thing is: list_related reads both

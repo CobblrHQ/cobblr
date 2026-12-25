@@ -1,3 +1,4 @@
+import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 // Entity resolvers for tracking — lets core-views/search read metrics +
 // measurements. The measurement list resolver (filterable by metric_id) is
@@ -18,7 +19,7 @@ export function registerTrackingResolvers(): void {
   platform().entities.registerResolver("tracking:metric", async (orgId, id) => {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<TrackingDB>;
     const row = await db.selectFrom("tracking_metrics").selectAll().where("id", "=", id).executeTakeFirst();
-    return row ? metricToResolved(row) : null;
+    return row ? metricToResolved(row, await customFieldsReader(orgId, "tracking:metric")) : null;
   });
 
   platform().entities.registerListResolver("tracking:metric", async (orgId, query) => {
@@ -30,7 +31,8 @@ export function registerTrackingResolvers(): void {
       .offset(query.offset ?? 0)
       .orderBy("created_at", "desc")
       .execute();
-    return { items: rows.map(metricToResolved) };
+    const own = await customFieldsReader(orgId, "tracking:metric");
+    return { items: rows.map((r) => metricToResolved(r, own)) };
   });
 
   platform().entities.registerResolver("tracking:measurement", async (orgId, id) => {
@@ -50,14 +52,14 @@ export function registerTrackingResolvers(): void {
   });
 }
 
-function metricToResolved(row: { id: string; name: string; unit: string | null; goal_value: string | null; goal_direction: string }): ResolvedEntity {
+function metricToResolved(row: { id: string; name: string; unit: string | null; goal_value: string | null; goal_direction: string; metadata: unknown }, own: (metadata: unknown) => Record<string, unknown> | undefined): ResolvedEntity {
   return {
     kind: "tracking:metric",
     id: row.id,
     title: row.name,
     subtitle: row.unit ?? undefined,
     detailUrl: `/tracking/${row.id}`,
-    fields: { name: row.name, unit: row.unit, goal_value: row.goal_value == null ? null : Number(row.goal_value), goal_direction: row.goal_direction },
+    fields: { name: row.name, unit: row.unit, goal_value: row.goal_value == null ? null : Number(row.goal_value), goal_direction: row.goal_direction, metadata: own(row.metadata) },
   };
 }
 

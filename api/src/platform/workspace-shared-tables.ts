@@ -172,6 +172,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   },
   calendar_feeds: { travels: "never", why: "a calendar feed address is a credential; turn the feed on again after a restore" },
   backup_destinations: { travels: "never", why: "where backups are sent, with its credentials; set up on the workspace itself" },
+  backup_runs: { travels: "never", why: "what this workspace's backup destinations uploaded, so retention deletes only that; a restored workspace has uploaded nothing yet" },
   edge_driver_packages: {
     travels: "never",
     why: "belongs to the edge bridges paired with this workspace; they pair again with a restored one",

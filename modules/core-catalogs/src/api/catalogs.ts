@@ -14,6 +14,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { catalogResolverConfigured, datasetForKind, hostedSearch, isHostedSearchable } from "../services/hosted-resolver.js";
 import { gunzipBounded, readBodyBounded } from "../services/bounded-decompress.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { byName } from "@cobblr/platform-contract/name-order";
 import { webLink } from "@cobblr/platform-contract/web-link";
 
@@ -31,9 +32,10 @@ const CatalogCreate = z.object({
   source_url: optionalField(webLink().max(2000)),
   puller_id: optionalText(80),
   schema: SchemaConfig.optional(),
+  metadata: z.record(z.unknown()).optional(),
 });
 
-const CatalogUpdate = CatalogCreate.partial().extend({ metadata: z.record(z.unknown()).optional() });
+const CatalogUpdate = CatalogCreate.partial();
 
 const ListQuery = z.object({
   q: z.string().optional(),
@@ -316,7 +318,7 @@ catalogsRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin")) return;
-    const parsed = CatalogCreate.safeParse(req.body);
+    const parsed = CatalogCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(CatalogCreate.shape), "core-catalogs:catalog"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -329,6 +331,7 @@ catalogsRouter.post(
           source_url: parsed.data.source_url ?? null,
           puller_id: parsed.data.puller_id ?? null,
           schema: sql`${JSON.stringify(parsed.data.schema ?? {})}::jsonb` as never,
+          metadata: sql`${JSON.stringify(parsed.data.metadata ?? {})}::jsonb` as never,
         })
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -360,7 +363,7 @@ catalogsRouter.patch(
       res.status(400).json({ error: { code: "missing_id", message: "id required" } });
       return;
     }
-    const parsed = CatalogUpdate.safeParse(req.body);
+    const parsed = CatalogUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(CatalogUpdate.shape), "core-catalogs:catalog"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);

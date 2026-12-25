@@ -41,7 +41,35 @@ export function stockTotalOf(fields: Record<string, unknown> | null | undefined)
   return Math.max(0, num(fields?.stock_total) ?? num(fields?.qty) ?? 0);
 }
 
+/** Whose a record's stock is, when it is somebody else's (a customer's parts a
+ *  shop holds while it works on them). Written by inventory as `owner_name`,
+ *  `owner_kind` and `owner_id`; absent on a workspace that holds only its own. */
+export interface StockOwner {
+  name?: string | null;
+  kind?: string | null;
+  id?: string | null;
+}
+
+/** The owner a record's fields name, or null when the stock is ours. */
+export function ownerOfFields(fields: Record<string, unknown> | null | undefined): StockOwner | null {
+  const name = typeof fields?.owner_name === "string" && fields.owner_name.trim() ? fields.owner_name.trim() : null;
+  if (!name) return null;
+  const text = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  return { name, kind: text(fields?.owner_kind), id: text(fields?.owner_id) };
+}
+
+/** One owner: the same record where both name one, else the same name. */
+export function sameStockOwner(a: StockOwner | null, b: StockOwner | null): boolean {
+  if (!a || !b) return !a && !b;
+  if (a.id && b.id) return a.id === b.id && (a.kind ?? null) === (b.kind ?? null);
+  return (a.name ?? "").toLowerCase() === (b.name ?? "").toLowerCase();
+}
+
 export interface FreeForOptions {
+  /** Whose purpose it is, when the asker works for somebody who is not us (a
+   *  customer's job). Stock that belongs to somebody is free only to them; ours
+   *  is free to anyone who does not name an owner. */
+  owner?: StockOwner | null;
   /** What the asker wants it for: holds for this are not held against it. */
   purpose?: string;
   /** Modules whose holds the asker already counts itself (Sales keeps its own
@@ -52,6 +80,8 @@ export interface FreeForOptions {
 /** Free for this purpose: the total across places, less every hold that is not
  *  the asker's own. Never below zero. */
 export function freeFor(fields: Record<string, unknown> | null | undefined, opts: FreeForOptions = {}): number {
+  // Somebody else's parts are never ours to promise, and ours are never theirs.
+  if (!sameStockOwner(ownerOfFields(fields), opts.owner ?? null)) return 0;
   const held = holdsOf(fields)
     .filter((h) => h.target !== opts.purpose && !opts.ignoreModules?.includes(h.target.split("/")[0]!))
     .reduce((n, h) => n + h.qty, 0);

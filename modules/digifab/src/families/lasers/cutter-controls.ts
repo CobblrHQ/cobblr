@@ -24,11 +24,11 @@ export async function cutterControl(db:Kysely<DigifabDB>,orgId:string,b:z.infer<
    if(!review || review.projectHash!==b.project_hash || review.contentHash!==saved.plan.content_hash)throw new ReviewRequired("The cutter file changed. Prepare a fresh review.");
   }else if(b.operation==="confirm-idle" && (b.idle_confirmed!==true||b.blade_up_confirmed!==true))throw new ReviewRequired("Confirm idle and blade up at this cutter before continuing.");
  };
- let result:{ok:boolean;detail?:string}={ok:false};
+ let result:{ok:boolean;noAnswer?:boolean;detail?:string}={ok:false};
  const work=async()=>{if(["frame","confirm-idle"].includes(b.operation))await checkMotionAllowed();result=await driver.runControl!(b.device_id,b.operation,{fileId:b.file_id,projectHash:b.project_hash,idle_confirmed:b.idle_confirmed,blade_up_confirmed:b.blade_up_confirmed,checkMotionAllowed});};
  if(b.operation==="frame") {const lock=await platform().exclusive.run(`laser-start:${orgId}:${b.connection_id}:${b.device_id}`,work);if(!lock.ran)throw new ReviewRequired("The cutter is preparing another operation. Wait before Frame.");}else await work();
  for(const job of stopping)if(job.remote_job_id)await pollJob(db,orgId,job.id);
  if(b.operation==="confirm-idle"&&b.job_id)await pollJob(db,orgId,b.job_id);
- if(!result.ok)throw new ReviewRequired(result.detail||"The cutter did not confirm its control. Use the physical Stop if it is moving.");
+ if(!result.ok)throw Object.assign(new ReviewRequired(result.detail||"The cutter did not confirm its control. Use the physical Stop if it is moving."),{noAnswer:result.noAnswer!==false});
  return {ok:true,detail:result.detail};
 }

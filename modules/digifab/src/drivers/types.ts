@@ -95,6 +95,9 @@ export interface JobStatus {
   /** The printer's own words about an error or a stop ("Thermal runaway"),
    *  when the manager gives them. Carried onto the job, so a failure says why. */
   message?: string | null;
+  /** The file the printer says it is printing, when its manager tells (a manifest's `status.result.file`). A job whose file is
+   *  not the one running is no longer on the printer (follow-by-printer.ts). */
+  fileName?: string | null;
   /** The raw upstream payload, for debugging / fields we don't model. */
   raw?: unknown;
 }
@@ -163,6 +166,9 @@ export interface SubmitArgs {
    *  (or a bridge) that remembers keys starts it once. Most managers ignore it;
    *  Cobblr's own claim is what guarantees one send. */
   idempotencyKey?: string;
+  /** A person has cleared the bed since the last print ended on it. A bridge that
+   *  sees a finished print still showing starts nothing without it. */
+  bedClear?: boolean;
 }
 
 export interface MachineDriver {
@@ -286,17 +292,18 @@ export interface RemoteFileInfo {
   thumbnail?: string;
 }
 
-/** Ack of a command-and-forget actuator call. No job to poll. */
-export interface CommandResult {
-  ok: boolean;
-  /** Optional upstream reference / ack id. */
-  ref?: string;
-  /** Optional detail (e.g. an error reason). */
-  detail?: string;
-  /** The command was sent and nothing came back (a timeout, a dropped answer): it may have happened. Absent means the
-   *  printer, or Cobblr before sending, said no. */
-  noAnswer?: boolean;
-}
+/** What came of a command: done (`ok`), refused, or unknown. A failure MUST say which of the last two it is: `noAnswer: true` is a
+ *  command that was sent and nothing came back (a timeout, a dropped answer), so it may have happened; `noAnswer: false` means the
+ *  printer, or Cobblr before sending, said no. There is no way to write a failure without choosing: refusedCommand,
+ *  unansweredCommand and commandFailed (start-outcome.ts) are the three ways to make one. */
+export type CommandResult =
+  | { ok: true; /** Optional upstream reference / ack id. */ ref?: string; detail?: string; noAnswer?: undefined }
+  | { ok: false; noAnswer: boolean; /** The reason, in words. */ detail?: string; ref?: string; /** The printer reads its own bed as not clear. */ bedNotClear?: boolean };
+
+/** The printer, or Cobblr before sending, said no: nothing happened. */
+export const refusedCommand = (detail?: string): CommandResult => ({ ok: false, noAnswer: false, ...(detail ? { detail } : {}) });
+/** The command was sent and nothing came back: it may have happened. */
+export const unansweredCommand = (detail?: string): CommandResult => ({ ok: false, noAnswer: true, ...(detail ? { detail } : {}) });
 
 /** A live control a printer supports, declared by its driver. The UI renders by
  *  `kind` and shows only declared controls. Generic across managers; custom

@@ -1,4 +1,5 @@
 // EGRESS-FILE: operator-configured - the catalogue resolver address is the operator's setting
+import { entryDeclarationProblems, LinkEntriesSchema } from "@cobblr/platform-contract/link-entries";
 import { FACT_SCOPES } from "@cobblr/platform-contract/fact-scope";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { RecordTemplateSchema, ReceiptDraftSchema, RenewalBindingSchema } from "@cobblr/platform-contract/record-creation";
@@ -396,6 +397,9 @@ const InstanceEntry = z.object({
         inverse: z.string().min(1).max(60),
         date_summary: z.object({ label: z.string().min(1).max(60), field: z.string().min(1).max(80), format: z.enum(["date", "month-year"]) }).optional(),
         to: z.array(z.string().min(1).max(80)).min(1),
+        /** The linked records are dated entries about what they link to
+         *  (link-entries.ts): shown there by date. Records lists only. */
+        entries: LinkEntriesSchema.optional(),
       }),
     )
     .optional(),
@@ -1112,6 +1116,10 @@ export async function validateBundle(
         }
       }
     }
+  }
+
+  for (const inst of m.provides_instances) {
+    for (const message of entryDeclarationProblems(inst)) errors.push({ path: "provides_instances.links.entries", code: "invalid_entries", message });
   }
 
   // requires[] must name the module owning every referenced kind + action.

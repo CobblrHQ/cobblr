@@ -18,10 +18,12 @@ import type {
   ControlDef, CommandResult,
 } from "../../../drivers/types.js";
 import { BambuCloud, BambuCloudError, type BambuRegion, BAMBU_REGIONS } from "./bambu-cloud.js";
-import { publishBambu, bambuLiveFacts } from "./bambu-pump.js";
+import { publishBambu, bambuLiveFacts, expectBambuAnswer } from "./bambu-pump.js";
+import { nextSequence } from "./bambu-report.js";
+import { sendAndHear } from "./bambu-hear.js";
 import { CONTROL_BLOCKED, cloudStartGate } from "./bambu-lock.js";
 import { startFromCard, type BambuTransport } from "./bambu-start-from-card.js";
-import { sendCloudCommand, type CloudCommand } from "./bambu-cloud-commands.js";
+import { lockedFirmwareRefusal, sendCloudCommand, type CloudCommand } from "./bambu-cloud-commands.js";
 
 /** Live controls a cloud Bambu exposes over MQTT. The printer's Authorization
  *  Control may still reject them (a printer-side decision); declaring them lets
@@ -43,10 +45,17 @@ const NO_CLOUD_UPLOAD =
 /** Rendered as a file-name field with a Start button; it runs through printFile (the fleet's /print route), not /control. */
 const START_FROM_CARD: ControlDef = { id: "start_from_card", label: "Print a file from the card", kind: "action", group: "print", input: "card-file" };
 
-const PUMP_TRANSPORT: BambuTransport = { publish: publishBambu, live: bambuLiveFacts };
+// Called through, not copied: the pump and this module import each other.
+const PUMP_TRANSPORT: BambuTransport = {
+  publish: (conn, serial, payload) => publishBambu(conn, serial, payload),
+  live: (conn, serial) => bambuLiveFacts(conn, serial),
+  expect: (conn, serial, command, sequence) => expectBambuAnswer(conn, serial, command, sequence),
+};
+
+const MOVES_OR_HEATS: ReadonlySet<string> = new Set(["home", "jog", "nozzle_temp", "bed_temp"]);
 
 /** Bambu cloud print_status → our JobState / device state. */
-export function mapCloudPrintStatus(status: string | undefined, online: boolean): string {
+export function mapCloudPrintStatus(status: string | undefined, online: boolean, cancelled = false): string {
   if (!online) return "offline";
   switch (String(status ?? "").toUpperCase()) {
     case "RUNNING": return "printing";
@@ -55,7 +64,7 @@ export function mapCloudPrintStatus(status: string | undefined, online: boolean)
     case "PAUSE": return "paused";
     case "SUCCESS":
     case "FINISH": return "completed";
-    case "FAILED": return "failed";
+    case "FAILED": return cancelled ? "cancelled" : "failed";
     case "IDLE": return "operational";
     default: return "operational";
   }
@@ -147,7 +156,7 @@ export class BambuCloudDriver implements MachineDriver {
       id: d.dev_id,
       name: d.name,
       enabled: true,
-      state: mapCloudPrintStatus(d.print_status, d.online),
+      state: mapCloudPrintStatus(d.print_status, d.online, this.cancelled(d.dev_id)),
       tags: [],
     }));
     const gone: RemoteDevice[] = this.stored
@@ -169,8 +178,8 @@ export class BambuCloudDriver implements MachineDriver {
     const me = devices.find((d) => d.dev_id === jobId);
     if (!me) throw new Error("the printer is no longer on this Bambu account");
     if (!me.online) throw new Error("the printer is offline in Bambu's cloud");
-    const s = mapCloudPrintStatus(me.print_status, me.online);
-    const state = (["printing", "paused", "completed", "failed"].includes(s) ? s : "unknown") as JobState;
+    const s = mapCloudPrintStatus(me.print_status, me.online, this.cancelled(jobId));
+    const state = (["printing", "paused", "completed", "failed", "cancelled"].includes(s) ? s : "unknown") as JobState;
     return { jobId, state, deviceId: jobId };
   }
 
@@ -183,6 +192,11 @@ export class BambuCloudDriver implements MachineDriver {
     const serial = args.deviceId ?? "";
     const gate = serial ? cloudStartGate(this.modelOf(serial), this.transport.live(this.connId, serial)?.firmware) : null;
     throw new Error(gate?.allowed ? NO_CLOUD_UPLOAD : (gate?.message ?? CONTROL_BLOCKED));
+  }
+
+  /** Only the printer's own report tells a cancelled print from a broken one. */
+  private cancelled(serial: string): boolean {
+    return this.transport.live(this.connId, serial)?.cancelled === true;
   }
 
   private modelOf(serial: string): string {
@@ -213,7 +227,7 @@ export class BambuCloudDriver implements MachineDriver {
   }
 
   async runControl(deviceId: string, id: string, params: Record<string, unknown>): Promise<CommandResult> {
-    const seq = String(Date.now() % 100000);
+    const seq = nextSequence();
     const gcode = (g: string) => ({ print: { sequence_id: seq, command: "gcode_line", param: `${g}\n` } });
     let payload: Record<string, unknown> | null = null;
     switch (id) {
@@ -230,9 +244,13 @@ export class BambuCloudDriver implements MachineDriver {
       }
       case "nozzle_temp": payload = gcode(`M104 S${Math.round(Number(params.value) || 0)}`); break;
       case "bed_temp": payload = gcode(`M140 S${Math.round(Number(params.value) || 0)}`); break;
-      default: return { ok: false, detail: `unknown control "${id}"` };
+      default: return { ok: false, noAnswer: false, detail: `unknown control "${id}"` };
     }
-    const sent = this.transport.publish(this.connId, deviceId, payload);
-    return sent ? { ok: true, ref: id } : { ok: false, detail: "no live cloud stream for this printer" };
+    if (MOVES_OR_HEATS.has(id)) {
+      const locked = lockedFirmwareRefusal(this.modelOf(deviceId), this.transport.live(this.connId, deviceId)?.firmware ?? null);
+      if (locked) return { ok: false, noAnswer: false, detail: locked };
+    }
+    const heard = await sendAndHear(this.transport, { connId: this.connId, serial: deviceId }, payload, { guarded: id !== "light" });
+    return heard.ok ? { ok: true, ref: id } : heard;
   }
 }

@@ -15,6 +15,7 @@ export * from "./api/calendar";
 export * from "./api/catalogs";
 export * from "./api/devices";
 export * from "./api/digifab";
+export * from "./api/paths";
 export * from "./api/discussion";
 export * from "./api/documents";
 export * from "./api/entities";
@@ -48,90 +49,30 @@ export * from "./api/workspace";
 
 import { accountApi } from "./api/account";
 import { actionsApi } from "./api/actions";
-import { activityApi } from "./api/activity";
-import { adminApi } from "./api/admin";
-import { aiApi } from "./api/ai";
-import { assetsApi } from "./api/assets";
 import { authApi } from "./api/auth";
-import { authoringApi } from "./api/authoring";
-import { bundlesApi } from "./api/bundles";
-import { calendarApi } from "./api/calendar";
-import { catalogsApi } from "./api/catalogs";
 import { devicesApi } from "./api/devices";
-import { digifabApi } from "./api/digifab";
-import { discussionApi } from "./api/discussion";
-import { documentsApi } from "./api/documents";
-import { entitiesApi } from "./api/entities";
-import { feedbackApi } from "./api/feedback";
-import { fieldsApi } from "./api/fields";
-import { filesApi } from "./api/files";
-import { importApi } from "./api/import";
-import { integrationsApi } from "./api/integrations";
-import { inventoryApi } from "./api/inventory";
-import { labelsApi } from "./api/labels";
 import { locationsApi } from "./api/locations";
-import { machinesApi } from "./api/machines";
-import { maintenanceApi } from "./api/maintenance";
-import { membersApi } from "./api/members";
 import { notificationsApi } from "./api/notifications";
-import { peopleApi } from "./api/people";
 import { placementApi } from "./api/placement";
-import { printApi } from "./api/print";
-import { publicSurfacesApi } from "./api/public-surfaces";
-import { purchasesApi } from "./api/purchases";
-import { recordsApi } from "./api/records";
-import { scanApi } from "./api/scan";
-import { searchApi } from "./api/search";
-import { sharingApi } from "./api/sharing";
-import { tagsApi } from "./api/tags";
-import { templatesApi } from "./api/templates";
-import { unitsApi } from "./api/units";
-import { vaultApi } from "./api/vault";
-import { viewsApi } from "./api/views";
 import { workspaceApi } from "./api/workspace";
+import { pathsApi } from "./api/paths";
+import { withLazyAreas } from "./lazy-api";
+import { areasNow } from "./api-areas-now";
+import { accountStillAsking } from "./api/client";
 
-export const api = {
+const eagerApi = {
+  ...pathsApi,
   ...accountApi,
   ...actionsApi,
-  ...activityApi,
-  ...adminApi,
-  ...aiApi,
-  ...assetsApi,
   ...authApi,
-  ...authoringApi,
-  ...bundlesApi,
-  ...calendarApi,
-  ...catalogsApi,
   ...devicesApi,
-  ...digifabApi,
-  ...discussionApi,
-  ...documentsApi,
-  ...entitiesApi,
-  ...feedbackApi,
-  ...fieldsApi,
-  ...filesApi,
-  ...importApi,
-  ...integrationsApi,
-  ...inventoryApi,
-  ...labelsApi,
   ...locationsApi,
-  ...machinesApi,
-  ...maintenanceApi,
-  ...membersApi,
   ...notificationsApi,
-  ...peopleApi,
   ...placementApi,
-  ...printApi,
-  ...publicSurfacesApi,
-  ...purchasesApi,
-  ...recordsApi,
-  ...scanApi,
-  ...searchApi,
-  ...sharingApi,
-  ...tagsApi,
-  ...templatesApi,
-  ...unitsApi,
-  ...vaultApi,
-  ...viewsApi,
   ...workspaceApi,
 };
+
+/** The areas the first screen does not draw (api-lazy-areas.ts) arrive as one chunk, fetched at boot beside the
+ *  app's own code (src/main.tsx imports it); a call made before it is in waits for it. */
+const lazy = withLazyAreas(eagerApi, () => import("./api-lazy-areas").then((m) => m.lazyAreas), { askedNow: accountStillAsking, now: areasNow });
+export const api = lazy.api;

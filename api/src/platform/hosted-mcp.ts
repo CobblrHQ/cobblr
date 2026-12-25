@@ -22,8 +22,10 @@
 
 import { createHash } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
-import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool } from "@cobblr/code-mode";
+import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool, mcpAnswerOf, progressTeller, type CodeModeAnswer, type RunEvent } from "@cobblr/code-mode";
 import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, hostedToolList, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
+import { describeTool } from "@cobblr/platform-contract/tool-words";
+import type { PublicWebhookResponse } from "./hosted-seams.js";
 import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import { instanceOfGrants, signMcpWriteGrant, verifySession } from "../auth/jwt.js";
 import { resolveApiToken } from "../auth/api-tokens.js";
@@ -203,18 +205,22 @@ export type McpWriteMode = "off" | "ask" | "auto";
 type WriteMode = McpWriteMode;
 
 /** The user's chat consent, read with their own grant. Unreachable/unknown =
- *  "ask", which is the product default and the safe direction. */
-async function writeModeFor(token: string, slug: string): Promise<WriteMode> {
+ *  "ask" and no scripts, which is the product default and the safe direction.
+ *  `scripts` is the chat's own answer to whether this person's chat is given
+ *  code mode (core-ai script-models.ts): a relayed turn IS that chat. */
+async function chatConsentFor(token: string, slug: string): Promise<{ mode: WriteMode; scripts: boolean }> {
   try {
     const body = (await rest(token, "GET", `/orgs/${slug}/modules/core-ai/chat/prefs`)) as {
       write_mode?: unknown;
+      scripts?: unknown;
     } | null;
     const m = body?.write_mode;
-    return m === "auto" || m === "off" ? m : "ask";
+    return { mode: m === "auto" || m === "off" ? m : "ask", scripts: body?.scripts === true };
   } catch {
-    return "ask";
+    return { mode: "ask", scripts: false };
   }
 }
+const writeModeFor = async (token: string, slug: string): Promise<WriteMode> => (await chatConsentFor(token, slug)).mode;
 
 /** Why this caller may not run this write tool, or null if they may.
  *
@@ -266,8 +272,10 @@ export { READ_TOOLS_THAT_POST };
 
 /** The tool list a relay grant sees at `write_mode`. Exported so the guardrail
  *  test can assert advertise-equals-execute without going over HTTP. */
-export function toolsForWriteMode(mode: WriteMode): typeof HOSTED_MCP_TOOLS {
+export function toolsForWriteMode(mode: WriteMode, scripts = false): typeof HOSTED_MCP_TOOLS {
   return HOSTED_MCP_TOOLS.filter((t) => {
+    // Code mode goes to the chat only where the chat itself is given it.
+    if (codeModeTool(t.name)) return scripts;
     // A grant is pinned to the one workspace it was made in; the list of
     // workspaces is refused to it, and there is nothing to choose between.
     if (t.name === "cobblr_list_workspaces") return false;
@@ -293,7 +301,8 @@ export function toolsForLookOnly(): typeof HOSTED_MCP_TOOLS {
 async function toolsFor(caller: Caller, token: string): Promise<typeof HOSTED_MCP_TOOLS> {
   if (caller.kind === "full") return HOSTED_MCP_TOOLS;
   if (caller.kind === "held") return caller.lookOnly ? toolsForLookOnly() : HOSTED_MCP_TOOLS;
-  return toolsForWriteMode(await writeModeFor(token, caller.slug));
+  const consent = await chatConsentFor(token, caller.slug);
+  return toolsForWriteMode(consent.mode, consent.scripts);
 }
 
 /** Tell the user's open chat turn what this relayed call is doing.
@@ -330,6 +339,22 @@ function narrate(token: string, slug: string, step: Record<string, unknown>): vo
   void rest(token, "POST", `/orgs/${slug}/modules/core-ai/chat/turns/open/steps`, step).catch(() => {});
 }
 
+/** A script's steps and calls onto the open turn, one after another: sent at
+ *  once, they could land in any order and show a call under the wrong step. */
+function narrateRun(token: string, slug: string): (step: Record<string, unknown>) => void {
+  let last: Promise<unknown> = Promise.resolve();
+  return (step) => {
+    last = last.then(() => rest(token, "POST", `/orgs/${slug}/modules/core-ai/chat/turns/open/steps`, step)).catch(() => {});
+  };
+}
+
+/** A run's event as the chat's own step event (core-ai turns.ts). */
+function stepOfRun(ev: RunEvent): Record<string, unknown> {
+  if (ev.t === "step") return { kind: "step", name: "cobblr_run", heading: ev.heading };
+  if (ev.t === "call") return { kind: "tool", name: ev.tool || "unknown", call: ev.id, text: ev.text };
+  return { kind: "tool-result", name: ev.tool || "unknown", call: ev.id, text: ev.text, ok: ev.ok, summary: ev.why ?? "" };
+}
+
 /** A call's arguments without its request_id, which says how to send it and
  *  is no part of the change. */
 function withoutRetryId(args: Json): Json {
@@ -340,15 +365,13 @@ function withoutRetryId(args: Json): Json {
 /** A tool answer that is already the text the model reads, never JSON-quoted
  *  again: a script's output, or its refusal in a sentence. */
 class RawAnswer {
-  readonly text: string;
-  readonly isError: boolean;
-  constructor(a: { text: string; isError: boolean }) {
-    this.text = a.text;
-    this.isError = a.isError;
+  readonly answer: CodeModeAnswer;
+  constructor(answer: CodeModeAnswer) {
+    this.answer = answer;
   }
 }
 
-async function callTool(name: string, args: Json, token: string, defaultSlug: string | null): Promise<unknown> {
+async function callTool(name: string, args: Json, token: string, defaultSlug: string | null, onEvent?: (ev: RunEvent) => void): Promise<unknown> {
   // The one non-workspace tool.
   if (name === "cobblr_list_workspaces") return rest(token, "GET", "/orgs");
 
@@ -365,8 +388,28 @@ async function callTool(name: string, args: Json, token: string, defaultSlug: st
         : caller.kind === "held" && caller.slug
           ? heldSlug(caller.slug, args)
           : slugOf(args, defaultSlug);
+    const relayed = caller.kind === "grant";
+    if (relayed && !(await chatConsentFor(token, slug)).scripts) {
+      throw new Error("Scripts are not available in this chat. Call the read tools one at a time.");
+    }
     const api = workspaceApiFor(token, slug, codeDoorHeaders());
-    return new RawAnswer(await codeTool.run({ api, slug, lookOnly: caller.kind === "grant" || (caller.kind === "held" && caller.lookOnly), readerKey: api.readerScope ?? slug }, args));
+    const say = relayed ? narrateRun(token, slug) : null;
+    say?.({ kind: "tool", name: codeTool.name, args: withoutRetryId(args), text: describeTool(codeTool.name, {}) });
+    const told = say ? (ev: RunEvent) => say(stepOfRun(ev)) : onEvent;
+    const answer = await codeTool.run(
+      {
+        api,
+        slug,
+        lookOnly: relayed || (caller.kind === "held" && caller.lookOnly),
+        readerKey: api.readerScope ?? slug,
+        // A relayed run is shown on the turn its person is watching.
+        showInActivity: !relayed,
+        ...(told ? { onEvent: told } : {}),
+      },
+      args,
+    );
+    say?.({ kind: "tool-result", name: codeTool.name, ok: !answer.isError, summary: answer.isError ? answer.text.slice(0, 160) : "", ...(answer.record ? { run: answer.record } : {}) });
+    return new RawAnswer(answer);
   }
   if (!tool) throw new Error(`Unknown tool: ${name}`);
   // A grant is pinned to ONE workspace server-side; honour that here too, so a
@@ -444,9 +487,12 @@ function rpcErr(id: unknown, code: number, message: string): Json {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+/** Notifications sent before the answer, for a caller reading a stream. */
+type Notify = (notification: Json) => void;
+
 /** One JSON-RPC message, answered. Exported so a test can ask the endpoint
  *  what it answers a grant without going over HTTP. */
-export async function dispatch(msg: Json, token: string, defaultSlug: string | null): Promise<Json | null> {
+export async function dispatch(msg: Json, token: string, defaultSlug: string | null, notify?: Notify): Promise<Json | null> {
   const { method, id, params } = msg as { method?: string; id?: unknown; params?: Json };
   // Notifications (no id) get no response body.
   if (id === undefined || id === null) {
@@ -472,8 +518,11 @@ export async function dispatch(msg: Json, token: string, defaultSlug: string | n
       const name = params?.name as string;
       const args = (params?.arguments as Json) ?? {};
       try {
-        const data = await callTool(name, args, token, defaultSlug);
-        if (data instanceof RawAnswer) return rpcResult(id, { content: [{ type: "text", text: data.text }], ...(data.isError ? { isError: true } : {}) });
+        const onEvent = notify
+          ? progressTeller(progressTokenOf(params), (p) => notify({ jsonrpc: "2.0", method: "notifications/progress", params: p }))
+          : undefined;
+        const data = await callTool(name, args, token, defaultSlug, onEvent);
+        if (data instanceof RawAnswer) return rpcResult(id, mcpAnswerOf(data.answer));
         return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] });
       } catch (e) {
         return rpcResult(id, { content: [{ type: "text", text: e instanceof Error ? e.message : String(e) }], isError: true });
@@ -482,6 +531,24 @@ export async function dispatch(msg: Json, token: string, defaultSlug: string | n
     default:
       return rpcErr(id, -32601, `Method not found: ${method}`);
   }
+}
+
+const progressTokenOf = (params: Json | undefined): unknown => (params?._meta as Json | undefined)?.progressToken;
+
+/** Whether this call is answered as a stream: a script, from a client that
+ *  asked for progress and reads server-sent events. Every other call is one
+ *  JSON answer, as it always was. */
+export function wantsProgress(msg: Json | undefined, accept: string | string[] | undefined): boolean {
+  const params = msg?.params as Json | undefined;
+  const token = progressTokenOf(params);
+  return (
+    msg?.method === "tools/call" &&
+    msg.id !== undefined &&
+    msg.id !== null &&
+    params?.name === "cobblr_run" &&
+    (typeof token === "string" || typeof token === "number") &&
+    /text\/event-stream/i.test(String(accept ?? ""))
+  );
 }
 
 function bearer(headers: Record<string, string | string[] | undefined>): string | null {
@@ -494,7 +561,7 @@ function bearer(headers: Record<string, string | string[] | undefined>): string 
 export function registerHostedMcp(): void {
   platform().http.registerWebhook({
     id: "mcp",
-    handle: async (req) => {
+    handle: async (req): Promise<PublicWebhookResponse> => {
       if (req.method !== "POST") {
         return { status: 405, body: { jsonrpc: "2.0", error: { code: -32000, message: "Use POST /api/v1/hooks/mcp." }, id: null } };
       }
@@ -536,6 +603,15 @@ export function registerHostedMcp(): void {
         if (Array.isArray(payload)) {
           const out = (await Promise.all(payload.map((m) => dispatch(m, token, defaultSlug)))).filter((r): r is Json => r !== null);
           return { status: out.length ? 200 : 202, body: out.length ? out : undefined };
+        }
+        if (wantsProgress(payload, req.headers["accept"])) {
+          return {
+            status: 200,
+            stream: async (send) => {
+              const answer = await dispatch(payload, token, defaultSlug, send).catch((e) => rpcErr(payload.id, -32603, e instanceof Error ? e.message : String(e)));
+              if (answer) send(answer);
+            },
+          };
         }
         const res = await dispatch(payload ?? {}, token, defaultSlug);
         return res === null ? { status: 202 } : { status: 200, body: res };

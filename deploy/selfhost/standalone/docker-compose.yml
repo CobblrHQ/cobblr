@@ -67,6 +67,13 @@ services:
       # enforces it in CI.
       COBBLR_FILES_ROOT: /var/cobblr/files
       COBBLR_RUNTIME_MODULES_DIR: /var/cobblr/sandboxed-modules
+      # The folder backup destination ("Server path / NAS") writes here, on a
+      # bind mount, so an update keeps the backups. The app refuses the
+      # destination when this folder is inside the container.
+      BACKUP_FS_ROOT: /var/cobblr/backups
+      # The nightly dump below writes to ./data/backups; read here (read-only)
+      # so /healthz and the Backup page can say when it is overdue.
+      COBBLR_DUMP_DIR: /backups
       # The tag this stack runs, passed through so /healthz and Health can
       # report it. Runtime-only on purpose: a stable cut re-tags a nightly
       # digest bit-for-bit, so a version can never be baked into the image.
@@ -90,6 +97,8 @@ services:
     volumes:
       - ${COBBLR_DATA_ROOT:-./data}/files:/var/cobblr/files
       - ${COBBLR_DATA_ROOT:-./data}/modules:/var/cobblr/sandboxed-modules
+      - ${COBBLR_DATA_ROOT:-./data}/workspace-backups:/var/cobblr/backups
+      - ${COBBLR_DATA_ROOT:-./data}/backups:/backups:ro
       - ${COBBLR_DATA_ROOT:-./data}/server-bridge/workspaces:/var/cobblr/server-bridge/workspaces
       - ${COBBLR_DATA_ROOT:-./data}/claude-helper:/var/cobblr/claude-helper
     # So `web` waits for the api to actually SERVE, not merely to start: without

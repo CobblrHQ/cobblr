@@ -8,7 +8,7 @@ import { DISPOSITIONS, DISPOSITION_LABELS } from "@cobblr/platform-contract/disp
 
 export default defineModule({
   name: "machines",
-  version: "0.7.0",
+  version: "0.8.0",
   displayName: "Machines",
   description:
     "The machines you run, with a specialisation for each type (3D printers, laser cutters, CNC machines) that adds the details that type needs.",
@@ -122,7 +122,13 @@ export default defineModule({
       // A machine's use was recorded: { orgId, machine: { kind, id }, prints,
       // hours, cycles }. What is installed in it wears by the same amounts.
       "machines.usage.recorded",
+      // A version a machine reports now differs from the recorded one:
+      // { orgId, machineId, field, from, to, source, at }.
+      "machines.machine.version_changed",
     ],
+    eventPayloads: {
+      "machines.machine.version_changed": ["machineId", "field", "from", "to", "source", "at"],
+    },
     actions: [
       {
         group: "service",

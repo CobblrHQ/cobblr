@@ -24,6 +24,7 @@ function bodyOf(fields: Record<string, unknown>): Record<string, unknown> {
   if (fields.name !== undefined) body.name = String(fields.name);
   for (const k of ["color", "parent_id", "icon"] as const) if (fields[k] !== undefined) body[k] = str(fields[k]);
   if (fields.pinned !== undefined) body.pinned = fields.pinned === true;
+  if (fields.metadata && typeof fields.metadata === "object") body.metadata = fields.metadata;
   return body;
 }
 
@@ -43,6 +44,7 @@ export function registerTagWriter(): void {
         color: parsed.data.color ?? null,
         parent_id: parsed.data.parent_id ?? null,
         icon: parsed.data.icon ?? null,
+        ...(parsed.data.metadata ? { metadata: parsed.data.metadata } : {}),
       });
       return row.id;
     },
@@ -51,6 +53,7 @@ export function registerTagWriter(): void {
       if (!parsed.success) throw new Error(invalidBodyMessage(parsed.error.issues));
       const patch: Record<string, unknown> = {};
       for (const k of ["name", "color", "parent_id", "icon", "pinned"] as const) if (parsed.data[k] !== undefined) patch[k] = parsed.data[k];
+      if (parsed.data.metadata !== undefined) patch.metadata = platform().db.mergeJsonb("metadata", parsed.data.metadata);
       await updateTag(await dbOf(orgId), { orgId, userId: null }, id, patch);
     },
     async delete(orgId, id) {

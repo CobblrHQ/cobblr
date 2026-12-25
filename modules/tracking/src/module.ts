@@ -14,7 +14,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "tracking",
-  version: "0.2.3",
+  version: "0.2.4",
   displayName: "Tracking",
   description:
     "Log a number over time toward a goal (weight, runs, a budget) and see the trend.",
@@ -50,7 +50,7 @@ export default defineModule({
           { name: "goal_direction", type: "text" }, // "down" | "up" | "hit"
           { name: "metadata", type: "object" },
         ],
-        exposableFields: ["name", "unit", "goal_value", "goal_direction"],
+        exposableFields: ["name", "unit", "goal_value", "goal_direction", "metadata"],
         detailRoute: "/tracking/{id}",
         getEndpoint: "/metrics/{id}",
         createEndpoint: "/metrics",

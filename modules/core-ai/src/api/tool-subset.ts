@@ -37,6 +37,7 @@ const TOPICS: Array<{ words: RegExp; tools: string[] }> = [
   { words: /\b(maintenance|service|serviced|oil|filter|inspect|warranty|renew)/i, tools: ["list_maintenance"] },
   { words: /\b(address|ship|send to|deliver|post to)/i, tools: ["find_addresses"] },
   { words: /\b(setup|settings?|configur|fields?|views?|automation|wire|apps?|devices?|bridge|provider|bundle|module)/i, tools: ["get_workspace_setup"] },
+  { words: /\b(chang(e|es|ed)|updated?|fitted|replaced|swapped|treat(ed|ment)|since|log(ged)?|record(ed)?)\b/i, tools: ["list_entries"] },
   { words: /\b(kiln|fir(e|ing)|glaze)/i, tools: ["read_kiln"] },
   { words: /\b(laser|cut|engrave)/i, tools: ["read_laser_batch"] },
   { words: /\b(bench|instrument|meter|scope|measure)/i, tools: ["read_bench"] },

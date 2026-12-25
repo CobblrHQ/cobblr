@@ -120,6 +120,13 @@ export const BlueprintManifest = z.object({
         renderer: z.string().nullish(),
         template: z.string().nullish(),
         help: z.string().nullish(),
+        unit: z.string().nullish(),
+        ref_kind: z.string().nullish(),
+        field_role: z.string().nullish(),
+        decode_role: z.string().nullish(),
+        fact_scope: z.string().nullish(),
+        applies_to: z.unknown().optional(),
+        server_managed: z.boolean().optional(),
       }),
     )
     .default([]),
@@ -231,6 +238,13 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
       "renderer",
       "template",
       "help",
+      "unit",
+      "ref_kind",
+      "field_role",
+      "decode_role",
+      "fact_scope",
+      "applies_to",
+      "server_managed",
     ])
     .where("org_id", "=", orgId)
     .where("bundle_id", "is", null)
@@ -330,6 +344,13 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
       renderer: f.renderer ?? undefined,
       template: f.template ?? undefined,
       help: f.help ?? undefined,
+      unit: f.unit ?? undefined,
+      ref_kind: f.ref_kind ?? undefined,
+      field_role: f.field_role ?? undefined,
+      decode_role: f.decode_role ?? undefined,
+      fact_scope: f.fact_scope ?? undefined,
+      applies_to: f.applies_to ?? undefined,
+      server_managed: f.server_managed || undefined,
     })),
     saved_views: savedViews,
     public_surfaces: publicSurfaces,
@@ -481,7 +502,14 @@ export async function applyBlueprint(
           renderer: f.renderer ?? null,
           template: f.type === "computed" ? f.template ?? null : null,
           help: f.help ?? null,
-        })
+          unit: f.unit ?? null,
+          ref_kind: f.ref_kind ?? null,
+          field_role: f.field_role ?? null,
+          decode_role: f.decode_role ?? null,
+          fact_scope: f.fact_scope ?? null,
+          applies_to: f.applies_to == null ? null : (sql`${JSON.stringify(f.applies_to)}::jsonb` as never),
+          server_managed: f.server_managed ?? false,
+        } as never)
         .onConflict((c) => c.columns(["org_id", "entity_kind", "name"]).doNothing())
         .execute();
       result.created_field_defs++;

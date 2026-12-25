@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-22
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-25
 ---
 
 A printer asks which spool is on a slot once, on a phone page of spool swatches, and remembers what you said.

@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/core-ai",
-  "version": "0.17.132",
+  "version": "0.18.0",
   "private": true,
   "type": "module",
   "main": "dist/module.js",
@@ -27,6 +27,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@cobblr/code-mode": "workspace:*",
     "@cobblr/platform-contract": "workspace:*",
     "@cobblr/workspace-tools": "workspace:*",
     "express": "^4.21.2",

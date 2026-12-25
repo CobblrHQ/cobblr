@@ -12,7 +12,7 @@ import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/rea
 import { Link } from "react-router-dom";
 import { api, type WorkspaceAiOrder } from "../lib/api";
 import { aiAvailabilityKeys } from "../lib/ai-availability-keys";
-import { AI_JOB_GROUPS, WHO_ANSWERS_ANCHOR, chainSummary, chainWarnings, sectionWarnings, type AiChainAnswer, type AiJobGroup } from "../lib/ai-chain";
+import { AI_JOB_GROUPS, WHO_ANSWERS_ANCHOR, chainSummary, chainWarnings, leavesFor, localStepsOf, sectionWarnings, type AiChainAnswer, type AiJobGroup } from "../lib/ai-chain";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useToast } from "@cobblr/platform-web";
 import { ServicesInOrder } from "./ServicesInOrder";
@@ -143,6 +143,8 @@ export function WhoAnswersSection() {
                     pending={save.isPending}
                     answer={chains[i]?.data ?? null}
                     onAutomatic={() => save.mutate({ job: g.id, steps: [] })}
+                    steps={job.steps}
+                    onOnlyLocal={(steps) => save.mutate({ job: g.id, steps })}
                   />
                 }
               />
@@ -170,6 +172,8 @@ function JobFooter({
   pending,
   answer,
   onAutomatic,
+  steps: order,
+  onOnlyLocal,
 }: {
   group: AiJobGroup;
   chosen: boolean;
@@ -177,10 +181,14 @@ function JobFooter({
   pending: boolean;
   answer: AiChainAnswer | null;
   onAutomatic: () => void;
+  steps: WorkspaceAiOrder["jobs"][number]["steps"];
+  onOnlyLocal: (steps: WorkspaceAiOrder["jobs"][number]["steps"]) => void;
 }) {
   const steps = answer?.you.steps ?? [];
   const warnings = answer ? chainWarnings(group, answer) : [];
   const automations = answer?.automations.steps.filter((s) => s.asked) ?? [];
+  const leaves = !!answer && !!(leavesFor(answer.you) ?? leavesFor(answer.automations));
+  const local = answer && leaves ? localStepsOf(order, answer.you) : [];
   return (
     <div className="mt-1 space-y-0.5 text-[11px]">
       <p className="text-muted" data-order-owner>
@@ -216,6 +224,11 @@ function JobFooter({
             </li>
           ))}
         </ul>
+      )}
+      {canEdit && local.length > 0 && (
+        <button type="button" disabled={pending} onClick={() => onOnlyLocal(local)} className="text-accent hover:underline disabled:opacity-50" data-only-local>
+          Only use {local.map((s) => s.label).join(" and ")} for this
+        </button>
       )}
     </div>
   );

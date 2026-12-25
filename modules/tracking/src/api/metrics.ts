@@ -16,6 +16,7 @@ import { z } from "zod";
 import { tenantContext, tenantDb, sessionUser } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { MetricNameTaken, goalReached, logMeasurement, metricOfName, removeMeasurement } from "./record.js";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { instantFromInput } from "@cobblr/platform-contract/day";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
@@ -108,7 +109,7 @@ metricsRouter.post(
   "/metrics",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = MetricCreate.safeParse(req.body);
+    const parsed = MetricCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(MetricCreate.shape), "tracking:metric"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -181,7 +182,7 @@ metricsRouter.patch(
   "/metrics/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "member")) return;
-    const parsed = MetricUpdate.safeParse(req.body);
+    const parsed = MetricUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(MetricUpdate.shape), "tracking:metric"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const patch: Record<string, unknown> = { updated_at: new Date() };

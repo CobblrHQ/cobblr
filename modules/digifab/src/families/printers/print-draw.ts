@@ -19,10 +19,12 @@ import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { purgeSettings, takeOffSpool } from "./purge-prime.js";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { platform } from "@cobblr/platform-contract";
+import { stockWrite } from "@cobblr/platform-contract/stock-write";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { loadedSpoolsForMachine } from "./api/printing-profiles.js";
-import { agrees, askNow, spoolCandidates, rankCandidates, rankForQuestion } from "./filament-follow.js";
+import { agrees, askNow, sendWaitingQuestions, spoolCandidates, rankCandidates, rankForQuestion } from "./filament-follow.js";
+import { wakeQuestion } from "./slot-questions.js";
 
 const THING_KIND = "inventory:part";
 export const PRINT_SOURCE = "digifab:print";
@@ -142,6 +144,8 @@ export interface DrawPorts {
   /** Take grams off a spool; the stock action's answer. */
   take(partId: string, grams: number, reason: string, key: string): Promise<{ ok: boolean; skipped?: boolean; error?: string }>;
   ask(machineId: string, m: Mismatch): Promise<void>;
+  /** A print used a slot with no spool named: a question held back for it is worth asking now. */
+  wake?(machineId: string, slot: string): Promise<void>;
   /** Grams the printer's prime line takes before each print (purge-prime.ts); 0 when off. */
   primeGrams?(machineId: string): Promise<number>;
   /** The prime line as its own ledger line on the spool. */
@@ -184,6 +188,7 @@ export async function settleWith(ports: DrawPorts, key: string): Promise<"drawn"
   }
   const note = plan.unfed.length ? `no spool loaded for ${plan.unfed.map((u) => `slot ${u.slot} (${u.grams} g)`).join(", ")}` : null;
   const status = await end("drawn", note, done);
+  for (const u of plan.unfed) await ports.wake?.(machine, u.slot).catch(() => {});
   for (const m of plan.mismatches) await ports.ask(machine, m).catch(() => {});
   return status;
 }
@@ -248,10 +253,11 @@ export function tenantDrawPorts(db: Kysely<DigifabDB>, orgId: string, connId: st
       return usesFromCloudTask(task.raw, String(Math.max(1, slots)));
     },
     async take(partId, grams, reason, key) {
-      const result = normaliseActionResult(await platform().actions.invoke("inventory:adjust-stock", {
+      const result = normaliseActionResult(await stockWrite({
         orgId, userId: null, entity: { kind: THING_KIND, id: partId },
-        args: { partId, delta: -grams, unit: "g", once: true, reason, sourceKind: PRINT_SOURCE, sourceId: `${connId}:${serial}:${key}` },
-        event: { name: "digifab.print.consumed", payload: { printKey: key }, actor: { user_id: null, display_name: null, auth_method: "system" }, timestamp: new Date().toISOString(), trigger_type: "event" },
+        args: { partId, delta: -grams, unit: "g", reason },
+        key: { once: true, sourceKind: PRINT_SOURCE, sourceId: `${connId}:${serial}:${key}` },
+        event: { name: "digifab.print.consumed", payload: { printKey: key }, authMethod: "system" },
       }), "inventory:adjust-stock");
       return result.ok ? { ok: true } : { ok: false, skipped: result.skipped, error: result.error };
     },
@@ -259,6 +265,7 @@ export function tenantDrawPorts(db: Kysely<DigifabDB>, orgId: string, connId: st
       const all = await spoolCandidates(orgId);
       await askNow(db, orgId, machineId, { slot: m.slot, type: m.type, color: m.color, why: "print", candidates: rankForQuestion({ type: m.type, color: m.color }, all, machineId), colorMatched: rankCandidates({ type: m.type, color: m.color }, all, machineId).length > 0 });
     },
+    async wake(machineId, slot) { if (await wakeQuestion(db, machineId, slot)) await sendWaitingQuestions(db, orgId); },
     primeGrams: async (machineId) => (await purgeSettings(db, machineId)).prime_g,
     takePrime: (partId, grams, key) => takeOffSpool(orgId, partId, grams, "prime", "Prime line", `${connId}:${serial}:${key}`),
     now: () => new Date(),

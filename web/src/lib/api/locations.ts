@@ -109,7 +109,7 @@ export const locationsApi = {
     request<Record<string, unknown>>("GET", `/orgs/${slug}/modules/core-locations/locations/${locationId}/floorplan/export`),
   /** Where a thing is, every step up: "Headphones" → "Backpack, in Desk drawer". */
   requestLight: (slug: string, ref: { kind: string; id: string }, reason: "shown" | "found" | "picked" | "put-away" | "label-scanned" = "found") =>
-    request<{ requested: boolean; place: string | null; note: string }>("POST", `/orgs/${slug}/modules/core-locations/locations/lights/request`, { ...ref, reason }),
+    request<{ requested: boolean; place: string | null; path?: Array<{ name: string | null }>; note: string }>("POST", `/orgs/${slug}/modules/core-locations/locations/lights/request`, { ...ref, reason }),
   lightConnections: (slug: string) => request<{ items: import("@cobblr/platform-contract/services").ServiceConnectionHolder[] }>("GET", `/orgs/${slug}/modules/core-locations/locations/lights`),
   setPlaceLight: (slug: string, id: string, mapping: import("@cobblr/platform-contract/place-indicate").PlaceLightMapping | null) =>
     request<{ saved: boolean }>("PUT", `/orgs/${slug}/modules/core-locations/locations/${id}/light`, { mapping }),

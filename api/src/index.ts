@@ -185,7 +185,7 @@ import {
   refreshScanUrlManifests,
 } from "./platform/scan-url-resolvers/register.js";
 import { runOnBoot, runOnShutdown } from "./modules/lifecycle.js";
-import { registerBackupCron, seedBackupSchedules } from "./platform/backup-destinations.js";
+import { startBackupSweep, dropLegacyBackupTicks } from "./platform/backup-sweep.js";
 import { outboundEmailLog, outboundEmailStatus, sendFromWorkspace } from "./platform/outbound-email.js";
 import { navSurface } from "./platform/nav-surface.js";
 import { registerGmailProvider } from "./platform/mail-source/provider.js";
@@ -631,6 +631,8 @@ async function boot() {
       readingOnly,
       hiddenFields: entities.hiddenFieldsFor,
       exportCsv: (...args) => import("./platform/entity-export.js").then((m) => m.exportEntitiesCsv(...args)),
+      exportShape: (...args) => import("./platform/entity-export.js").then((m) => m.exportShape(...args)),
+      exportRecords: (...args) => import("./platform/entity-export.js").then((m) => m.exportRecords(...args)),
       walkPairings: entities.walkPairings,
       walkPath: entities.walkPath,
       listKinds: entities.listKinds,
@@ -887,11 +889,7 @@ async function boot() {
             instance_name: r.instance_name,
             display_name: r.display_name,
             is_default: r.is_default,
-            item_count: await instancesImpl.countInstanceItems(
-              orgId,
-              r.module_name,
-              r.instance_name,
-            ),
+            ...(await instancesImpl.instanceCounts(orgId, r.module_name, r.instance_name)),
           })),
         );
       },
@@ -2185,10 +2183,8 @@ async function boot() {
   // via platform().calendar.registerDateFieldSource — inventory/assets/projects
   // each opt in at their own boot, so the kernel no longer hardcodes them.)
 
-  // Scheduled backups (Blueprint/Backup/Export Phase C) — register the
-  // per-destination cron worker, then re-arm any due schedules. Before
-  // startWorker so the handler is in place when the loop begins.
-  registerBackupCron();
+  // Scheduled backups: the old per-destination ticks are dropped, and one sweep
+  // over next_run_at (started after listen, below) runs what is due.
   // A connected mailbox (the Gmail door of receipts-by-email): the provider
   // appears under /me/connections only with a Google client configured; the
   // sweep is registered regardless, since a grant made under one config
@@ -2218,9 +2214,9 @@ async function boot() {
   if (testDoorsEnabled(env.COBBLR_ENV || env.NODE_ENV, process.env.COBBLR_TEST_DOORS)) openServicesTestDoors(servicePort);
   queue.startWorker();
 
-  void seedBackupSchedules().catch((err) =>
-    console.error("[backup-cron] seed schedules failed:", (err as Error).message),
-  );
+  void dropLegacyBackupTicks()
+    .then(() => startBackupSweep())
+    .catch((err) => console.error("[backup-sweep] start failed:", (err as Error).message));
 
   console.log(`[bootphase] === boot total (to listen): ${Date.now() - bootT0}ms ===`);
   const server = app.listen(env.API_PORT, () => {

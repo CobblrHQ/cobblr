@@ -917,13 +917,13 @@ export async function undoRun(orgId: string, db: ImportDb, lb: Loopback, runId: 
           break;
         }
         case "collection": {
-          const list = await call<{ items: Array<{ instance_name: string; item_count?: number | null }> }>(lb, "GET", "/instances");
+          const list = await call<{ items: Array<{ instance_name: string; held_count?: number | null; item_count?: number | null }> }>(lb, "GET", "/instances");
           const inst = list.json?.items?.find((i) => i.instance_name === s.entity_id);
           if (!inst) {
             await done(s.id);
             break;
           }
-          if ((inst.item_count ?? 0) > 0) {
+          if ((inst.held_count ?? inst.item_count ?? 0) > 0) {
             hold(s, "it holds things now");
             break;
           }
@@ -981,11 +981,11 @@ export async function undoRun(orgId: string, db: ImportDb, lb: Loopback, runId: 
   let waiting = modules;
   for (let round = 0; waiting.length && round < 6; round++) {
     const next: typeof modules = [];
-    const list = await call<{ items: Array<{ module_name: string; item_count?: number | null }> }>(lb, "GET", "/instances");
+    const list = await call<{ items: Array<{ module_name: string; held_count?: number | null; item_count?: number | null }> }>(lb, "GET", "/instances");
     for (const s of waiting) {
       // Only a module with nothing in it goes off again; the platform's
       // disable takes its empty default collection away with it.
-      if ((list.json?.items ?? []).filter((i) => i.module_name === s.entity_id).some((i) => (i.item_count ?? 0) > 0)) {
+      if ((list.json?.items ?? []).filter((i) => i.module_name === s.entity_id).some((i) => (i.held_count ?? i.item_count ?? 0) > 0)) {
         hold(s, "it holds things now");
         continue;
       }

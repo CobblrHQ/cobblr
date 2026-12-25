@@ -44,13 +44,17 @@ import { fileURLToPath } from "node:url";
 // reads each compiler's peak and fails by name when one outgrows this
 // (typecheck-tsgo.mjs, outgrewUnit), so it cannot go stale silently again.
 // 3400 since 2026-11-07: run 62919 peaked at 3073. Over the 89 typecheck logs read, one commit swung up to 179 MiB, and the
-// median grew about 130 MiB in three days. Above 3584, a compiler leaves its job under 1 GiB on a 4608 MiB cap: past that, raise the cap.
+// median grew about 130 MiB in three days. 3584 since 2026-12-25: run 69884 peaked at 3427. Above 3584, a compiler leaves its job under 1 GiB on a 4608 MiB cap: past that, raise the cap.
 // unit: a worker of the root vitest config (the unit job), apart from the api integration suite's forks (vitest, ~320
 // measured). 550 since 2026-11-11: run 63712's unit job started 8 workers at 350 under a 4608 MiB cap (4522 read) and two
 // were OOM-killed; the same job peaks at 4.6-6.0 GiB with 8 workers on a 6656 cap (the A6's memory sampler, 11-02 to
-// 11-11), so a worker and its share of the job's own is over 500. At 550 the 4608 lane runs 6, the 6656 lane still 8.
-export const UNIT_MIB = { tsc: 900, tsgo: 3400, vitest: 350, unit: 550, lint: 150 };
+// 11-11), so a worker and its share of the job's own is over 500.
+// SMALL CAP, 2026-12-23: run 69079's unit shard ran 6 workers under 4608 MiB and two were OOM-killed (the shards peak at
+// 6248 and 7122 MiB with 8). Under SMALL_CAP_MIB a worker is counted at SMALL_CAP_UNIT_MIB, so that lane runs 4.
+export const UNIT_MIB = { tsc: 900, tsgo: 3584, vitest: 350, unit: 550, lint: 150 };
 export const SHARE = 0.5;
+export const SMALL_CAP_MIB = 5000;
+export const SMALL_CAP_UNIT_MIB = 750;
 // The heap a node process of a kind needs, MiB: measured, not estimated. node
 // sets its default heap to HALF the cgroup's limit (920 MiB under 1792m, 1048
 // under 2048m), and web's `tsc -b` aborts with "heap out of memory" at a 1024
@@ -323,7 +327,7 @@ export function width(kind, o = {}) {
   const cores = Math.min(lane, slotCores(Math.floor(o.cores ?? availableParallelism()), env));
   const room = o.memMib === undefined ? memoryRoom() : { mib: o.memMib, capped: o.capped ?? false };
   const mem = room.mib;
-  const byMem = mem == null ? max : Math.floor((mem * shareOf(env, room.capped)) / unitMib(kind));
+  const byMem = mem == null ? max : Math.floor((mem * shareOf(env, room.capped)) / (kind === "unit" && room.capped && mem < SMALL_CAP_MIB ? SMALL_CAP_UNIT_MIB : unitMib(kind)));
   return Math.max(1, Math.min(max, cores, byMem));
 }
 

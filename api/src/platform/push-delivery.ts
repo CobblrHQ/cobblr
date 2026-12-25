@@ -23,10 +23,12 @@ export interface PushDevice {
 export async function pushSettingsFor(userId: string): Promise<PushSettings> {
   const row = await meta
     .selectFrom("push_settings")
-    .select(["min_priority", "quiet_start_minute", "quiet_end_minute", "timezone"])
+    .select(["min_priority", "min_priority_chosen", "quiet_start_minute", "quiet_end_minute", "timezone", "discord_too"])
     .where("user_id", "=", userId)
     .executeTakeFirst();
-  return row ?? DEFAULT_PUSH_SETTINGS;
+  if (!row) return DEFAULT_PUSH_SETTINGS;
+  const { min_priority_chosen, ...settings } = row;
+  return { ...settings, chosen: min_priority_chosen };
 }
 
 /** The devices that take pushes for this person about this workspace (a

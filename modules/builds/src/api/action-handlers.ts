@@ -5,10 +5,12 @@
 // verdict (`builds.credit-output`). The consume math lives in build-engine.ts (shared
 // with the route). Reads inventory ONLY through the platform — no joins.
 
-import { sql, type Kysely } from "kysely";
+import { randomUUID } from "node:crypto";
+import type { Kysely } from "kysely";
 import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "../db.js";
-import { consumePlan, explodeLeafComponents, planBuild, planLines, withoutParts } from "../build-engine.js";
+import { explodeLeafComponents, planBuild, planLines, withoutParts } from "../build-engine.js";
+import { finishRunNow, openRun, reverseRun, reversalOf, reversedSoFar, finishReversalNow, runToReverse } from "../run-receipts.js";
 import { closeFilledWorkOrders, madeByWorkOrder } from "../work-orders.js";
 import { buildUndoStep } from "../build-undo.js";
 import { moveStock, outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
@@ -18,6 +20,8 @@ let registered = false;
 interface BuildOneArgs {
   build_id?: string;
   qty?: number;
+  /** The run an Undo takes back (builds.reverse-one). */
+  run_id?: string;
 }
 
 export function registerBuildsActionHandlers(): void {
@@ -58,57 +62,25 @@ export function registerBuildsActionHandlers(): void {
     const measured = new Set(Array.isArray(ev.measuredParts) ? ev.measuredParts.filter((p): p is string => typeof p === "string") : []);
     const plan = withoutParts(await planBuild(ctx.orgId, buildId, qty), measured);
 
-    let consumed: Awaited<ReturnType<typeof consumePlan>>;
+    const outputQty = (Number(build.output_qty) || 1) * qty;
+    // Written down before inventory is asked for anything: a restart from here
+    // on finds a run that says what was asked, and finishes or releases it.
+    const runId = await openRun(db, buildId, {
+      plan, userId: ctx.userId, at: ctx.event?.timestamp ?? new Date().toISOString(), viaWire: ctx.event?.trigger_type === "event",
+      inputLots: {}, outputSerial: null, outputPartId: build.output_part_id ?? null, outputQty, deferOutput, qty,
+    });
+    let done: Awaited<ReturnType<typeof finishRunNow>>;
     try {
-      consumed = await consumePlan(ctx.orgId, ctx.userId, buildId, plan);
+      done = await finishRunNow(db, ctx.orgId, runId);
     } catch (e) {
       if (isActionRefusal(e)) return { ok: false, error: e.message };
       throw e;
     }
-
-    const run = await db
-      .insertInto("builds_runs")
-      .values({
-        build_id: buildId,
-        qty_built: String(qty),
-        consumed: sql`${JSON.stringify(consumed)}::jsonb` as never,
-        built_by: ctx.userId,
-      })
-      .returning(["id"])
-      .executeTakeFirstOrThrow();
-
-    // Genealogy (rung 8): record input + output edges for the wire-fired run too
-    // (no serial/lot — those come from the interactive build form).
-    if (consumed.length > 0) {
-      await db
-        .insertInto("builds_run_inputs")
-        .values(consumed.map((c) => ({ run_id: run.id, part_id: c.part_id, lot_code: null, quantity: String(c.quantity) })))
-        .execute();
-    }
-    if (build.output_part_id) {
-      await db
-        .insertInto("builds_run_outputs")
-        .values({ run_id: run.id, part_id: build.output_part_id, serial_code: null, quantity: String((Number(build.output_qty) || 1) * qty) })
-        .execute();
-    }
-
-    let outputNotAdded: string | undefined;
-    if (build.output_part_id && !deferOutput) {
-      const made = (Number(build.output_qty) || 1) * qty;
-      const moved = await moveStock({ orgId: ctx.orgId, userId: ctx.userId, partId: build.output_part_id, delta: made, reason: `build-output:${buildId}`, event: "builds.build.completed", at: ctx.event?.timestamp });
-      if (!moved.ok) outputNotAdded = moved.error;
-    }
-
-    void platform().events.emit("builds.build.completed", {
-      orgId: ctx.orgId,
-      buildId,
-      qtyBuilt: qty,
-      viaWire: ctx.event?.trigger_type === "event",
-    });
+    const { consumed, outputNotAdded } = done;
     const lines = planLines(plan);
     return {
       ok: true,
-      runId: run.id,
+      runId,
       buildId,
       qtyBuilt: qty,
       consumed,
@@ -150,7 +122,8 @@ export function registerBuildsActionHandlers(): void {
       reason: `build-output:${buildId}`,
       event: "builds.build.completed",
       at: ctx.event?.timestamp,
-      ...(jobId ? { once: { sourceKind: "digifab:job-output", sourceId: jobId } } : {}),
+      // A job's credit is keyed to the job; a credit asked with no job has no earlier ask to repeat.
+      key: jobId ? { once: true, sourceKind: "digifab:job-output", sourceId: jobId } : { operationId: randomUUID() },
     });
     if (!res.ok) return { ok: false, error: res.error };
     await credited(made);
@@ -314,30 +287,45 @@ export function registerBuildsActionHandlers(): void {
       .executeTakeFirst();
     if (!build) return { ok: false, skipped: "build not found" };
 
+    // The run this takes back: the one an Undo names, else the newest not yet
+    // taken back. What that run recorded comes back, never a later run's.
+    const named = typeof args.run_id === "string" && args.run_id.trim() ? args.run_id.trim() : null;
+    const found = await runToReverse(db, buildId, named, qty);
+    if (found.error) return { ok: false, error: found.error };
+    const target = found.run;
+    // A run can be taken back in parts; what finished already is not asked for again.
+    const prior = target ? await reversedSoFar(db, target.id) : { count: 0, qty: 0 };
+    const started = target ? await reversalOf(db, target.id, prior.count) : undefined;
+    const answer = (done: Awaited<ReturnType<typeof finishReversalNow>>) => done.ok
+      ? { ok: true, runId: done.done.runId, buildId, qtyReversed: qty, returned: done.done.returned, ...(done.done.notReturned?.length ? { notReturned: done.done.notReturned } : {}) }
+      : { ok: false, error: done.error };
+    if (started?.status === "done") return { ok: false, error: "That build was already taken back." };
+    if (started) {
+      try { return answer(await finishReversalNow(db, ctx.orgId, started.id)); } catch (e) { if (isActionRefusal(e)) return { ok: false, error: e.message }; throw e; }
+    }
+    if (target && target.status !== "done") return { ok: false, error: "That build is still being recorded. Try again in a minute." };
+    const lastQty = Number(target?.qty_built) || 0;
+    if (target && prior.count > 0 && prior.qty + qty > lastQty + 1e-9) {
+      const left = Math.max(0, lastQty - prior.qty);
+      return { ok: false, error: left > 0 ? `Only ${left} of the ${lastQty} that run made ${left === 1 ? "is" : "are"} left to take back.` : "That build was already taken back." };
+    }
+
     // What it made goes first, and all of it or nothing: a count the floor
     // clamps to what is left would give every component back for parts already
     // used elsewhere, which is stock from nowhere.
+    let output: { partId: string; unmade: number } | null = null;
     if (build.output_part_id && takeBackOutput) {
       const unmade = (Number(build.output_qty) || 1) * qty;
       const part = await platform().entities.lookup(ctx.orgId, "inventory:part", build.output_part_id);
       const left = Number(part?.fields?.qty ?? 0) || 0;
       if (left < unmade) return { ok: false, error: `This build made ${unmade} of ${part?.title ?? "its part"} and ${left} ${left === 1 ? "is" : "are"} left, so it cannot be taken back. Nothing moved.` };
-      const back = await moveStock({ orgId: ctx.orgId, userId: ctx.userId, partId: build.output_part_id, delta: -unmade, reason: `build-output-reversed:${buildId}`, event: "builds.build.reversed", at: ctx.event?.timestamp });
-      if (!back.ok) return { ok: false, error: `What this build made could not be taken back: ${back.error} Nothing else moved.` };
+      output = { partId: build.output_part_id, unmade };
     }
 
-    // What the latest run took, per unit, comes back: a sub-assembly taken from
-    // the shelf goes back as itself, not as the parts it would have been made of.
+    // What the run took, per unit, comes back: a sub-assembly taken from the
+    // shelf goes back as itself, not as the parts it would have been made of.
     // A build never run through Cobblr gives back its exploded parts, as before.
-    const last = await db
-      .selectFrom("builds_runs")
-      .select(["qty_built", "consumed"])
-      .where("build_id", "=", buildId)
-      .where(sql<boolean>`qty_built::numeric > 0`)
-      .orderBy("built_at", "desc")
-      .executeTakeFirst();
-    const lastQty = Number(last?.qty_built) || 0;
-    const took = Array.isArray(last?.consumed) ? (last!.consumed as Array<{ part_id?: unknown; quantity?: unknown }>) : [];
+    const took = Array.isArray(target?.consumed) ? (target!.consumed as Array<{ part_id?: unknown; quantity?: unknown }>) : [];
     const comps = lastQty > 0 && took.length
       ? took.filter((c) => typeof c.part_id === "string" && Number(c.quantity) > 0).map((c) => ({ part_id: c.part_id as string, quantity: Number(c.quantity) / lastQty }))
       : await explodeLeafComponents(ctx.orgId, buildId);
@@ -347,34 +335,18 @@ export function registerBuildsActionHandlers(): void {
     // build recorded by hand) puts everything back, as before.
     const share = typeof ev.unprintedShare === "number" && Number.isFinite(ev.unprintedShare) ? Math.min(1, Math.max(0, ev.unprintedShare)) : 1;
     const comesBack = share < 1 ? await recoverableParts(db, buildId) : new Set<string>();
-    const returned: Array<{ part_id: string; quantity: number }> = [];
-    const notReturned: Array<{ part_id: string; quantity: number; error: string }> = [];
-    for (const c of comps) {
-      const inc = c.quantity * qty * (comesBack.has(c.part_id) ? 1 : share);
-      if (inc <= 0) continue;
-      const moved = await moveStock({ orgId: ctx.orgId, userId: ctx.userId, partId: c.part_id, delta: inc, reason: `build-reversed:${buildId}`, event: "builds.build.reversed", at: ctx.event?.timestamp });
-      if (moved.ok) returned.push({ part_id: c.part_id, quantity: inc });
-      else notReturned.push({ part_id: c.part_id, quantity: inc, error: moved.error });
+    const parts = comps.map((c) => ({ part_id: c.part_id, quantity: c.quantity * qty * (comesBack.has(c.part_id) ? 1 : share) })).filter((c) => c.quantity > 0);
+
+    try {
+      const done = await reverseRun(db, ctx.orgId, {
+        buildId, target: target?.id ?? null, seq: prior.count, qty, userId: ctx.userId, at: ctx.event?.timestamp,
+        viaWire: ctx.event?.trigger_type === "event", full: !!target && prior.qty + qty >= lastQty - 1e-9, output, parts,
+      });
+      return answer(done);
+    } catch (e) {
+      if (isActionRefusal(e)) return { ok: false, error: e.message };
+      throw e;
     }
-
-    const run = await db
-      .insertInto("builds_runs")
-      .values({
-        build_id: buildId,
-        qty_built: String(-qty),
-        consumed: sql`${JSON.stringify(returned.map((r) => ({ ...r, quantity: -r.quantity })))}::jsonb` as never,
-        built_by: ctx.userId,
-      })
-      .returning(["id"])
-      .executeTakeFirstOrThrow();
-
-    void platform().events.emit("builds.build.reversed", {
-      orgId: ctx.orgId,
-      buildId,
-      qtyReversed: qty,
-      viaWire: ctx.event?.trigger_type === "event",
-    });
-    return { ok: true, runId: run.id, buildId, qtyReversed: qty, returned, ...(notReturned.length ? { notReturned } : {}) };
   });
 }
 
@@ -399,9 +371,9 @@ function registerUndos(): void {
   const on = (ctx: { entity?: { kind: string; id: string } }, buildId: string) =>
     ctx.entity?.kind === "builds:build" ? { entity_kind: "builds:build", entity_id: ctx.entity.id } : { entity_kind: "builds:build", entity_id: buildId };
   platform().actions.registerUndo("builds.build-one", (result, ctx) => {
-    const r = result as { ok?: unknown; buildId?: unknown; qtyBuilt?: unknown } | null;
+    const r = result as { ok?: unknown; buildId?: unknown; qtyBuilt?: unknown; runId?: unknown } | null;
     if (r?.ok !== true || typeof r.buildId !== "string" || typeof r.qtyBuilt !== "number") return null;
-    return buildUndoStep(r.buildId, r.qtyBuilt, on(ctx, r.buildId).entity_id);
+    return buildUndoStep(r.buildId, r.qtyBuilt, on(ctx, r.buildId).entity_id, typeof r.runId === "string" ? r.runId : undefined);
   });
   platform().actions.registerUndo("builds.reverse-one", (result, ctx) => {
     const r = result as { ok?: unknown; buildId?: unknown; qtyReversed?: unknown } | null;

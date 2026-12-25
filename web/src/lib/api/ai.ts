@@ -372,6 +372,15 @@ export interface AiCall {
   invoked_at: string;
 }
 
+/** How what Cobb suggested went this month, in counts. */
+export interface CobbCounts {
+  agreed: number;
+  refused: number;
+  applied_alone: number;
+  taken_back: number;
+  without_ai: number;
+}
+
 export interface AiUsageSummaryRow {
   capability: string;
   provider_id: string;
@@ -823,9 +832,6 @@ export const aiApi = {
       undefined,
       { Accept: "application/json" },
     ),
-  /** The URL the widget opens an EventSource on. */
-  aiChatTurnEventsUrl: (slug: string, turnId: string, after = 0) =>
-    `/api/v1/orgs/${slug}/modules/core-ai/chat/turns/${turnId}/events?after=${after}`,
   /** `prompt`: what was asked, the ledger row's label for this write. */
   aiChatExecute: (slug: string, proposal: AiChatProposal, prompt?: string, offerId?: string) =>
     request<{
@@ -904,7 +910,7 @@ export const aiApi = {
   aiActivityDetail: (slug: string, id: string) =>
     request<AiActivityDetail>("GET", `/orgs/${slug}/modules/core-ai/activity/${id}`),
   getAiUsageSummary: (slug: string) =>
-    request<{ since: string; items: AiUsageSummaryRow[] }>(
+    request<{ since: string; items: AiUsageSummaryRow[]; cobb?: CobbCounts }>(
       "GET",
       `/orgs/${slug}/modules/core-ai/usage/summary`,
     ),

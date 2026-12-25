@@ -18,7 +18,7 @@ import { LightBurnReadiness } from "./lightburn-readiness";
 //      hardcoded import. See machines-digifab-unification.md §5.
 // DigifabPage renders these same components on /digifab (Floor + Setup).
 
-import { cancelOutcome } from "../../lib/digifab-cancel";
+import { cancelOutcome, pauseOutcome } from "../../lib/digifab-cancel";
 import { LightBurnPairing } from "../../components/LightBurnPairing";
 import { bridgeDisplayName } from "../../lib/bridge-choice";
 import { BridgeAbout, BridgeInstallMethod } from "../../components/BridgeInstallMethod";
@@ -528,7 +528,11 @@ function FleetBatchBar({
     setBusy(true);
     const results = await Promise.allSettled(items.map(fn));
     const failed = results.filter((r) => r.status === "rejected").length;
-    toast[failed ? "info" : "success"](failed ? `${label}: ${items.length - failed} ok, ${failed} failed` : `${label}: done on ${items.length}`);
+    // Sent, and the machine has not said it obeyed: never counted as done.
+    const waiting = results.filter((r) => r.status === "fulfilled" && ((r.value as { waiting?: boolean } | null)?.waiting || (r.value as { cancelling?: boolean } | null)?.cancelling)).length;
+    const done = items.length - failed - waiting;
+    const parts = [`${done} done`, waiting ? `${waiting} not confirmed yet` : "", failed ? `${failed} failed` : ""].filter(Boolean);
+    toast[failed || waiting ? "info" : "success"](failed || waiting ? `${label}: ${parts.join(", ")}` : `${label}: done on ${items.length}`);
     setBusy(false);
     onDone();
   };
@@ -1357,7 +1361,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
   const ctrl = useMutation({
     mutationFn: (action: "pause" | "resume") =>
       action === "pause" ? api.pauseDigifabJob(slug, d.active_job!.id) : api.resumeDigifabJob(slug, d.active_job!.id),
-    onSuccess: (_r, action) => { toast.success(action === "pause" ? "Paused" : "Resumed"); invalidateFleet(); },
+    onSuccess: (r, action) => { const o = pauseOutcome(action, r); toast[o.tone](o.text); invalidateFleet(); },
     onError: (e) => toast.error(errorSentence(e)),
   });
   const confirmStop = useConfirm();

@@ -40,6 +40,17 @@ export interface RunsTable {
   consumed: Generated<unknown>;
   built_by: string | null;
   built_at: Generated<Date>;
+  /** pending: asked for, nothing known taken. drawn: parts taken, output owed. done (0016). */
+  status: Generated<"pending" | "drawn" | "done">;
+  /** What the run asked for, so a restart can finish it (run-receipts.ts). */
+  plan: unknown | null;
+  output_operation_id: Generated<string>;
+  output_note: string | null;
+  /** A reversal names the run it takes back; that run names the reversal. */
+  reverses_run_id: string | null;
+  reversed_by_run_id: string | null;
+  /** Which part of the run this reversal takes back: how many were finished before it. */
+  reversal_seq: number | null;
 }
 
 export interface OperationsTable {

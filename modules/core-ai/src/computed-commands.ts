@@ -12,6 +12,7 @@
 // happen before anything does. It is still the deterministic path — no model
 // is asked, nothing is guessed, and it works in a workspace with no AI at all.
 
+import { isNotAskingForIt } from "./not-asking-for-it.js";
 import type { Operation } from "./learned-commands.js";
 import type { WorkspaceApi } from "@cobblr/workspace-tools";
 import { getTool, fetchKinds } from "@cobblr/workspace-tools";
@@ -1014,5 +1015,6 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
 ];
 
 export function computedCommandFor(message: string): ComputedCommand | null {
+  if (isNotAskingForIt(message)) return null;
   return COMPUTED_COMMANDS.find((c) => c.match.test(message)) ?? null;
 }

@@ -1,3 +1,4 @@
+import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 // Entity-kind resolvers for core-catalogs.
 //   core-catalogs:catalog → the imported dataset itself
@@ -89,7 +90,7 @@ export function registerCatalogsResolvers(): void {
         .where("id", "=", id)
         .executeTakeFirst();
       if (!row) return null;
-      return toCatalog(row);
+      return toCatalog(row, await customFieldsReader(orgId, "core-catalogs:catalog"));
     },
   );
 
@@ -102,7 +103,8 @@ export function registerCatalogsResolvers(): void {
       let q = db.selectFrom("core_catalogs_catalogs").selectAll();
       if (query.q?.trim()) q = q.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["name", "description"] })!);
       const rows = (await groupListRows(db, q.orderBy(byName("name")), query)) ?? await q.orderBy(byName("name")).limit(limit).offset(offset).execute();
-      return { items: rows.map((r) => toCatalog(r)) };
+      const own = await customFieldsReader(orgId, "core-catalogs:catalog");
+      return { items: rows.map((r) => toCatalog(r, own)) };
     },
   );
 
@@ -213,7 +215,8 @@ function toCatalog(row: {
   puller_id: string | null;
   entry_count: number;
   schema: unknown;
-}): ResolvedEntity {
+  metadata: unknown;
+}, own: (metadata: unknown) => Record<string, unknown> | undefined): ResolvedEntity {
   return {
     kind: "core-catalogs:catalog",
     id: row.id,
@@ -232,6 +235,7 @@ function toCatalog(row: {
       bindable_to_kinds: Array.isArray((row.schema as { bindable_to_kinds?: unknown } | null)?.bindable_to_kinds)
         ? ((row.schema as { bindable_to_kinds: unknown[] }).bindable_to_kinds.filter((k) => typeof k === "string") as string[])
         : null,
+      metadata: own(row.metadata),
     },
   };
 }

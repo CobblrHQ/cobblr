@@ -4,10 +4,14 @@
 // say the build had added its output and the reversal had given its parts back.
 
 import { platform } from "@cobblr/platform-contract";
+import { stockWrite, type StockWriteKey } from "@cobblr/platform-contract/stock-write";
 
 export const OUTPUT_PART_GONE = "The part this build makes is no longer here, so what it makes would have nowhere to go. Choose what it makes, then build. Nothing moved.";
 
-export type StockMove = { ok: true } | { ok: false; error: string };
+/** A refusal says no and nothing moved; `transient` says inventory could not
+ *  be asked or did not answer, so the move may or may not have happened and
+ *  must be asked again under the same operation id. */
+export type StockMove = { ok: true } | { ok: false; error: string; transient?: boolean; final?: boolean };
 
 export async function moveStock(m: {
   orgId: string;
@@ -17,28 +21,23 @@ export async function moveStock(m: {
   reason: string;
   event: string;
   at?: string;
-  /** Keyed to what asked, so asking again moves nothing. */
-  once?: { sourceKind: string; sourceId: string };
+  /** What asking again does: every move says (a stock write without a key is not allowed). */
+  key: StockWriteKey;
 }): Promise<StockMove> {
   try {
-    const answer = (await platform().actions.invoke("inventory:adjust-stock", {
+    const answer = (await stockWrite({
       orgId: m.orgId,
       userId: m.userId,
       entity: { kind: "inventory:part", id: m.partId },
-      event: {
-        name: m.event,
-        payload: {},
-        actor: { user_id: m.userId, display_name: null, auth_method: "session" },
-        timestamp: m.at ?? new Date().toISOString(),
-        trigger_type: "event",
-      },
-      args: { partId: m.partId, delta: m.delta, reason: m.reason, ...(m.once ? { once: true, ...m.once } : {}) },
-    })) as { ok?: boolean; error?: string } | null;
-    if (answer?.ok === false) return { ok: false, error: answer.error || "Inventory refused the change." };
+      event: { name: m.event, at: m.at },
+      args: { partId: m.partId, delta: m.delta, reason: m.reason },
+      key: m.key,
+    })) as { ok?: boolean; error?: string; final?: boolean; ref?: string } | null;
+    if (answer?.ok === false) return { ok: false, error: answer.error || "Inventory refused the change.", ...(answer.ref ? { transient: true } : {}), ...(answer.final ? { final: true } : {}) };
     return { ok: true };
   } catch (e) {
     console.error(`[builds] ${m.reason} failed:`, (e as Error).message);
-    return { ok: false, error: "Inventory could not be reached." };
+    return { ok: false, error: "Inventory could not be reached.", transient: true };
   }
 }
 

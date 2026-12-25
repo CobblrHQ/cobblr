@@ -90,7 +90,7 @@ import {
   type SavedView,
   type CalendarEvent,
 } from "../lib/api";
-import { useWorkspaceContentProbe, useSettledOnce } from "../lib/workspaceContent";
+import { useWorkspaceContentProbe, useSettledOnce, useFirstRunQuiet } from "../lib/workspaceContent";
 import { ParcelsInFlight } from "../components/ParcelsInFlight";
 // The photo picker behind this tile is the scan intake; it loads after the
 // first paint, holding its grid cell meanwhile (#5971).
@@ -1067,7 +1067,8 @@ export function WorkspaceHeader({
   // One tip at a time, where the person already is (the tips seam decides
   // which, and whether today is a day for a new one).
   const tips = useTipState();
-  const tipNow = tips.loaded && pickTip(registeredTips(), tips.state) !== null;
+  const firstRunQuiet = useFirstRunQuiet(slug);
+  const tipNow = !firstRunQuiet && tips.loaded && pickTip(registeredTips(), tips.state) !== null;
   if (pending.length === 0 && completedList.length === 0 && !guest && !tipNow) return null;
   return (
     <header className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900/40 px-4 py-2.5">

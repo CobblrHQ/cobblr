@@ -40,6 +40,7 @@ interface AuthCtx extends AuthState {
     app?: string;
     manifest?: unknown;
     captcha_token?: string;
+    start?: "home" | "shop";
   }) => Promise<
     { needsVerification: true } | ({ needsVerification: false } & Pick<AuthResponse, "user" | "orgs">)
   >;
@@ -139,6 +140,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       captcha_token?: string;
       source?: string;
       share_invite?: string;
+      start?: "home" | "shop";
     }) => {
       const res = await api.signup(input);
       // Trial email-verify gate: the server withholds the session and asks the

@@ -4,6 +4,7 @@
 // route asks for it through the family's deviceTelemetry hook.
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
+import { hasNoChamberSensor } from "./bambu-report.js";
 
 function bHex(c: unknown): string | null {
   if (typeof c !== "string" || !/^[0-9a-fA-F]{6,8}$/.test(c)) return null;
@@ -42,7 +43,7 @@ export async function bambuTelemetry(db: Kysely<DigifabDB>, connectionId: string
     telemetry: {
       nozzle: bNum(p.nozzle_temper), nozzle_target: bNum(p.nozzle_target_temper),
       bed: bNum(p.bed_temper), bed_target: bNum(p.bed_target_temper),
-      chamber: bNum(p.chamber_temper),
+      chamber: hasNoChamberSensor(deviceId) ? null : bNum(p.chamber_temper),
       light: lights.find((l) => l.node === "chamber_light")?.mode ?? null,
       speed_level: bNum(p.spd_lvl),
       nozzle_diameter: (p.nozzle_diameter as string) ?? null,

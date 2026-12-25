@@ -28,6 +28,7 @@ import { requireAuth } from "../auth/middleware.js";
 import { mintTokenString } from "../auth/api-tokens.js";
 import { TOKEN_ACCESS, isTokenAccess, type TokenAccess } from "../auth/token-access.js";
 import { listScopeChoices, sanitizeScopes } from "../auth/scopes.js";
+import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { hashPassword } from "../auth/password.js";
 import { pendingEmailChange, requestEmailChange } from "../platform/email-change.js";
 import { linkOrigin } from "../platform/link-origin.js";
@@ -1797,6 +1798,11 @@ meRouter.post("/me/api-tokens", requireAuth, async (req, res, next) => {
           details: { unknown, granted: cleanScopes },
         },
       });
+      return;
+    }
+    // The scope that passes on other people's presses is made by the operator, in person.
+    if (cleanScopes.includes("discord:interactions") && !(req.session!.is_platform_admin && (await isAPersonsOwnAnswer(req)))) {
+      res.status(403).json({ error: { code: "operator_only", message: "Only the operator of this server can make a key for its Discord bot, signed in to the app. No token was created." } });
       return;
     }
     // Minted with a token: the child never outlives or out-reaches it

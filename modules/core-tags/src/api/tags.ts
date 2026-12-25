@@ -11,6 +11,7 @@ import { isQuiet, quietReason, rankTags, type TagUsage } from "../relevance.js";
 import { attachTag, createTag, detachTag, ensureTag, TagNameTaken, updateTag, type Writer } from "../tag-writes.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { byName } from "@cobblr/platform-contract/name-order";
 import { TagCreate, TagUpdate } from "./tag-fields.js";
 
@@ -70,7 +71,7 @@ tagsRouter.post(
   "/tags",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = TagCreate.safeParse(req.body);
+    const parsed = TagCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(TagCreate.shape), "core-tags:tag"));
     if (!parsed.success) return badBody(res, parsed.error);
     if (!(await parentIsThere(req, res, parsed.data.parent_id))) return;
     try {
@@ -149,7 +150,7 @@ tagsRouter.patch(
       res.status(400).json({ error: { code: "missing_id", message: "id required" } });
       return;
     }
-    const parsed = TagUpdate.safeParse(req.body);
+    const parsed = TagUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(TagUpdate.shape), "core-tags:tag"));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const patch: Record<string, unknown> = { updated_at: new Date() };

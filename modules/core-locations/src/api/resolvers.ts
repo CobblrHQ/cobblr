@@ -1,3 +1,4 @@
+import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 import { registerDeletedPlacesHeal } from "../heal-deleted-records.js";
 // Entity-kind resolvers for core-locations. Lets every module that
@@ -26,7 +27,7 @@ export function registerLocationsResolvers(): void {
         .where("id", "=", id)
         .executeTakeFirst();
       if (!row) return null;
-      return toResolved(row);
+      return toResolved(row, await customFieldsReader(orgId, "core-locations:location"));
     },
   );
 
@@ -81,7 +82,8 @@ export function registerLocationsResolvers(): void {
           .execute())(),
         q.clearSelect().select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirst(),
       ]);
-      return { items: rows.map(toResolved), total: Number(counted?.n ?? 0) };
+      const own = await customFieldsReader(orgId, "core-locations:location");
+      return { items: rows.map((r) => toResolved(r, own)), total: Number(counted?.n ?? 0) };
     },
     { tags: true },
   );
@@ -98,7 +100,7 @@ function toResolved(row: {
   parent_id: string | null;
   depth: number;
   position?: number;
-}): ResolvedEntity {
+}, own: (metadata: unknown) => Record<string, unknown> | undefined): ResolvedEntity {
   return {
     kind: "core-locations:location",
     id: row.id,
@@ -113,10 +115,11 @@ function toResolved(row: {
       parent_id: row.parent_id,
       depth: row.depth,
       position: row.position,
-      // Declared interior size ({x,y,z} in mm) — the ONLY metadata key
-      // exposed through the generic layer; the rest of the blob stays
-      // private to core-locations.
+      // Declared interior size ({x,y,z} in mm). Of the rest of the blob only
+      // the workspace's own fields are exposed; what the module keeps there
+      // (the floor plan) stays its own.
       interior_mm: (row.metadata as { interior_mm?: unknown } | null)?.interior_mm ?? null,
+      metadata: own(row.metadata),
     },
   };
 }

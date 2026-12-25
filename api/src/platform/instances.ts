@@ -331,16 +331,17 @@ export async function tearDownInstance(orgId: string, instanceName: string): Pro
 // primary items live in (org, instance)?" without knowing the module's tables.
 // Used to hide an auto-created default instance that's empty once the workspace
 // has named instances. See web/src/components/useNavModules.ts.
-const itemCounters = new Map<
-  string,
-  (orgId: string, instanceName: string) => Promise<number>
->();
+//
+// Two numbers, because a list leaves things out: `held` is every record the
+// collection holds, `listed` is what opening it shows (nothing archived, sold,
+// lost or folded under another). A module whose list hides nothing gives one.
+// A person is told `listed`; anything that would take a collection away asks
+// `held`, since a sold thing is still a record.
+type ItemCounter = (orgId: string, instanceName: string) => Promise<number>;
+const itemCounters = new Map<string, { held: ItemCounter; listed: ItemCounter }>();
 
-export function registerItemCounter(
-  moduleName: string,
-  counter: (orgId: string, instanceName: string) => Promise<number>,
-): void {
-  itemCounters.set(moduleName, counter);
+export function registerItemCounter(moduleName: string, held: ItemCounter, listed: ItemCounter = held): void {
+  itemCounters.set(moduleName, { held, listed });
 }
 
 /** Shallow-merge a patch into an instance's entity-kind-override config (the
@@ -380,14 +381,25 @@ export async function patchInstanceDerivedConfig(
     .execute();
 }
 
-/** Count primary items in (org, module, instance). null = the module
- *  registered no counter, or the count failed — never breaks the list. */
-export async function countInstanceItems(
-  orgId: string,
-  moduleName: string,
-  instanceName: string,
-): Promise<number | null> {
-  const fn = itemCounters.get(moduleName);
+/** Every primary item (org, module, instance) holds, gone ones included.
+ *  null = the module registered no counter, or the count failed — never
+ *  breaks the list. */
+export function countInstanceItems(orgId: string, moduleName: string, instanceName: string): Promise<number | null> {
+  return countWith("held", orgId, moduleName, instanceName);
+}
+
+/** The two counts a list of collections answers with: what opening one shows,
+ *  and what it holds. */
+export async function instanceCounts(orgId: string, moduleName: string, instanceName: string): Promise<{ item_count: number | null; held_count: number | null }> {
+  const c = itemCounters.get(moduleName);
+  const held = await countWith("held", orgId, moduleName, instanceName);
+  // Nothing held is nothing listed, and one read says so.
+  if (!c || c.listed === c.held || held === 0) return { item_count: held, held_count: held };
+  return { item_count: await countWith("listed", orgId, moduleName, instanceName), held_count: held };
+}
+
+async function countWith(which: "held" | "listed", orgId: string, moduleName: string, instanceName: string): Promise<number | null> {
+  const fn = itemCounters.get(moduleName)?.[which];
   if (!fn) return null;
   try {
     return await fn(orgId, instanceName);

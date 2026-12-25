@@ -22,7 +22,7 @@
 
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import { CODE_MODE_TOOLS, codeDoorHeaders } from "@cobblr/code-mode";
+import { CODE_MODE_TOOLS, codeDoorHeaders, mcpAnswerOf, progressTeller } from "@cobblr/code-mode";
 import { WORKSPACE_TOOLS, mcpParamsOf, mcpToolName } from "@cobblr/workspace-tools";
 import { CobblrApiError, type CobblrClient } from "./client.js";
 import { FULL_GRANT, offersOwnTool, offersWorkspaceTool, type TokenGrant } from "./offers.js";
@@ -468,15 +468,26 @@ export function registerTools(server: McpServer, client: CobblrClient, grant: To
     server.registerTool(
       codeTool.name,
       { title: codeTool.title, description: codeTool.description, inputSchema: { ...workspaceArg, ...codeTool.params } },
-      async (args: Record<string, unknown>) => {
+      async (args: Record<string, unknown>, extra) => {
         try {
           const slug = client.resolveSlug(args.workspace as string | undefined);
           const api = client.workspaceApi(slug, codeDoorHeaders());
+          const onEvent = progressTeller(extra?._meta?.progressToken, (params) => {
+            extra.sendNotification({ method: "notifications/progress", params }).catch(() => {});
+          });
           const answer = await codeTool.run(
-            { api, slug, lookOnly: grant.access === "look", readerKey: api.readerScope ?? slug, offers: (t) => offersWorkspaceTool(t, grant) },
+            {
+              api,
+              slug,
+              lookOnly: grant.access === "look",
+              readerKey: api.readerScope ?? slug,
+              offers: (t) => offersWorkspaceTool(t, grant),
+              showInActivity: true,
+              ...(onEvent ? { onEvent } : {}),
+            },
             args,
           );
-          return { content: [{ type: "text" as const, text: answer.text }], ...(answer.isError ? { isError: true } : {}) };
+          return mcpAnswerOf(answer);
         } catch (e) {
           return fail(e);
         }

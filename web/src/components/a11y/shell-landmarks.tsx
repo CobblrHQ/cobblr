@@ -36,6 +36,29 @@ export function SkipToContent() {
   );
 }
 
+/** The home's add box is the first thing a new person is here for, and more than 80
+ *  tab stops from the top of a home with content (UX-18). The second skip link, on
+ *  the home only, goes straight to it. */
+export const ADD_BOX_SELECTOR = 'input[aria-label="What have you got?"]';
+
+export function SkipToAdd() {
+  return (
+    <a
+      href={`#${MAIN_ID}`}
+      onClick={(e) => {
+        const box = document.querySelector<HTMLInputElement>(ADD_BOX_SELECTOR);
+        if (!box) return;
+        e.preventDefault();
+        box.focus();
+        box.scrollIntoView?.({ block: "center" });
+      }}
+      className="sr-only focus:not-sr-only focus:fixed focus:left-[calc(var(--inset-left,0px)+0.5rem)] focus:top-[calc(var(--inset-top,0px)+0.5rem)] focus:z-[3000] focus:rounded-md focus:bg-surface focus:dark:bg-slate-900 focus:px-3 focus:py-2 focus:text-sm focus:font-medium focus:text-accent focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-accent"
+    >
+      Add something
+    </a>
+  );
+}
+
 /** The page's own name, from the title usePageTitle set ("Assets · cobblr"). */
 export function pageNameOf(title: string): string {
   const brand = productName().toLowerCase();

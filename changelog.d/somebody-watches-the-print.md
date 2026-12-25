@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-22
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-25
 ---
 
 A print started from Cobblr says when nobody is watching it, printers that need an access code are asked for once, a detector at home is reached through your bridge, and a loose part is caught sooner without pausing a good print

@@ -12,8 +12,10 @@ export interface ModuleInstance {
   is_default: boolean;
   config: Record<string, unknown>;
   created_at: string;
-  /** Primary-item count for this instance; null if the module reports none. */
+  /** How many records its list shows; null if the module reports none. */
   item_count?: number | null;
+  /** How many it holds, archived, sold and lost ones included. Read by holdsNothing. */
+  held_count?: number | null;
   /** Whether this module registered an instance mover (records can be moved
    *  between its tables). The server has sent this since the mover shipped;
    *  the type just never caught up. */

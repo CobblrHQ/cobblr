@@ -9,8 +9,10 @@
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 
-/** A reading must stand still this long before it is worth a card. */
-export const SETTLE_MS = 45_000;
+/** Questions that come together are asked together: the card waits this long for the next slot, and never longer
+ *  than GATHER_MAX_MS after the first. */
+export const GATHER_MS = 30_000;
+export const GATHER_MAX_MS = 5 * 60_000;
 
 const norm = (v: string | null | undefined) => (v ?? "").trim().toLowerCase();
 
@@ -54,11 +56,12 @@ export async function openFor(db: Kysely<DigifabDB>, machineId: string, slot: st
 
 /** A question for this slot and reading: the open one is moved to the new
  *  reading (and its settle time with it), never doubled. */
-export async function askAbout(db: Kysely<DigifabDB>, machineId: string, slot: string, reading: SlotReading): Promise<OpenQuestion> {
+export async function askAbout(db: Kysely<DigifabDB>, machineId: string, slot: string, reading: SlotReading, quiet = false): Promise<OpenQuestion> {
   const row = await db.insertInto("digifab_slot_questions")
-    .values({ machine_id: machineId, slot, reading_type: reading.type, reading_color: reading.color })
+    .values({ machine_id: machineId, slot, reading_type: reading.type, reading_color: reading.color, quiet })
     .onConflict((oc) => oc.columns(["machine_id", "slot"]).where("closed_at", "is", null).doUpdateSet({
       reading_type: reading.type, reading_color: reading.color,
+      quiet: sql<boolean>`digifab_slot_questions.quiet and ${quiet}`,
       changed_at: sql<Date>`case when digifab_slot_questions.reading_type is not distinct from ${reading.type} and digifab_slot_questions.reading_color is not distinct from ${reading.color} then digifab_slot_questions.changed_at else now() end`,
     }))
     .returningAll().executeTakeFirstOrThrow();
@@ -124,12 +127,26 @@ export async function isAmsSlot(db: Kysely<DigifabDB>, machineId: string, slot: 
   return !(Number(slot) === slots && slots % 4 === 1);
 }
 
-/** The open questions whose reading has stood still long enough and whose card
- *  has not gone out. Claimed as they are read: of two sweeps at once only one
- *  gets a question, so it is sent once. */
-export async function claimSettled(db: Kysely<DigifabDB>, machineId: string, now: Date = new Date()): Promise<OpenQuestion[]> {
-  const rows = await db.updateTable("digifab_slot_questions").set({ asked_at: now })
-    .where("machine_id", "=", machineId).where("closed_at", "is", null).where("asked_at", "is", null)
-    .where("changed_at", "<=", new Date(now.getTime() - SETTLE_MS)).returningAll().execute();
-  return rows.map(toOpen);
+/** Every open question of the workspace nobody was told about, once there is one worth telling and no more are
+ *  coming. The quiet ones ride along: one message for all of them. Claimed as they are read, so of two servers
+ *  only one sends. `waits`: something is still gathering. */
+export async function claimUnsent(db: Kysely<DigifabDB>, now: Date = new Date()): Promise<{ questions: OpenQuestion[]; waits: boolean }> {
+  const open = await db.selectFrom("digifab_slot_questions").select(["quiet", "changed_at"]).where("closed_at", "is", null).where("asked_at", "is", null).execute();
+  const news = open.filter((q) => !q.quiet).map((q) => new Date(q.changed_at).getTime());
+  if (!news.length) return { questions: [], waits: false };
+  if (now.getTime() - Math.max(...news) < GATHER_MS && now.getTime() - Math.min(...news) < GATHER_MAX_MS) return { questions: [], waits: true };
+  const rows = await db.updateTable("digifab_slot_questions").set({ asked_at: now }).where("closed_at", "is", null).where("asked_at", "is", null).returningAll().execute();
+  return { questions: rows.map(toOpen).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime()), waits: false };
+}
+
+/** A print used a slot nobody named a spool for: now the answer matters, so a quiet question is worth a message. */
+export async function wakeQuestion(db: Kysely<DigifabDB>, machineId: string, slot: string): Promise<boolean> {
+  const rows = await db.updateTable("digifab_slot_questions").set({ quiet: false }).where("machine_id", "=", machineId).where("slot", "=", slot).where("closed_at", "is", null).where("asked_at", "is", null).returning("id").execute();
+  return rows.length > 0;
+}
+
+/** Every other slot of the workspace with an open question, oldest first: what the page offers next. */
+export async function otherOpen(db: Kysely<DigifabDB>, machineId: string, slot: string): Promise<Array<{ machineId: string; slot: string }>> {
+  const rows = await db.selectFrom("digifab_slot_questions").select(["machine_id", "slot"]).where("closed_at", "is", null).orderBy("changed_at").limit(50).execute();
+  return rows.filter((r) => r.machine_id !== machineId || r.slot !== slot).map((r) => ({ machineId: r.machine_id, slot: r.slot }));
 }

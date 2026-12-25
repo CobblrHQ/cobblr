@@ -44,10 +44,10 @@ export const lasersFamily: DigifabFamily = {
     run: async (db, orgId, _driver, deviceId, operation, _params, connectionId) => {
       try {
         const r = (await cutterControl(db, orgId, { connection_id: connectionId, device_id: deviceId, operation: operation as "stop" | "pause" })) as { ok?: boolean; error?: string };
-        return r?.ok === false ? { ok: false, detail: r.error ?? "The cutter did not confirm." } : { ok: true };
+        return r?.ok === false ? { ok: false, noAnswer: true, detail: r.error ?? "The cutter did not confirm." } : { ok: true };
       } catch (err) {
         // The cutter's own refusal (a ReviewRequired) is a sentence for a person.
-        return { ok: false, detail: (err as Error).message || "The cutter did not confirm." };
+        return { ok: false, noAnswer: (err as { noAnswer?: boolean }).noAnswer ?? !(err instanceof ReviewRequired), detail: (err as Error).message || "The cutter did not confirm." };
       }
     },
   },

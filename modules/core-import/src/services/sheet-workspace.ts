@@ -12,6 +12,8 @@
 import { platform } from "@cobblr/platform-contract";
 import { columnLabel, isWritableCustomField, isWritableNativeField } from "@cobblr/platform-contract/record-columns";
 import type { ExistingRecord, KnownLocation, Target, TargetField } from "./sheet-plan.js";
+import { existingOf, exportColumnsIn } from "./sheet-own-export.js";
+import type { RawSheet } from "./sheet-read.js";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 
 interface KindField {
@@ -253,9 +255,45 @@ export function newCollectionTarget(sheetName: string, targets: Target[]): Targe
  *  the person's field read scopes and secret masking still apply. */
 export async function existingRecords(orgId: string, kind: string, viewer: { userId?: string; role?: string }): Promise<ExistingRecord[]> {
   const all = await platform().entities.listAll(orgId, kind, { include_retired: true }, { ...viewer, export: true }, { cap: 50_000 });
-  return (all.items as Array<{ id: string; title: string; fields: Record<string, unknown> }>).map((r) => {
-    const f = r.fields ?? {};
-    const meta = (f.metadata && typeof f.metadata === "object" ? f.metadata : {}) as Record<string, unknown>;
-    return { id: r.id, name: String(f.name ?? r.title ?? ""), values: { ...meta, ...f } };
+  // A read that failed is not an empty collection: planned against nothing,
+  // every row of a sheet already imported would come in a second time.
+  if ((all as { failed?: boolean }).failed) throw new Error(`The records in ${kind} could not be read.`);
+  return (all.items as Array<{ id: string; title: string; fields: Record<string, unknown> }>).map(existingOf);
+}
+
+/** Labels the export gives the columns that are not a field's own. */
+const EXPORT_LABELS = ["name", "quantity", "location", "category"];
+/** Collections asked for their export's exact columns, the best fits first. */
+const MOST_ASKED = 12;
+
+/** The collection a sheet was exported from and which of its columns each of
+ *  the sheet's is, or null when the sheet is not an export of ours. A
+ *  collection named in the file wins, since two of one module can have the
+ *  same columns; then the one the sheet fits best. `wanted` is the
+ *  collection a person chose: another's export is then a sheet like any. */
+export async function exportedFrom(input: {
+  orgId: string;
+  viewer: { userId?: string; role?: string };
+  raw: RawSheet;
+  filename: string;
+  /** Best first. */
+  targets: Target[];
+  wanted?: string;
+}): Promise<{ target: Target; at: Array<number | null> } | null> {
+  const headers = (input.raw.rows[0] ?? []).flatMap((c) => (c ? [c.text.trim().toLowerCase()] : []));
+  if (!headers.length) return null;
+  const likely = input.targets.filter((t) => {
+    if (t.status !== "existing" || (input.wanted && t.id !== input.wanted)) return false;
+    const labels = new Set([...EXPORT_LABELS, ...t.fields.map((f) => f.label.trim().toLowerCase())]);
+    return headers.filter((h) => labels.has(h)).length >= headers.length / 2;
   });
+  const file = input.filename.trim().toLowerCase();
+  const found: Array<{ target: Target; at: Array<number | null>; named: boolean }> = [];
+  for (const target of likely.slice(0, MOST_ASKED)) {
+    const shape = await platform().entities.exportShape(input.orgId, target.kind, input.viewer);
+    const at = shape && exportColumnsIn(input.raw, shape, input.filename);
+    if (shape && at) found.push({ target, at, named: new RegExp(`^${shape.noun}-\\d{4}-\\d{2}-\\d{2}`).test(file) });
+  }
+  const best = found.find((f) => f.named) ?? found[0];
+  return best ? { target: best.target, at: best.at } : null;
 }

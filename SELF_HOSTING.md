@@ -354,7 +354,12 @@ Your data also lives in bind-mounted folders under `./data/` (Postgres, uploaded
 files, installed modules, Caddy certs). Back up that whole tree for the files -
 but **a copy of the Postgres directory taken while the server is running is a torn
 snapshot and may not restore.** That is what the dumps are for; copy them off the
-box, since they sit on the same disk as the database.
+box, since they sit on the same disk as the database. Both ways of running the
+stack (the image-based one and the clone-and-build one with the overlay) have the
+`backup` service. The app reads its last-dump stamp: `/healthz` reports
+`server_dump` with the dump's age, and Configuration → Backup says when the
+newest dump is more than 36 hours old. Uploaded files are not in the dumps, and
+the Backup page says so; copy `./data/files` off the box as well.
 
 Restore a dump onto the same `.env` (keep `TENANT_CREDS_ENCRYPTION_KEY`) and an
 empty Postgres folder (`data/postgres` for the clone-and-build stack,

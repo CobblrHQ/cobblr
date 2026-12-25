@@ -227,6 +227,20 @@ export function formatMoneyPlain(c: Cents): string {
   return `${sign}${Math.floor(a / 100)}.${String(a % 100).padStart(2, "0")}`;
 }
 
+/** Money as a spreadsheet's cell: "4300.00", with its currency when the value
+ *  carries one of its own ("12 EUR"), and every decimal somebody typed: a
+ *  price of 0.0042 written as "0.00" is gone from the file. Null when the
+ *  value is not money. */
+export function moneyCellText(value: unknown, storage: MoneyStorage): string | null {
+  const own = value && typeof value === "object" ? readMoney(value) : null;
+  if (own) return `${own.amount} ${own.currency}`;
+  const c = storedCents(value, storage);
+  if (c === null) return null;
+  const typed = storage === "amount" ? parseMoneyAmount(value) : null;
+  const exact = typed === null ? null : Number(typed.toFixed(6));
+  return exact !== null && Math.abs(exact * 100 - Math.round(exact * 100)) > 1e-6 ? exact.toFixed(6).replace(/0+$/, "") : formatMoneyPlain(c);
+}
+
 /** The currency's symbol as an input prefix shows it ("$", "€"). */
 export function currencySymbol(currency: string = DEFAULT_CURRENCY, locale?: string): string {
   try {

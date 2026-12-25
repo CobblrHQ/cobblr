@@ -37,6 +37,8 @@ export interface JobTruth {
   status: JobStatusName;
   /** A sentence for job.error when the outcome needs one, else null. */
   note: string | null;
+  /** The printer is idle, the job was running, and nothing said how it ended: a person is asked. */
+  endUnknown?: boolean;
 }
 
 /** Has the printer been seen working on this job? */
@@ -47,21 +49,24 @@ export function seenPrinting(prevStatus: string): boolean {
 export function interpretReport(i: JobTruthInput): JobTruth {
   const prev = i.prevStatus as JobStatusName;
   const pct = i.progress != null ? Math.round(i.progress * 100) : null;
+  // A stop that was asked for and did not arrive in time (or at all) does not undo a print the printer says it finished: the
+  // part is on the plate and its filament is used. What happened is recorded, not what was asked.
+  const finishedFirst = i.cancelRequested && i.progress != null && i.progress >= FINISHED && seenPrinting(prev);
 
   if (i.reported === "idle") {
-    if (i.cancelRequested) return { status: "cancelled", note: "Cancelled from Cobblr, and the printer stopped." };
+    if (i.cancelRequested && !finishedFirst) return { status: "cancelled", note: "Cancelled from Cobblr, and the printer stopped." };
     if (!seenPrinting(prev)) return notStarted(i, prev);
-    if (i.progress != null) return i.progress >= FINISHED ? { status: "completed", note: null } : { status: "cancelled", note: `Stopped at the printer at ${pct}%.` };
-    return { status: prev, note: "The printer is idle but did not report how this print ended. Check it at the machine." };
+    if (i.progress != null) return i.progress >= FINISHED ? { status: "completed", note: null } : { status: "cancelled", note: stoppedAt(pct) };
+    return { status: prev, note: "The printer is idle but did not report how this print ended. Look at it, then say how it ended.", endUnknown: true };
   }
 
   // The printer is idle or reports the job over.
   if (i.reported === "completed") {
-    if (i.cancelRequested) return { status: "cancelled", note: "Cancelled from Cobblr, and the printer stopped." };
+    if (i.cancelRequested && !finishedFirst) return { status: "cancelled", note: "Cancelled from Cobblr, and the printer stopped." };
     if (seenPrinting(prev)) {
       // Idle again before the end: somebody stopped it at the printer.
       if (i.progress != null && i.progress < FINISHED) {
-        return { status: "cancelled", note: `Stopped at the printer at ${pct}%.` };
+        return { status: "cancelled", note: stoppedAt(pct) };
       }
       return { status: "completed", note: null };
     }
@@ -89,6 +94,9 @@ export function interpretReport(i: JobTruthInput): JobTruth {
   return { status: prev, note: null };
 }
 
+/** Some firmware forgets how far a stopped print was: 0 says only that it did not finish. */
+const stoppedAt = (pct: number | null): string => (pct ? `Stopped at the printer at ${pct}%.` : "Stopped at the printer.");
+
 function notStarted(i: JobTruthInput, prev: JobStatusName): JobTruth {
   if (i.sentAt && i.now.getTime() - i.sentAt.getTime() > NEVER_STARTED_MS) {
     return { status: "failed", note: `The printer never started this print (sent ${Math.round((i.now.getTime() - i.sentAt.getTime()) / 60_000)} minutes ago).` };
@@ -105,6 +113,14 @@ export class DriverSaid extends Error {
     super(sentence);
     this.name = "DriverSaid";
     this.status = status;
+  }
+}
+
+/** The bridge refused a start because the printer still shows a finished print and nobody has said its bed is clear. */
+export class BedNotClear extends DriverSaid {
+  constructor(sentence: string) {
+    super(409, sentence);
+    this.name = "BedNotClear";
   }
 }
 

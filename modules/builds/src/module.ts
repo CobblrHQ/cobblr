@@ -17,7 +17,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "builds",
-  version: "0.3.4",
+  version: "0.3.5",
   displayName: "Builds",
   description:
     "Describe what you make as a recipe of parts, see how many you could build right now and what runs out first, and take the parts from stock when you build one.",
@@ -34,6 +34,8 @@ export default defineModule({
     onBoot: async () => {
       const { registerBuildLoopsCount } = await import("./heal-build-loops.js");
       registerBuildLoopsCount();
+      const { registerRunRecovery } = await import("./run-receipts.js");
+      registerRunRecovery();
     },
   },
 
@@ -430,6 +432,7 @@ export default defineModule({
         argsSchema: {
           build_id: { label: "Which build to reverse, defaults to the record this ran on", type: "text" },
           qty: { label: "How many to reverse, defaults to 1", type: "number" },
+          run_id: { label: "Which run of the build to take back, defaults to the newest not yet taken back", type: "text" },
         },
         userInvokable: false,
       },

@@ -18,19 +18,22 @@ import { platform } from "@cobblr/platform-contract";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
 import { tenantDb, tenantContext, sessionUser, type DigifabDB } from "../db.js";
 import { asyncHandler, badBody } from "./util.js";
-import { pollJob, sendJob, assignJob, buildDriverById, reverseBuildIfCommitted, TERMINAL, markJobTerminal, managerName } from "../jobs-core.js";
+import { pollJob, sendJob, assignJob, buildDriverById, reverseBuildIfCommitted, TERMINAL, markJobTerminal, managerName, usesBedGate } from "../jobs-core.js";
 import { enqueuePoll, reconcilePolls } from "../poll-worker.js";
 import { JobApprovalSchema } from "../drivers/job-review.js";
 import { requireLaserBedReady, stationTokenHash } from "../laser-station.js";
 import { matchingLibraryMaterial } from "../laser-material.js";
 import type { CommandResult, JobApproval, MachineDriver } from "../drivers/types.js";
 import { plainDriverError } from "../job-truth.js";
-import { liveStateOf, settleUnknownStart } from "../start-answer.js";
+import { liveStateOf, settleUnknownEnd, settleUnknownStart } from "../start-answer.js";
+import { END_UNKNOWN_MS, followsPrinter, stopOnPrinter } from "../follow-by-printer.js";
+import { answerOfStartError } from "../start-outcome.js";
+import { CONTROL_UNKNOWN_NOTE, sendPrinterControl } from "../control-guard.js";
 
 /** Stop through the family whose control drives this resin printer; a printer no family drives is not stopped as a generic machine. */
 async function resinStop(db: Kysely<DigifabDB>, orgId: string, driver: MachineDriver, deviceId: string, connectionId: string): Promise<CommandResult> {
   const own = await familyControlling(driver);
-  if (!own) return { ok: false, detail: "This workspace cannot stop this resin printer: its machine family is not available." };
+  if (!own) return { ok: false, noAnswer: false, detail: "This workspace cannot stop this resin printer: its machine family is not available." };
   return own.run(db, orgId, driver, deviceId, "stop", {}, connectionId);
 }
 
@@ -128,7 +131,8 @@ jobsRouter.get(
         eb.exists(eb.selectFrom("digifab_device_attention").select("job_id").whereRef("job_id", "=", "digifab_jobs.id")),
       ]).as("needs_bed_verdict"))
       .select((eb) => eb("send_token", "is not", null).as("sending"))
-      .select((eb) => eb("start_unknown_at", "is not", null).as("start_unknown"));
+      .select((eb) => eb("start_unknown_at", "is not", null).as("start_unknown"))
+      .select((eb) => eb.and([eb("idle_since", "is not", null), eb("idle_since", "<", new Date(Date.now() - END_UNKNOWN_MS))]).as("end_unknown"));
     if (status) q = q.where("status", "=", status);
     const c = decodeKeysetCursor(cursor);
     if (c) {
@@ -163,7 +167,7 @@ jobsRouter.get(
         outcome: null, outcome_good_qty: null, outcome_scrap_qty: null, outcome_at: null, outcome_source: null,
         build_output_deferred: false, build_output_at: null,
         created_at: o.started_at ?? o.created_at, updated_at: o.started_at ?? o.created_at,
-        last_polled_at: null, metadata: {}, external: true, needs_bed_verdict: false, sending: false, start_unknown: false,
+        last_polled_at: null, metadata: {}, external: true, needs_bed_verdict: false, sending: false, start_unknown: false, end_unknown: false,
       })) as typeof base;
       items = [...ext, ...base];
     }
@@ -177,7 +181,7 @@ jobsRouter.get(
     // on the poll queue get their polls re-enqueued (the UI refetches this route
     // every 5s while jobs are active, so recovery is near-immediate and free
     // when healthy). Detached — never slows the list response.
-    const live = base.filter((j) => !TERMINAL.has(j.status) && j.remote_job_id).map((j) => j.id);
+    const live = base.filter((j) => !TERMINAL.has(j.status) && (j.remote_job_id || followsPrinter({ ...j, start_unknown_at: j.start_unknown ? new Date() : null }))).map((j) => j.id);
     // DETACHED: re-polling live jobs; the list is answered from the rows, and the poller runs on its own
     void reconcilePolls(tenantContext(req).org.id, live).catch(() => {});
     res.json({ items, next_cursor, total: Number(totalRow?.n ?? items.length) });
@@ -629,6 +633,24 @@ jobsRouter.post(
     const orgId = tenantContext(req).org.id;
     const r = await settleUnknownStart(db, req.params.id!, body.data.answer, (j) => liveStateOf(db, orgId, j.connection_id, j.target_device));
     if (!r.ok) return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
+    // "It is printing": from here the printer's own state follows it to its end.
+    if (body.data.answer === "printing") await enqueuePoll(orgId, req.params.id!);
+    res.json({ status: r.status });
+  }),
+);
+
+// ── "how did it end": the printer went idle and never said. The page's three buttons and digifab:answer-end are this one call. ──
+// AI-ACTION: digifab:answer-end
+jobsRouter.post(
+  "/:id/end-answer",
+  asyncHandler(async (req, res) => {
+    if (!(await requireCapability(req, res, "digifab:answer-end"))) return;
+    const body = z.object({ answer: z.enum(["finished", "failed", "stopped"]) }).safeParse(req.body);
+    if (!body.success) return badBody(res, body.error);
+    const db = tenantDb(req);
+    const orgId = tenantContext(req).org.id;
+    const r = await settleUnknownEnd(db, orgId, req.params.id!, body.data.answer, (j) => liveStateOf(db, orgId, j.connection_id, j.target_device));
+    if (!r.ok) return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
     res.json({ status: r.status });
   }),
 );
@@ -661,7 +683,7 @@ const reply = (status: number, body: Record<string, unknown>): JobReply => ({ st
  *  (#5091). It stops the machine where the job runs, and is real only when the
  *  machine says it stopped. */
 export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, jobId: string): Promise<JobReply> {
-    const job = await db.selectFrom("digifab_jobs").select(["id", "status", "connection_id", "remote_job_id", "target_device", "send_token", "embroidery_run", "start_unknown_at"]).where("id", "=", jobId).executeTakeFirst();
+    const job = await db.selectFrom("digifab_jobs").select(["id", "status", "connection_id", "remote_job_id", "target_device", "send_token", "embroidery_run", "start_unknown_at", "resin_print", "cnc_setup", "laser_layout"]).where("id", "=", jobId).executeTakeFirst();
     if (!job) return reply(404, { error: { code: "not_found", message: "no such job" } });
     if (job.embroidery_run) return reply(409, { error: { code: "embroidery_station_required", message: "Stop the physical embroidery machine using its own controls, then record the interruption and measured thread use at its embroidery station." } });
     if (TERMINAL.has(job.status)) return reply(409, { error: { code: "already_terminal", message: `job is ${job.status}` } });
@@ -691,6 +713,14 @@ export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, 
       return reply(now?.status === "cancelled" ? 200 : 202, { status: now?.status ?? job.status, remote_cancelled: now?.status === "cancelled", cancelling: now?.status !== "cancelled", message: "Stop sent. The printer's status confirms when it has stopped." });
     }
 
+    // On a printer with no id of its own (somebody said "it is printing", or its manager named none): it is stopped through the
+    // printer, and it is cancelled when the printer reads stopped. It used to read Cancelled at once while the printer went on.
+    if (job.connection_id && job.target_device && printDriver && !job.start_unknown_at && followsPrinter(job) && usesBedGate(printDriver)) {
+      const stop = await stopOnPrinter(printDriver, job.target_device);
+      if (!stop.ok && !stop.noAnswer) return reply(502, { error: { code: "cancel_failed", message: `${await managerName(orgId, job.connection_id)} did not take the stop (${stop.detail ?? "no reason given"}). Stop it at the printer; Cobblr will see it stop.` } });
+      return await afterStopSent(db, orgId, job, !stop.ok);
+    }
+
     // Not on a printer yet (queued, or sent with no id to track): there is
     // nothing physical to stop, so the cancel is Cobblr's alone.
     if (!job.connection_id || !job.remote_job_id) {
@@ -699,7 +729,7 @@ export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, 
       let stopped: boolean | null = null;
       if (job.start_unknown_at && job.connection_id && job.target_device) {
         const d = await buildDriverById(db, orgId, job.connection_id).catch(() => null);
-        stopped = d?.runControl ? await d.runControl(job.target_device, "stop", {}).then((r) => r.ok, () => false) : false;
+        stopped = await stopOnPrinter(d, job.target_device).then((r) => r.ok, () => false);
       }
       await markJobTerminal(db, job, "cancelled");
       await reverseBuildIfCommitted(db, orgId, job.id, "print cancelled");
@@ -724,8 +754,15 @@ export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, 
     try {
       await driver.cancelJob(job.remote_job_id);
     } catch (e) {
+      if (answerOfStartError(e) === "unknown") return await afterStopSent(db, orgId, job, true);
       return reply(502, { error: { code: "cancel_failed", message: plainDriverError(e, manager, "cancelling the print") } });
     }
+    return await afterStopSent(db, orgId, job, false);
+}
+
+/** A stop was sent to the printer this job is on. What the job becomes is the printer's to say: cancelled when it reads stopped,
+ *  completed when it finished first, and still printing while it prints. `unanswered`: the stop may not have arrived. */
+async function afterStopSent(db: ReturnType<typeof tenantDb>, orgId: string, job: { id: string; status: string }, unanswered: boolean): Promise<JobReply> {
     await db.updateTable("digifab_jobs").set({ cancel_requested_at: new Date(), updated_at: new Date() }).where("id", "=", job.id).execute();
     // Ask straight away: most managers stop within the request. What the
     // printer answers decides, through the same rule every poll uses.
@@ -737,7 +774,7 @@ export async function cancelJob(db: ReturnType<typeof tenantDb>, orgId: string, 
     }
     // Still going: the poll chain finishes the cancel when the printer stops.
     if (polled && !polled.terminal) await enqueuePoll(orgId, job.id);
-    return reply(202, { status: now?.status ?? job.status, remote_cancelled: false, cancelling: true, message: "Cancel sent; waiting for the printer to stop." });
+    return reply(202, { status: now?.status ?? job.status, remote_cancelled: false, cancelling: true, message: unanswered ? "The printer did not answer the stop, so it may still be printing. Look at it, and stop it there if it is." : "Cancel sent; waiting for the printer to stop." });
 }
 
 // AI-ACTION: digifab:stop
@@ -755,26 +792,42 @@ jobsRouter.post(
 /** Pause or resume a running job at its manager. Pause is also the
  *  assistant's Stop with pause (#5091); resume is the page's alone. */
 export async function controlJobById(db: ReturnType<typeof tenantDb>, orgId: string, jobId: string, action: "pause" | "resume"): Promise<JobReply> {
-  const job = await db.selectFrom("digifab_jobs").select(["id", "status", "connection_id", "remote_job_id"]).where("id", "=", jobId).executeTakeFirst();
+  const job = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
   if (!job) return reply(404, { error: { code: "not_found", message: "no such job" } });
   if (TERMINAL.has(job.status)) return reply(409, { error: { code: "already_terminal", message: `job is ${job.status}` } });
-  if (!job.connection_id || !job.remote_job_id) return reply(409, { error: { code: "not_running", message: "job isn't on a printer yet" } });
+  const byPrinter = followsPrinter(job);
+  if (!job.connection_id || (!job.remote_job_id && !byPrinter)) return reply(409, { error: { code: "not_running", message: "job isn't on a printer yet" } });
   const driver = await buildDriverById(db, orgId, job.connection_id);
   const manager = await managerName(orgId, job.connection_id);
-  if (action === "pause") {
-    if (!driver?.pauseJob) return reply(501, { error: { code: "unsupported", message: `${manager} can't pause a print from Cobblr. Pause it at the printer.` } });
-  } else if (!driver?.resumeJob) {
-    return reply(501, { error: { code: "unsupported", message: `${manager} can't resume a print from Cobblr. Resume it at the printer.` } });
+  const doing = action === "pause" ? "pausing the print" : "resuming the print";
+  let unanswered = false;
+  if (byPrinter) {
+    const sent = await sendPrinterControl(db, { connectionId: job.connection_id, deviceId: job.target_device!, id: action, driver });
+    if (!sent.ok && sent.code !== "control_unknown") return reply(sent.code === "unsupported" ? 501 : 502, { error: { code: sent.code === "unsupported" ? "unsupported" : `${action}_failed`, message: sent.message } });
+    unanswered = !sent.ok;
+  } else {
+    if (action === "pause") {
+      if (!driver?.pauseJob) return reply(501, { error: { code: "unsupported", message: `${manager} can't pause a print from Cobblr. Pause it at the printer.` } });
+    } else if (!driver?.resumeJob) {
+      return reply(501, { error: { code: "unsupported", message: `${manager} can't resume a print from Cobblr. Resume it at the printer.` } });
+    }
+    try {
+      if (action === "pause") await driver!.pauseJob!(job.remote_job_id!);
+      else await driver!.resumeJob!(job.remote_job_id!);
+    } catch (e) {
+      if (answerOfStartError(e) !== "unknown") return reply(502, { error: { code: `${action}_failed`, message: plainDriverError(e, manager, doing) } });
+      unanswered = true;
+    }
   }
-  try {
-    if (action === "pause") await driver!.pauseJob!(job.remote_job_id);
-    else await driver!.resumeJob!(job.remote_job_id);
-  } catch (e) {
-    return reply(502, { error: { code: `${action}_failed`, message: plainDriverError(e, manager, action === "pause" ? "pausing the print" : "resuming the print") } });
-  }
-  const status = action === "pause" ? "paused" : "printing";
-  await db.updateTable("digifab_jobs").set({ status, updated_at: new Date() }).where("id", "=", job.id).execute();
-  return reply(200, { status });
+  // The job reads paused (or printing again) when the printer says so, never because it was asked: a pause that did not arrive
+  // used to read Paused over a print that went on. Ask the printer now; most answer within the request.
+  const wanted = action === "pause" ? "paused" : "printing";
+  await pollJob(db, orgId, job.id).catch(() => null);
+  const now = await db.selectFrom("digifab_jobs").select("status").where("id", "=", job.id).executeTakeFirst();
+  const status = now?.status ?? job.status;
+  if (status === wanted || TERMINAL.has(status)) return reply(200, { status });
+  const word = action === "pause" ? "Pause" : "Resume";
+  return reply(202, { status, waiting: true, message: unanswered ? `The printer did not answer. ${CONTROL_UNKNOWN_NOTE}` : `${word} sent; waiting for the printer to say it ${action === "pause" ? "paused" : "is printing again"}.` });
 }
 async function controlJob(req: import("express").Request, res: import("express").Response, action: "pause" | "resume", gate = true) {
   // Pause is the assistant's Stop: its route gates on digifab:stop (#5170);

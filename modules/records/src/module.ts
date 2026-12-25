@@ -8,7 +8,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "records",
-  version: "0.1.9",
+  version: "0.2.0",
   displayName: "Records",
   description:
     "A blank collection that you give its own fields: a bookshelf, a movie list, a recipe box.",
@@ -71,7 +71,49 @@ export default defineModule({
       "records.record.updated",
       "records.record.deleted",
     ],
-    actions: [],
+    actions: [
+      {
+        group: "organise",
+        id: "records:add-entry",
+        changes: "records",
+        runBy: "member",
+        examples: ["I updated the firmware on the Delta today", "record that we fitted a 0.6 nozzle on the RailCore"],
+        undoable: true,
+        label: "Add a dated entry",
+        description:
+          "Write one dated entry about this record on a list that keeps them (a change, a treatment, a piece of work done), linked to it. Args: list (the list's name), name (what happened, in a few words), and any field of that list by its name (the date defaults to today). list_entries reads this record's lists and what they hold.",
+        // DELIBERATELY universal: which records a list keeps entries about is
+        // the bundle's own declaration; any other record is refused in words.
+        appliesTo: { any: true },
+        invokeHandler: "records.add-entry",
+        // The record's page draws its own button, with the list's form.
+        userInvokable: false,
+        argsSchema: {
+          list: { label: "Which list", type: "text", required: true },
+          name: { label: "What happened", type: "text", required: true },
+          notes: { label: "Notes", type: "text" },
+        },
+      },
+      {
+        group: "organise",
+        id: "records:remove-entry",
+        changes: "records",
+        runBy: "member",
+        label: "Remove the entry",
+        description: "The undo of Add a dated entry: removes that entry and its link.",
+        examples: ["take back the change I just recorded on the Delta"],
+        appliesTo: { kinds: ["records:record"] },
+        invokeHandler: "records.remove-entry",
+        internal: true,
+        userInvokable: false,
+        argsSchema: {
+          list: { label: "Which list", type: "text" },
+          subject_kind: { label: "What it was about", type: "text" },
+          subject_id: { label: "Which one", type: "text" },
+          relationship: { label: "How they were linked", type: "text" },
+        },
+      },
+    ],
   },
 
   subscribes: [],

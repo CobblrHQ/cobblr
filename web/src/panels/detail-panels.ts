@@ -102,6 +102,11 @@ registerDetailPanel(
 // Links are the kernel's own (pairings), so platform-web declares this panel
 // (KERNEL_PANELS) rather than a module.
 registerDetailPanel(
+  "platform:entries",
+  lazy(() => import("../features/entries/EntriesPanel").then((m) => ({ default: m.EntriesPanel }))),
+);
+
+registerDetailPanel(
   "platform:links",
   lazy(() => import("../features/links/panel").then((m) => ({ default: m.LinksPanel }))),
 );

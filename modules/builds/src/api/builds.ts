@@ -10,13 +10,12 @@ import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
-import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
+import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { madeByWorkOrder } from "../work-orders.js";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import {
   readComponentStock,
   buildableOf,
-  consumePlan,
   planBuild,
   planLines,
   shortfallOf,
@@ -32,7 +31,8 @@ import { addComponent, addStep, changePlan, changeStep, logStepCount, logStepTim
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { shortageSentence } from "../shortage.js";
 import { buildUndoStep } from "../build-undo.js";
-import { moveStock, outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
+import { finishRunNow, openRun } from "../run-receipts.js";
+import { outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 export const buildsRouter = Router({ mergeParams: true });
@@ -94,11 +94,12 @@ buildsRouter.post(
   "/builds",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    if (req.body?.metadata && Object.prototype.hasOwnProperty.call(req.body.metadata, "assembly")) {
+    const body = (await customFieldsToMetadata(req, req.body, Object.keys(BuildCreate.shape), "builds:build")) as { metadata?: object } | undefined;
+    if (body?.metadata && Object.prototype.hasOwnProperty.call(body.metadata, "assembly")) {
       res.status(422).json({ error: { code: "use_revision_import", message: "Use the board revision importer to check these files." } });
       return;
     }
-    const parsed = BuildCreate.safeParse(req.body);
+    const parsed = BuildCreate.safeParse(body);
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -265,11 +266,12 @@ buildsRouter.patch(
   "/builds/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    if (req.body?.metadata && Object.prototype.hasOwnProperty.call(req.body.metadata, "assembly")) {
+    const body = (await customFieldsToMetadata(req, req.body, Object.keys(BuildUpdate.shape), "builds:build")) as { metadata?: object } | undefined;
+    if (body?.metadata && Object.prototype.hasOwnProperty.call(body.metadata, "assembly")) {
       res.status(422).json({ error: { code: "immutable_revision", message: "Import changed board files as a new revision." } });
       return;
     }
-    const parsed = BuildUpdate.safeParse(req.body);
+    const parsed = BuildUpdate.safeParse(body);
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const patch: Record<string, unknown> = { updated_at: new Date() };
@@ -564,67 +566,24 @@ buildsRouter.post(
     if (build.output_part_id && !(await outputPartIsHere(ctx.org.id, build.output_part_id))) throw new ActionRefusal(OUTPUT_PART_GONE);
     // Stocked sub-assemblies first, the rest exploded to leaf parts; consume both.
     const plan = await planBuild(ctx.org.id, build.id, qty);
-    const consumed = await consumePlan(ctx.org.id, session?.id ?? null, build.id, plan);
-
-    const run = await db
-      .insertInto("builds_runs")
-      .values({
-        build_id: build.id,
-        qty_built: String(qty),
-        consumed: sql`${JSON.stringify(consumed)}::jsonb` as never,
-        built_by: session?.id ?? null,
-      })
-      .returningAll()
-      .executeTakeFirstOrThrow();
-
-    // Genealogy (rung 8): record this run's input edges (the consumed leaves,
-    // each optionally tagged with the lot consumed) + an output edge (the part
-    // produced + an optional serial). These form the as-built lineage graph.
-    const inputLots = parsed.data.input_lots ?? {};
-    if (consumed.length > 0) {
-      await db
-        .insertInto("builds_run_inputs")
-        .values(
-          consumed.map((c) => ({
-            run_id: run.id,
-            part_id: c.part_id,
-            lot_code: inputLots[c.part_id] ?? null,
-            quantity: String(c.quantity),
-          })),
-        )
-        .execute();
-    }
-    const outputSerial = parsed.data.output_serial?.trim() || null;
-    if (build.output_part_id || outputSerial) {
-      await db
-        .insertInto("builds_run_outputs")
-        .values({
-          run_id: run.id,
-          part_id: build.output_part_id ?? null,
-          serial_code: outputSerial,
-          quantity: String((Number(build.output_qty) || 1) * qty),
-        })
-        .execute();
-    }
-
-    // If this build produces a tracked part, increment it.
-    let outputNotAdded: string | undefined;
-    if (build.output_part_id) {
-      const made = (Number(build.output_qty) || 1) * qty;
-      const moved = await moveStock({ orgId: ctx.org.id, userId: session?.id ?? null, partId: build.output_part_id, delta: made, reason: `build-output:${build.id}`, event: "builds.build.completed" });
-      if (!moved.ok) outputNotAdded = moved.error;
-    }
-
-    await platform().events.emit("builds.build.completed", {
-      orgId: ctx.org.id,
-      buildId: build.id,
-      qtyBuilt: qty,
+    // Written down before inventory is asked for stock, so a restart finishes
+    // or releases it (run-receipts.ts) and pressing Build again is never what
+    // fixes it.
+    const runId = await openRun(db, build.id, {
+      plan, userId: session?.id ?? null, at: new Date().toISOString(), viaWire: false,
+      inputLots: parsed.data.input_lots ?? {}, outputSerial: parsed.data.output_serial?.trim() || null,
+      outputPartId: build.output_part_id ?? null, outputQty: (Number(build.output_qty) || 1) * qty, deferOutput: false, qty,
     });
+    const { outputNotAdded } = await finishRunNow(db, ctx.org.id, runId);
+    const run = await db.selectFrom("builds_runs").selectAll().where("id", "=", runId).executeTakeFirstOrThrow();
 
     // Return the run + the fresh buildable so the UI updates without a round-trip.
     const { plan: _next, ...buildable } = await buildableOf(ctx.org.id, build.id);
     // The way back, as the build action hands it: the sheet offers it as an Undo.
-    res.status(201).json({ run, buildable, plan: planLines(plan), undo: buildUndoStep(build.id, qty), ...(outputNotAdded ? { output_not_added: outputNotAdded } : {}) });
+    // Issued like the action door issues it, so the sheet's Undo is a judged
+    // one: it runs once, and a later change to the build refuses it.
+    const [undo] = session ? await platform().actions.issueUndos(ctx.org.id, session.id, [buildUndoStep(build.id, qty, build.id, runId)]) : [buildUndoStep(build.id, qty, build.id, runId)];
+    res.status(201).json({ run, buildable, plan: planLines(plan), undo, ...(outputNotAdded ? { output_not_added: outputNotAdded } : {}) });
   }),
 );
 

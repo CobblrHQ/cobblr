@@ -9,9 +9,11 @@
 //
 // A digifab_device_attention row with a print-* reason IS how Needs clearing looks: this table carries its
 // detail (how the print ended, the sub-status), never a second verdict. A printer with no row is Clear.
-import type { Kysely } from "kysely";
+import { randomUUID } from "node:crypto";
+import { sql, type Kysely } from "kysely";
 import { refusalOf, refusedStart, type RefusedStart } from "./start-outcome.js";
 import type { DigifabDB } from "./db.js";
+import { closeOpenObservedPrints } from "./observed-open.js";
 
 type Db = Kysely<DigifabDB>;
 
@@ -206,6 +208,14 @@ async function upsertAttention(trx: Db, key: BedKey, jobId: string | null, how: 
     .execute();
 }
 
+/** The printer itself still shows a finished print that nobody has said is off the bed (Cobblr never saw it end). The bed
+ *  reads Needs clearing, so a person has a Clear to press. */
+export async function bedFoundFull(db: Db, key: BedKey): Promise<void> {
+  const ref = randomUUID();
+  await observedPrintStarted(db, key, ref);
+  await recordPrintEnded(db, key, { printRef: ref, printKind: "observed", startedAt: null, how: "finished" });
+}
+
 /** Free text on a bed that needs clearing: "cooling", "removing", "camera unsure". Kept on the record, never a state of its own. */
 export async function setBedSubStatus(db: Db, key: BedKey, text: string | null, actor?: string | null): Promise<void> {
   await inTx(db, async (trx) => {
@@ -320,16 +330,29 @@ export type CardStart<T> = { ok: true; result: T } | { ok: false; code: "bed_not
  *  is claimed, so the pump's watch of it and its end reach the same bed state as any other print. A start the printer refused
  *  leaves the bed as it was. `run` is the one call that moves the machine. */
 export async function startCardPrintThroughGate<T extends { ok: boolean }>(db: Db, key: BedKey, file: string, run: () => Promise<T>, actor?: string | null): Promise<CardStart<T>> {
-  const started = await db.insertInto("digifab_observed_prints")
-    .values({ connection_id: key.connectionId, serial: key.deviceId, file_ref: file, status: "printing", started_at: new Date(), ended_at: null })
-    .returning("id").executeTakeFirstOrThrow();
-  const gate = await claimBedForStart(db, key, { printRef: started.id, printKind: "observed", actor }).catch(async (e) => {
-    await db.deleteFrom("digifab_observed_prints").where("id", "=", started.id).execute();
+  const started = { id: randomUUID() };
+  const gate = await claimBedForStart(db, key, { printRef: started.id, printKind: "observed", actor });
+  if (!gate.ok) return { ok: false, code: "bed_not_clear", message: gate.message };
+  // The bed was clear, so a print still open here ended without a report. It is closed only now: a refused start leaves the record as it was.
+  try {
+    // Another reader may record an open print for this printer between the close and the insert (one open print per printer,
+    // migration 0131). This start is the one the bed is claimed for, so that row is closed too and the insert tried again.
+    let recorded = false;
+    for (let attempt = 0; attempt < 3 && !recorded; attempt++) {
+      const at = new Date();
+      await closeOpenObservedPrints(db, key.connectionId, key.deviceId, "finished", at);
+      const row = await db
+        .insertInto("digifab_observed_prints")
+        .values({ id: started.id, connection_id: key.connectionId, serial: key.deviceId, file_ref: file, status: "printing", started_at: at, ended_at: null })
+        .onConflict((oc) => oc.columns(["connection_id", "serial"]).where("status", "=", sql.lit("printing")).where("ended_at", "is", null).doNothing())
+        .returning("id")
+        .executeTakeFirst();
+      recorded = row !== undefined;
+    }
+    if (!recorded) throw new Error("the print could not be recorded");
+  } catch (e) {
+    await withdrawStart(db, key, started.id, refusedStart("the print could not be recorded, so it was not started"));
     throw e;
-  });
-  if (!gate.ok) {
-    await db.deleteFrom("digifab_observed_prints").where("id", "=", started.id).execute();
-    return { ok: false, code: "bed_not_clear", message: gate.message };
   }
   let result: T;
   try {
@@ -342,9 +365,11 @@ export async function startCardPrintThroughGate<T extends { ok: boolean }>(db: D
     throw e;
   }
   if (!result.ok) {
-    if ((result as { ok: boolean; noAnswer?: boolean }).noAnswer) return { ok: false, code: "start_unknown", result };
+    const said = result as { ok: boolean; noAnswer?: boolean; bedNotClear?: boolean };
+    if (said.noAnswer) return { ok: false, code: "start_unknown", result };
     await withdrawStart(db, key, started.id, refusedStart("the printer refused the start"));
     await db.deleteFrom("digifab_observed_prints").where("id", "=", started.id).execute();
+    if (said.bedNotClear) await bedFoundFull(db, key);
     return { ok: false, code: "start_failed", result };
   }
   return { ok: true, result };

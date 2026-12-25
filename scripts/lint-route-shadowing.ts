@@ -29,7 +29,7 @@ function* walk(dir: string): Generator<string> {
   }
 }
 
-interface Route { method: string; path: string; line: number; segs: string[] }
+interface Route { router: string; method: string; path: string; line: number; segs: string[] }
 
 /** Does an earlier route swallow a later literal one? Same method, same segment
  *  count, and every segment either equal or a parameter on the EARLIER side. */
@@ -43,7 +43,9 @@ function shadows(earlier: Route, later: Route): boolean {
     if (e.startsWith(":") && !l.startsWith(":")) { viaParam = true; continue; }
     return false;
   }
-  return viaParam;
+  // The same path on the same router twice: the second is never reached, and an
+  // edit made to it (a stock fix left in a copy of the handler) never runs.
+  return viaParam || earlier.router === later.router;
 }
 
 const problems: string[] = [];
@@ -58,7 +60,7 @@ for (const root of ROOTS) {
     for (const m of src.matchAll(ROUTE_RE)) {
       const line = src.slice(0, m.index).split("\n").length;
       const path = m[3]!;
-      routes.push({ method: m[2]!, path, line, segs: path.split("/").filter(Boolean) });
+      routes.push({ router: m[1]!, method: m[2]!, path, line, segs: path.split("/").filter(Boolean) });
     }
     for (let j = 0; j < routes.length; j++) {
       for (let i = 0; i < j; i++) {
@@ -71,9 +73,9 @@ for (const root of ROOTS) {
 }
 
 if (problems.length) {
-  console.error(`[lint:route-shadowing] ✗ ${problems.length} route(s) registered where a parameter route already swallows them:`);
+  console.error(`[lint:route-shadowing] ✗ ${problems.length} route(s) registered where an earlier route (a parameter route, or the same path again) already swallows them:`);
   for (const p of problems) console.error(`  ${p}`);
-  console.error("  Move the literal route ABOVE the parameter route in the same file.");
+  console.error("  Move the literal route ABOVE the parameter route in the same file, or delete the duplicate handler.");
   process.exit(1);
 }
 console.log(`[lint:route-shadowing] ✓ no literal route is shadowed by an earlier parameter route (${files} router files)`);

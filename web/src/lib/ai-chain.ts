@@ -32,6 +32,8 @@ export interface AiChainStep {
   /** One of the person's own default steps for this job, set on Your
    *  account, Connections, rather than ordered here. */
   your_default?: true;
+  /** What it is asked stays on the workspace's own machines. Absent: unknown. */
+  local?: boolean;
 }
 
 export interface AiChain {
@@ -122,6 +124,23 @@ export function sourceWords(source: AiChainStep["source"]): string {
   }
 }
 
+/** Where a kind of work goes when the workspace's own AI is down: the first
+ *  AI asked after a local one that is not. Null when it stays, or never was
+ *  local. */
+export function leavesFor(chain: AiChain): { from: AiChainStep; to: AiChainStep } | null {
+  const asked = chain.steps.filter((s) => s.asked);
+  const i = asked.findIndex((s) => s.local === true);
+  const to = i === 0 ? asked.find((s) => s.local === false) : undefined;
+  return to ? { from: asked[0]!, to } : null;
+}
+
+/** The steps of an order that stay on the workspace's own machines, by what
+ *  the chain says of each connection. */
+export function localStepsOf<T extends { credential_id: string }>(steps: readonly T[], chain: AiChain): T[] {
+  const here = new Set(chain.steps.filter((s) => s.local === true).map((s) => s.credential_id ?? `workspace:${s.provider_id}`));
+  return steps.filter((s) => here.has(s.credential_id));
+}
+
 /** What a person should know about one group's chain, most serious first.
  *  Only what is about THIS kind of work: a floating model or a "Just me"
  *  connection is the same fact in every group, so it is said once, by
@@ -133,6 +152,8 @@ export function chainWarnings(group: AiJobGroup, answer: AiChainAnswer): string[
   // The personal documents panel says who reads them, once (#5621).
   if (group.id === "personal") return [];
   if (!first) return [`Nothing here can do this, so ${group.waits}.`];
+  const leaves = leavesFor(answer.you) ?? leavesFor(answer.automations);
+  if (leaves) out.push(`If ${leaves.from.label} is down, what this work sends goes to ${leaves.to.label}, outside your own machines.`);
   if (group.id === "glance" || group.id === "reading") {
     for (const s of asked) {
       if (s.reads_photos === "not-read") out.push(`${s.label} doesn't read photos: it answered the test picture without naming it.`);

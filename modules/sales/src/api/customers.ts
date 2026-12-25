@@ -3,7 +3,7 @@
 // dual-written from the customer's name (see orders.ts) so cross-module readers
 // + pre-link rows keep working.
 
-import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
+import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { Router } from "express";
 import { sql } from "kysely";
 import { z } from "zod";
@@ -84,7 +84,7 @@ customersRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = CustomerCreate.safeParse(req.body);
+    const parsed = CustomerCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(CustomerCreate.shape), "sales:customer", { sameInEveryCollection: true }));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const ctx = tenantContext(req);
@@ -115,7 +115,7 @@ customersRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = CustomerUpdate.safeParse(req.body);
+    const parsed = CustomerUpdate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(CustomerUpdate.shape), "sales:customer", { sameInEveryCollection: true }));
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     // The row as it was: the log says what this edit changed (#4517).

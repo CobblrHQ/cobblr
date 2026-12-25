@@ -1,8 +1,9 @@
 {
   "id": "duet-rrf",
   "name": "Duet (RepRapFirmware)",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "objectModel": "rrf",
+  "reply": { "path": "/rr_reply", "error": "^(?:.*\\b)?Error:\\s*(.+)$" },
   "routing": false,
   "test": { "method": "GET", "path": "/rr_status?type=1" },
   "listDevices": {
@@ -40,7 +41,7 @@
     { "method": "GET", "path": "/rr_model?key=boards", "map": { "firmware": "$.result.0.firmwareVersion", "controller": "='RepRapFirmware'", "model": "$.result.0.name" } }
   ],
   "upload": {
-    "method": "PUT",
+    "method": "POST",
     "path": "/rr_upload?name=0:/gcodes/{filename}",
     "body": "raw",
     "contentType": "application/octet-stream",
@@ -64,18 +65,31 @@
           "D": "printing",
           "R": "printing",
           "B": "printing",
-          "F": "completed",
+          "F": "unknown",
           "A": "paused",
           "H": "failed",
           "M": "printing"
         }
       },
-      "progress": "$.fractionPrinted"
+      "progress": "$.fractionPrinted",
+      "fileUnknown": "rr_status does not carry the file name; only rr_fileinfo does, in a second request.",
+      "progressScale": 1
     }
   },
   "commands": {
     "pause": { "method": "GET", "path": "/rr_gcode?gcode=M25" },
     "resume": { "method": "GET", "path": "/rr_gcode?gcode=M24" },
-    "cancel": { "method": "GET", "path": "/rr_gcode?gcode=M0" }
+    "cancel": {
+      "method": "GET",
+      "path": "/rr_gcode?gcode=M0",
+      "first": {
+        "method": "GET",
+        "path": "/rr_gcode?gcode=M25",
+        "state": { "method": "GET", "path": "/rr_status?type=1", "from": "$.status" },
+        "when": ["P", "R", "M", "B", "T", "D"],
+        "until": ["S", "A", "I"],
+        "otherwise": "The printer is still finishing its moves, so the print was not stopped. Try again, or stop it at the machine."
+      }
+    }
   }
 }

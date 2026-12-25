@@ -6,6 +6,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { withImportAgain } from "./src/lib/import-again";
 import { apiProxyTarget } from "./src/lib/api-proxy-target";
+import { API_IN_TESTS } from "./api-in-tests.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -121,7 +122,7 @@ function importAgain(): Plugin {
 
 /** Writes dist/sw.js: the service worker (src/sw/service-worker.js) with the
  *  request rules (src/sw/sw-logic.js) inlined and, in front, this build's id
- *  and the files an offline launch needs: the shell and every chunk the entry
+ *  and the files an offline launch needs: the shell, the api areas' chunk and every chunk the entry
  *  loads eagerly, with their CSS and the font index.html preloads. Lazy route chunks are kept as they are first
  *  loaded. Computed from the bundle itself, so the list cannot drift from what
  *  was built (#4226). */
@@ -142,6 +143,9 @@ function serviceWorker(): Plugin {
         for (const css of c.viteMetadata?.importedCss ?? []) eager.add(css);
       };
       walk(entry.fileName);
+      // The api areas the first screen does not draw are a chunk of their own that every call may need, offline
+      // too: fetched at boot, kept for a launch with no network (src/lib/lazy-api.ts).
+      for (const c of Object.values(bundle)) if (c.type === "chunk" && c.facadeModuleId?.endsWith("/src/lib/api-lazy-areas.ts")) walk(c.fileName);
       for (const f of Object.keys(bundle)) if (/^static\/inter-latin-(?!ext-)[^/]+\.woff2$/.test(f)) eager.add(f);
       const precache = ["/", "/prepaint.js", "/favicon.svg", "/icon-192.png", ...[...eager].sort().map((f) => `/${f}`)];
       const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -159,8 +163,10 @@ function serviceWorker(): Plugin {
 // A BUILD IS THE PRODUCT'S BUILD, WHATEVER NODE_ENV THE SHELL HAS (#8952). Vite takes import.meta.env.PROD from
 // NODE_ENV, and the walk and e2e jobs set NODE_ENV=development for the api: their web was built without the service
 // worker's registration (and with React's development build), so every offline walk spec went unjudged for a week.
-export default defineConfig(({ command }) => {
+export default defineConfig(({ command, mode }) => {
   if (command === "build") process.env.NODE_ENV = "production";
+  // A test run from inside web/ reads this file rather than the root's vitest.config.ts.
+  if (mode === "test") return { ...config, resolve: { alias: API_IN_TESTS } };
   return config;
 });
 

@@ -123,6 +123,13 @@ function run(args: string[], input?: Buffer): Promise<string> {
   });
 }
 
+/** One page mode's raw read, run as every read here is (one thread, bounded).
+ *  For asking what a mode alone sees. A second copy of the spawn without the
+ *  thread bound spun for 178 s on a loaded runner (runs 68972 and 69086). */
+export function ocrPageMode(image: Buffer, psm: number): Promise<string> {
+  return run(["stdin", "stdout", "--psm", String(psm), "-l", "eng"], image);
+}
+
 /** Is the engine on this deployment? Probed once; `COBBLR_OCR=0` turns it off
  *  without uninstalling anything (the switch every optional engine here has). */
 export function ocrAvailable(): Promise<boolean> {
@@ -363,12 +370,13 @@ const inFlight = new Map<string, Promise<OcrResult | null | OcrFailed>>();
  *  engine throws, so the two are never confused above. */
 async function readImageText(bytes: Buffer | Uint8Array, framePassOnly = false): Promise<OcrResult | null> {
   const t0 = performance.now();
-  const frame = await run(["stdin", "stdout", "--psm", "4", "-l", "eng"], await preprocessForOcr(bytes));
+  const prepared = await preprocessForOcr(bytes);
+  const frame = await ocrPageMode(prepared, 4);
   if (framePassOnly) return frame.trim() ? { text: frame, ms: Math.round(performance.now() - t0), engine: "tesseract", pass: "frame" } : null;
   if (readLines(frame) >= FRAME_ENOUGH_LINES) {
     let text = frame;
     if (lonePrices(frame) >= SPLIT_COLUMN_PRICES) {
-      const block = await run(["stdin", "stdout", "--psm", "6", "-l", "eng"], await preprocessForOcr(bytes));
+      const block = await ocrPageMode(prepared, 6);
       if (lonePrices(block) < lonePrices(frame)) text = block;
     }
     return { text, ms: Math.round(performance.now() - t0), engine: "tesseract", pass: "frame" };

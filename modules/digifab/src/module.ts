@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.62.0",
+  version: "0.64.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -52,6 +52,7 @@ export default defineModule({
       const { registerVersionRead } = await import("./version-read.js");
       registerVersionRead();
       // Each family's own boot work (core/families.ts).
+      (await import("./last-good-print.js")).registerLastGoodPrint();
       (await import("./core/utilisation.js")).registerUtilisation();
       (await import("./core/alarms.js")).registerAlarmEscalation();
       for (const family of (await import("./families/index.js")).FAMILIES) await family.onBoot?.();
@@ -168,7 +169,7 @@ export default defineModule({
           { name: "outcome", type: "text" },
           { name: "metadata", type: "object" },
         ],
-        exposableFields: ["name", "prompt", "start_step", "printer_name", "material", "outcome"],
+        exposableFields: ["name", "prompt", "start_step", "printer_name", "material", "outcome", "metadata"],
         detailRoute: "/makes/{id}",
       },
     ],
@@ -290,7 +291,7 @@ export default defineModule({
     // Who hears that a print is waiting for its one yes (Configuration > Who gets told).
     notifications: [
       {eventType:"digifab.ink.low",label:"Printer ink is running low",description:"An IPP printer reports an ink or toner supply at 10 percent or less. One alert until a known refill."},
-      { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament Cobblr cannot tell which spool it is: one card per slot opens a page where you scan the barcode, photograph the label or pick the spool, and say how much is left." },
+      { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament Cobblr cannot tell which spool it is: one card, however many slots wait, opens a page where you scan the barcode, photograph the label or pick the spool, and say how much is left." },
       { eventType: "digifab.make.ready", label: "A print is ready to start", description: "Print this has sliced a model for a printer; the print waits on its Make for someone to start it." },
       { eventType: "digifab.camera.access", label: "Printers that can't be watched yet", description: "Printers whose camera needs their LAN address and access code, named in one request that opens one form. Asked once, when a printer joins and when a print starts unwatched." },
       { eventType: "digifab.print.started", label: "A print started", description: "A print began on a printer, from Cobblr or from the printer itself." },
@@ -573,6 +574,24 @@ export default defineModule({
         argsSchema: {
           job: { label: "Which job (its file name or id)", type: "text", required: true },
           answer: { label: "What you saw: printing, or not_started", type: "text", required: true },
+        },
+      },
+      {
+        group: "make",
+        // UI-SCREEN: /digifab
+        id: "digifab:answer-end",
+        changes: "records",
+        // ADMIN-ONLY: the page's own route POST /jobs/:id/end-answer is owner or admin
+        runBy: "admin",
+        examples: ["the spacer on the Mk4 finished", "the Mk4 print failed", "I stopped the spacer at the printer"],
+        label: "Say how a print ended",
+        description: "The printer is idle but did not report how its print ended, so the job is still open. Say what you saw: it finished, it failed, or it was stopped. Material, cost and the bed follow what you say; nothing is sent to a machine.",
+        scope: "workspace",
+        invokeHandler: "digifab.answer-end", effect: "writes",
+        userInvokable: true,
+        argsSchema: {
+          job: { label: "Which job (its file name or id)", type: "text", required: true },
+          answer: { label: "How it ended: finished, failed, or stopped", type: "text", required: true },
         },
       },
       {
@@ -1111,6 +1130,7 @@ export default defineModule({
         userInvokable: true,
         argsSchema: {
           question_id: { label: "The question", type: "text", required: true },
+          more: { label: "Other questions left at the same time", type: "text" },
           machine_id: { label: "The printer", type: "text" },
           slot: { label: "The slot", type: "text" },
         },
@@ -1130,6 +1150,7 @@ export default defineModule({
         userInvokable: false,
         argsSchema: {
           question_id: { label: "The question", type: "text", required: true },
+          more: { label: "Other questions left at the same time", type: "text" },
         },
       },
     ],

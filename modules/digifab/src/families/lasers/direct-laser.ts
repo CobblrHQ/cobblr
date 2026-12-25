@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { DeclarativeDriver } from "../../drivers/declarative.js";
 import { DriverSaid } from "../../job-truth.js";
+import { commandFailed } from "../../start-outcome.js";
 import type { JobReview, SubmitArgs, SubmitResult, RemoteDevice, ControlDef, CommandResult } from "../../drivers/types.js";
 import { emitGcode, emitFrame, parseGrblSettings, validateGcodeController, type GcodeController } from "./laser-gcode.js";
 import { validateLaserPlan, type LaserMotionPlan } from "./laser-motion-plan.js";
@@ -101,8 +102,8 @@ export class DirectLaserDriver extends DeclarativeDriver {
     const check=typeof params.checkMotionAllowed==="function"?params.checkMotionAllowed as ()=>Promise<void>:undefined;
     await check?.();await this.command(`$SD/Run=/${name}`);
     try{await check?.();}catch(e){await this.command("\x18");await this.command("M5");throw e;}
-   }else return {ok:false,detail:"This laser control is unavailable."};
+   }else return {ok:false,noAnswer:false,detail:"This laser control is unavailable."};
    return {ok:true};
-  }catch(e){return {ok:false,detail:e instanceof Error?e.message:"The laser did not accept the control."};}
+  }catch(e){return commandFailed(e);}
  }
 }

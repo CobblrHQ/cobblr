@@ -27,6 +27,7 @@ import { platform } from "@cobblr/platform-contract";
 import { readReceiptAnswer, type ReceiptAnswer } from "./receipt-photo.js";
 import { emailLineImages, type EmailLineImage } from "@cobblr/platform-contract/email-line-images";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
+import { isPersonalDocumentRefused } from "@cobblr/platform-contract/personal-documents";
 
 // enrich.ts's INTERNAL_API — these calls carry a minted bearer, so they must
 // target our own API, never a caller-influenced URL.
@@ -127,21 +128,24 @@ const KIND_MIME: Record<AttachmentKind, string> = {
 
 // ── internal-API helpers (all as the minted owner session) ──────────────────
 
+/** A file stored under its id, or why not: refused as a personal document, or not stored. */
+type Stored = { fileId: string } | { fileId: null; personal: boolean };
+
 async function uploadFile(
   orgId: string,
   bytes: Buffer,
   filename: string,
   contentType: string,
-): Promise<string | null> {
+): Promise<Stored> {
   // Store server-side via the platform files seam, NOT the HTTP upload route:
   // this is a system-captured attachment, not a user upload, so it must bypass
   // any gate on that route. The sibling scan/receipt/note captures below stay on
   // the internal API — they trigger scan PIPELINES, not a file store.
   try {
     const written = await platform().files.write(orgId, new Uint8Array(bytes), { filename, mimeType: contentType });
-    return written?.fileId ?? null;
-  } catch {
-    return null;
+    return written ? { fileId: written.fileId } : { fileId: null, personal: false };
+  } catch (err) {
+    return { fileId: null, personal: isPersonalDocumentRefused(err) };
   }
 }
 
@@ -261,16 +265,17 @@ export function registerEmailInbound(): void {
           skipped.push(`${a.filename ?? "attachment"} (size)`);
           continue;
         }
-        const fileId = await uploadFile(
+        const stored = await uploadFile(
           ctx.orgId,
           bytes,
           a.filename ?? `email-attachment.${kind === "image" ? "jpg" : kind}`,
           a.content_type ?? KIND_MIME[kind],
         );
-        if (!fileId) {
-          skipped.push(`${a.filename ?? "attachment"} (upload failed)`);
+        if (stored.fileId === null) {
+          skipped.push(`${a.filename ?? "attachment"} (${stored.personal ? "a personal document, not saved to shared Files" : "upload failed"})`);
           continue;
         }
+        const { fileId } = stored;
         const answer = await receiptCapture(who.slug, token, fileId);
         if (answer?.kind === "read") {
           itemsCreated += answer.items;
@@ -289,10 +294,15 @@ export function registerEmailInbound(): void {
 
       // ── 2. Multi-item body → same receipt parser, body as a text file ──────
       let bodySplit = false;
+      let bodyPrivate = false;
       if (note && looksMultiItem(note)) {
-        const fileId = await uploadFile(ctx.orgId, Buffer.from(note, "utf8"), "email-body.txt", "text/plain");
-        if (fileId) {
-          const answer = await receiptCapture(who.slug, token, fileId, emailLineImages(b.html));
+        const stored = await uploadFile(ctx.orgId, Buffer.from(note, "utf8"), "email-body.txt", "text/plain");
+        if (stored.fileId === null && stored.personal) {
+          // Kept out of shared Files, so its words are no shared note either.
+          bodyPrivate = true;
+          skipped.push("the email's text (a personal document, not saved)");
+        } else if (stored.fileId !== null) {
+          const answer = await receiptCapture(who.slug, token, stored.fileId, emailLineImages(b.html));
           if (answer?.kind === "read") {
             itemsCreated += answer.items;
             bodySplit = true;
@@ -309,12 +319,12 @@ export function registerEmailInbound(): void {
       // already produced items, a boilerplate body ("your order is attached")
       // would just be inbox noise — skip it unless nothing else landed.
       let noteItemId: string | null = null;
-      if (!bodySplit && note && itemsCreated === 0) {
+      if (!bodySplit && !bodyPrivate && note && itemsCreated === 0) {
         noteItemId = await noteCapture(who.slug, token, note);
         if (noteItemId) itemsCreated += 1;
       }
 
-      if (itemsCreated === 0) {
+      if (itemsCreated === 0 && !bodyPrivate) {
         return { status: 502, body: { error: "email received but no capture path produced an item", skipped } };
       }
       return {

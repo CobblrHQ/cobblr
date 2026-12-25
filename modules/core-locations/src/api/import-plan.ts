@@ -1,6 +1,7 @@
 import { planProblem } from "@cobblr/platform-contract/plan-clearance";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { canonicalJson } from "@cobblr/platform-contract/service-consent";
+import { csvText } from "@cobblr/platform-contract/csv";
 // The plan an import follows: which row creates, which updates, and under
 // which parent, decided once and used by both the preview and the commit.
 //
@@ -15,8 +16,17 @@ import { canonicalJson } from "@cobblr/platform-contract/service-consent";
 // A place can be written as its path, outermost first: "Attic › Shelf 1" (the
 // app's own separator) or "Attic > Shelf 1", in the parent column or in the
 // name column. A path is how two places with one name are told apart.
+//
+// A place at the top level that shares its name with one deeper down has no
+// longer path to be told by, so its path is written with the separator in
+// front: "› Garage" is the Garage in nothing, not the one in the House.
 
 export const PATH_SEPARATOR = " › ";
+
+/** A path as the export and the refusals write it, and the reader reads it. */
+export function writtenPath(segs: readonly string[]): string {
+  return segs.length === 1 ? `${PATH_SEPARATOR.trim()} ${segs[0]}` : segs.join(PATH_SEPARATOR);
+}
 
 /** Split a written place into its path, outermost first. */
 export function pathSegments(written: string): string[] {
@@ -31,6 +41,10 @@ export function pathSegments(written: string): string[] {
  *  back as text they replaced the real thing, and every floor plan went blank.
  *  A cell that cannot stand in for a richer value refuses the file. */
 export function metadataFromCell(key: string, cell: string, held: unknown): { value: unknown } | { refused: string } {
+  // The cell the export writes for what is held says nothing new, whatever it
+  // looks like: a note reading "[1, 2]" stays that note, not a list. A plan
+  // that was once kept as text is still read back into a plan.
+  if (held !== null && held !== undefined && (key !== "floorplan" || typeof held === "object") && csvText(held).trim() === cell.trim()) return { value: held };
   let structured: unknown;
   if (/^[{[]/.test(cell)) {
     try {
@@ -52,7 +66,7 @@ export function metadataFromCell(key: string, cell: string, held: unknown): { va
   return { value: cell };
 }
 
-const keyOf = (segs: string[]) => segs.map((s) => s.toLowerCase()).join("\u0000");
+const keyOf = (segs: string[]) => segs.map((s) => s.trim().toLowerCase()).join("\u0000");
 
 export interface ImportRow {
   row_number: number;
@@ -128,9 +142,12 @@ export function planByName(rows: ImportRow[], existing: ExistingPlace[]): Import
   };
   const existingByPath = new Map<string, string>();
   const existingByName = new Map<string, string[]>();
+  const existingByText = new Map<string, string[]>();
   for (const e of existing) {
-    existingByPath.set(keyOf(existingPath(e.id)), e.id);
-    const k = e.name.toLowerCase();
+    const segs = existingPath(e.id);
+    existingByPath.set(keyOf(segs), e.id);
+    existingByText.set(writtenPath(segs).toLowerCase(), segs);
+    const k = e.name.trim().toLowerCase();
     existingByName.set(k, [...(existingByName.get(k) ?? []), e.id]);
   }
 
@@ -139,12 +156,22 @@ export function planByName(rows: ImportRow[], existing: ExistingPlace[]): Import
   // A place's own name may hold a >, and the export writes such a parent as
   // that name, so a parent cell naming a place whole is that place.
   const namedWhole = new Set([...rows.map((r) => r.name.trim().toLowerCase()), ...existing.map((e) => e.name.trim().toLowerCase())]);
+  // A path of places with a > or a › in their names is split where the names say.
+  const parentPathOf = (cell: string, literal: boolean): string[] => {
+    if (!literal) return pathSegments(cell);
+    if (namedWhole.has(cell.toLowerCase())) return [cell];
+    const known = existingByText.get(cell.toLowerCase());
+    if (known) return known;
+    const segs = cell.split(PATH_SEPARATOR.trim()).map((s) => s.trim()).filter(Boolean);
+    return segs.every((s) => namedWhole.has(s.toLowerCase())) ? segs : pathSegments(cell);
+  };
   const drafts = rows.map((r) => {
     const own = r.name_is_literal ? [r.name.trim()] : pathSegments(r.name);
     const name = own[own.length - 1] ?? r.name.trim();
     const parentCell = r.parent_key?.trim() ?? "";
-    const parentSegs = parentCell ? (r.name_is_literal && namedWhole.has(parentCell.toLowerCase()) ? [parentCell] : pathSegments(parentCell)) : own.slice(0, -1);
-    return { r, name, parentSegs, path: null as string[] | null, parentRef: undefined as ParentRef | undefined, error: null as string | null };
+    const parentSegs = parentCell ? parentPathOf(parentCell, r.name_is_literal === true) : own.slice(0, -1);
+    const fromTop = /^[›>]/.test(parentCell) && !namedWhole.has(parentCell.toLowerCase());
+    return { r, name, parentSegs, fromTop, path: null as string[] | null, parentRef: undefined as ParentRef | undefined, error: null as string | null };
   });
   const rowsNamed = new Map<string, number[]>();
   drafts.forEach((d, i) => {
@@ -152,7 +179,7 @@ export function planByName(rows: ImportRow[], existing: ExistingPlace[]): Import
     rowsNamed.set(k, [...(rowsNamed.get(k) ?? []), i]);
   });
 
-  const describe = (i: number) => (drafts[i]!.path ? drafts[i]!.path!.join(PATH_SEPARATOR) : `row ${drafts[i]!.r.row_number}`);
+  const describe = (i: number) => (drafts[i]!.path ? writtenPath(drafts[i]!.path!) : `row ${drafts[i]!.r.row_number}`);
 
   // Resolve parents until nothing more resolves: a parent defined later in the
   // file resolves once its own parent has.
@@ -167,7 +194,7 @@ export function planByName(rows: ImportRow[], existing: ExistingPlace[]): Import
         return;
       }
       const wanted = keyOf(d.parentSegs);
-      if (d.parentSegs.length > 1) {
+      if (d.parentSegs.length > 1 || d.fromTop) {
         // A path: a row of this file with that path, else an existing place.
         const row = drafts.findIndex((o, j) => j !== i && o.path && keyOf(o.path) === wanted);
         if (row >= 0) {
@@ -199,7 +226,7 @@ export function planByName(rows: ImportRow[], existing: ExistingPlace[]): Import
         }
         if (count > 1) {
           if (rowsHere.some((j) => !drafts[j]!.path && !drafts[j]!.error)) return; // wait until their paths are known
-          const options = [...rowsHere.map(describe), ...existingHere.map((id) => existingPath(id).join(PATH_SEPARATOR))];
+          const options = [...rowsHere.map(describe), ...existingHere.map((id) => writtenPath(existingPath(id)))];
           d.error = `${countOf(count, "place")} are called "${d.parentSegs[0]}": write the parent as its path, one of ${options.map((o) => `"${o}"`).join(", ")}`;
           progress = true;
           return;
@@ -313,11 +340,15 @@ export function planByKey(rows: ImportRow[], existing: ExistingPlace[], matchOn:
 
 const same = (a: unknown, b: unknown) => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 
+/** Text as a file carries it: the reader takes the space off its ends. */
+const sameText = (a: string | null | undefined, b: unknown) => (a ?? "").trim() === (typeof b === "string" ? b : "").trim();
+
 /** True when committing this row would leave the place exactly as it is. */
 function writesNothingNew(p: PlannedRow, ref: ParentRef, planned: PlannedRow[], held: ExistingPlace): boolean {
-  if (p.name !== held.name || p.kind !== (held.kind ?? "area") || !same(p.short_name, held.short_name)) return false;
-  if (p.description !== undefined && !same(p.description, held.description)) return false;
-  if (p.notes !== undefined && !same(p.notes, held.notes)) return false;
+  if (!sameText(p.name, held.name) || p.kind !== (held.kind ?? "area") || !sameText(p.short_name, held.short_name)) return false;
+  // An older import kept these two in metadata, where the export still finds them.
+  if (p.description !== undefined && !sameText(p.description, held.description ?? held.metadata?.description)) return false;
+  if (p.notes !== undefined && !sameText(p.notes, held.notes ?? held.metadata?.notes)) return false;
   if (p.parent) {
     const parentId = !ref ? null : "existing" in ref ? ref.existing : planned[ref.row]!.id;
     if (parentId !== held.parent_id) return false;

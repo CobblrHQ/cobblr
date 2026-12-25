@@ -12,10 +12,12 @@ import { usePageTitle, relativeTime } from "@cobblr/platform-web";
 import { QueryError } from "../components/QueryError";
 import { FEED_SCROLL_PAGE } from "../lib/feed";
 import { ActorVia } from "../components/ActorVia";
+import { RunSteps } from "../components/RunSteps";
 import { ActivitySentence, ActivityThumbnail, ACTIVITY_FEED_LAYOUT, type KindLabels } from "../components/ActivitySentence";
 import { SaidList } from "../features/core-activity-log/history";
 import { activityKind } from "../lib/activityKind";
 import { useKindLabels } from "../lib/useKindLabels";
+import type { RunRecord } from "@cobblr/platform-contract/run-record";
 
 type AuthMethod = "session" | "api_token" | "system";
 
@@ -143,7 +145,13 @@ function ActivityRow({ entry, labels }: { entry: ActivityEntry; labels: KindLabe
           <ActorVia entry={entry} />
           {entry.entity_title && <span>· {entry.entity_title}</span>}
         </div>
-        <SaidList entry={entry} name={entry.entity_title || labels.noun(activityKind(entry))} />
+        {entry.entity_type === "assistant_run" ? (
+          <div className="mt-1">
+            <RunSteps steps={(entry.diff as Partial<RunRecord> | null)?.steps ?? []} />
+          </div>
+        ) : (
+          <SaidList entry={entry} name={entry.entity_title || labels.noun(activityKind(entry))} />
+        )}
       </details>
     </li>
   );

@@ -21,6 +21,7 @@ import { sql, type Kysely } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { coerceMetadata } from "@cobblr/platform-contract/entity-metadata";
 import {
+  BEFORE_COMBINING,
   HOLDING_IDENTITY_FIELDS,
   HOLDING_OF,
   identityMetadata,
@@ -287,9 +288,11 @@ export async function spreadIdentity(c: HoldingsCtx, fromId: string, patch: Reco
  *  an ambulance is never deleted because the closet's record was), and a
  *  deleted holding leaves no link behind. */
 export async function releaseForDelete(c: HoldingsCtx, id: string): Promise<void> {
-  for (const h of (await holdingsOfCards(c, [id])).get(id) ?? []) {
+  const freed = (await holdingsOfCards(c, [id])).get(id) ?? [];
+  for (const h of freed) {
     await platform().pairings.remove({ orgId: c.orgId, sourceKind: c.kind, sourceId: h, targetKind: c.kind, targetId: id, relationshipKind: HOLDING_OF });
   }
+  if (freed.length) await c.db.updateTable("inventory_parts").set({ metadata: sql`metadata - ${sql.lit(BEFORE_COMBINING)}` as never }).where("id", "in", freed).execute();
   const card = (await cardOfHoldings(c, [id])).get(id);
   if (card) {
     await platform().pairings.remove({ orgId: c.orgId, sourceKind: c.kind, sourceId: id, targetKind: c.kind, targetId: card, relationshipKind: HOLDING_OF });
@@ -412,6 +415,13 @@ export async function combineInto(c: HoldingsCtx, targetId: string, ids: string[
       await platform().pairings.remove({ orgId: c.orgId, sourceKind: c.kind, sourceId: h, targetKind: c.kind, targetId: oldCard, relationshipKind: HOLDING_OF });
     }
   }
+  // Kept before the card's identity is written over it. A row that came with its own card keeps what it was first.
+  if (moving.length) {
+    const own = sql.join([...HOLDING_IDENTITY_FIELDS, "qty"].flatMap((k) => [sql.lit(k), sql.ref(k)]));
+    await c.db.updateTable("inventory_parts")
+      .set({ metadata: sql`jsonb_build_object(${sql.lit(BEFORE_COMBINING)}, jsonb_build_object(${own})) || coalesce(metadata, '{}'::jsonb)` as never })
+      .where("id", "in", moving).execute();
+  }
   const combined: string[] = [];
   for (const r of movingRows) {
     await platform().pairings.create({ orgId: c.orgId, sourceKind: c.kind, sourceId: r.id, targetKind: c.kind, targetId: cardId, relationshipKind: HOLDING_OF, createdBy: c.userId });
@@ -438,6 +448,16 @@ export async function splitHolding(c: HoldingsCtx, holdingId: string): Promise<{
   const cardId = (await cardOfHoldings(c, [holdingId])).get(holdingId);
   if (!cardId) return { status: 404, error: { code: "not_a_holding", message: "That is not one of an item's places." } };
   await platform().pairings.remove({ orgId: c.orgId, sourceKind: c.kind, sourceId: holdingId, targetKind: c.kind, targetId: cardId, relationshipKind: HOLDING_OF });
+  const row = await c.db.selectFrom("inventory_parts").select(["qty", "metadata"]).where("id", "=", holdingId).executeTakeFirst();
+  const own = coerceMetadata(row?.metadata)[BEFORE_COMBINING] as Record<string, unknown> | undefined;
+  if (row && own && typeof own === "object") {
+    const back: Record<string, unknown> = {};
+    // A count changed since was counted in the card's unit, so that unit stays with it.
+    for (const k of HOLDING_IDENTITY_FIELDS) if (k in own && (k !== "unit" || Number(own.qty) === Number(row.qty))) back[k] = own[k];
+    await c.db.updateTable("inventory_parts")
+      .set({ ...back, metadata: sql`metadata - ${sql.lit(BEFORE_COMBINING)}` as never, updated_at: new Date() } as never)
+      .where("id", "=", holdingId).execute();
+  }
   await platform().activity.log({
     orgId: c.orgId,
     userId: c.userId,

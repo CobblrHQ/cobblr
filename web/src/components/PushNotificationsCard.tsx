@@ -170,6 +170,10 @@ export function PushNotificationsCard() {
             </select>
             <span className="text-xs text-muted dark:text-slate-400">Everything else stays in the bell.</span>
           </label>
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={settings.discord_too === true} data-testid="push-discord-too" onChange={(e) => save.mutate({ discord_too: e.target.checked })} />
+            <span className="text-content dark:text-mortar-200">Send Discord messages too, for what reaches my phone</span>
+          </label>
           <div className="flex flex-wrap items-center gap-2">
             <label className="inline-flex items-center gap-2">
               <input

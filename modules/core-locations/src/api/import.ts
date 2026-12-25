@@ -21,7 +21,7 @@ import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { csvCell, parseCsv, unguardCsvText } from "@cobblr/platform-contract/csv";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, hasSomethingToRead, requireRole } from "./util.js";
-import { planByKey, planByName, PATH_SEPARATOR } from "./import-plan.js";
+import { planByKey, planByName, writtenPath } from "./import-plan.js";
 import { placesOffTheTree } from "./place-move.js";
 import { insertPlace, withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { byName } from "@cobblr/platform-contract/name-order";
@@ -72,7 +72,7 @@ export function parseLocations(csv: string, matchOn: string): { headers: string[
     return { headers: [], rows: [], errors: [{ row_number: 0, message: (e as Error).message }] };
   }
   if (raw.length === 0) return { headers: [], rows: [], errors: [] };
-  const headers = raw[0]!.map((h) => h.trim());
+  const headers = raw[0]!.map((h) => unguardCsvText(h.trim()));
   const idx = (name: string) => headers.findIndex((h) => h.toLowerCase() === name.toLowerCase());
   const nameI = idx("name");
   const rows: ParsedRow[] = [];
@@ -256,6 +256,54 @@ locationsImportRouter.post(
   }),
 );
 
+export interface PlaceForFile {
+  id: string;
+  name: string;
+  short_name: string | null;
+  kind: string;
+  parent_id: string | null;
+  metadata: unknown;
+  description: string | null;
+  notes: string | null;
+}
+
+/** Every place as the file parseLocations reads back into the same tree. */
+export function placesCsv(locs: readonly PlaceForFile[], hidden: ReadonlySet<string> | readonly string[] = []): string {
+  const unread = new Set(hidden);
+  const byId = new Map(locs.map((l) => [l.id, l]));
+  // Every metadata key present gets a column, except the two that have one:
+  // an older import kept them in metadata.
+  const metaKeys = new Set<string>();
+  for (const l of locs) for (const k of Object.keys((l.metadata as Record<string, unknown> | null) ?? {})) metaKeys.add(k);
+  for (const k of [...unread, "description", "notes"]) metaKeys.delete(k);
+  // A blank column would say every place has none, and an import of the file
+  // would clear them all, so what a reader may not see has no column.
+  const texts = (["description", "notes"] as const).filter((k) => !unread.has(k));
+  const headers = ["name", "short_name", "kind", "parent", ...texts, ...metaKeys];
+  // A parent is written by name, or by its path when its name is not unique,
+  // so the file imports back into the same tree (import-plan.ts).
+  const key = (name: string) => name.trim().toLowerCase();
+  const nameCount = new Map<string, number>();
+  for (const l of locs) nameCount.set(key(l.name), (nameCount.get(key(l.name)) ?? 0) + 1);
+  const pathOf = (id: string): string => {
+    const names: string[] = [];
+    const seen = new Set<string>();
+    for (let cur = byId.get(id); cur && !seen.has(cur.id); cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
+      seen.add(cur.id);
+      names.unshift(cur.name);
+    }
+    return writtenPath(names);
+  };
+  const lines = [headers.map(csvCell).join(",")];
+  for (const l of locs) {
+    const p = l.parent_id ? byId.get(l.parent_id) : undefined;
+    const parent = !p ? "" : (nameCount.get(key(p.name)) ?? 0) > 1 ? pathOf(p.id) : p.name;
+    const meta = (l.metadata as Record<string, unknown> | null) ?? {};
+    lines.push([l.name, l.short_name ?? "", l.kind, parent, ...texts.map((k) => l[k] ?? meta[k] ?? ""), ...[...metaKeys].map((k) => meta[k])].map(csvCell).join(","));
+  }
+  return lines.join("\n");
+}
+
 // Export current locations as CSV (so you can see the shape / round-trip).
 locationsImportRouter.get(
   "/export",
@@ -263,40 +311,11 @@ locationsImportRouter.get(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const db = tenantDb(req);
     const locs = await db.selectFrom("core_locations_locations").select(["id", "name", "short_name", "kind", "parent_id", "metadata", "description", "notes"]).orderBy("depth").orderBy(byName("name")).execute();
-    const byId = new Map(locs.map((l) => [l.id, l]));
-    // Gather all metadata keys present, so they each get a column.
-    const metaKeys = new Set<string>();
-    for (const l of locs) for (const k of Object.keys((l.metadata as Record<string, unknown>) ?? {})) metaKeys.add(k);
     // A field this reader may not read is neither a column nor a value.
     const ctx = tenantContext(req);
     const hidden = await platform().entities.hiddenFields(ctx.org.id, "core-locations:location", { userId: sessionUser(req)?.id, role: ctx.role });
-    for (const k of hidden) metaKeys.delete(k);
-    // An older import kept these two in metadata; they are one column now.
-    metaKeys.delete("description");
-    metaKeys.delete("notes");
-    const headers = ["name", "short_name", "kind", "parent", "description", "notes", ...metaKeys];
-    const lines = [headers.map(csvCell).join(",")];
-    // A parent is written by name, or by its path when its name is not unique,
-    // so the file imports back into the same tree (import-plan.ts).
-    const nameCount = new Map<string, number>();
-    for (const l of locs) nameCount.set(l.name.toLowerCase(), (nameCount.get(l.name.toLowerCase()) ?? 0) + 1);
-    const pathOf = (id: string): string => {
-      const names: string[] = [];
-      const seen = new Set<string>();
-      for (let cur = byId.get(id); cur && !seen.has(cur.id); cur = cur.parent_id ? byId.get(cur.parent_id) : undefined) {
-        seen.add(cur.id);
-        names.unshift(cur.name);
-      }
-      return names.join(PATH_SEPARATOR);
-    };
-    for (const l of locs) {
-      const p = l.parent_id ? byId.get(l.parent_id) : undefined;
-      const parent = !p ? "" : (nameCount.get(p.name.toLowerCase()) ?? 0) > 1 ? pathOf(p.id) : p.name;
-      const meta = (l.metadata as Record<string, unknown>) ?? {};
-      lines.push([l.name, l.short_name ?? "", l.kind, parent, hidden.has("description") ? "" : l.description ?? meta.description ?? "", hidden.has("notes") ? "" : l.notes ?? meta.notes ?? "", ...[...metaKeys].map((k) => meta[k])].map(csvCell).join(","));
-    }
     res.setHeader("content-type", "text/csv");
     res.setHeader("content-disposition", 'attachment; filename="locations.csv"');
-    res.send(lines.join("\n"));
+    res.send(placesCsv(locs, hidden));
   }),
 );

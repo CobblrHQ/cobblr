@@ -15,6 +15,7 @@ import { sql, type SelectQueryBuilder } from "kysely";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { classifyKind, headOfPath, readVariant, readVariantBytes } from "./storage.js";
+import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
 import { sniffType } from "@cobblr/platform-contract/sniff-type";
 import { intakeFile, resolveTarget, sameBytes } from "./intake.js";
 import { bytesUsed, QUOTA_BYTES, quotaDecision } from "./quota.js";
@@ -552,7 +553,7 @@ filesRouter.patch(
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "editor", "member")) return;
     const id = req.params.id!;
-    const parsed = FilePatch.safeParse(req.body ?? {});
+    const parsed = FilePatch.safeParse((await customFieldsToMetadata(req, req.body, ["filename", "folder_id"], "core-files:file")) ?? {});
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
     const to = parsed.data.folder_id;
