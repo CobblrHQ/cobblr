@@ -36,6 +36,7 @@ interface Props {
    *  a page that has not loaded the name yet passes "" and the chip waits for
    *  it, because a chip that says "this" tells Cobb and the person nothing. */
   entityLabel: string;
+  children?: import("react").ReactNode;
   entityKind: string;
   entityId: string;
   className?: string;
@@ -63,7 +64,7 @@ export function useRecordActions(entityKind: string) {
   });
 }
 
-export function EntityActionsBar({ entityKind, entityId, entityLabel, className, excludeActionIds, headerChips, overflowActionIds }: Props) {
+export function EntityActionsBar({ entityKind, entityId, entityLabel, className, excludeActionIds, headerChips, overflowActionIds, children }: Props) {
   const { api, orgSlug } = usePlatformWeb();
   const { data, isLoading } = useRecordActions(entityKind);
   const rawActions = data?.items ?? [];
@@ -140,6 +141,7 @@ export function EntityActionsBar({ entityKind, entityId, entityLabel, className,
         <RecordShareNote kind={entityKind} id={entityId} />
         {ask}
         {visibleBindings.map((b) => <BindingButton key={`b:${b.binding_id}`} entityKind={entityKind} entityId={entityId} binding={{ ...b, description: b.description || rawActions.find((a) => a.id === b.action_id)?.description }} runNow={armed === b.action_id} onRan={() => setArmed(null)} />)}
+        {children}
         {actions.map((a) => <ActionButton key={a.id} entityKind={entityKind} entityId={entityId} action={a} runNow={armed === a.id} onRan={() => setArmed(null)} />)}
         {dormant.map((a) => <DormantActionButton key={`off:${a.id}`} entityKind={entityKind} action={a} onTurnedOn={setArmed} />)}
         {data?.lifecycle && <RecordDisposition kind={entityKind} id={entityId} />}

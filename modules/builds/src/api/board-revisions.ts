@@ -65,6 +65,7 @@ async function stockRecord(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: s
     const targetKind = kind === "blank" ? spec.blank_kind : spec.stencil_kind;
     // A record deleted since it was linked is no link: holding on to its id answered
     // Linked for ever, and paste went on asking for a stencil to be linked.
+    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
     if (spec[field] && await platform().entities.lookup(ctx.orgId, targetKind, spec[field]!, { userId: ctx.userId ?? undefined })) {
       if (partId && spec[field] !== partId || style && spec.stencil_style !== style) throw new ActionRefusal("This revision already has a different stencil. Make a new revision for the change.");
       return spec[field]!;
@@ -75,8 +76,10 @@ async function stockRecord(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: s
     if (!writer) throw new ActionRefusal("Install the board stock collection first.");
     const sourceKey = `${id}:${kind}`;
     let stockId = partId;
+    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
     if (stockId && !await platform().entities.lookup(ctx.orgId, targetKind, stockId, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Choose stock from this revision's stencil collection.");
     stockId ??= await writer.findByKey?.(ctx.orgId, { field: "board_revision_source", metadata: true }, sourceKey) ?? undefined;
+    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
     if (stockId && !await platform().entities.lookup(ctx.orgId, targetKind, stockId, { userId: ctx.userId ?? undefined })) stockId = undefined;
     stockId ??= await writer.create(ctx.orgId, { instance: stockKind.instance, name: `${build.name}, ${kind === "blank" ? "blank" : `${style} stencil`}`, qty: 0, unit: "each", metadata: { board_revision_source: sourceKey, board_revision_id: id, stage: kind, ...(style ? { stencil_style: style } : {}) } });
     const next = { ...spec, [field]: stockId, ...(style ? { stencil_style: style } : {}) };

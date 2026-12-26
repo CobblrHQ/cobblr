@@ -22,6 +22,8 @@ export interface SavedView {
   /** v0.3: when true the dashboard renders this view's data inline. */
   pinned: boolean;
   owner_user_id: string | null;
+  /** The roles a shared view is for; null is everyone. */
+  shared_roles?: string[] | null;
   /** Set when a bundle shipped this view; `bundle_base` is the view as the
    *  bundle made it, so a person's changes are the difference. */
   bundle_id?: string | null;
@@ -67,7 +69,29 @@ export interface ViewDataResponse {
   ungrouped?: { group_by: unknown; reason: string };
 }
 
+/** A view sent to the person on a schedule. */
+export interface ViewSend {
+  every: "day" | "week" | "month";
+  on_day: number | null;
+  hour: number;
+  time_zone: string;
+  next_at: string;
+  /** Arrived with an imported view: nothing is sent until it is saved. */
+  off?: boolean;
+  last_error?: string | null;
+}
+
 export const viewsApi = {
+  /** The view as an .xlsx file: its columns, filter, grouping and totals. */
+  exportViewXlsx: (slug: string, viewId: string) =>
+    fetchCsv(`/orgs/${slug}/modules/core-views/views/${encodeURIComponent(viewId)}/export.xlsx?today=${dayHere()}`),
+  shareView: (slug: string, viewId: string, who: "everyone" | "only-me" | string[]) =>
+    request<{ with: "everyone" | "only-me" | string[] }>("PUT", `/orgs/${slug}/modules/core-views/views/${viewId}/share`, { with: who }),
+  getViewSend: (slug: string, viewId: string) => request<{ send: ViewSend | null }>("GET", `/orgs/${slug}/modules/core-views/views/${viewId}/send`),
+  setViewSend: (slug: string, viewId: string, body: { every: "off" | ViewSend["every"]; on_day?: number; hour?: number; time_zone?: string }) =>
+    request<{ send: ViewSend | null }>("PUT", `/orgs/${slug}/modules/core-views/views/${viewId}/send`, body),
+  sendViewNow: (slug: string, viewId: string) => request<{ sent: true; rows: number }>("POST", `/orgs/${slug}/modules/core-views/views/${viewId}/send-now`, {}),
+
   /** A saved view as a spreadsheet: its filter, sort and columns. */
   exportViewCsv: (slug: string, viewId: string, subtotals = false) =>
     fetchCsv(`/orgs/${slug}/modules/core-views/views/${encodeURIComponent(viewId)}/export.csv${subtotals ? "?subtotals=true" : ""}`),

@@ -41,17 +41,19 @@ export function planRemove(preview: RemovePreview | null): RemovePlan {
     alsoDo.push(`remove the empty ${places}`);
   }
   const stays = (preview?.kept ?? []).map((k) => `${k.name} stays: ${k.reason}.`);
-  const always = "This removes its fields, automations and views.";
+  const always = "This removes its fields, automations and views, along with who can open each view and any schedule for sending it.";
   if (!withRecords.length) {
     const empty = (preview?.instances ?? []).map((i) => i.display_name);
     const rest = [...(empty.length ? [`removes ${empty.join(", ")}, which ${empty.length === 1 ? "is" : "are"} empty`] : []), ...alsoOff];
-    return { always: rest.length ? `This removes its fields, automations and views, ${rest.join(", and ")}.` : always, choice: null, defaultDelete: empty.length > 0, stays };
+    const extra = rest.length ? `${always} It also ${rest.join(", and ")}.` : always;
+    // Undo is offered only where nothing is deleted for good.
+    return { always: empty.length ? extra : `${extra} Undo brings them back.`, choice: null, defaultDelete: empty.length > 0, stays };
   }
   const list = withRecords.map((i) => `${i.display_name} (${items(i.item_count)})`).join(", ");
   return {
     always,
     choice: {
-      keepLabel: `Keep ${list}. You can put the bundle back and they are there.`,
+      keepLabel: `Keep ${list}. Undo brings back the views and their settings, and the records are there.`,
       deleteLabel: `Delete ${list} too${alsoDo.length ? `, and ${alsoDo.join(", and ")}` : ""}. This cannot be undone.`,
     },
     defaultDelete: false,

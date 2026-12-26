@@ -1,3 +1,4 @@
+import { removeView } from "../removed.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { hasSomethingToRead } from "@cobblr/platform-contract/readable-text";
 import { viewConfigProblem } from "@cobblr/platform-contract/view-config";
@@ -5,15 +6,16 @@ import { GroupingError, readGroupKeys } from "@cobblr/platform-contract/grouped-
 // /views — saved view CRUD + the /data passthrough that delegates
 // to platform.entities.list() for the kind the view targets.
 
-import { Router, type Response } from "express";
+import { Router, type Request, type Response } from "express";
 import { z } from "zod";
-import { sql, type ExpressionBuilder } from "kysely";
+import { sql } from "kysely";
 import { platform, viewQuery } from "@cobblr/platform-contract";
 import { csvDownloadHeaders } from "@cobblr/platform-contract/csv";
 import { ViewInputsSchema, resolveViewInputs, type ViewInput } from "@cobblr/platform-contract/view-inputs";
-import { sessionUser, tenantContext, tenantDb, type CoreViewsDB } from "../db.js";
+import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { resetViewToBundle } from "./reset-bundle-view.js";
+import { visibleTo } from "../visibility.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 export const viewsRouter = Router({ mergeParams: true });
@@ -83,13 +85,9 @@ function declaredInputs(config: unknown): ViewInput[] {
   return r.success ? r.data : [];
 }
 
-/** A view is someone's to see when it is shared (no owner) or theirs. Every
- *  route that takes an id reads through this, so another member's private view
- *  answers 404 exactly like a view that does not exist: never "forbidden", which
- *  would say it is there. */
-export function visibleTo(userId: string | null) {
-  return (eb: ExpressionBuilder<CoreViewsDB, "core_views_views">) =>
-    eb.or([eb("owner_user_id", "is", null), ...(userId ? [eb("owner_user_id", "=", userId)] : [])]);
+/** Who is asking, for visibleTo. */
+export function readerOf(req: Request) {
+  return { userId: sessionUser(req)?.id ?? null, role: tenantContext(req).role };
 }
 
 function notFound(res: Response): void {
@@ -137,18 +135,12 @@ viewsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
-    const session = sessionUser(req);
     const kind = typeof req.query.kind === "string" ? req.query.kind : null;
-    // Visibility: workspace-shared (owner null) + own private views.
+    // Visibility: shared (for everyone or this role) + own private views.
     let q = db
       .selectFrom("core_views_views")
       .selectAll()
-      .where((eb) =>
-        eb.or([
-          eb("owner_user_id", "is", null),
-          ...(session ? [eb("owner_user_id", "=", session.id)] : []),
-        ]),
-      )
+      .where(visibleTo(readerOf(req)))
       .orderBy("entity_kind")
       .orderBy(byName("name"));
     if (kind) q = q.where("entity_kind", "=", kind);
@@ -170,7 +162,7 @@ viewsRouter.get(
       .selectFrom("core_views_views")
       .selectAll()
       .where("id", "=", id)
-      .where(visibleTo(sessionUser(req)?.id ?? null))
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!row) return notFound(res);
     res.json(row);
@@ -196,7 +188,7 @@ viewsRouter.patch(
       .selectFrom("core_views_views")
       .select(["id", "owner_user_id"])
       .where("id", "=", id)
-      .where(visibleTo(userId))
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!current) return notFound(res);
     // Taking a shared view private takes it away from everyone else, so it is
@@ -224,7 +216,7 @@ viewsRouter.patch(
       .updateTable("core_views_views")
       .set(patch)
       .where("id", "=", id)
-      .where(visibleTo(userId))
+      .where(visibleTo(readerOf(req)))
       .returningAll()
       .executeTakeFirst();
     if (!row) return notFound(res);
@@ -247,7 +239,7 @@ viewsRouter.post(
       .selectFrom("core_views_views")
       .selectAll()
       .where("id", "=", id ?? "")
-      .where(visibleTo(sessionUser(req)?.id ?? null))
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!view) return notFound(res);
     const out = await resetViewToBundle(db, view);
@@ -273,12 +265,13 @@ viewsRouter.delete(
     const db = tenantDb(req);
     const ctx = tenantContext(req);
     const row = await db
-      .deleteFrom("core_views_views")
+      .selectFrom("core_views_views")
+      .select("id")
       .where("id", "=", id)
-      .where(visibleTo(sessionUser(req)?.id ?? null))
-      .returning("id")
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!row) return notFound(res);
+    await removeView(db, row.id);
     await platform().events.emit("core-views.view.deleted", {
       orgId: ctx.org.id,
       viewId: id,
@@ -306,7 +299,7 @@ viewsRouter.get(
       .selectFrom("core_views_views")
       .select(["id", "name", "entity_kind", "view_type", "config"])
       .where("id", "=", id)
-      .where(visibleTo(sessionUser(req)?.id ?? null))
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!view) return notFound(res);
     const parsedQuery = DataQuery.safeParse(req.query);
@@ -398,7 +391,7 @@ viewsRouter.get(
       .selectFrom("core_views_views")
       .select(["name", "entity_kind", "config"])
       .where("id", "=", id)
-      .where(visibleTo(sessionUser(req)?.id ?? null))
+      .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
     if (!view) return notFound(res);
     const config = (view.config ?? {}) as Record<string, unknown>;

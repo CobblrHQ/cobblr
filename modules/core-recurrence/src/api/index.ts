@@ -1,3 +1,4 @@
+import { registerDeletedReminderHistory } from "../deletion-participant.js";
 // Default-exported Router. Mounted at
 //   /api/v1/orgs/:slug/modules/core-recurrence/
 // with requireAuth + withTenant already applied by the platform.
@@ -11,6 +12,8 @@ import { Router } from "express";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { tick } from "./scheduler.js";
 import { overdueTick } from "../overdue.js";
+
+registerDeletedReminderHistory();
 
 const router = Router({ mergeParams: true });
 

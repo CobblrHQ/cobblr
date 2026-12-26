@@ -109,6 +109,7 @@ export function registerAssemblyOrderActions() {
       // A plan with nothing reserved yet is only an old answer: a kit that failed
       // once (its blanks had not come) goes by what is on the shelf now. A reservation
       // that exists is kept, for the retry of a reply lost after it was made.
+      // SECOND-CONNECTION: KNOWN: kit reservation and release need a persisted operation and inventory acknowledgement before changing the locked order state.
       if (row.assembly.kit_plan && (await inventoryKit(ctx, { target_id: row.id, operation: "check" })).lines.length) return;
       const { spec } = await revision(trx, row.build_id);
       if (!spec.blank_part_id) throw new ActionRefusal("Track and receive this revision's blank boards first.");
@@ -125,6 +126,7 @@ export function registerAssemblyOrderActions() {
       if (p.operation === "kit") {
         if (a.state === "kitted") return;
         if (a.state !== "draft" || !a.kit_plan) throw new ActionRefusal("Only a draft order can be kitted.");
+        // SECOND-CONNECTION: KNOWN: kit reservation and release need a persisted operation and inventory acknowledgement before changing the locked order state.
         const reserved = await inventoryKit(ctx, { target_id: row.id, operation: "reserve", lines: a.kit_plan });
         const kit_plan = a.kit_plan.map(line => ({ ...line, lot_code: reserved.lines.find(p => p.part_id === line.part_id)?.context.lot_code ?? null, allocation_id: reserved.lines.find(p => p.part_id === line.part_id)?.id }));
         await trx.updateTable("builds_planned").set({ assembly: { ...a, kit_plan, state: "kitted" }, updated_at: new Date() }).where("id", "=", row.id).execute();

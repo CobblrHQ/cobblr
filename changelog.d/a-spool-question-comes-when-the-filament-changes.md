@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-25
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-26
 ---
 
 "Which spool is this?" comes once, when a filament really changes, with every waiting slot in one message

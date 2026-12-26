@@ -3,6 +3,7 @@ type: feature
 scope: notifications
 date: 2026-12-23
 docs_target: docs/user-guide/notifications.md#Choosing how one kind of notification reaches you
+docs_published: 2026-12-26
 ---
 
 Your phone now takes the place of Discord direct messages once notifications are on, and you can ask for both

@@ -1,6 +1,7 @@
+import { sql, type Kysely } from "kysely";
 import { isJunkCategory } from "@cobblr/platform-contract/category-reconcile";
 import { platform } from "@cobblr/platform-contract/platform-runtime";
-import type { DeletionSnapshot } from "@cobblr/platform-contract/activity-and-events";
+import type { DeletionSnapshot, HistoryWriter } from "@cobblr/platform-contract/activity-and-events";
 
 // ── Putting a row back exactly as it was ────────────────────────────────────
 //
@@ -30,12 +31,44 @@ export function imageId(image: Record<string, unknown>): string | null {
   return typeof id === "string" && id ? id : null;
 }
 
-export function registerRowHistoryWriter(kind: string, table: string): void {
+/** `reinsertCleared`: a row whose key the delete cleared is put back whole when
+ *  it is gone, not only re-pointed when it is still there. For a parent whose
+ *  own delete may take those rows with it (a project deleted with its tasks);
+ *  the rows come back exactly as they were, with their status and order. */
+export interface RowHistoryOptions {
+  reinsertCleared?: boolean;
+  runDelete?: HistoryWriter["runDeletion"];
+  runRestore?: (orgId: string, restore: () => Promise<void>) => Promise<void>;
+  /** Removes rows that have a separate retained deletion, in one lookup. */
+  filterReinsert?: (orgId: string, rows: DeletedRowTree["cleared"]) => Promise<DeletedRowTree["cleared"]>;
+}
+
+export function registerRowHistoryWriter(kind: string, table: string, opts: RowHistoryOptions = {}): void {
   const prefix = `${kind.split(":")[0]!.replace(/-/g, "_")}_`;
   platform().activity.registerHistoryWriter(kind, {
     table,
-    snapshotDeletion: async (orgId, id) => snapshotRowTree(await platform().tenants.getDb(orgId), table, id, prefix),
-    restoreDeletion: async (orgId, snapshot) => restoreRowTree(await platform().tenants.getDb(orgId), table, snapshot, prefix),
+    runDeletion: opts.runDelete,
+    snapshotDeletion: async (orgId, id) => {
+      const db = await platform().tenants.getDb(orgId);
+      const snapshot = await snapshotRowTree(db, table, id, prefix, opts.reinsertCleared);
+      return snapshot;
+    },
+    restoreDeletion: async (orgId, snapshot) => {
+      const run = async () => {
+        const db = await platform().tenants.getDb(orgId);
+        const related = snapshot.related as DeletedRowTree | undefined;
+        const cleared = related && opts.filterReinsert ? await opts.filterReinsert(orgId, related.cleared) : related?.cleared;
+        const excluded = new Set(related?.cleared.filter((r) => !cleared?.includes(r)).map((r) => r.row.id));
+        const saved = { ...snapshot, related: related ? { ...related, cleared, rows: related.rows.filter((r) => !Object.values(r.row).some((v) => excluded.has(v))) } : undefined };
+        const restore = async (q: unknown) => {
+          await restoreRowTree(q, table, saved, prefix, { reinsertCleared: opts.reinsertCleared });
+        };
+        if (opts.reinsertCleared) await (db as Kysely<Record<string, never>>).transaction().execute(restore);
+        else await restore(db);
+      };
+      if (opts.runRestore) await opts.runRestore(orgId, run);
+      else await run();
+    },
     snapshot: async (orgId, id) => snapshotRow(await platform().tenants.getDb(orgId), table, id),
     restore: async (orgId, image) => restoreRow(await platform().tenants.getDb(orgId), table, image),
   });
@@ -231,63 +264,89 @@ export async function foreignKeysInto(q: any, table: string): Promise<Array<{ ta
   });
 }
 
-export async function snapshotRowTree(db: unknown, table: string, id: string, prefix: string): Promise<DeletionSnapshot | null> {
+export async function snapshotRowTree(db: unknown, table: string, id: string, prefix: string, expandCleared = false): Promise<DeletionSnapshot | null> {
   const image = await snapshotRow(db, table, id);
   if (!image) return null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const q = db as any;
   const related: DeletedRowTree = { rows: [], cleared: [] };
-  const seen = new Set<string>();
-  // The foreign keys pointing at a table, read once per table per snapshot
-  // from pg_catalog. information_schema answered the same in tens of
-  // milliseconds a row, more on a loaded box and in a workspace with many
-  // tables, and a send or its Undo snapshots every record it touches.
-  const keys = new Map<string, Promise<Array<{ table: string; column: string; parentColumn: string; rule: string }>>>();
-  const childKeys = (parentTable: string) => {
-    let got = keys.get(parentTable);
-    if (!got) keys.set(parentTable, (got = foreignKeysInto(q, parentTable)));
-    return got;
-  };
-  const visit = async (parentTable: string, row: Record<string, unknown>): Promise<void> => {
-    const key = `${parentTable}:${String(row.id ?? JSON.stringify(row))}`;
-    if (seen.has(key)) return;
-    seen.add(key);
-    if (parentTable !== table || row.id !== id) related.rows.push({ table: parentTable, row });
-    const fks = await childKeys(parentTable);
+  const seen = new Set<string>([`${table}:${id}`]);
+  const queue = [{ table, rows: [image] }];
+  const keys = new Map<string, Awaited<ReturnType<typeof foreignKeysInto>>>();
+  for (let at = 0; at < queue.length; at++) {
+    const parent = queue[at]!;
+    let fks = keys.get(parent.table);
+    if (!fks) { fks = await foreignKeysInto(q, parent.table); keys.set(parent.table, fks); }
     for (const fk of fks) {
-      if (!fk.table.startsWith(prefix) || row[fk.parentColumn] == null) continue;
-      const children = await q.selectFrom(fk.table).selectAll().where(fk.column, "=", row[fk.parentColumn]).execute() as Array<Record<string, unknown>>;
-      for (const child of children) {
-        if (fk.rule === "CASCADE") await visit(fk.table, child);
-        else related.cleared.push({ table: fk.table, column: fk.column, row: child });
-      }
+      if (!fk.table.startsWith(prefix)) continue;
+      const values = [...new Set(parent.rows.map((r) => r[fk.parentColumn]).filter((v) => v != null))];
+      if (!values.length) continue;
+      const children = await q.selectFrom(fk.table).selectAll().select(sql<string>`xmin::text`.as("__delete_version")).where(fk.column, "in", values).execute() as Array<Record<string, unknown>>;
+      const fresh = children.filter((row) => {
+        const key = `${fk.table}:${String(row.id ?? JSON.stringify(row))}`;
+        if (seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      });
+      if (fk.rule === "SET NULL") {
+        related.cleared.push(...children.map((row) => ({ table: fk.table, column: fk.column, row })));
+        if (!expandCleared) continue;
+      } else related.rows.push(...fresh.map((row) => ({ table: fk.table, row })));
+      if (fresh.length) queue.push({ table: fk.table, rows: fresh });
     }
-  };
-  await visit(table, image);
+  }
   return { image, related };
 }
 
-export async function restoreRowTree(db: unknown, table: string, snapshot: DeletionSnapshot, prefix: string): Promise<void> {
+export async function restoreRowTree(db: unknown, table: string, snapshot: DeletionSnapshot, prefix: string, opts: { reinsertCleared?: boolean } = {}): Promise<void> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const q = db as any;
   const related = snapshot.related as DeletedRowTree | undefined;
-  const insert = async (t: string, image: Record<string, unknown>) => {
+  const groups = new Map<string, Record<string, unknown>[]>();
+  const add = (t: string, row: Record<string, unknown>) => {
     if (!t.startsWith(prefix)) throw new Error("That saved row belongs to another app.");
+    const rows = groups.get(t) ?? [];
+    rows.push(row); groups.set(t, rows);
+  };
+  add(table, snapshot.image);
+  if (opts.reinsertCleared) for (const r of related?.cleared ?? []) add(r.table, r.row);
+  for (const r of related?.rows ?? []) add(r.table, r.row);
+  const clearedIds = new Set((related?.cleared ?? []).map((r) => r.row.id));
+  const insertedIds = new Set<unknown>();
+  for (const [t, savedImages] of groups) {
+    const images = savedImages.filter((image) => !opts.reinsertCleared || groups.get(t)?.some((r) => clearedIds.has(r.id)) || !Object.values(image).some((v) => clearedIds.has(v)) || Object.values(image).some((v) => insertedIds.has(v)));
+    if (!images.length) continue;
     const cols = await q.selectFrom("information_schema.columns").select(["column_name", "data_type", "is_generated", "identity_generation"])
       .where("table_schema", "=", "public").where("table_name", "=", t).execute() as Array<{ column_name: string; data_type: string; is_generated: string; identity_generation: string | null }>;
-    const row: Record<string, unknown> = {};
-    for (const c of cols) {
-      if (c.is_generated === "ALWAYS" || c.identity_generation === "ALWAYS" || image[c.column_name] === undefined) continue;
-      const v = image[c.column_name];
-      row[c.column_name] = /json/i.test(c.data_type) && v !== null && typeof v === "object" ? JSON.stringify(v) : v;
-    }
-    await q.insertInto(t).values(row).onConflict((oc: { doNothing(): unknown }) => oc.doNothing()).execute();
-  };
-  await insert(table, snapshot.image);
-  for (const r of related?.rows ?? []) await insert(r.table, r.row);
+    const rows = images.map((image) => {
+      const row: Record<string, unknown> = {};
+      for (const c of cols) {
+        if (c.is_generated === "ALWAYS" || c.identity_generation === "ALWAYS" || image[c.column_name] === undefined) continue;
+        const v = image[c.column_name];
+        row[c.column_name] = /json/i.test(c.data_type) && v !== null && typeof v === "object" ? JSON.stringify(v) : v;
+      }
+      return row;
+    });
+    const inserted = await q.insertInto(t).values(rows).onConflict((oc: { doNothing(): unknown }) => oc.doNothing()).returningAll().execute() as Record<string, unknown>[];
+    for (const row of inserted) if (row.id) insertedIds.add(row.id);
+  }
+  const clearedGroups = new Map<string, { table: string; column: string; rows: Record<string, unknown>[] }>();
   for (const r of related?.cleared ?? []) {
     if (!r.table.startsWith(prefix) || !r.row.id) continue;
-    await q.updateTable(r.table).set({ [r.column]: r.row[r.column] }).where("id", "=", r.row.id).where(r.column, "is", null).execute();
+    const key = `${r.table}:${r.column}`;
+    const group = clearedGroups.get(key) ?? { table: r.table, column: r.column, rows: [] };
+    group.rows.push(r.row); clearedGroups.set(key, group);
+  }
+  for (const g of clearedGroups.values()) {
+    // The keep writer and FK clear share a transaction version; a later edit gets another.
+    const hasVersion = opts.reinsertCleared && g.rows.every((r) => r.__delete_version != null);
+    const restoreMetadata = hasVersion && g.rows.every((r) => r.metadata != null);
+    const versions = JSON.stringify(Object.fromEntries(g.rows.map((r) => [String(r.id), r.__delete_version])));
+    await sql`update ${sql.table(g.table)} live set ${sql.ref(g.column)} = saved.${sql.ref(g.column)}
+      ${restoreMetadata ? sql`, metadata = saved.metadata` : sql``}
+      from jsonb_populate_recordset(null::${sql.table(g.table)}, ${JSON.stringify(g.rows)}::jsonb) saved
+      where live.id = saved.id and live.${sql.ref(g.column)} is null
+      ${hasVersion ? sql`and live.xmin::text = coalesce(to_jsonb(live)->'metadata'->>'_deletion_version', ${versions}::jsonb ->> live.id::text)` : sql``}`.execute(q);
   }
 }
 

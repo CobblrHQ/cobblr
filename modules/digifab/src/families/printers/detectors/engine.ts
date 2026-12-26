@@ -135,6 +135,7 @@ export async function runDetectorManifest(m: DetectorManifest, ctx: DetectorCont
       // snapshot the detector couldn't otherwise reach.
       const frame = await ctx.grabFrame();
       if (!frame) return null;
+      Object.assign(headers, await ctx.frameHeaders?.(frame));
       const bytes = new Uint8Array(frame);
       data = d.bodyType === "raw"
         ? await fetchJson(reach, d.method, d.path, headers, { kind: "raw", bytes }, d.contentType ?? "image/jpeg")

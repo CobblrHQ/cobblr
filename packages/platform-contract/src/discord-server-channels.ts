@@ -16,6 +16,7 @@ export const DISCORD_SERVER_CONNECTOR = "discord-server";
 export const DISCORD_BOT_PERMISSION_BITS = String((1 << 10) | (1 << 4) | (1 << 11) | (1 << 14) | (1 << 15));
 
 export const DISCORD_SERVER_ACTIONS = {
+  resolveCategory: "resolve-category",
   ensureSubjectChannels: "ensure-subject-channels",
   renameSubjectChannel: "rename-subject-channel",
   archiveSubjectChannel: "archive-subject-channel",
@@ -74,3 +75,18 @@ export type EnsureSubjectChannelsResult =
   | { ok: true; created: number; channels: Record<string, { channel_id: string; name: string }> }
   | DiscordChannelFailure;
 export type SimpleChannelResult = { ok: true; changed: boolean } | DiscordChannelFailure;
+
+export interface ResolveCategoryResult {
+  ok: true;
+  server_id: string;
+  category_id: string;
+  server: string;
+  category: string;
+  subjects: Array<{ key: string; name: string }>;
+  names: string[];
+}
+
+export function discordChannelName(raw: string): string {
+  const name = raw.toLowerCase().replace(/[\s_]+/g, "-").replace(/[^\p{L}\p{N}-]+/gu, "").replace(/-{2,}/g, "-").replace(/^-+|-+$/g, "").slice(0, 100);
+  return name || "channel";
+}

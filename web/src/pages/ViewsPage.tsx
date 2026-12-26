@@ -25,6 +25,7 @@ import { WEEKDAYS, MONTHS, isoLocal, buildMonthGrid, shiftMonth } from "../lib/m
 import { useMutation } from "@tanstack/react-query";
 import { api, type SavedView } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
+import { ViewReportButton } from "../components/ViewReportSheet";
 import { LentChip, SelectBox, rowOpen, rovingRadio, ContributedViewToolbar, stillAsking, useViewToolbarPending, usePlatformWeb, Modal, useTickedRows, useAskCobbAboutSelection, downloadBlob, useToast, useConfirm, usePageTitle, BulkActionBar, BulkSetField, useFlowHost, EntityPhoto, useRunAction, runUndoSteps, undoStepsOf, LOCATION_GROUP_KEY, TILE_GRID, TILE_TITLE, distinctSubtitle, PhoneRecordList, usePhoneLayout, QueryError, NumberInput } from "@cobblr/platform-web";
 import { groupRows, fieldVal, orderedGroups, NO_GROUP, NO_GROUP_LABEL } from "../lib/view-group-key";
 import { kindOptionLabels } from "../lib/kind-option-labels";
@@ -367,6 +368,7 @@ export function SavedViewBody({
           {total === null ? `${items.length}+` : total} {(total ?? items.length) === 1 ? noun : plural}
         </span>
         {items.length > 0 && <ViewExportButton slug={activeSlug} viewId={view.id} grouped={!!data.groups} />}
+        <ViewReportButton slug={activeSlug} view={view} />
         {items.some((row) => loanOfFields(row.fields)) && <Link to="/lent-out" className="inline-flex min-h-9 items-center rounded-md border border-line px-3 py-1.5 text-sm text-muted hover:text-accent">Lent out</Link>}
         {/* The empty view offers "Add your first"; once it holds a row that door
             went with it, and the kind's create form was a tab away. A table view

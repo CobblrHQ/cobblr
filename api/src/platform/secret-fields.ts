@@ -103,7 +103,9 @@ function refused(status: number, code: string, message: string): Error {
   return new SecretFieldError(status, code, message);
 }
 
-export async function revealSecretField(orgId: string, kind: string, id: string, field: string, viewer: { userId: string; role: string }, operation: "reveal" | "copy"): Promise<{ value: string }> {
+/** One record's secret field, read as this viewer may read it. The only way to
+ *  its value outside an export; the caller says what it did with it. */
+export async function openSecretField(orgId: string, kind: string, id: string, field: string, viewer: { userId: string; role: string }): Promise<{ value: string; label: string; base: string; row: Record<string, unknown> }> {
   const { getHistoryWriterFor } = await import("./history-store.js");
   const writer = await getHistoryWriterFor(orgId, kind);
   const row = await writer?.snapshot(orgId, id);
@@ -121,10 +123,14 @@ export async function revealSecretField(orgId: string, kind: string, id: string,
   if (!mayRevealSecret({ ...viewer, creatorId, capability: access.scopes.get(`${actualKind}\0${field}`) ?? access.scopes.get(`${base}\0${field}`), held: access.held })) throw refused(403, "secret_hidden", "You cannot reveal this field.");
   if (!isStoredSecret(stored)) throw refused(404, "secret_empty", "This secret field is empty.");
   if (stored.has_value === false) throw refused(404, "secret_empty", "This secret field is empty.");
-  const value = await secretValue(orgId, field, stored);
+  return { value: await secretValue(orgId, field, stored), label: def.display_label, base, row: row as Record<string, unknown> };
+}
+
+export async function revealSecretField(orgId: string, kind: string, id: string, field: string, viewer: { userId: string; role: string }, operation: "reveal" | "copy"): Promise<{ value: string }> {
+  const { value, label, base } = await openSecretField(orgId, kind, id, field, viewer);
   const { log } = await import("./activity.js");
   const [module, type] = base.split(":");
-  await log({ orgId, userId: viewer.userId, action: operation === "copy" ? "secret_field_copied" : "secret_field_revealed", ref: { module: module ?? null, entityType: type ?? kind, entityId: id }, diff: { field, field_label: def.display_label } });
+  await log({ orgId, userId: viewer.userId, action: operation === "copy" ? "secret_field_copied" : "secret_field_revealed", ref: { module: module ?? null, entityType: type ?? kind, entityId: id }, diff: { field, field_label: label } });
   return { value };
 }
 

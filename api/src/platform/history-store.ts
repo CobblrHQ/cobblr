@@ -6,6 +6,7 @@ const writers = new Map<string, HistoryWriter>();
 export function registerHistoryWriter(kind: string, writer: HistoryWriter): void {
   writers.set(kind, {
     table: writer.table,
+    runDeletion: writer.runDeletion ? <T>(orgId: string, id: string, remove: () => Promise<T>) => writer.runDeletion!(orgId, id, remove) : undefined,
     snapshotDeletion: writer.snapshotDeletion?.bind(writer),
     restoreDeletion: writer.restoreDeletion?.bind(writer),
     snapshot: (orgId, id) => writer.snapshot(orgId, id),
@@ -18,7 +19,8 @@ export async function historyTableFor(orgId: string, kind: string): Promise<stri
 }
 
 export async function getHistoryWriterFor(orgId: string, kind: string): Promise<HistoryWriter | null> {
+  const owned = writers.get(kind) ?? writers.get(await baseKindOf(orgId, kind));
   const full = await getEntityWriterFor(orgId, kind);
-  if (full?.snapshot && full.restore) return { snapshot: full.snapshot.bind(full), restore: full.restore.bind(full), snapshotDeletion: full.snapshotDeletion?.bind(full), restoreDeletion: full.restoreDeletion?.bind(full) };
-  return writers.get(await baseKindOf(orgId, kind)) ?? null;
+  if (full?.snapshot && full.restore) return { runDeletion: owned?.runDeletion, snapshot: full.snapshot.bind(full), restore: full.restore.bind(full), snapshotDeletion: full.snapshotDeletion?.bind(full), restoreDeletion: full.restoreDeletion?.bind(full) };
+  return owned ?? null;
 }

@@ -13,20 +13,17 @@ function refsIn(ref: EntityRef, snapshot?: DeletionSnapshot): EntityRef[] {
   })];
 }
 
+async function snapshotLinks(orgId: string, ref: EntityRef, snapshot?: DeletionSnapshot): Promise<Array<Record<string, unknown>>> {
+  const ids = refsIn(ref, snapshot).map((r) => r.id);
+  return (await sql<Record<string, unknown>>`select * from entity_pairings where org_id = ${orgId}
+    and (source_id in (${sql.join(ids)}) or target_id in (${sql.join(ids)}))`.execute(meta)).rows;
+}
+
 export function registerDeletedRelations(): void {
   platform().deletedRecords.registerParticipant("platform.placements", {
     snapshot: async (orgId, ref, snapshot) => {
       const refs = refsIn({ ...ref, kind: await baseKindOf(orgId, ref.kind) }, snapshot);
-      const out: Array<{ containee: EntityRef; container: EntityRef; slot: string | null; position?: unknown }> = [];
-      for (const r of refs) {
-        const inPlace = await platform().placement.containerOf({ orgId, containee: r });
-        if (inPlace) {
-          const placement = (await platform().placement.contents({ orgId, container: inPlace })).find((c) => c.id === r.id && c.kind === r.kind);
-          out.push({ containee: r, container: inPlace, slot: placement?.slot ?? null, position: placement?.position });
-        }
-        for (const child of await platform().placement.contents({ orgId, container: r })) out.push({ containee: { kind: child.kind, id: child.id }, container: r, slot: child.slot ?? null, position: child.position });
-      }
-      return out;
+      return platform().placement.snapshot({ orgId, refs });
     },
     purge: async (orgId, _ref, image) => {
       for (const row of image as Array<{ containee: EntityRef; container: EntityRef }>) {
@@ -43,21 +40,20 @@ export function registerDeletedRelations(): void {
     },
   });
   platform().deletedRecords.registerParticipant("platform.links", {
-    snapshot: async (orgId, ref, snapshot) => {
-      const refs = refsIn(ref, snapshot);
-      const ids = refs.map((r) => r.id);
-      return (await sql<Record<string, unknown>>`select * from entity_pairings where org_id = ${orgId}
-        and (source_id in (${sql.join(ids)}) or target_id in (${sql.join(ids)}))`.execute(meta)).rows;
-    },
+    snapshot: snapshotLinks,
+    snapshotAfter: snapshotLinks,
     purge: async (orgId, _ref, image) => {
-      for (const row of image as Array<Record<string, unknown>>) await sql`delete from entity_pairings where org_id = ${orgId} and id = ${row.id}`.execute(meta);
+      const rows = image as Array<Record<string, unknown>>;
+      if (rows.length) await sql`delete from entity_pairings where org_id = ${orgId} and id in (${sql.join(rows.map((r) => r.id))})`.execute(meta);
     },
-    restore: async (orgId, _ref, image) => {
-      for (const row of image as Array<Record<string, unknown>>) {
-        const columns = Object.keys(row);
-        await sql`insert into entity_pairings (${sql.join(columns.map((c) => sql.ref(c)))})
-          values (${sql.join(columns.map((c) => c === "org_id" ? orgId : typeof row[c] === "object" && row[c] !== null ? JSON.stringify(row[c]) : row[c]))}) on conflict do nothing`.execute(meta);
-      }
+    restore: async (orgId, _ref, image, after) => {
+      const survived = new Set((after as Array<{ id: string }> | undefined)?.map((row) => row.id));
+      const rows = (image as Array<Record<string, unknown>>).filter((row) => !survived.has(String(row.id))).map((row) => ({ ...row, org_id: orgId }));
+      if (!rows.length) return;
+      const columns = Object.keys(rows[0]!);
+      const names = sql.join(columns.map((c) => sql.ref(c)));
+      await sql`insert into entity_pairings (${names}) select ${names}
+        from jsonb_populate_recordset(null::entity_pairings, ${JSON.stringify(rows)}::jsonb) on conflict do nothing`.execute(meta);
     },
   });
 }

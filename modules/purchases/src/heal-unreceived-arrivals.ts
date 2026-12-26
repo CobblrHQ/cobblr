@@ -123,6 +123,7 @@ export function registerUnreceivedArrivalsHeal(): void {
     since: "2026-09-30T23:24:49Z",
     shim: "modules/purchases/src/heal-unreceived-arrivals.ts",
     module: "purchases",
+    processOnly: true,
     visit: ({ orgId, db, since }) => healUnreceivedArrivalsIn(orgId, db as Kysely<PurchasesDB>, since),
   });
 }

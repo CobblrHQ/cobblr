@@ -24,6 +24,7 @@ import { platform } from "@cobblr/platform-contract";
 import { answerEndsTheWrite } from "@cobblr/platform-contract/write-answers";
 import { meta } from "../db/meta.js";
 import { env } from "../env.js";
+import { currentRequestScope, perRequest } from "../lib/request-context.js";
 
 export const REPLAY_KEPT_MS = 24 * 60 * 60 * 1000;
 const WAIT_FOR_RUNNING_MS = 15_000;
@@ -37,6 +38,13 @@ const SECRET = "secret";
 const KEY = /^[A-Za-z0-9_.:-]{8,128}$/;
 
 const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** Say that this request's answer may be read once: it is not kept under the
+ *  request's key, so sending it again never reads it again (secret-handoff.ts). */
+export function answerOnce(): void {
+  void perRequest(ANSWER_ONCE, async () => true);
+}
+const ANSWER_ONCE = "answer-once";
 
 function fingerprintOf(req: Request): string {
   const body = req.is("multipart/form-data") ? null : (req.body ?? null);
@@ -179,6 +187,8 @@ function codeOf(chunks: Buffer[]): string | null {
  *  it. Kept, a 429 was every later try's answer for a day. */
 function record(res: Response, store: ReplayStore, key: string): void {
   const chunks: Buffer[] = [];
+  const scope = currentRequestScope();
+  const once = () => !!scope?.memo.has(ANSWER_ONCE);
   let size = 0;
   let streamed = false;
   const write = res.write.bind(res) as (...a: unknown[]) => boolean;
@@ -209,7 +219,7 @@ function record(res: Response, store: ReplayStore, key: string): void {
     const done =
       !answerEndsTheWrite(res.statusCode, codeOf(chunks), !!res.getHeader("retry-after"))
         ? store.forget(key)
-        : res.statusCode < 400 && res.locals.answerIsNotKept === true
+        : once() || (res.statusCode < 400 && res.locals.answerIsNotKept === true)
           ? store.settle(key, { state: "unreplayable", status: res.statusCode, content_type: SECRET })
           : streamed || size > KEPT_BODY_MAX
             ? store.settle(key, { state: "unreplayable", status: res.statusCode })

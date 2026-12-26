@@ -98,6 +98,9 @@ import { setWireEnabled } from "./wires.js";
 import { decideApprovalRequest } from "./approvals.js";
 import { confirmHeldChange, heldChangeRequester, keepHeldChange } from "./ai-held-changes.js";
 import { declineStartRequest, startRequestRequester, startStartRequest } from "./assistant-start-requests.js";
+import { connectionName, connectionOfToken } from "./assistant-start.js";
+import { approveHandoff, askForHandoff, collectHandoff, declineHandoff, pressedOnItsNotice } from "./secret-handoff.js";
+import { answerOnce } from "./request-replays.js";
 import { approveSettingRequest, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
 import { currentActor } from "../lib/request-context.js";
 import { confirmServiceJob, mayConfirm } from "./service-confirm.js";
@@ -1676,7 +1679,7 @@ export function registerPlatformActionHandlers(): void {
             : `Your ${countOf(i.item_count, `${i.display_name.toLowerCase()} record`)} ${i.item_count === 1 ? "stays" : "stay"}, and can still be found and opened.${emptied}`,
       );
     }
-    lines.push(`The fields, views and automations that came with ${found.name} are removed.`);
+    lines.push(`The fields, views and automations that came with ${found.name} are removed, with who can open each view and any schedule for sending it.`);
     if (p.module_names.length) lines.push(`Turned off, as nothing else uses ${p.module_names.length === 1 ? "it" : "them"}: ${p.module_names.join(", ")}.`);
     if (p.places.length) lines.push(`Empty places it made are removed: ${p.places.map((x) => x.name).join(", ")}.`);
     for (const k of p.kept) lines.push(`Kept: ${k.name} (${k.reason}).`);
@@ -3410,9 +3413,9 @@ export function registerPlatformActionHandlers(): void {
     const actor = currentActor();
     const raised = await raiseSettingRequests(
       { orgId: ctx.orgId, userId: ctx.userId, assistant: actor?.assistant ?? (ctx.byAssistant ? "assistant" : null), apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null },
-      { settings: a.settings, words: a.words, request_id: a.request_id, args: { kind: a.kind, channels: a.channels } },
+      { settings: a.settings, words: a.words, request_id: a.request_id, args: a.settings instanceof Array && a.settings.length === 1 && a.settings[0] === "registered-change" ? a.proposal : { kind: a.kind, channels: a.channels } },
     );
-    return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items } } : { ok: false, error: raised.message };
+    return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items, plan: raised.plan } } : { ok: false, error: raised.message };
   });
   registerHandler("platform.read-assistant-requests", async (ctx: ActionInvokeContext) => {
     const actor = currentActor();
@@ -3433,6 +3436,44 @@ export function registerPlatformActionHandlers(): void {
     const r = await declineSettingRequest(id, ctx.orgId, ctx.userId);
     return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
   });
+
+  // ── Handing a stored secret to something outside Cobblr (secret-handoff.ts) ──
+  const handoffAsker = async (ctx: ActionInvokeContext) => {
+    const actor = currentActor();
+    const tokenId = actor?.authMethod === "api_token" ? actor.apiTokenId : null;
+    const conn = await connectionOfToken(tokenId);
+    const name = conn ? await connectionName(conn).catch(() => "An assistant") : "An assistant";
+    // With no request behind it there is no door to collect at.
+    return { orgId: ctx.orgId, userId: ctx.userId!, door: actor?.door ?? "none", name };
+  };
+  registerHandler("platform.request-secret-handoff", async (ctx: ActionInvokeContext) => {
+    if (!ctx.userId || !currentActor()?.door) return { ok: false, error: "a signed-in person or their assistant has to ask this" };
+    const a = ctx.args ?? {};
+    const r = await askForHandoff(await handoffAsker(ctx), { recipient: a.recipient, secrets: a.secrets, reason: a.reason });
+    if (!r.ok) return { ok: false, error: r.message, data: { code: r.code } };
+    const data = "recipients" in r ? { recipients: r.recipients, available: r.available } : { request_id: r.id, expires_at: r.expires_at };
+    return { ok: true, summary: r.message, data };
+  });
+  registerHandler("platform.collect-secret-handoff", async (ctx: ActionInvokeContext) => {
+    if (!ctx.userId) return { ok: false, error: "a signed-in person or their assistant has to ask this" };
+    answerOnce();
+    const r = await collectHandoff(await handoffAsker(ctx), str((ctx.args ?? {}).request_id));
+    if (!r.ok) return { ok: false, error: r.message, data: { code: r.code } };
+    if (r.status !== "approved") return { ok: true, summary: r.message, data: { status: r.status } };
+    return { ok: true, summary: "Here is the encrypted text, once. Only the recipient's private key opens it: pass it to the recipient's helper.", data: { status: r.status, encrypted: r.encrypted } };
+  });
+  const handoffAnswer = (approve: boolean) => async (ctx: ActionInvokeContext) => {
+    const id = str((ctx.args ?? {}).request_id);
+    if (!id) return { ok: false, error: "request_id is required" };
+    if (!ctx.userId) return { ok: false, error: "a person has to press this" };
+    if (approve && !(await pressedOnItsNotice(ctx.orgId, id))) return { ok: false, error: "Approve it on its own notice, or under Configuration, Secret hand-off." };
+    const r = approve
+      ? await approveHandoff(ctx.orgId, ctx.userId, id, { signedInAt: currentActor()?.signedInAt ?? null })
+      : await declineHandoff(ctx.orgId, ctx.userId, id);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+  };
+  registerHandler("platform.approve-secret-handoff", handoffAnswer(true));
+  registerHandler("platform.decline-secret-handoff", handoffAnswer(false));
 
   // ── Services: the yes on a waiting job's card (service-confirm.ts) ──
   // The same function the job card's route calls, so who may say yes and

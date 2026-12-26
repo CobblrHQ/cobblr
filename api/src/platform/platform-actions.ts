@@ -2024,6 +2024,77 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     version: "0.1.0",
     wire_only: true,
   },
+  // Handing a stored secret to something outside Cobblr (secret-handoff.ts).
+  // Asking and collecting never show a value; only the owner's own signed-in
+  // session, freshly proven, approves.
+  {
+    // UI-SCREEN: /configuration/secret-hand-off   what was asked, with Approve and Decline
+    group: "more",
+    id: "platform:request-secret-handoff", changes: "data", run_by: "member", effect: "signal",
+    min_role: "admin",
+    label: "Ask to hand a secret to a recipient",
+    description:
+      "Ask the workspace owner to hand stored secrets to something outside this server, only when it truly needs them. Give `recipient` (the name the owner registered in the app; you cannot add one), `secrets` (references separated by commas: record:<kind>:<record id>:<field>, or the connection: and machine: references listed when you send none) and `reason`, which the owner reads. You never see a value: once they approve, read the encrypted text once with platform:collect-secret-handoff within 10 minutes and pass it to the recipient. A declined ask is not repeated for a day.",
+    icon: "key-round",
+    scope: "workspace",
+    invoke_handler: "platform.request-secret-handoff",
+    user_invokable: true,
+    undoable: false,
+    args_schema: {
+      recipient: { label: "The recipient's name", type: "text" },
+      secrets: { label: "The secrets, as references separated by commas; none lists what can be asked for", type: "text" },
+      reason: { label: "Why it is needed; the owner reads this", type: "text" },
+    },
+    version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/secret-hand-off   the ask and whether it was collected
+    group: "more",
+    id: "platform:collect-secret-handoff", changes: "data", run_by: "member", effect: "signal",
+    min_role: "admin",
+    label: "Collect an approved secret, encrypted",
+    description:
+      "How your ask went (request_id), and, once the owner approved it, the text encrypted to the recipient's key. It can be read once, within 10 minutes of the approval, by the connection that asked. You cannot open it: pass it unchanged to the recipient.",
+    icon: "download",
+    scope: "workspace",
+    invoke_handler: "platform.collect-secret-handoff",
+    user_invokable: true,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/secret-hand-off   the request's card in the bell, and the page
+    group: "more",
+    id: "platform:approve-secret-handoff", changes: "setup", run_by: "owner",
+    min_role: "owner",
+    label: "Approve handing a secret over",
+    description: "Encrypt the named secrets to the recipient's key. Only the workspace owner, in the app, on a session that signed in within the last 10 minutes or with their password on the Secret hand-off page.",
+    icon: "check",
+    scope: "workspace",
+    invoke_handler: "platform.approve-secret-handoff",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
+  {
+    // UI-SCREEN: /configuration/secret-hand-off   the request's card in the bell, and the page
+    group: "more",
+    id: "platform:decline-secret-handoff", changes: "data", run_by: "owner",
+    min_role: "owner",
+    label: "Decline handing a secret over",
+    description: "Say no. Nothing is handed over and the same ask is not raised again for a day. Only the workspace owner, in the app.",
+    icon: "x",
+    scope: "workspace",
+    invoke_handler: "platform.decline-secret-handoff",
+    user_invokable: false,
+    undoable: false,
+    args_schema: { request_id: { label: "The request", type: "text", required: true } },
+    version: "0.1.0",
+    wire_only: true,
+  },
   // The two buttons on the card a refused assistant start leaves its owner
   // (assistant-start-requests.ts). Only that person, in their own signed-in
   // session, can press them: the handler asks again, so no assistant, token or

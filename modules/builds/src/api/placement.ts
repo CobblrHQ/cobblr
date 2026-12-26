@@ -110,7 +110,9 @@ export function registerPlacementActions() {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
       const a = row?.assembly, placement = a?.placement;
       if (!row || !a || !placement || !["released", "pasted", "placing"].includes(a.state)) throw new ActionRefusal("Choose a prepared placement job.");
+      // SECOND-CONNECTION: KNOWN: station and kit readiness need versioned preflight checks plus a durable reservation acknowledgement before the placement transition.
       const station = await platform().devices.authorizeAtStation(ctx.orgId, { ...placement, purpose: "placement", token: p.station_token });
+      // SECOND-CONNECTION: KNOWN: station and kit readiness need versioned preflight checks plus a durable reservation acknowledgement before the placement transition.
       const resolved = await platform().resolvables.resolve(ctx.orgId, p.code, { surface: "scan", source: "typed" });
       if (resolved.outcome !== "resolved" || resolved.candidate.provider_id !== "minted-token") throw new ActionRefusal("Scan a reel's Cobblr QR label from this workspace.");
       let feeder;
@@ -127,6 +129,7 @@ export function registerPlacementActions() {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
       const a = row?.assembly, placement = a?.placement;
       if (!row || !a || !placement || !a.paste || !["pasted", "placing", "placed", "reflowed", "tested"].includes(a.state)) throw new ActionRefusal("Record usable paste and prepare this placement job first.");
+      // SECOND-CONNECTION: KNOWN: station and kit readiness need versioned preflight checks plus a durable reservation acknowledgement before the placement transition.
       const station = await platform().devices.authorizeAtStation(ctx.orgId, { ...placement, purpose: "placement", token: p.station_token });
       const { spec } = await revision(trx, row.build_id);
       const program = buildPlacementProgram(spec, Number(row.qty), placement.profile, placement.feeders);
@@ -140,6 +143,7 @@ export function registerPlacementActions() {
       if (placement.feeders.some(feeder => { const verified = placement.verified[feeder.slot]; return !verified || verified.part_id !== feeder.part_id || verified.station_id !== station.id; })) throw new ActionRefusal("Scan the correct reel at every feeder slot on this station before Start.");
       if (operation === "start") {
         await requireKitReady(ctx, row.id, a.kit_plan);
+        // SECOND-CONNECTION: KNOWN: station and kit readiness need versioned preflight checks plus a durable reservation acknowledgement before the placement transition.
         const paste = await invoke<{ usable: boolean; reason: string | null }>(ctx, "inventory:paste-readiness", { partId: a.paste.part_id });
         if (!paste.usable) throw new ActionRefusal(paste.reason ?? "Check paste handling before Start.");
         const sides = { ...placement.sides, [p.side]: { started_at: new Date().toISOString(), operator_id: ctx.userId, station_id: station.id } };

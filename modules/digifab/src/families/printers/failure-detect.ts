@@ -30,11 +30,12 @@ import { buildDriverById, runControlWithCloudFallback } from "../../jobs-core.js
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { getSnapshot } from "../../snapshot-store.js";
 import type { MachineDriver } from "../../drivers/types.js";
+import { pictureIdentityHeaders } from "./detectors/picture-identity.js";
 import { resolveDetector, runDetector } from "./detectors/registry.js";
 import { ownedDeviceRefs } from "./detectors/owned.js";
 import type { DetectorContext } from "./detectors/types.js";
 import { inspectPlan, readThrough } from "./detectors/inspect-plan.js";
-import { currentPicture, ensureCameraFeed, type CameraReader, type Picture } from "./camera/camera-feed.js";
+import { currentPicture, lastKeptPicture, ensureCameraFeed, type CameraReader, type Picture } from "./camera/camera-feed.js";
 import { printerWatchSwitches, watchState } from "./camera/camera-watch.js";
 // The vision constants + classify-image parse moved to the `llm` detector
 // package; re-export for back-compat (older imports referenced them here).
@@ -215,6 +216,10 @@ export async function detectorBaseContext(
     driver,
     grabFrame: () => grabFrame(db, driver, connId, deviceId),
     cameraUrl: null, // filled lazily only when a url-mode detector needs it
+    frameHeaders: async (frame) => {
+      const linked = await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", connId).where("remote_device_id", "=", deviceId).executeTakeFirst();
+      return pictureIdentityHeaders(linked?.machine_id ?? null, frame, lastKeptPicture(connId, deviceId));
+    },
   };
 }
 

@@ -77,6 +77,7 @@ export function registerInspectionActions() {
   const intent = await db.transaction().execute(async trx => {
    const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst(); const a = row?.assembly;
    if (!row || !a || !["reflowed", "tested"].includes(a.state) || !a.placement || !a.reflow || !a.paste) throw new ActionRefusal("Complete placement and reflow before finishing this batch.");
+   // SECOND-CONNECTION: KNOWN: station authorization needs a versioned preflight rechecked against the locked inspection before accepting its proof.
    await authorize(ctx, a.inspection_machine, p.station_token);
    if (a.finish_intent) return a.finish_intent;
    const inspected = await trx.selectFrom("builds_inspections").select(["ordinal", "status", "serial_code", "inspected_by"]).where("order_id", "=", row.id).execute();

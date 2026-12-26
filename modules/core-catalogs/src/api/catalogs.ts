@@ -12,6 +12,7 @@ import { platform, CatalogSchemaConfig, likeNeedle } from "@cobblr/platform-cont
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { catalogResolverConfigured, datasetForKind, hostedSearch, isHostedSearchable } from "../services/hosted-resolver.js";
+import { entriesOf, parseCsv } from "../services/csv-rows.js";
 import { gunzipBounded, readBodyBounded } from "../services/bounded-decompress.js";
 import { optionalField, optionalText } from "@cobblr/platform-contract/optional-fields";
 import { customFieldsToMetadata } from "@cobblr/platform-contract/entity-metadata";
@@ -455,163 +456,95 @@ const CsvImportBody = z.object({
   schema: SchemaConfig.optional(),
 });
 
-interface ParsedRow {
-  external_id: string;
-  payload: Record<string, unknown>;
-}
-
-function parseCsv(text: string): { headers: string[]; rows: string[][] } {
-  // Minimal RFC-4180-ish CSV parser. Handles quoted fields with
-  // embedded commas and doubled-quote escapes. Doesn't try to be
-  // a full CSV library — real-world catalog CSVs (Rebrickable,
-  // Open Library, Open Food Facts) all fit this shape.
-  const rows: string[][] = [];
-  let cur: string[] = [];
-  let field = "";
-  let inQuotes = false;
-  let i = 0;
-  while (i < text.length) {
-    const ch = text[i]!;
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"';
-          i += 2;
-          continue;
-        }
-        inQuotes = false;
-        i += 1;
-        continue;
-      }
-      field += ch;
-      i += 1;
-      continue;
-    }
-    if (ch === '"') {
-      inQuotes = true;
-      i += 1;
-      continue;
-    }
-    if (ch === ",") {
-      cur.push(field);
-      field = "";
-      i += 1;
-      continue;
-    }
-    if (ch === "\r") {
-      i += 1;
-      continue;
-    }
-    if (ch === "\n") {
-      cur.push(field);
-      rows.push(cur);
-      cur = [];
-      field = "";
-      i += 1;
-      continue;
-    }
-    field += ch;
-    i += 1;
-  }
-  if (field.length > 0 || cur.length > 0) {
-    cur.push(field);
-    rows.push(cur);
-  }
-  const headers = rows.shift() ?? [];
-  return { headers, rows };
-}
-
 /** Shared CSV → catalog upsert (the built-in v0.1 puller's core). Used by the
  *  manual import-csv route AND the source-URL pull route. Returns an error shape
  *  instead of throwing so each caller maps it to its own HTTP status. */
-async function importCsvIntoCatalog(
+export async function importCsvIntoCatalog(
   db: ReturnType<typeof tenantDb>,
   orgId: string,
   catalog: { id: string; schema: unknown },
   csvText: string,
   schemaOverride?: z.infer<typeof SchemaConfig>,
 ): Promise<
-  | { ok: true; imported: number; total: number; schema_used: z.infer<typeof SchemaConfig> }
+  | { ok: true; imported: number; total: number; skipped: number; repeated: number; schema_used: z.infer<typeof SchemaConfig> }
   | { ok: false; code: string; message: string }
 > {
   const { headers, rows } = parseCsv(csvText);
   if (headers.length === 0) return { ok: false, code: "empty_csv", message: "CSV had no header row." };
-  const schemaConfig = {
-    ...(catalog.schema as Record<string, unknown>),
-    ...(schemaOverride ?? {}),
-  } as z.infer<typeof SchemaConfig>;
-  const idCol = schemaConfig.id_column ?? headers[0]!;
-  const idIdx = headers.indexOf(idCol);
-  if (idIdx < 0)
-    return {
-      ok: false,
-      code: "id_column_missing",
-      message: `CSV has no column named '${idCol}'. Available: ${headers.join(", ")}`,
-    };
+  const writeAll = async (tx: typeof db) => {
+    const locked = await tx.selectFrom("core_catalogs_catalogs").select("schema").where("id", "=", catalog.id).forUpdate().executeTakeFirstOrThrow();
+    const schemaConfig = {
+      ...(locked.schema as Record<string, unknown>),
+      ...(schemaOverride ?? {}),
+    } as z.infer<typeof SchemaConfig>;
+    const idCol = schemaConfig.id_column ?? headers[0]!;
+    const idIdx = headers.indexOf(idCol);
+    if (idIdx < 0)
+      return {
+        ok: false as const,
+        code: "id_column_missing",
+        message: `CSV has no column named '${idCol}'. Available: ${headers.join(", ")}`,
+      };
 
-  const parsedRows: ParsedRow[] = [];
-  for (const row of rows) {
-    const externalId = (row[idIdx] ?? "").trim();
-    if (!externalId) continue;
-    const payload: Record<string, unknown> = {};
-    for (let j = 0; j < headers.length; j++) {
-      if (j === idIdx) continue;
-      const v = row[j];
-      if (v !== undefined && v !== "") payload[headers[j]!] = v;
+    const { entries: parsedRows, skipped, repeated } = entriesOf(headers, rows, idIdx);
+
+    // One transaction: a batch that fails leaves the catalog as it was, not
+    // half written with a stale entry count. Batched so a 50k-row import does
+    // not ship one monstrous statement.
+    const BATCH = 500;
+    let upserted = 0;
+
+    for (let start = 0; start < parsedRows.length; start += BATCH) {
+      const batch = parsedRows.slice(start, start + BATCH);
+      await tx
+        .insertInto("core_catalogs_entries")
+        .values(
+          batch.map((r) => ({
+            catalog_id: catalog.id,
+            external_id: r.external_id,
+            payload: sql`${JSON.stringify(r.payload)}::jsonb` as never,
+          })),
+        )
+        .onConflict((oc) =>
+          oc.columns(["catalog_id", "external_id"]).doUpdateSet({
+            payload: sql`excluded.payload` as never,
+            updated_at: new Date(),
+          }),
+        )
+        .execute();
+      upserted += batch.length;
     }
-    parsedRows.push({ external_id: externalId, payload });
-  }
-  if (parsedRows.length === 0) return { ok: true, imported: 0, total: 0, schema_used: schemaConfig };
 
-  // Upsert in batches so a 50k-row import doesn't ship one monstrous statement.
-  const BATCH = 500;
-  let upserted = 0;
-  for (let start = 0; start < parsedRows.length; start += BATCH) {
-    const batch = parsedRows.slice(start, start + BATCH);
-    await db
-      .insertInto("core_catalogs_entries")
-      .values(
-        batch.map((r) => ({
-          catalog_id: catalog.id,
-          external_id: r.external_id,
-          payload: sql`${JSON.stringify(r.payload)}::jsonb` as never,
-        })),
-      )
-      .onConflict((oc) =>
-        oc.columns(["catalog_id", "external_id"]).doUpdateSet({
-          payload: sql`excluded.payload` as never,
-          updated_at: new Date(),
-        }),
-      )
+    const { count } = (await tx
+      .selectFrom("core_catalogs_entries")
+      .select((eb) => eb.fn.countAll().as("count"))
+      .where("catalog_id", "=", catalog.id)
+      .executeTakeFirstOrThrow()) as { count: string | number };
+    await tx
+      .updateTable("core_catalogs_catalogs")
+      .set({
+        entry_count: Number(count),
+        last_sync_at: new Date(),
+        // jsonb-replace-ok: the schema IS the document this endpoint owns
+        schema: sql`${JSON.stringify(schemaConfig)}::jsonb` as never,
+        updated_at: new Date(),
+      } as never)
+      .where("id", "=", catalog.id)
       .execute();
-    upserted += batch.length;
-  }
 
-  const { count } = (await db
-    .selectFrom("core_catalogs_entries")
-    .select((eb) => eb.fn.countAll().as("count"))
-    .where("catalog_id", "=", catalog.id)
-    .executeTakeFirstOrThrow()) as { count: string | number };
-  await db
-    .updateTable("core_catalogs_catalogs")
-    .set({
-      entry_count: Number(count),
-      last_sync_at: new Date(),
-      // jsonb-replace-ok: the schema IS the document this endpoint owns
-      schema: sql`${JSON.stringify(schemaConfig)}::jsonb` as never,
-      updated_at: new Date(),
-    } as never)
-    .where("id", "=", catalog.id)
-    .execute();
+    return { ok: true as const, imported: upserted, total: Number(count), skipped, repeated, schema_used: schemaConfig };
+  };
+  const result = db.isTransaction ? await writeAll(db) : await db.transaction().execute((tx) => writeAll(tx as unknown as typeof db));
 
+  if (!result.ok) return result;
   void platform().events.emit("core-catalogs.catalog.synced", {
     orgId,
     catalogId: catalog.id,
-    imported: upserted,
-    total: Number(count),
+    imported: result.imported,
+    total: result.total,
   });
 
-  return { ok: true, imported: upserted, total: Number(count), schema_used: schemaConfig };
+  return result;
 }
 
 // AI-REACH: exempt — a bulk upsert of up to 5 MB of CSV that overwrites
@@ -644,7 +577,7 @@ catalogsRouter.post(
       res.status(400).json({ error: { code: result.code, message: result.message } });
       return;
     }
-    res.json({ imported: result.imported, total: result.total, schema_used: result.schema_used });
+    res.json({ imported: result.imported, total: result.total, skipped: result.skipped, repeated: result.repeated, schema_used: result.schema_used });
   }),
 );
 

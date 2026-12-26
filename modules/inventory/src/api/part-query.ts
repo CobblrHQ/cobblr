@@ -43,6 +43,16 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
  *  serial was found by the list and not by Search (#7929). */
 const PART_SEARCH_TEXT = columnSet<InventoryDB["inventory_parts"]>()(["name", "description", "manufacturer", "notes", "serial_number", "model_number", "state", "unit"]);
 
+/** The parts whose kept search text holds every typed word, each in any of its spellings: what the trigram
+ *  index picks before the exact match (migration 0036). The text is read in this WHERE and nowhere else, so
+ *  what it holds never leaves the database. */
+export function partSearchNarrow(table: string) {
+  return (words: string[][]) => {
+    const held = words.map((spellings) => sql`(${sql.join(spellings.map((p) => sql`body like ${p}`), sql` or `)})`);
+    return sql<boolean>`${sql.ref(`${table}.id`)} in (select part_id from inventory_parts_searchtext where ${sql.join(held, sql` and `)})`;
+  };
+}
+
 /** A search that is a record's number. It searches the text as well: #8 is a
  *  record and a screw size. */
 export function assetNumberSearch(raw: string): { n: number } | null {
@@ -65,7 +75,7 @@ export function applyPartSearch<Q extends PartsQuery>(
   const assetId = sql.ref(`${t}.asset_id`);
   const asset = assetNumberSearch(text);
   return qIn.where((eb) => {
-    const found = textSearchWhere(eb, text, { unreadable: opts.unreadable, text: [...PART_SEARCH_TEXT].map((c) => `${t}.${c}`), json: [`${t}.metadata`], readings: `${t}.measures` });
+    const found = textSearchWhere(eb, text, { unreadable: opts.unreadable, text: [...PART_SEARCH_TEXT].map((c) => `${t}.${c}`), json: [`${t}.metadata`], readings: `${t}.measures`, narrow: partSearchNarrow(t) });
     return asset ? eb.or([sql<boolean>`${assetId} = ${asset.n}`, found]) : found;
   }) as Q;
 }

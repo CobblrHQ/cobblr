@@ -15,11 +15,13 @@
 //     (isAPersonsOwnAnswer): no assistant, token or app, the same gate as Start.
 //   - The assistant reads how it went, for its own connection's requests only.
 
+import { platform } from "@cobblr/platform-contract";
 import { randomUUID } from "node:crypto";
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { START_REQUEST_ID_MAX, START_WORDS_MAX } from "@cobblr/platform-contract/assistant-start";
 import {
   ASSISTANT_SETTINGS,
+  settingChangeProvider,
   ASSISTANT_SETTING_IDS,
   SETTING_REQUEST_TTL_MS,
   SETTING_WORDS_NEEDED,
@@ -28,6 +30,7 @@ import {
   type AssistantSettingId,
   type SettingArgs,
 } from "@cobblr/platform-contract/assistant-settings";
+import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
 import { meta } from "../db/meta.js";
 import * as activity from "./activity.js";
@@ -93,7 +96,7 @@ export interface SettingDef {
    *  `apply`) and what they are about, so two asks about different things wait
    *  side by side while a repeat of one is the same ask. Absent: the setting
    *  takes none. */
-  prepare?(args: SettingArgs): Promise<Prepared>;
+  prepare?(args: SettingArgs, context: { orgId: string }): Promise<Prepared>;
   isOn(orgId: string, conn: Connection, ctx: { userId: string; args: SettingArgs | null }): Promise<boolean>;
   apply(orgId: string, userId: string, conn: Connection, args: SettingArgs | null): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
 }
@@ -112,6 +115,20 @@ function channelsFrom(v: unknown): { ok: true; channels: KindChannel[] } | { ok:
 const sameChannels = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((c) => b.includes(c));
 
 const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingDef> = {
+  "registered-change": {
+    approver: "admin",
+    prepare: async (args, ctx) => {
+      const provider = settingChangeProvider(args);
+      if (!provider) return { ok: false, code: "unavailable", message: "That kind of change is not available." };
+      const prepared = await provider.prepare(ctx.orgId, args);
+      return prepared.ok ? { ...prepared, args: { ...prepared.args, provider: args.provider } } : prepared;
+    },
+    isOn: async () => false,
+    apply: async (orgId, userId, _conn, args) => {
+      const provider = settingChangeProvider(args);
+      return provider && args ? provider.apply(orgId, userId, args) : { ok: false, message: "That kind of change is no longer available." };
+    },
+  },
   "may-start-prints": {
     approver: "owner",
     isOn: (orgId, conn) => startSwitchIsOn(orgId, conn),
@@ -147,7 +164,7 @@ const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingD
   },
 };
 
-const roleMeets = (role: string | null, approver: SettingDef["approver"]) => (approver === "owner" ? role === "owner" : role !== null);
+const roleMeets = (role: string | null, approver: SettingDef["approver"]) => (approver === "owner" ? role === "owner" : approver === "admin" ? roleSatisfies(role, ["admin"]) : role !== null);
 
 // ── raising it ───────────────────────────────────────────────────────────
 
@@ -160,7 +177,7 @@ export interface RaisedItem {
 }
 export type Raised =
   | { ok: false; code: string; message: string }
-  | { ok: true; group_id: string | null; items: RaisedItem[]; message: string };
+  | { ok: true; group_id: string | null; items: RaisedItem[]; message: string; plan?: SettingArgs | null };
 
 export interface SettingAsker {
   orgId: string;
@@ -178,7 +195,8 @@ export async function raiseSettingRequests(
   deps: SettingDeps = realSettingDeps,
 ): Promise<Raised> {
   const refuse = (code: string, message: string): Raised => ({ ok: false, code, message });
-  if (!asker.assistant) return refuse("not_an_assistant", "Only an assistant asks the owner for a setting. A person changes it under Configuration, Connect an AI assistant.");
+  const registeredOnly = Array.isArray(input.settings) && input.settings.length === 1 && input.settings[0] === "registered-change";
+  if (!asker.assistant && !registeredOnly) return refuse("not_an_assistant", "Only an assistant asks the owner for a setting. A person changes it under Configuration, Connect an AI assistant.");
   const words = text(input.words);
   if (!words) return refuse("words_needed", SETTING_WORDS_NEEDED);
   if (words.length > START_WORDS_MAX) return refuse("words_too_long", `Quote the owner's words in at most ${START_WORDS_MAX} characters.`);
@@ -189,22 +207,22 @@ export async function raiseSettingRequests(
   const defs = deps.defs ?? SETTINGS;
   const unknown = wanted.filter((w) => !(w in defs));
   if (unknown.length) return refuse("unknown_setting", `An assistant may ask for ${ASSISTANT_SETTING_IDS.join(", ")}, not ${unknown.join(", ")}.`);
-  const conn = await connectionOfToken(asker.apiTokenId);
+  const conn = await connectionOfToken(asker.apiTokenId) ?? (!asker.assistant && registeredOnly && await deps.person() ? { kind: "token" as const, id: asker.userId } : null);
   if (!conn) return refuse("no_connection", `There is no connection to change for this assistant. ${await startSwitchHint({ orgId: asker.orgId, userId: asker.userId, apiTokenId: asker.apiTokenId })}`);
   const role = await deps.roleOf(asker.orgId, asker.userId);
-  if (wanted.some((w) => !roleMeets(role, defs[w]!.approver))) return refuse("owner_only", "Only the workspace owner can allow this, and the person this assistant works for is not the owner.");
+  if (wanted.some((w) => !roleMeets(role, defs[w]!.approver))) return refuse("owner_only", wanted.some((w) => defs[w]!.approver === "admin") ? "Only a workspace connection manager can request this change." : "Only the workspace owner can allow this, and the person this assistant works for is not the owner.");
   const given = (input.args && typeof input.args === "object" && !Array.isArray(input.args) ? input.args : {}) as SettingArgs;
   const prepared = new Map<string, { args: SettingArgs | null; subject: string }>();
   for (const setting of wanted) {
     const def = defs[setting]!;
     if (!def.prepare) { prepared.set(setting, { args: null, subject: "" }); continue; }
-    const got = await def.prepare(given);
+    const got = await def.prepare(given, { orgId: asker.orgId });
     if (!got.ok) return refuse(got.code, got.message);
     prepared.set(setting, { args: got.args, subject: got.subject });
   }
 
   const now = deps.now();
-  const name = await connectionName(conn).catch(() => "An AI assistant");
+  const name = asker.assistant ? await connectionName(conn).catch(() => "An AI assistant") : "You";
   const groupId = randomUUID();
   const items: RaisedItem[] = [];
   let made = 0;
@@ -224,12 +242,13 @@ export async function raiseSettingRequests(
     const waitingRow = () =>
       meta
         .selectFrom("assistant_setting_requests")
-        .select(["id", "expires_at"])
+        .select(["id", "expires_at", "args"])
         .where("org_id", "=", asker.orgId).where("connection_kind", "=", conn.kind).where("connection_id", "=", conn.id)
         .where("setting", "=", setting).where("subject", "=", subject).where("status", "=", "waiting")
         .executeTakeFirst();
     const open = await waitingRow();
     if (open) {
+      prepared.set(setting, { args: open.args as SettingArgs | null, subject });
       items.push({ setting, state: "already_waiting", id: open.id, expires_at: new Date(open.expires_at).toISOString() });
       continue;
     }
@@ -259,6 +278,7 @@ export async function raiseSettingRequests(
       .executeTakeFirst();
     if (!row) {
       const raced = await waitingRow();
+      if (raced) prepared.set(setting, { args: raced.args as SettingArgs | null, subject });
       items.push({ setting, state: "already_waiting", id: raced?.id ?? null, expires_at: raced ? new Date(raced.expires_at).toISOString() : null });
       continue;
     }
@@ -273,7 +293,7 @@ export async function raiseSettingRequests(
     ...(waiting.length ? [waitingSettingSentence(waiting.map((w) => ({ id: w.id, setting: w.setting, expires_at: w.expires_at })), made > 1 ? groupId : null)] : []),
     ...(on.length ? [`Nothing to ask: ${on.join(" ")}`] : []),
   ];
-  return { ok: true, group_id: made > 1 ? groupId : null, items, message: parts.join(" ") };
+  return { ok: true, group_id: made > 1 ? groupId : null, items, message: parts.join(" "), ...(registeredOnly ? { plan: prepared.get("registered-change")?.args } : {}) };
 }
 
 // ── answering it ─────────────────────────────────────────────────────────
@@ -344,7 +364,7 @@ export async function declineSettingRequest(id: string, orgId: string, userId: s
   if (!won) return { ok: false, message: alreadyAnswered(got.row) };
   await settleCard(won.notification_id, orgId, userId, now);
   await log(won as unknown as SettingRequestRow, userId, "declined");
-  return { ok: true, message: `Declined. ${won.connection_name} stays as it was.` };
+  return { ok: true, message: won.setting === "registered-change" ? "Declined. Nothing changed." : `Declined. ${won.connection_name} stays as it was.` };
 }
 
 /** Approve: change the setting as the person, once. */
@@ -358,7 +378,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
   const def = (deps.defs ?? SETTINGS)[got.row.setting];
   if (!def) return { ok: false, message: "That setting is not one an assistant may ask for any more." };
   if (await closeIfAlreadyOn(got.row, deps)) return { ok: false, message: alreadyDecided("that setting is already as it asked, changed another way, so nothing was changed", new Date()) };
-  if (!roleMeets(await deps.roleOf(orgId, userId), def.approver)) return { ok: false, message: def.approver === "owner" ? "Only the workspace owner can allow this." : "Only a member of this workspace can allow this." };
+  if (!roleMeets(await deps.roleOf(orgId, userId), def.approver)) return { ok: false, message: def.approver === "owner" ? "Only the workspace owner can allow this." : def.approver === "admin" ? "Only a workspace connection manager can allow this." : "Only a member of this workspace can allow this." };
 
   const claimed = await meta
     .updateTable("assistant_setting_requests")
@@ -375,7 +395,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
     await log(row, userId, `not changed: ${done.message}`);
     return { ok: false, message: done.message };
   }
-  await meta.updateTable("assistant_setting_requests").set({ outcome: done.summary.slice(0, 500) }).where("id", "=", id).execute();
+  await meta.updateTable("assistant_setting_requests").set({ outcome: done.summary }).where("id", "=", id).execute();
   await settleCard(row.notification_id, orgId, userId, now);
   await log(row, userId, "approved");
   return { ok: true, message: done.summary };
@@ -462,4 +482,24 @@ export async function readRequestsOf(
     })),
   ];
   return out.sort((a, b) => b.asked_at.localeCompare(a.asked_at)).slice(0, 20);
+}
+
+export function registerSettingRecovery(): void {
+  platform().sweeps.register({
+    name: "platform.setting-change-recovery", everyMs: 60_000,
+    candidates: async (ids) => {
+      const rows = await meta.selectFrom("assistant_setting_requests").select("org_id")
+        .where("setting", "=", "registered-change").where("status", "=", "approved").where("outcome", "=", "approving").execute();
+      return ids.filter((id) => rows.some((row) => row.org_id === id));
+    },
+    visit: async ({ orgId }) => {
+      const rows = await meta.selectFrom("assistant_setting_requests").selectAll().where("org_id", "=", orgId)
+        .where("setting", "=", "registered-change").where("status", "=", "approved").where("outcome", "=", "approving").execute();
+      for (const row of rows) {
+        const done = await SETTINGS["registered-change"].apply(orgId, row.user_id, { kind: row.connection_kind, id: row.connection_id }, row.args as SettingArgs | null);
+        await meta.updateTable("assistant_setting_requests").set({ outcome: done.ok ? done.summary : done.message, status: done.ok ? "approved" : "failed" }).where("id", "=", row.id).execute();
+        await settleCard(row.notification_id, orgId, row.user_id);
+      }
+    },
+  });
 }

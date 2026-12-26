@@ -109,10 +109,12 @@ import * as counters from "./platform/counters.js";
 import * as deletedRecords from "./platform/deleted-records.js";
 import * as dispositions from "./platform/dispositions.js";
 import { issueUndos, registerIssuedUndosSweep } from "./platform/issued-undos.js";
+import { registerSettingRecovery } from "./platform/assistant-setting-requests.js";
 import { registerTraceSweep } from "./platform/activity-trace.js";
 import { changeWithHistory } from "./platform/activity-outbox.js";
 import { registerTenantMigrationsCatchUp } from "./platform/tenant-migrations-catch-up.js";
 import { registerRequestReplaysSweep } from "./platform/request-replays.js";
+import { registerSecretHandoffSweep } from "./platform/secret-handoff.js";
 import { registerHistoryWriter } from "./platform/history-store.js";
 import { announceWrites } from "./platform/entity-saved.js";
 import * as files from "./platform/files.js";
@@ -161,7 +163,7 @@ import { registerLoanCalendar } from "./platform/custody.js";
 import { registerCoreDashboardReads } from "./platform/dashboard-core-reads.js";
 import { registerHostedMcp } from "./platform/hosted-mcp.js";
 import { syncInstalledModules } from "./platform/installed-modules.js";
-import { healArrival, noteHealShim } from "./platform/heal-shim-log.js";
+import { healArrival, healSettledLoad, healSettledSave, noteHealShim } from "./platform/heal-shim-log.js";
 import { notePassFailure } from "./platform/pass-failures.js";
 import { seedProviderFromEnv } from "./platform/oidc.js";
 import { startBundleUpdateSweeper } from "./platform/bundle-updates.js";
@@ -700,6 +702,8 @@ async function boot() {
       snapshot: health.snapshot,
       noteHealShim: (shim, found, failed) => noteHealShim(shim, found, failed),
       healArrival,
+      healSettledLoad: (pass) => healSettledLoad(pass),
+      healSettledSave: (pass, rows) => healSettledSave(pass, rows),
       notePassFailure,
     },
     recurrence: {
@@ -1601,6 +1605,15 @@ async function boot() {
           }
         }
       },
+      snapshot: async ({ orgId, refs }) => {
+        if (!refs.length) return [];
+        const kinds = new Map(await Promise.all([...new Set(refs.map((r) => r.kind))].map(async (kind) => [kind, await entities.baseKindOf(orgId, kind).catch(() => kind)] as const)));
+        const keys = sql.join(refs.map((r) => sql`(${kinds.get(r.kind)!}, ${r.id})`));
+        const db = await getTenantDb(orgId);
+        const rows = (await sql<{ containee_kind: string; containee_id: string; container_kind: string; container_id: string; slot: string | null; metadata: { position?: { x_mm: number; y_mm: number } } }>`
+          select * from core_placement_placements where (containee_kind, containee_id) in (${keys}) or (container_kind, container_id) in (${keys})`.execute(db)).rows;
+        return rows.map((row) => ({ containee: { kind: row.containee_kind, id: row.containee_id }, container: { kind: row.container_kind, id: row.container_id }, slot: row.slot, position: row.metadata?.position }));
+      },
       containerOf: async ({ orgId, containee: asked }) => {
         const containee = await canonicalRef(orgId, asked);
         const tdb = (await getTenantDb(orgId)) as unknown as Kysely<PlacementDB>;
@@ -2060,9 +2073,11 @@ async function boot() {
   deletedRecords.registerDeletedRecordsSweep();
   registerMoveRecovery();
   registerIssuedUndosSweep();
+  registerSettingRecovery();
   registerTraceSweep();
   registerTenantMigrationsCatchUp();
   registerRequestReplaysSweep();
+  registerSecretHandoffSweep();
   registerWarrantyReminders();
   registerStationSweep();
   startExchangeRates();

@@ -250,12 +250,12 @@ async function startDesign(db: Kysely<DigifabDB>, orgId: string, userId: string 
 
 export async function onDesignSettled(orgId: string, jobId: string): Promise<void> {
   const db = await tenantDb(orgId);
+  const job = await platform().services.job(orgId, jobId);
   await db.transaction().execute(async (tx) => {
     const step = await tx.selectFrom("digifab_make_steps").selectAll().where("step", "=", "design").where("service_job_id", "=", jobId).forUpdate().executeTakeFirst();
     if (!step || !["running", "done"].includes(step.status)) return;
     if (await tx.selectFrom("digifab_make_steps").select("id").where("make_id", "=", step.make_id).where("step", "=", "model").executeTakeFirst()) return;
     const make = await loadMake(tx, step.make_id);
-    const job = await platform().services.job(orgId, jobId);
     if (!make || !job || !["done", "failed", "cancelled"].includes(job.status)) return;
     const prior = (step.data ?? {}) as Record<string, unknown>;
     const output = (job.output ?? {}) as Record<string, unknown>;

@@ -13,6 +13,7 @@ import {
   useConfirm,
   usePageTitle,
   useAskCobbAboutSelection, useTickedRows, SearchInput, CollectionHeader } from "@cobblr/platform-web";
+import { useProjectDeletion } from "./ProjectDeletion";
 import { useProjects } from "./context";
 import type { Project } from "./api";
 import { countOf } from "@cobblr/platform-contract";
@@ -174,18 +175,22 @@ export function ProjectsListPage() {
   // count he has to go and re-find.
 
   const askCobb = useAskCobbAboutSelection(selected, items, "projects:project", "project");
+  const deletion = useProjectDeletion();
   const bulkDelete = useMutation({
     mutationFn: async (ids: string[]) => {
+      const removed: string[] = [];
       for (const id of ids) {
-        await api.deleteProject(id);
+        if (!(await deletion.remove(id))) break;
+        removed.push(id);
+        setSelected((old) => { const next = new Set(old); next.delete(id); return next; });
       }
+      return removed;
     },
-    onSuccess: () => {
-      toast.success(`Deleted ${countOf(selected.size, nounWords)}`);
-      setSelected(new Set());
-      void qc.invalidateQueries({ queryKey: ["projects-list"] });
+    onSuccess: (removed) => {
+      if (removed.length) toast.success(`Deleted ${countOf(removed.length, nounWords)}`);
     },
     onError: (e) => toast.error(errorSentence(e)),
+    onSettled: () => { void qc.invalidateQueries(); },
   });
   function toggleRow(id: string, checked: boolean) {
     setSelected((s) => {
@@ -198,6 +203,7 @@ export function ProjectsListPage() {
 
   return (
     <div className="space-y-5">
+      {deletion.dialog}
       <CollectionHeader
         title={heading}
         count={!list.isSuccess ? undefined : query ? `${filtered.length} of ${items.length}` : `${items.length} total`}

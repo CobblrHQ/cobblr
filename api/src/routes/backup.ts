@@ -1,4 +1,5 @@
 // EGRESS-FILE: operator-configured - the accepted trial source, the OAuth broker and Google's token endpoint are the operator's settings or written in the code
+import { forgetHealSettled } from "../platform/heal-shim-log.js";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { tryHoldExclusive } from "../platform/exclusive.js";
 import { productName } from "../platform/product-name.js";
@@ -159,7 +160,13 @@ async function listTenantTables(tdb: Kysely<unknown>): Promise<string[]> {
     where table_schema = 'public' and table_type = 'BASE TABLE'
     order by table_name
   `.execute(tdb);
-  return r.rows.map((x) => x.table_name).filter((t) => t !== "migrations");
+  return r.rows.map((x) => x.table_name).filter((t) => t !== "migrations" && !isDerivedTable(t));
+}
+
+/** A table a trigger keeps from the rows it indexes (a search text): no backup carries it, and a restore
+ *  of the rows writes it again. */
+export function isDerivedTable(table: string): boolean {
+  return table.endsWith("_searchtext");
 }
 
 /** A table's rows as JSON lines, read a page at a time through a cursor.
@@ -565,6 +572,7 @@ async function restoreWhileHolding(
     await client.end();
   }
 
+  await forgetHealSettled(orgId);
   await activity.log({ orgId, action: "backup_restored", ref: { module: null, entityType: "backup", entityId: manifest.id } });
   return {
     blueprint: blueprintApplied,

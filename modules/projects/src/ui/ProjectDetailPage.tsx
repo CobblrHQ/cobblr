@@ -1,10 +1,11 @@
+import { ProjectDeleteButton } from "./ProjectDeletion";
 import { NewItemMenu, editOf, useRecordEdits, QueryError, RecordGone, isRecordGone, NumberInput } from "@cobblr/platform-web";
 // Project detail — header + inline tasks list. Tasks are added,
 // checked off, deleted inline. Cross-module dependencies render as
 // pill chips on the task row.
 
 import { useLayoutEffect, useRef, useState, type ComponentProps, type FormEvent } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { MovedUnderNote, ContributedDetailPanels, EntityActionsBar, CustomFieldsPanel, MutationError, OnceQuiet, PresentationGate, useConfirm, useFieldDraft, usePageTitle, useUnits } from "@cobblr/platform-web";
@@ -152,6 +153,7 @@ function DescriptionField({ value, onCommit }: { value: string; onCommit: (v: st
 
 export function ProjectDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
   const { api, orgSlug, getToken, entityKind, instance, displayName, holdsPatterns, noun } = useProjects();
   const Noun = noun.charAt(0).toUpperCase() + noun.slice(1);
   // Route "back" to the collection the user actually came from: a Designs (or
@@ -278,11 +280,12 @@ export function ProjectDetailPage() {
             className="mt-2 shrink-0"
           />
           <EntityActionsBar
-            entityKind="projects:project"
+            entityKind={entityKind}
             entityId={project.data.id}
             entityLabel={project.data.name}
             className="mt-1"
-          />
+            excludeActionIds={["projects:delete-project"]}
+          ><ProjectDeleteButton id={project.data.id} onDeleted={() => navigate(backPath)} /></EntityActionsBar>
         </div>
         <div className="flex gap-4 items-center flex-wrap">
           {!fp.hidden("status") && (

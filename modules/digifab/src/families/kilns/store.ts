@@ -105,10 +105,13 @@ export async function finishFiring(db: Kysely<DigifabDB>, orgId: string, userId:
   if (firing.ended_at) return firing;
   requireSameFinish(firing, finish);
   await checkFinish(trx, orgId, firing, finish);
+  // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
   await platform().pairings.createMany(firingLinks(orgId, id, firing.recipe.pieces));
   for (const glaze of firing.recipe.glazes) {
+   // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
    const stock = await readGlaze(orgId, glaze);
    try {
+    // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
     const result = normaliseActionResult(await platform().actions.invoke("inventory:consume-stock", { orgId, userId, entity: { kind: glaze.kind ?? "inventory:part", id: glaze.part_id }, args: { fields: { revision: stock.revision, source: `kiln:${id}:glaze:${glaze.part_id}`, verdict: finish.outcome === "completed" ? "good" : "scrap", amount: glaze.ml, unit: "ml" } }, event: { name: "digifab.firing.completed", payload: { firingId: id }, actor: { user_id: userId, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "event" } }), "inventory.consume-stock");
     if (!result.ok) throw new KilnRefusal(typeof result.error === "string" ? result.error : "The glaze use could not be recorded. Check the liquid stock and finish this log again.");
    } catch (e) {

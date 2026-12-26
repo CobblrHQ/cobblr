@@ -1030,7 +1030,25 @@ export function InboxCard({
   // Why the last try to file this row did not (its own button's or the
   // session's), said on the card with the row's working destination under it.
   const filingFailure = useFilingFailure(item.id);
-  const filingFailed = filingFailure && item.status === "pending" ? <FilingFailed reason={filingFailure} /> : null;
+  const interrupted = (item.suggested_metadata as { filing_interrupted?: { destination?: string } } | null)?.filing_interrupted;
+  const fileInterruptedAgain = useMutation({
+    mutationFn: async () => {
+      if (!dest) throw new Error("Choose a list first.");
+      return quickFileRow(activeSlug, item, dest, true);
+    },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: scanInboxKeys.all(activeSlug) }); },
+    onError: (e) => toast.error(errorSentence(e)),
+  });
+  const filingFailed = item.status === "pending" ? <>
+    {interrupted && <div role="status" className="rounded border p-3 text-sm">
+      <p>“{displayName(item) ?? "This scan"}” may already have been filed in {interrupted.destination ?? "its original list"}. Check that list. Add will first look for this scan’s record where the list keeps its source.</p>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className="btn" disabled={!dest || fileInterruptedAgain.isPending || discard.isPending} onClick={() => fileInterruptedAgain.mutate()}>File it again</button>
+        <button type="button" className="btn" disabled={fileInterruptedAgain.isPending || discard.isPending} onClick={() => discard.mutate()}>Mark done</button>
+      </div>
+    </div>}
+    {filingFailure && <FilingFailed reason={filingFailure} />}
+  </> : null;
   const quickConfirm = useMutation({
     onMutate: () => clearFilingFailure(item.id),
     // The same one tap the scan sheet offers (scanQuickFile.ts): install the

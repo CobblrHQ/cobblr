@@ -23,6 +23,7 @@ import { parseProductRegion } from "./image-ops.js";
 import { parseListing } from "./listing-evidence.js";
 import type { PhotoIdentity } from "./enrich-photo.js";
 import { seenCountOf, seenDistinctOf } from "./seen-count.js";
+import { SCAN_REVIEW_CONFIDENCE } from "@cobblr/platform-contract/scan-triage";
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -356,6 +357,8 @@ export async function hostedIdentifyJob(jobId: string): Promise<HostedJobState> 
  *  identifyImage already reads. The field names match by construction (the
  *  endpoint mirrors core's reply keys); this mapper is where that contract is
  *  enforced rather than assumed. */
+const UNSCORED_CONFIDENCE = SCAN_REVIEW_CONFIDENCE - 0.1;
+
 export function toPhotoIdentity(item: Record<string, unknown>): PhotoIdentity | null {
   const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
   const name = str(item.name);
@@ -378,7 +381,9 @@ export function toPhotoIdentity(item: Record<string, unknown>): PhotoIdentity | 
     color: str(item.color),
     entityType: et === "asset" || et === "part" ? et : null,
     series: str(item.series),
-    confidence: typeof item.confidence === "number" ? item.confidence : 0.5,
+    // A number the service did not send is no confidence: it lands below the
+    // review floor so a person is asked, never at the floor where it passed.
+    confidence: typeof item.confidence === "number" && Number.isFinite(item.confidence) ? item.confidence : UNSCORED_CONFIDENCE,
     barcode: str(item.barcode),
     serial_number: str(item.serial_number),
     observations: str(item.observations) ?? "",

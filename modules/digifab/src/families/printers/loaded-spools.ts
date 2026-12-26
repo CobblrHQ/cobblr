@@ -126,18 +126,18 @@ export async function planCompletedMaterial(db: Kysely<DigifabDB>, orgId: string
 
 export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, job: { id: string }): Promise<void> {
   for (;;) {
-    const more = await db.transaction().execute(async trx => {
-      // Serialize delivery through the job lock. Inventory commits separately;
-      // its source ledger covers a crash after that commit but before our ack.
-      const row = await trx.selectFrom("digifab_jobs").select(["material_plan", "material_drawn", "material_pending", "file_ref"])
-        .where("id", "=", job.id).forUpdate().executeTakeFirst();
+    const more = await platform().exclusive.serial(`digifab:material:${orgId}:${job.id}`, async () => {
+      // The dedicated lock holds no workspace connection. The persisted plan
+      // survives a crash; inventory deduplicates a delivery before its ack.
+      const row = await db.selectFrom("digifab_jobs").select(["material_plan", "material_drawn", "material_pending", "file_ref"])
+        .where("id", "=", job.id).executeTakeFirst();
       if (!row?.material_pending || !row.material_plan) return false;
       const plan = row.material_plan as MaterialPlan;
       const drawn = Array.isArray(row.material_drawn) ? row.material_drawn as Draw[] : [];
       const settled = [...drawn, ...(plan.skipped ?? [])];
       const next = plan.draws.find(d => !settled.some(a => a.part_id === d.part_id && a.slot === d.slot));
       if (!next) {
-        await trx.updateTable("digifab_jobs").set({ material_pending: false, updated_at: new Date() }).where("id", "=", job.id).execute();
+        await db.updateTable("digifab_jobs").set({ material_pending: false, updated_at: new Date() }).where("id", "=", job.id).execute();
         return false;
       }
       const event = { name: "digifab.print.consumed", payload: { jobId: job.id, slot: next.slot }, actor: { user_id: null, display_name: null, auth_method: "system" as const }, timestamp: new Date().toISOString(), trigger_type: "event" as const };
@@ -163,7 +163,7 @@ export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, 
       const applied = [...drawn, ...(!externallyTracked ? [next] : [])];
       const skipped = [...(plan.skipped ?? []), ...(externallyTracked ? [next] : [])];
       const remaining = plan.draws.filter(d => d !== next && !settled.some(a => a.part_id === d.part_id && a.slot === d.slot));
-      await trx.updateTable("digifab_jobs").set({ material_drawn: JSON.stringify(applied), material_plan: JSON.stringify({ ...plan, skipped }), material_pending: remaining.length > 0, updated_at: new Date() }).where("id", "=", job.id).execute();
+      await db.updateTable("digifab_jobs").set({ material_drawn: JSON.stringify(applied), material_plan: JSON.stringify({ ...plan, skipped }), material_pending: remaining.length > 0, updated_at: new Date() }).where("id", "=", job.id).execute();
       return remaining.length > 0;
     });
     if (!more) return;

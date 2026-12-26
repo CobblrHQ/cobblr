@@ -105,9 +105,9 @@ export class ProjectsApi {
     }
     const parsed = await res.json().catch(() => null);
     if (!res.ok) {
-      const err = (parsed as { error?: { code?: string; message?: string } } | null)?.error;
+      const err = (parsed as { error?: { code?: string; message?: string; details?: unknown } } | null)?.error;
       // The status goes with it, so a page can tell a deleted record from a failed read (isRecordGone).
-      throw Object.assign(new Error(err?.message ?? `HTTP ${res.status}`), { status: res.status, code: err?.code });
+      throw Object.assign(new Error(err?.message ?? `HTTP ${res.status}`), { status: res.status, code: err?.code, details: err?.details });
     }
     if (wrote) noteWorkspaceWrite(url, res);
     return parsed as T;
@@ -137,16 +137,28 @@ export class ProjectsApi {
   /** `edit` from editOf: only what changed, and what it was when the form opened (#7925). */
   updateProject = (id: string, edit: Edit<Record<string, unknown>>) =>
     this.projectsRequest<Project>("PATCH", `/${id}`, edit.body, edit.headers);
-  deleteProject = (id: string) => this.projectsRequest<void>("DELETE", `/${id}`);
+  /** `tasks` says what happens to the project's open tasks: deleted with it, or kept in the task list. Without it a project that has open tasks is refused with their count. */
+  deleteProject = (id: string, tasks?: "delete" | "keep") => this.projectsRequest<void>("DELETE", `/${id}${tasks ? `?tasks=${tasks}` : ""}`);
 
-  listTasks = (q: { project_id?: string; status?: TaskStatus; energy?: Energy; assignee?: "me" | string } = {}) => {
+  listTasks = async (q: { project_id?: string; status?: TaskStatus; energy?: Energy; assignee?: "me" | string } = {}) => {
     const params = new URLSearchParams();
     if (q.project_id) params.set("project_id", q.project_id);
     if (q.assignee) params.set("assignee", q.assignee);
     if (q.status) params.set("status", q.status);
     if (q.energy) params.set("energy", q.energy);
-    const qs = params.toString();
-    return this.request<{ items: Task[] }>("GET", `/tasks${qs ? "?" + qs : ""}`);
+    const items: Task[] = [];
+    const seen = new Set<string>();
+    let cursor: string | null = null;
+    do {
+      if (cursor) params.set("cursor", cursor);
+      const qs = params.toString();
+      const page: { items: Task[]; next_cursor?: string | null } = await this.request("GET", `/tasks${qs ? `?${qs}` : ""}`);
+      items.push(...page.items);
+      cursor = page.next_cursor ?? null;
+      if (cursor && seen.has(cursor)) throw new Error("The task list changed while it was loading. Please reload it.");
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    return { items };
   };
   getTask = (id: string) => this.request<Task & { dependencies: TaskDependency[]; blocked_deps: number }>("GET", `/tasks/${id}`);
   createTask = (b: { project_id?: string | null; title: string; status?: TaskStatus; priority?: Priority | null; energy?: Energy | null }) =>

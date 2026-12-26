@@ -16,12 +16,13 @@ export function registerWireViewReader(): void {
       .select(["entity_kind", "config", "name"])
       .where("id", "=", viewId)
       .where("owner_user_id", "is", null)
+      .where("shared_roles", "is", null)
       .executeTakeFirst();
     return view ? { entityKind: view.entity_kind, config: (view.config ?? {}) as Record<string, unknown>, name: view.name } : null;
   });
   registerSavedViewCatalog(async (orgId) => {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreViewsDB>;
-    const rows = await db.selectFrom("core_views_views").select(["id", "name", "entity_kind", "view_type", "owner_user_id"]).execute();
-    return rows.map((v) => ({ id: v.id, name: v.name, entityKind: v.entity_kind, viewType: v.view_type, shared: v.owner_user_id === null }));
+    const rows = await db.selectFrom("core_views_views").select(["id", "name", "entity_kind", "view_type", "owner_user_id", "shared_roles"]).execute();
+    return rows.map((v) => ({ id: v.id, name: v.name, entityKind: v.entity_kind, viewType: v.view_type, shared: v.owner_user_id === null && v.shared_roles === null }));
   });
 }

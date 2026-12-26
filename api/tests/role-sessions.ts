@@ -9,6 +9,7 @@
 
 import { ORG_ROLES, type InvitableOrgRole, type OrgRoleName } from "@cobblr/platform-contract/org-roles";
 import { BASE, http, org, type TestSession } from "./helpers.js";
+import { changePassword } from "./change-password.js";
 
 export type OtherRole = InvitableOrgRole;
 /** Every role that writes: all but the read-only guest. */
@@ -35,7 +36,7 @@ export async function sessionAs(owner: TestSession, role: OtherRole): Promise<Te
   if (!first.token) throw new Error(`could not sign in the ${role}`);
   // A made account starts on a temporary password and may read but not
   // write until it picks its own, as a person would on first sign-in.
-  const reset = await fetch(`${BASE}/api/v1/me/password`, {
+  const reset = await changePassword({
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${first.token}` },
     body: JSON.stringify({ current_password: made.temp_password, new_password: `${role}-own-password-9` }),

@@ -25,6 +25,7 @@ import {
   type RenameSubjectChannelArgs,
   type SimpleChannelResult,
 } from "@cobblr/platform-contract/discord-server-channels";
+import { scopeMatches } from "./print-rule-scope.js";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 
@@ -107,7 +108,7 @@ async function destinationsFor(db: Kysely<DigifabDB>, orgId: string, connectionI
   const seen = new Set<string>();
   const out: TemplateDestination[] = [];
   for (const r of rules) {
-    if (r.scope_type === "printer" ? r.scope_value !== me : r.scope_type !== "all") continue;
+    if (!scopeMatches(r.scope_type, r.scope_value, me, { tags: [], family: [] })) continue;
     if (seen.has(r.channel_id)) continue;
     seen.add(r.channel_id);
     const t = asTemplate(await platform().integrations.decryptCredentials(orgId, r.credentials_enc));
@@ -195,8 +196,7 @@ export async function prepareTemplateRule(db: Kysely<DigifabDB>, orgId: string, 
   const links = await db.selectFrom("digifab_device_links").select(["connection_id", "remote_device_id", "machine_label", "remote_device_name"]).execute();
   const subjects: DiscordSubject[] = [];
   for (const l of links) {
-    if (scope.type === "printer" && scope.value !== `${l.connection_id}:${l.remote_device_id}`) continue;
-    if (scope.type !== "all" && scope.type !== "printer") continue;
+    if (!scopeMatches(scope.type, scope.value, `${l.connection_id}:${l.remote_device_id}`, { tags: [], family: [] })) continue;
     if (!(await isUpdatingPrinter(orgId, l.connection_id))) continue;
     subjects.push(printerSubject(l.connection_id, l.remote_device_id, printerName(l)));
   }

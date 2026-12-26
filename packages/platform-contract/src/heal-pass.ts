@@ -12,8 +12,11 @@
 // budget, a boot stagger, a workspace whose pool cannot open retried after a
 // short wait. This puts a heal on it.
 //
-// A workspace a visit finds nothing to heal in is not opened again for the
-// life of the process, so after the first clean round a heal costs nothing.
+// A workspace a visit finds nothing to heal in is not opened again, so after
+// the first clean round a heal costs nothing. That is remembered across
+// restarts (healSettledLoad/Save, kept a fortnight): it used to live in memory
+// only, so every release reopened every workspace once for each of about 76
+// passes, half an hour of busy connections at 5,000 workspaces (PERF-08).
 // The shim's count reaches /healthz (noteHealShim) the moment the round has
 // visited every workspace it meant to. A round that did not reach one is
 // reported when the next round starts. (Reporting only then lost every report
@@ -59,6 +62,15 @@ export interface HealPass {
    *  cannot be written without it; lint:heal-shims holds each visit to using
    *  it. */
   since: string;
+  /** BUMP THIS when you widen or improve the heal's rule (default 1). A workspace
+   *  a visit found clean is remembered across restarts, under the pass's name,
+   *  its `since` and this revision; an improved heal that keeps its name and
+   *  revision is skipped for every workspace already marked clean, for up to
+   *  14 days. Changing `since` or `revision` makes every workspace visited again
+   *  on the next boot. */
+  revision?: number;
+  /** Boot-sensitive eligibility must be reconsidered after a restart. */
+  processOnly?: boolean;
   /** Heal one workspace; answer how many rows needed it (0 = clean). A
    *  visit that found rows it cannot heal answers `{ found, settled: true }`:
    *  they still count toward the shim's DONE WHEN, and the workspace is not
@@ -71,6 +83,16 @@ export interface HealPass {
 const healNames = new Set<string>();
 export function registeredHealPasses(): string[] {
   return [...healNames].sort();
+}
+
+/** Each registered pass's way to forget one workspace, for forgetSettledInProcess. */
+const forgetters = new Set<(orgId: string) => Promise<void>>();
+/** A workspace's rows may have changed under its marks (a restore or an import
+ *  finished): every pass in this process forgets it settled. The table side is
+ *  cleared by the caller after pending saves finish, and other apis drop it
+ *  at their next round. */
+export async function forgetSettledInProcess(orgId: string): Promise<void> {
+  await Promise.all([...forgetters].map((f) => f(orgId)));
 }
 
 export function registerHealPass(pass: HealPass): void {
@@ -92,6 +114,57 @@ export function registerHealPass(pass: HealPass): void {
    *  can heal: carried into every report, so a skipped workspace never reads
    *  as a clean one. */
   const settled = new Map<string, number>();
+  /** What the platform's table says for this pass's definition: name, since, revision. */
+  const markKey = `${pass.name}@${pass.since}#r${pass.revision ?? 1}`;
+  /** Durable marks, including local saves: a later read missing one drops it. */
+  const fromTable = new Set<string>();
+  const expires = new Map<string, number>();
+  let saving: Promise<void> = Promise.resolve();
+  const generations = new Map<string, number>();
+  let invalidations = 0;
+  forgetters.add((orgId) => {
+    generations.set(orgId, (generations.get(orgId) ?? 0) + 1);
+    invalidations++;
+    settled.delete(orgId);
+    expires.delete(orgId);
+    fromTable.delete(orgId);
+    unsaved = unsaved.filter((u) => u.orgId !== orgId);
+    return saving;
+  });
+  /** Settled in this process and not yet written down. */
+  let unsaved: Array<{ orgId: string; residue: number }> = [];
+  const save = () => {
+    if (!unsaved.length) return;
+    const rows = unsaved;
+    unsaved = [];
+    saving = saving.then(() => platform().health.healSettledSave(markKey, rows)).catch((err) => {
+      console.warn(`[heal] ${pass.name}: could not save settled workspaces:`, (err as Error).message);
+    });
+  };
+  /** What the table holds, read each round: another api's restore clears a
+   *  mark here too, and a read that failed leaves the pass working from what
+   *  it has seen. */
+  const remember = async (): Promise<void> => {
+    for (const [id, until] of expires) if (until <= Date.now()) {
+      expires.delete(id);
+      settled.delete(id);
+    }
+    if (pass.processOnly) return;
+    await saving;
+    try {
+      const generation = invalidations;
+      const rows = await platform().health.healSettledLoad(markKey);
+      if (generation !== invalidations) return;
+      for (const id of [...fromTable]) if (!rows.has(id)) { fromTable.delete(id); settled.delete(id); }
+      for (const [id, residue] of rows) if (!settled.has(id)) {
+        settled.set(id, residue);
+        expires.set(id, Date.now() + 14 * 24 * 60 * 60_000);
+        fromTable.add(id);
+      }
+    } catch (err) {
+      console.warn(`[heal] ${pass.name}: could not read what an earlier run settled:`, (err as Error).message);
+    }
+  };
   const residue = () => [...settled.values()].reduce((a, b) => a + b, 0);
   /** Meant to be visited and not read since: its pool would not open, its visit
    *  lock was busy, or the visit threw. */
@@ -101,6 +174,7 @@ export function registerHealPass(pass: HealPass): void {
     if (!round) return;
     for (const id of round.todo) if (!round.reached.has(id)) unread.add(id);
     void platform().health.noteHealShim(pass.shim, round.found + residue(), unread.size);
+    save();
     round = null;
   };
   platform().sweeps.register({
@@ -110,6 +184,7 @@ export function registerHealPass(pass: HealPass): void {
     ...(pass.module ? { module: pass.module } : {}),
     candidates: async (orgIds, { named }) => {
       report();
+      await remember();
       // A workspace asked for by id is visited even when a round found it
       // clean: rows can arrive after that round (a restore, a test planting
       // the old shape), and a heal run on request that silently did nothing
@@ -117,6 +192,7 @@ export function registerHealPass(pass: HealPass): void {
       const todo = named ? orgIds : orgIds.filter((id) => !settled.has(id));
       if (!todo.length) {
         void platform().health.noteHealShim(pass.shim, residue(), unread.size);
+        save();
         return [];
       }
       round = { found: 0, todo: [...todo], reached: new Set() };
@@ -124,13 +200,25 @@ export function registerHealPass(pass: HealPass): void {
     },
     visit: async ({ orgId, db }) => {
       const mine = round;
+      const generation = generations.get(orgId);
       try {
         const out = await pass.visit({ orgId, db, since: await since() });
         const found = typeof out === "number" ? out : out.found;
+        if (generation !== generations.get(orgId)) {
+          unread.add(orgId);
+          if (mine) mine.found += found;
+          return { found };
+        }
         unread.delete(orgId);
-        if (found === 0) settled.set(orgId, 0);
-        else if (typeof out === "object" && out.settled) settled.set(orgId, found);
-        else {
+        if (found === 0 || (typeof out === "object" && out.settled)) {
+          settled.set(orgId, found);
+          expires.set(orgId, Date.now() + 14 * 24 * 60 * 60_000);
+          if (!pass.processOnly) {
+            fromTable.add(orgId);
+            unsaved.push({ orgId, residue: found });
+          }
+          if (unsaved.length >= 200) save();
+        } else {
           settled.delete(orgId);
           if (mine) mine.found += found;
         }

@@ -3076,13 +3076,13 @@ function PoolsSection({ slug }: { slug: string }) {
         <div className="flex-1" />
         {may.make && <form
           onSubmit={(e) => { e.preventDefault(); if (name.trim()) create.mutate(); }}
-          className="flex items-center gap-1.5"
+          className="flex min-w-0 max-w-full items-center gap-1.5"
         >
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="New pool name"
-            className="px-2 py-1 text-xs border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900 w-32 sm:w-40"
+            className="px-2 py-1 text-xs border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900 min-w-0 w-32 sm:w-40"
           />
           <button type="submit" disabled={!name.trim() || create.isPending} className="inline-flex items-center gap-1 rounded bg-cobble-600 hover:bg-cobble-700 text-white px-2 py-1 text-xs disabled:opacity-50">
             <Plus size={12} /> Add

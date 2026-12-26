@@ -32,6 +32,7 @@ export interface DetectorContext {
   /** The device's configured camera URL — a URL an external frame-scorer can
    *  fetch itself (Obico `img=`). Null when none is set. */
   cameraUrl: string | null;
+  frameHeaders?: (frame: Buffer) => Promise<Record<string, string>>;
   /** The remote camera id this device maps to inside a camera-watcher service. */
   cameraId: string | null;
   /** The external detector connection (base URL + token), for manifest packages. */

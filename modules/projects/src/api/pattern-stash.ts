@@ -7,6 +7,7 @@
 // table count, so a hand-built "My yarn" table matches as well as the Yarn
 // bundle's. Retired records and opened units are left out by the resolver.
 
+import { freeFor, ownerOfFields } from "@cobblr/platform-contract/stock-free";
 import { platform } from "@cobblr/platform-contract";
 import { millimetres, type StashNotion, type StashTool, type StashYarn } from "./pattern-match.js";
 
@@ -51,15 +52,16 @@ export async function readStash(orgId: string): Promise<Stash> {
       for (const e of page.items) {
         seen++;
         const f = e.fields ?? {};
+        if (ownerOfFields(f)) continue;
         const md = ((f.metadata ?? {}) as Record<string, unknown>) || {};
         const notion = str(md.notion_type);
         if (notion) {
-          notions.push({ id: e.id, name: e.title, notion, size_mm: millimetres(str(md.notion_size)), qty: num(f.available_qty) ?? num(f.qty) ?? 0 });
+          notions.push({ id: e.id, name: e.title, notion, size_mm: millimetres(str(md.notion_size)), qty: freeFor(f) });
           continue;
         }
         const gauge = str(md.hook_gauge);
         if (gauge) {
-          tools.push({ id: e.id, name: e.title, size_mm: millimetres(gauge), qty: num(f.available_qty) ?? num(f.qty) ?? 0 });
+          tools.push({ id: e.id, name: e.title, size_mm: millimetres(gauge), qty: freeFor(f) });
           continue;
         }
         const isYarn = md.weight_class != null || md.fiber != null || md.colorway != null || md.length_per_skein != null || f.instance === "yarn";
@@ -74,7 +76,7 @@ export async function readStash(orgId: string): Promise<Stash> {
           color: color && !color.startsWith("#") ? color : null,
           weight: str(md.weight_class),
           fiber: str(md.fiber),
-          free_units: num(f.available_qty) ?? num(f.qty) ?? 0,
+          free_units: freeFor(f),
           unit: str(f.unit),
           unit_length_m: num(md.length_per_skein) ?? num(md.capacity),
           partials_m: (remaining?.open ?? []).map((a) => Number(a.value)).filter((v) => v > 0),

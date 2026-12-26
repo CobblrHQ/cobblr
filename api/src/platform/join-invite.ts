@@ -203,6 +203,7 @@ export async function joinThroughInvite(
       // commit and finds them in, so it never counts a second use of a capped link.
       const joined = await trx.insertInto("org_memberships").values({ user_id: userId, org_id: invite.org_id, role: invite.role }).onConflict((oc) => oc.columns(["user_id", "org_id"]).doNothing()).returning("user_id").executeTakeFirst();
       if (!joined) return null;
+      // SECOND-CONNECTION: KNOWN: the pace refusal pauses and notifies through the server pool; it needs a committed pause intent before notification.
       const claimed = await claimJoinUse(invite.id, trx);
       if (!claimed.ok) {
         await trx.deleteFrom("org_memberships").where("user_id", "=", userId).where("org_id", "=", invite.org_id).execute();

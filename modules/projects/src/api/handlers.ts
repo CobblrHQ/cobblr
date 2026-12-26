@@ -1,3 +1,4 @@
+import { withTaskDeletion } from "./delete-project.js";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 // Action handlers + entity-kind resolvers. Registered at module
 // load via api/index.ts's side-effect call.
@@ -24,8 +25,22 @@ export function registerProjectsHandlers(): void {
   registerUndos();
   if (registered) return;
   registered = true;
-  registerRowHistoryWriter("projects:project", "projects_projects");
-  registerRowHistoryWriter("projects:task", "projects_tasks");
+  registerRowHistoryWriter("projects:project", "projects_projects", {
+    // A project deleted with its tasks gets them back as they were; one deleted
+    // with its tasks kept gets them back in it, no longer marked as left behind.
+    reinsertCleared: true,
+    runRestore: (orgId, restore) => withTaskDeletion(orgId, restore),
+    // A task somebody deleted on its own since stays deleted: it has its own retained deletion.
+    filterReinsert: async (orgId, rows) => {
+      const ids = rows.filter((r) => r.table === "projects_tasks").map((r) => String(r.row.id));
+      const gone = new Set(await platform().deletedRecords.retainedIds(orgId, "projects:task", ids));
+      return rows.filter((r) => r.table !== "projects_tasks" || !gone.has(String(r.row.id)));
+    },
+
+  });
+  registerRowHistoryWriter("projects:task", "projects_tasks", {
+    runDelete: (orgId, _id, remove) => withTaskDeletion(orgId, remove),
+  });
   registerPatternNeedsShare();
 
   // Entity-kind resolvers ─────────────────────────────────────────
@@ -41,6 +56,11 @@ export function registerProjectsHandlers(): void {
       if (!row) return null;
       return toResolvedProject(row);
     },
+    async (orgId, ids) => {
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<ProjectsDB>;
+      const rows = ids.length ? await db.selectFrom("projects_projects").selectAll().where("id", "in", ids).execute() : [];
+      return new Map(rows.map((row) => [row.id, toResolvedProject(row)]));
+    },
   );
 
   platform().entities.registerResolver(
@@ -54,6 +74,12 @@ export function registerProjectsHandlers(): void {
         .executeTakeFirst();
       if (!row) return null;
       return toResolvedTask(row, (await waitsOf(orgId, db, [row.id])).get(row.id));
+    },
+    async (orgId, ids) => {
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<ProjectsDB>;
+      const rows = ids.length ? await db.selectFrom("projects_tasks").selectAll().where("id", "in", ids).execute() : [];
+      const waits = await waitsOf(orgId, db, rows.map((row) => row.id));
+      return new Map(rows.map((row) => [row.id, toResolvedTask(row, waits.get(row.id))]));
     },
   );
 

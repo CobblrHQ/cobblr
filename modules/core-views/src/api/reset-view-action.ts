@@ -9,7 +9,7 @@ export function registerResetViewAction(): void {
   platform().actions.registerHandler("core-views.reset-view", async (ctx) => {
     const args = (ctx.args ?? {}) as Record<string, unknown>;
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreViewsDB>;
-    const view = await findVisibleView(db, ctx.userId, typeof args.view === "string" ? args.view : "");
+    const view = await findVisibleView(db, ctx.orgId, ctx.userId, typeof args.view === "string" ? args.view : "");
     if ("error" in view) return { ok: false, error: view.error };
     const out = await resetViewToBundle(db, view);
     if (!out.ok) return { ok: false, error: out.error };

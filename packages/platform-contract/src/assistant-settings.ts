@@ -10,7 +10,7 @@
 // decision made here, one row, and the api's registry (assistant-setting-
 // requests.ts) must give it an `apply` or the types refuse to compile.
 
-export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels"] as const;
+export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "registered-change"] as const;
 export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
 
 export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
@@ -19,6 +19,11 @@ export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
 
 /** What the owner reads about each setting an assistant may ask for. */
 export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; asks: (who: string, args: unknown) => string; alreadyOn: string }> = {
+  "registered-change": {
+    label: "Workspace change",
+    asks: (_who, args) => String((args as { summary?: unknown } | null)?.summary ?? "A workspace change"),
+    alreadyOn: "That change is already in place.",
+  },
   "may-start-prints": {
     label: "May start prints when I tell it to",
     asks: (who) => `${who} asks to be allowed to start prints when you tell it to.`,
@@ -58,4 +63,16 @@ export const SETTING_WORDS_NEEDED =
 export function waitingSettingSentence(ids: Array<{ id: string; setting: string; expires_at: string }>, group: string | null): string {
   const list = ids.map((r) => `${r.setting} (request ${r.id}, lapses ${r.expires_at})`).join("; ");
   return `Waiting for the owner to approve in Cobblr: ${list}${group ? ` [group ${group}]` : ""}. Nothing changes until they do. Do not ask again to push it; read the outcome with ${READ_REQUESTS_ACTION}.`;
+}
+
+export interface SettingChangeProvider {
+  prepare(orgId: string, args: SettingArgs): Promise<{ ok: true; args: SettingArgs; subject: string } | { ok: false; code: string; message: string }>;
+  apply(orgId: string, userId: string, args: SettingArgs): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
+}
+const changeProviders = new Map<string, SettingChangeProvider>();
+export function registerSettingChangeProvider(id: string, provider: SettingChangeProvider): void {
+  changeProviders.set(id, provider);
+}
+export function settingChangeProvider(args: SettingArgs | null): SettingChangeProvider | undefined {
+  return typeof args?.provider === "string" ? changeProviders.get(args.provider) : undefined;
 }

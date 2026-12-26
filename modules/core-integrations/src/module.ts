@@ -18,7 +18,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-integrations",
-  version: "0.3.0",
+  version: "0.4.0",
   displayName: "Integrations",
   description:
     "Connect your workspace to Slack, Discord, email and other services, sending and receiving updates as things happen.",
@@ -184,6 +184,8 @@ export default defineModule({
         scope: "workspace",
         invokeHandler: "core-integrations.show-discord-servers",
         userInvokable: true,
+        effect: "none",
+        undoable: false,
         argsSchema: {},
       },
       {

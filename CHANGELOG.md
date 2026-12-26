@@ -2,13 +2,52 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-26
+
+### Security
+- Self-hosted server operators can limit which workspaces use their Claude helper. Abandoned requests now stop spending the plan, an empty pairing secret repairs itself, schema answers get JSON cleanup and one repair attempt, and the helper's temporary storage is capped at 512 MB.
+- Public report links, board sections and app blocks stop showing a saved view after its audience is narrowed to roles or made private. Workspace wires also leave restricted views out.
+- Private app blocks, pages, sources and unshared list names are removed before a viewer receives them. Viewer access to shared private lists now stops at the list or record, keeping nested previews and files closed. Material outlook respects stock ownership, physical reservation limits and purchases kept only as records. Large forecasts explain their limits, broken recipes show Unknown, and phone shop menus scroll to their last entry. Order starts and Undo batch their reads across lines. Viewer lists page through every record without counting private apps.
+- Viewer schedule and floor reads kept their operational grouping while filtering connection secrets and private fields. The closed request allowlist stayed unchanged.
+
+### Features
+- Deleting a project that has open tasks now asks whether to delete them too or keep them in your task list, the list and record menu share a cancellable choice, one Undo brings back the saved tasks without overwriting later edits, and the task list tells you when it is cut short and can be read to its end.
+- Set up a Discord channel and print updates for every printer with one approval.
+- Viewers now see shop pages they can open, with no editing controls or refused background reads.
+- Shop viewers can sign out, switch workspaces and read enabled shop pages and wall apps.
+- Sales settings gained Set aside with Undo for waiting orders. Checking again rereads corrected source orders, and a document renewal can be confirmed again after Undo finishes.
+
+### Fixes
+- Paste checks, reel scans, placement steps and oven completion released their database connection while checking the station and materials. Concurrent edits repeat those checks before saving.
+- Cancelled board batches release reservations before saying cancelled. Interrupted assembly steps, shared-item answers, serial allocations, kiln results and filed renewals recover their saved deliveries without repeating stock changes or physical Start. Undo can cancel a waiting renewal. Damaged intake orders wait with their visible error while later orders and pages continue.
+- An outside failure detector can identify the printer, print, layer and capture time of a picture uploaded from the shared camera feed. Unknown details are left out rather than guessed.
+- The assistant can list linked Discord servers without asking a person to run the read in the app. Changes to Discord channels still require confirmation.
+- An owner or admin can ask the assistant for the Bambu sign-in page without being sent to find it themselves. Passwords and verification codes stay on that page.
+- Board preparation, serial allocation, document renewal and offer transfers release their database connection before delivering work to another module. Interrupted deliveries retain their intended operation and reuse the original stock record, private document or offered copy when retried.
+- Shop intake and kiln finishing release their transaction before delivery and keep progress for a retry. A paced join link saves its pause notice with the pause, then delivers it through the durable queue.
+- Pattern stash matches now count free stock across places and reservations for yarn, tools and notions. Material held for someone else or owned by a customer is no longer offered as yours to use.
+- Board kit reservation, stock creation, placement preparation, inspection finishing and oven profile sending release the workspace connection before delivery. Interrupted steps retain their request and recover the same stock identity instead of creating competing output records. Inventory keeps an atomic creation receipt for keyed stock deliveries.
+- Health reports no longer count workspaces still being set up or missing optional device connections as failed automatic stock reads. Unfinished setup becomes eligible after ten minutes so real failures remain visible.
+
 ## 2026-12-25
 
 ### Security
 - Text from an email that Cobblr recognises as a personal document is no longer kept as a note in the shared scan inbox. The reply says where you can add it yourself.
+- Model imports keep files in the chosen table. Downloads stop at the size limit, and malformed file addresses leave readable page facts available. Shopping replacement preserves the previous request when withdrawal fails.
+- An assistant with read access can now report service schedules that cannot come due. Its grant permits only that read in the connected workspace; changing or deleting a schedule still requires its own permission.
+- Added a shop viewer role that reads operational data and cannot change anything, even through old grants or Undo. Money and personal details stay hidden unless the owner opens them separately.
+- Printer starts require current permission after transfer. Slicer submissions and their queued jobs are saved together. Slicer starts use the shared bed state and require a person's first confirmation. A recorded finished print no longer blocks a start after its bed was cleared, including printers that keep displaying completion without a run identity.
+- Printed added fields follow the viewer's capabilities. Scans count each operation once, require exact identifiers for automatic entry, and ask for a choice when several receiving lines match. Undo preserves later layout changes. Previews stay with the selected record and workspace, and saved sales PDFs include permitted added fields.
 
 ### Features
+- Unfinished scans return to the inbox after their filing claim ages, and retrying a record creation resumes the same record. Spreadsheet entries stay in their named Records collection. Catalog imports save their rows, count and columns together.
 - "Which spool is this?" comes once, when a filament really changes, with every waiting slot in one message
+- Open jobs now have a material outlook showing the first shortage, the job that waits, and what is already on its way. Undated jobs and deliveries stay explicitly undated. Late deliveries do not cover shortages, and missing materials or unavailable delivery information leave the other forecast rows visible. Recipe and material reads are batched across jobs. Arrival dates follow the reader's calendar, or the workspace calendar for background reads.
+- Imports showed separate added, updated and unchanged totals. Moving a record kept its linked documents and sent messages with it. Bambu sign-in notices and unlinked printers appeared at the top of collection floors too.
+- Accepted orders gained Start work for all remaining lines, with clear refusals, repeat-safe jobs and an Undo that leaves other work alone. Assignment and clock pickers now share one People roster with sign-in, clock-only and departed status.
+
+### Improvements
+- Tool budgets include chat scripts, fabrication controls wrap with large text, repeated imports explain unchanged rows, broken schedules say what needs attention, sales figures name unusable lines, and backup restores reject damaged entries before changing a workspace.
 
 ### Fixes
 - On Bambu printers, a start counts only once the printer shows the job, a heat or move the printer refused is not called done, a cancelled print reads cancelled, a finished plate needs clearing before the next start, and a change to one AMS slot no longer hides the others. P1 and A1 printers show no chamber temperature.
@@ -16,6 +55,9 @@ User-facing changes, newest first. Dates are release dates.
 - The AI page says when a job would leave your own machines. If a job starts on your local AI and a cloud one is next in line, the job's row names where your data would go when the local one is down. One press keeps that job on your own AI only. Under This month it also counts how many of Cobb's changes were confirmed, refused, made on his own or undone.
 - Cobb asks before a change that sets off a message. With Changes on Auto, an edit applied by itself because it can be undone, even when one of your automations then messaged someone or started a machine because of it. Such a change now waits for your Confirm, and the card names the automation.
 - A Bambu print that was started at the printer and finished while Cobblr was off now keeps its bed marked as needing clearing, so the next queued print is not sent onto the finished part.
+- Comments hidden by older collection moves returned in one thread with newer replies, follows and read marks intact. Older document, message, vault file and bench references also followed records whose current collection could be proved.
+- Restored workspaces are checked again by every API. Purchase and import repairs that wait for a restart remain eligible after that restart. Inventory upgrades release their schema lock before filling and indexing search text, so existing parts remain readable. Pending local repair saves and visits finish without preserving pre-restore decisions. Slow module lookups keep one scheduled round in flight.
+- Completed prints and jig cycle schedules stopped holding a workspace transaction while updating stock or maintenance. Saving connection routing kept its reads on the same transaction.
 - In the phone app, the Devices page speaks of your phone, and a settings button the app refuses says to update the app.
 
 ## 2026-12-24
@@ -23,6 +65,7 @@ User-facing changes, newest first. Dates are release dates.
 ### Security
 - Passwords, codes and links are answered once and never kept for a repeat, wrong current passwords are limited everywhere one is asked, and some people are asked once to sign out everywhere.
 - Reading uploaded drawings, machine programs and designs is now bounded.
+- A new owner now waits a day before they can set the sign-in of an owner who was there before them, and History says when the notice to another owner could not be sent
 
 ### Features
 - A printer's page now keeps a dated list of its changes, when you turn on Changes in 3D Printers.
@@ -57,17 +100,29 @@ User-facing changes, newest first. Dates are release dates.
 - A pause, a stop and the end of a print are recorded when the printer says so, and Cobblr asks how a print ended when its printer did not say
 - Your phone now takes the place of Discord direct messages once notifications are on, and you can ask for both
 - Self-hosted Cobblr can use your own Claude subscription as its AI, through an optional extra container that is off unless you start it
+- The workspace owner can hand a stored code or key to something outside Cobblr under Configuration, Secret hand-off: an assistant asks, you approve, and it leaves only encrypted to a key you added
+- Print straight from your slicer: add Cobblr as an OctoPrint server in OrcaSlicer, PrusaSlicer or Cura, then Upload, or Upload and print.
+- A saved view works as a report: open it and press Report to download it as Excel, choose which roles it is for, or have it sent to you every day, week or month.
 - A connected Spoolman now keeps spool weights current by itself, and the Filament list says when they may be old.
+- Each role can have its own field names, you can lay out your printed quote, purchase order, packing slip, certificate and traveler, and order lines can be entered and received by keyboard or barcode scanner.
 
 ### Improvements
+- A service schedule that can no longer come due now says so. If the thing it was for was deleted, or it stopped counting the hours or miles the schedule follows, you see it at the top of the Maintenance page, on the record and in Needs you, and you can remove it from there. Setting a schedule or logging a service on something that isn't there is refused, and the message says what is missing.
 - Choose whether an assistant you connect may only look. Where you make its token (Connect an AI assistant), "Look only" now sits beside "Look and make changes". The page says which one the token has, and that the token decides it, not the Changes setting in the chat. On a server opened over plain http, the notifications page now says it needs https instead of sending you to another browser.
 - A Claude or OpenAI key added without naming a model is now tested with a model it really has. It used to be told that its model does not exist, and a connection saved that way is tested again by itself after the update.
+- Importing a file you imported before now tells you how many rows were new, changed and unchanged. Rows that are the same are left alone, and a file with nothing new adds no line to your history.
+- A sales figure that leaves out a line whose stored number can't be right now says so beside it, on the order, its card, the month, who owes you and Home. The page says how many lines Export for accountant leaves out before you download it, that file and Export CSV name the line, and a quote or invoice is not made until you correct it.
 
 ### Fixes
+- A backup file that was damaged after it was made is now refused with a message that says so, before anything in the workspace changes
 - A Duet on RepRapFirmware 3.6 is read again: it showed as unknown with no temperatures and failed its connection test.
+- Restoring a large backup no longer slows to minutes when other people are using the server at the same time
+- A request sent just as a busy server closed an idle connection could be lost and show as a failed save; the server now keeps the connection and answers it
 - A scan is only offered a list your workspace has. Some scans offered to add to a list from an app that was never turned on, such as Components, and adding them failed. Those scans now go to a list you have, or offer to turn the app on, and scans already waiting correct themselves after the update. When adding a scan fails, its card says why
 - The right AI is used at once when the first key was wrong, a connected AI that is switched off is named with a button to turn it on, and a key pasted into another provider's form is recognised and not sent
+- Putting places, scan rules or a form's fields in order while someone else deletes one of them no longer saves half the order. Nothing moves, and the message says which one is missing.
 - A connection that fails names the real reason. Typing `localhost` for a printer, a Spoolman or an Ollama now says, as you type, that it means the container the app runs in, and shows the address that would work. A printer that refuses its API key is no longer called unreachable. A Spoolman is only connected once it has answered. An AI account with no credit left says so and links its billing page, instead of telling you to wait.
+- With your phone's text set large, the machine managers page no longer slides sideways: the Discord channel buttons in Print updates move under their heading and wrap. A machine manager, a queued job, a production run and the bars that act on several jobs or printers at once keep their name readable and put their buttons on a second line when they need one. The Print next list and the printers waiting to be linked do the same. On a phone, the list for adding machines to a pool now stays on the screen. The box for a new pool, the printer picker on a waiting job and the conditions in a print update rule stay on it too.
 - A photo search the web turned away says so instead of "no images found", leaves a machine's "#2" out, and never sets another model's picture (a Simple Metal for a Simple Pro)
 - A stock card on a phone takes two lines, not a quarter of the screen. An item with a name, a quantity and a minimum is now its name and one line of figures. Empty places, categories and minimums take no space, "avail" shows only when it differs from the quantity, and "low" sits on the name's line. Every control on the list is a 44 px target.
 
@@ -86,23 +141,29 @@ User-facing changes, newest first. Dates are release dates.
 
 ### Features
 - When your assistant tries to start a print and only the bed stands in the way, you now get one card, "Is the bed clear?", with Bed is clear, start it and Not now, and one press starts exactly that file.
+- A book, film or anything else in a Records collection can now be marked sold, given away or thrown out, and brought back, instead of only deleted.
 - Your assistant can upload a photo and undo it, record stock use and undo it, hand a file over a one-use address without it passing through the chat, and every action it cannot run now carries a written reason.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
 - Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
 - Sign-up asks home or shop and the workspace matches; Where is it? says where; a typed count is the quantity
+- Connect Manyfold as a library: your 3D models are found for your projects and Models, open in Manyfold, and can be copied in.
 - Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
+- Keep your 3D models in a Models table: one dropped zip is one model, named from its 3MF, and a MakerWorld print on a Bambu can be kept as a model.
+- Save a model from its link: paste a model page address on Models and keep it with its name, credit, license, pictures and link.
 
 ### Improvements
 - Claude connections now offer Opus 5.6, Sonnet 5.6 and Fable 5.2, with their prices in the AI log. Haiku stays on 5.5. Sonnet 4.5 and Opus 4.5 are no longer suggested, because Anthropic is retiring them.
 - A print task in a project, linked to a printer or a printer pool and to a print file, shows as that printer's planned print and in a Print next list on the farm floor with the file's time, grams and material. Drag the list into your own order, and Queue it makes a queued job without starting anything. The assistant says what to print next, orders the list and queues a print.
 
 ### Fixes
+- A catalog CSV from Excel or a European locale now imports: a repeated id keeps its last row, a byte-order mark and semicolons are understood, and a failed import leaves the catalog as it was.
 - A printer that does not answer is no longer treated as free. A print that was sent with no reply keeps its bed marked as printing until you choose "It is printing" or "It did not start".
 - Tapping a notification that asks you a question now opens that question, with Delete it and Keep it on the page, and a question already answered or withdrawn opens a page saying what happened. Asking twice for the same record keeps one card, and answering settles every card for it.
 - Your assistant can tell your own photo from a web or catalog picture on a record, and an acrylic and a wooden version of the same thing no longer share a picture
 - An assistant can file an opened spool: a list's own State field is checked against its own choices, a list can be named the way its page names it ("Spools"), and a spool is never mistaken for another maker's filament type.
 - Automations say what happened: one that has nothing to do no longer holds a purchase receipt open, a refused or crashed run shows as failed on the wires page (and one that found nothing to do says so), one failing record no longer skips the rest, and a condition that cannot be read stops the automation instead of running it on everything. The dashboard's needs-you list reads every record and says which part it could not read, a connection past its monthly AI budget is no longer asked, the run-out date of an item you only ever buy now counts down, and a long background job is no longer run twice.
 - Scheduled backups now keep their promises: the folder destination refuses a folder an update would erase, retention deletes only what that destination uploaded, a backup that cannot read a file fails and names it, and a failed or late backup is retried and told to the workspace's owners.
+- Searching a large parts list reads an index instead of every part, a pause of a few seconds no longer makes the next click slow, opening a big records, assets, builds or machines list is faster, and a restart no longer reopens every workspace to check repairs that already finished.
 - Money and dates read right everywhere: Purchases spend no longer counts cancelled or unbought orders, an invoice with tax can be paid in full and the tax appears in the totals and the accountant's file, the stock worth tile never adds currencies as one amount, a price under a cent keeps its digits, 0,125 reads as an eighth and not 125, a parcel's delivery day and a trend's dates no longer show a day early, and a scan card, a label, a discard, an Undo or a public page no longer says it worked when the call failed.
 - A question your assistant leaves you (a delete, a print, a setting) now has one answer: a newer ask for the same printer replaces the older, answering one copy closes the others, a record deleted another way closes its card, and pressing an old copy says what was already decided instead of leaving a live button.
 - Stock changes in one safe way: restocking half a kilo keeps the lot about to expire, a count set while someone else uses stock no longer overwrites it, a move between two places can no longer make or lose stock, and Undo takes back only its own change. A build, a cancel, a return and a taken-back receipt are each saved before their stock is touched, so a restart finishes or releases them and never repeats them. Splitting a lot and typing a count into a record now use the same path, and removing an added line takes its stock back

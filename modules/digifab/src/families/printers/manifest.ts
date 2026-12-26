@@ -185,6 +185,40 @@ export const printersManifest: FamilyManifest = {
       },
     },
     {
+      part: "printers", group: "make", id: "digifab:propose-discord-printer-channels",
+      // Asking stores a proposal; the person gate applies the workspace change.
+      changes: "records", effect: "signal",
+      // ADMIN-ONLY: posting workshop pictures needs the connection manager's approval.
+      runBy: "admin", scope: "workspace",
+      // UI-SCREEN: /digifab
+      label: "Set up a channel for every printer",
+      description: "Propose one approval for printer channels in a linked Discord server category, with standard updates or a copy of a rule. Nothing is made before approval. Later printers can be included. Undo stops updates and keeps channels.",
+      examples: ["give every printer a Discord channel and standard updates"],
+      invokeHandler: "digifab.propose-discord-printer-channels", userInvokable: true, undoable: false,
+      argsSchema: {
+        server: { type: "text", label: "Linked Discord server name or id", required: true },
+        category: { type: "text", label: "Category name or Discord id", required: true },
+        printers: { type: "text", label: "Which printers: all, or a list of their names or connection:device keys" },
+        copy_rule: { type: "text", label: "Copy updates from this rule id" },
+        every: { type: "number", label: "Post progress every (default 10)" },
+        unit: { type: "text", label: "percent, minutes or layers (default percent)" },
+        photo: { type: "boolean", label: "Pictures where a camera is available" },
+        future: { type: "boolean", label: "Include printers linked later" },
+        words: { type: "text", label: "The owner's request, quoted", required: true },
+      },
+    },
+    {
+      part: "printers", group: "make", id: "digifab:pause-discord-printer-channels",
+      changes: "workspace",
+      // ADMIN-ONLY: same connection-management permission as setting up the updates.
+      runBy: "admin", scope: "workspace",
+      // UI-SCREEN: /digifab
+      label: "Switch printer channels off", description: "Switch off this destination and its update rules. Discord channels and their history stay.",
+      examples: ["stop those printer channel updates"],
+      invokeHandler: "digifab.pause-discord-printer-channels", userInvokable: true, undoable: false,
+      argsSchema: { destination: { type: "text", label: "Destination id", required: true } },
+    },
+    {
       part: "printers",
       group: "make",
       // UI-SCREEN: /digifab

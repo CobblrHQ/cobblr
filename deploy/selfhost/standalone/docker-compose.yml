@@ -26,6 +26,13 @@ services:
     # segment". 1 GB covers several thousand workspaces plus the parallel
     # peak; it is a ceiling, not an allocation.
     shm_size: "1gb"
+    # Room for the workspaces a server is meant to hold. Stock Postgres allows 100
+    # connections; the api sizes its workspace pools to that and, with two apis
+    # overlapping in an update, serves about six workspaces at once before it
+    # evicts one (PERF-01). 300 gives about twenty-seven per api. Postgres takes
+    # the memory only as connections open: plan on 2 GB free for the database at
+    # full use (shared_buffers 256 MB plus roughly 6 MB a busy connection).
+    command: ["postgres", "-c", "max_connections=300", "-c", "shared_buffers=256MB"]
     image: ghcr.io/cobblrhq/cobblr-db:${COBBLR_VERSION:-latest}
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-cobblr}

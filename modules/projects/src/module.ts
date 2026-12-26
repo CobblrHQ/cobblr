@@ -12,7 +12,7 @@ import { ENERGIES, PRIORITIES, PROJECT_STATUSES, TASK_STATUSES } from "./vocab.j
 
 export default defineModule({
   name: "projects",
-  version: "0.5.0",
+  version: "0.5.1",
   displayName: "Projects",
   description:
     "Projects and their tasks, with what each task is waiting for.",
@@ -172,6 +172,30 @@ export default defineModule({
         scope: "workspace" as const,
         invokeHandler: "projects.unblock",
         argsSchema: { dependency_id: { label: "Id of the dependency to remove", type: "text", required: true } },
+      },
+      {
+        group: "plan",
+        // UI-SCREEN: /projects (the list's Delete asks the same question, and the project page's record menu runs the delete route)
+        id: "projects:delete-project",
+        changes: "records",
+        runBy: "member",
+        examples: ["delete this project", "get rid of that project and its tasks", "delete the project but keep its tasks"],
+        label: "Delete a project",
+        description:
+          "Delete this project. If it has open tasks, say what happens to them: `tasks` is delete (they go with it) or keep (they stay in the task list). Without it the delete is refused with the count of open tasks. A person confirms it, and Undo (Recently deleted, 30 days) brings back the project with each task, its status and its order.",
+        icon: "trash-2",
+        appliesTo: { kinds: ["projects:project"] },
+        invokeHandler: "projects.delete-project",
+        argsSchema: {
+          tasks: {
+            label: "What happens to its open tasks",
+            type: "text",
+            choices: [
+              { value: "delete", label: "Delete them with the project" },
+              { value: "keep", label: "Keep them in the task list" },
+            ],
+          },
+        },
       },
       {
         group: "plan",

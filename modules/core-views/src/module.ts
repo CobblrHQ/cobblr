@@ -18,7 +18,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-views",
-  version: "0.5.2",
+  version: "0.7.0",
   displayName: "Views",
   description:
     "Save the ways you like to see a list (filtered, sorted, as a board or a calendar) and come back to them.",
@@ -56,6 +56,9 @@ export default defineModule({
       "core-views.view.created",
       "core-views.view.updated",
       "core-views.view.deleted",
+    ],
+    notifications: [
+      { eventType: "core-views.report.sent", label: "Scheduled reports", description: "A view you asked to have sent to you: its rows, as you may read them." },
     ],
     actions: [
       {
@@ -161,6 +164,65 @@ export default defineModule({
           view: { label: "Which view (its name)", type: "text", required: true },
         },
       },
+      {
+        group: "organise",
+        // UI-SCREEN: /views (a view's Report sheet)
+        id: "core-views:share-view",
+        changes: "records",
+        // ADMIN-ONLY: choosing who a shared view is for is curating it, as the route refuses anyone else
+        runBy: "admin",
+        undoable: true,
+        examples: ["share the late orders view with admins and editors only", "let everyone see the Idle machines board"],
+        label: "Choose who a saved view is for",
+        description: "Say who may open a saved view: everyone, only me, or some roles (owner, admin, editor, operator, member, guest). Owners and admins always see a shared view. Who may read the records themselves does not change. Args: { view, with }.",
+        icon: "users",
+        scope: "workspace",
+        invokeHandler: "core-views.share-view",
+        argsSchema: {
+          view: { label: "Which view (its name)", type: "text", required: true },
+          expected: { label: "The version being undone (Undo only)", type: "text" },
+          with: { label: "everyone, only me, or role names separated by commas", type: "text", required: true },
+        },
+      },
+      {
+        group: "organise",
+        // UI-SCREEN: /views (a view's Report sheet)
+        id: "core-views:schedule-view",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["send me the Open orders view every monday at 7", "stop sending me the stock report"],
+        label: "Send me a view on a schedule",
+        description: "Have a saved view sent to the person asking, as a report, every day, week or month, or stop it (every: off). It goes by the channels they chose for Scheduled reports and holds only what they may read. Args: { view, every: day|week|month|off, on_day?: weekday name, or 1-31 for month, hour?: 0-23, time_zone?: such as America/Chicago }.",
+        icon: "calendar-clock",
+        scope: "workspace",
+        invokeHandler: "core-views.schedule-view",
+        argsSchema: {
+          view: { label: "Which view (its name)", type: "text", required: true },
+          expected: { label: "The schedule being undone (Undo only)", type: "text" },
+          restore_off: { label: "Restore a paused schedule (Undo only)", type: "boolean" },
+          every: { label: "day, week, month or off", type: "text", required: true },
+          on_day: { label: "Which weekday, or day of the month", type: "text" },
+          hour: { label: "Hour, 0 to 23 (default 8)", type: "number" },
+          time_zone: { label: "Time zone (default UTC)", type: "text" },
+        },
+      },
+      {
+        group: "organise",
+        // UI-SCREEN: /views (a view's Report sheet)
+        id: "core-views:send-view",
+        changes: "records",
+        runBy: "member",
+        examples: ["send me the Open orders report now"],
+        label: "Send me a view now",
+        description: "Send a saved view to the person asking, now, as a report. It goes by the channels they chose for Scheduled reports. Args: { view }.",
+        icon: "send",
+        scope: "workspace",
+        invokeHandler: "core-views.send-view",
+        argsSchema: {
+          view: { label: "Which view (its name)", type: "text", required: true },
+        },
+      },
     ],
   },
 
@@ -170,6 +232,9 @@ export default defineModule({
       // What it shows on the dashboard, read in its one request (#6563).
       const { registerViewsDashboardReads } = await import("./dashboard-reads.js");
       registerViewsDashboardReads();
+      // BORN WITH: nothing; a workspace has no schedule until a person makes one.
+      const { registerReportSends } = await import("./send-sweep.js");
+      registerReportSends();
     },
   },
 });

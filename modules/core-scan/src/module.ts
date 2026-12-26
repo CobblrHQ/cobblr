@@ -30,7 +30,7 @@ const actions: ModuleActionInput[] = await Promise.all(
 
 export default defineModule({
   name: "core-scan",
-  version: "0.80.2",
+  version: "0.80.3",
   displayName: "Scan",
   description:
     "Scan a barcode or snap a photo, and get the thing named and ready to file in one tap.",
@@ -133,6 +133,10 @@ export default defineModule({
       registerUnfoundedPlaceSuggestionsHeal();
       // What a waiting row knows about its model reaches the model's other
       // waiting rows (heal-model-facts.ts, PERMANENT RECONCILE, #6013).
+      // A scan claimed by a filing that died before it finished comes
+      // back (heal-stranded-filings.ts, PERMANENT RECONCILE).
+      const { registerStrandedFilingsHeal } = await import("./heal-stranded-filings.js");
+      registerStrandedFilingsHeal();
       const { registerModelFactsHeal } = await import("./heal-model-facts.js");
       registerModelFactsHeal();
       // A row the fit rule lifted to a list it no longer chooses goes back to

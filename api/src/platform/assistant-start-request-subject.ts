@@ -1,6 +1,7 @@
 import { meta } from "../db/meta.js";
 import { START_REQUEST_SUBJECT } from "@cobblr/platform-contract/assistant-start";
 import { SETTING_REQUEST_SUBJECT } from "@cobblr/platform-contract/assistant-settings";
+import { HANDOFF_SUBJECT } from "@cobblr/platform-contract/secret-handoff";
 import { registerNotificationSubject, type Settled } from "./notification-subjects.js";
 
 // assistant-setting-requests.ts hands this its closer when it loads. A static import the other way would pull the
@@ -62,6 +63,30 @@ registerNotificationSubject(SETTING_REQUEST_SUBJECT, async (orgId, ids) => {
       : row.status === "failed" ? row.outcome || "Approved, but the change could not be made."
       : row.outcome && row.status === "expired" ? row.outcome
       : "Expired unanswered. Nothing changed.";
+    settled.set(row.id, { label, at });
+  }
+  return settled;
+});
+
+// And a secret hand-off's: Approve and Decline stay only while it waits.
+registerNotificationSubject(HANDOFF_SUBJECT, async (orgId, ids) => {
+  const rows = await meta
+    .selectFrom("secret_handoffs")
+    .select(["id", "status", "decided_at", "expires_at"])
+    .where("org_id", "=", orgId)
+    .where("id", "in", ids)
+    .execute();
+  const settled = new Map<string, Settled>();
+  for (const row of rows) {
+    const lapsed = row.status === "waiting" && Date.now() > new Date(row.expires_at).getTime();
+    if (row.status === "waiting" && !lapsed) continue;
+    const at = row.decided_at ? new Date(row.decided_at).toISOString() : lapsed ? new Date(row.expires_at).toISOString() : null;
+    const label =
+      row.status === "declined" ? "Declined. Nothing was handed over."
+      : row.status === "approved" ? "Approved. It can be collected once."
+      : row.status === "collected" ? "Approved and collected."
+      : row.status === "lapsed" ? "Approved, not collected in time."
+      : "Expired unanswered. Nothing was handed over.";
     settled.set(row.id, { label, at });
   }
   return settled;

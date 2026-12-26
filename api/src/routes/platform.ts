@@ -39,6 +39,7 @@ import { withTenant } from "../middleware/tenant.js";
 import { readsAsAssistant } from "../auth/reads-as-assistant.js";
 import { actionsOffRouter } from "./platform/actions-off.js";
 import { assistantConnectionsRouter } from "./platform/assistant-connections.js";
+import { secretHandoffRouter } from "./platform/secret-handoff.js";
 import { identityFieldsRouter } from "./platform/identity-fields.js";
 import { setOffRouter } from "./platform/set-off.js";
 import { meta } from "../db/meta.js";
@@ -113,6 +114,7 @@ export const platformOrgRouter = Router({ mergeParams: true });
 platformOrgRouter.use(actionsOffRouter);
 platformOrgRouter.use(setOffRouter);
 platformOrgRouter.use(assistantConnectionsRouter);
+platformOrgRouter.use(secretHandoffRouter);
 platformOrgRouter.use(identityFieldsRouter);
 const allowSecretRead = makeSlidingWindowLimiter(60_000, 20);
 

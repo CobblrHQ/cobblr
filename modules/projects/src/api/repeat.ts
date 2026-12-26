@@ -1,3 +1,4 @@
+import { withProjectTasks } from "./delete-project.js";
 // A repeating task comes round again: finishing it makes the next one, due
 // one interval after this one was due (or, with no due date, after it was
 // done), with the same name, details, assignee and steps, the steps unticked.
@@ -36,9 +37,11 @@ export function repeatOf(v: unknown): RepeatRule | null {
  *  locked while the answer is looked up and made, and the next one names the one
  *  it came from (`occurrence_of`, unique), so there is never a second (#7121). */
 export async function makeNextOccurrence(orgId: string, db: Kysely<ProjectsDB>, taskId: string): Promise<string | null> {
-  const made = await db.transaction().execute(async (trx) => {
+  const home = await db.selectFrom("projects_tasks").select("project_id").where("id", "=", taskId).executeTakeFirst();
+  const made = await withProjectTasks(orgId, [home?.project_id], () => db.transaction().execute(async (trx) => {
     const t = await trx.selectFrom("projects_tasks").selectAll().where("id", "=", taskId).forUpdate().executeTakeFirst();
     if (!t) return null;
+    if (t.project_id !== home?.project_id) return { moved: true as const };
     const rule = repeatOf(t.repeat);
     if (!rule) return null;
     const already = await trx.selectFrom("projects_tasks").select("id").where("occurrence_of", "=", t.id).executeTakeFirst();
@@ -74,8 +77,9 @@ export async function makeNextOccurrence(orgId: string, db: Kysely<ProjectsDB>, 
       .returning(["id"])
       .executeTakeFirstOrThrow();
     return { id: next.id, created: true as const, from: t.id };
-  });
+  }));
   if (!made) return null;
+  if ("moved" in made) return makeNextOccurrence(orgId, db, taskId);
   if (made.created) platform().events.emit("projects.task.created", { orgId, taskId: made.id, repeatOf: made.from });
   return made.id;
 }

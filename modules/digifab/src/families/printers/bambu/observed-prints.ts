@@ -28,6 +28,27 @@ const oncePerPrinter = <T>(db: Kysely<DigifabDB>, connId: string, serial: string
     return work(trx);
   });
 
+/** The start of the finished print each printer was last judged on, so a printer that sits on it for days is asked about once. */
+const judged = new Map<string, number>();
+export const forgetJudgedFinishes = (): void => judged.clear();
+
+/** Is the finished print this printer shows one nobody recorded: it began after the last end on record here, and no print of
+ *  Cobblr's is still open on it? Without a start time only a printer never seen before can be told. */
+async function finishedUnseen(db: Kysely<DigifabDB>, connId: string, serial: string, t: ObservedTransition, now: Date): Promise<boolean> {
+  if (!t.gcodeStartedAt) return t.prev === undefined;
+  const began = t.gcodeStartedAt.getTime();
+  const key = `${connId}:${serial}`;
+  // A start that is still to come is a printer with a wrong clock: nothing can be read from it.
+  if (began > now.getTime() || judged.get(key) === began) return false;
+  const jobs = await db.selectFrom("digifab_jobs").select(["status", "updated_at"]).where("connection_id", "=", connId).where("target_device", "=", serial).orderBy("updated_at", "desc").limit(50).execute();
+  const { occupiesDevice } = await import("../../../jobs-core.js");
+  if (jobs.some((j) => occupiesDevice(j.status))) return false;
+  const last = await db.selectFrom("digifab_observed_prints").select("ended_at").where("connection_id", "=", connId).where("serial", "=", serial).where("ended_at", "is not", null).orderBy("ended_at", "desc").limit(1).executeTakeFirst();
+  const ends = [last?.ended_at, jobs[0]?.updated_at].flatMap((d) => (d ? [new Date(d).getTime()] : []));
+  judged.set(key, began);
+  return ends.every((end) => began > end);
+}
+
 /** What one printer report did to the observed prints: "started", "ended", or nothing. */
 export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, t: ObservedTransition): Promise<"started" | "ended" | null> {
   const { prev, newState, file } = t;
@@ -81,11 +102,10 @@ export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: str
     }
     await noteObservedEnd(db, orgId, connId, serial, endedId, t.start?.at ?? null, howOf(newState));
     return "ended";
-  } else if (t.prev === undefined && ENDS.includes(newState) && t.file) {
-    // BACKFILL: we connected to a printer ALREADY sitting on a finished print —
-    // it completed while the pump was down, or before observed-capture shipped.
-    // Record it once, deduped by Bambu's print start time (or a 12h window when
-    // it's absent) so a pump restart doesn't re-log the same print.
+  } else if (ENDS.includes(newState) && t.file && (await finishedUnseen(db, connId, serial, t, new Date()))) {
+    // The printer sits on a finished print nobody saw run: it was started and ended while Cobblr was away or the line to the
+    // printer was down. What the printer was last seen in does not matter (it was often sitting on an older finished print), only
+    // that this print began after the last one on record. Recorded once, by its start time, or within 12 h when it gives none.
     const startedAt = t.gcodeStartedAt;
     const backfilled = await oncePerPrinter(db, connId, serial, async (trx) => {
       let q = trx.selectFrom("digifab_observed_prints").select("id").where("connection_id", "=", connId).where("serial", "=", serial);
@@ -98,7 +118,7 @@ export async function recordObservedTransition(db: Kysely<DigifabDB>, orgId: str
         .returning("id")
         .executeTakeFirstOrThrow();
     }).catch((e) => { console.warn(`[digifab] backfill insert failed (${serial}):`, (e as Error).message); return undefined; });
-    if (backfilled !== null) await noteObservedEnd(db, orgId, connId, serial, backfilled?.id, startedAt, howOf(newState));
+    if (backfilled !== null) await noteObservedEnd(db, orgId, connId, serial, backfilled?.id, startedAt, howOf(newState), { autoClear: false });
   }
   return null;
 }

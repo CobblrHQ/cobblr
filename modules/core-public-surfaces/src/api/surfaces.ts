@@ -138,6 +138,7 @@ surfacesRouter.post(
     // link with no working address (#9071).
     const row = await db.transaction().execute(async (trx) => {
       const moved = await trx.updateTable("core_public_surfaces_surfaces").set({ token, updated_at: new Date() }).where("id", "=", old.id).returningAll().executeTakeFirstOrThrow();
+      // SECOND-CONNECTION: The token lookup transaction uses the separate server pool, never this workspace pool; its atomic swap must precede the workspace commit.
       await metaDb().transaction().execute(async (m) => {
         await m.deleteFrom("public_surface_tokens").where("token", "=", old.token).execute();
         // check-then-insert: the key is a random public token minted here

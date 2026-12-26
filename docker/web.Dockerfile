@@ -93,6 +93,13 @@ RUN mkdir -p /app/web/dist/sandboxed && \
       fi; \
     done
 
+# The source maps are for whoever debugs a build, not for the machine that
+# serves it: nginx served them and a self-hoster pulled and stored them
+# (PERF-10). They move out of dist here, keeping their paths, to /app/web-maps
+# in this stage; the runtime stage copies dist only, and the size budget fails
+# an image with a .map in it. The first-load budget reads the maps before this.
+RUN cd /app/web/dist && find . -name '*.map' | while read -r f; do mkdir -p "/app/web-maps/$(dirname "$f")" && mv "$f" "/app/web-maps/$f"; done
+
 # ─── runtime ─────────────────────────────────────────────────────────
 FROM nginx:1.27-alpine AS runtime
 

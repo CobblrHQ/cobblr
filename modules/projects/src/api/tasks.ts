@@ -1,3 +1,4 @@
+import { withProjectTasks, withTaskDeletion } from "./delete-project.js";
 // /tasks — full CRUD + the dependency sub-collection + a
 // "what's next" picker. Status transitions go through PATCH so
 // completed_at can be stamped server-side.
@@ -62,8 +63,21 @@ const TASK_NATIVE_KEYS = new Set(Object.keys(TaskCreate.shape));
 const TASK_EDIT_KEYS = new Set([...TASK_NATIVE_KEYS].filter((k) => k !== "position"));
 const TaskUpdate = TaskCreate.omit({ position: true }).partial();
 
+/** Where the next page of the task list starts: an opaque number, so a caller
+ *  reads on by handing back `next_cursor` and never counts anything itself. */
+const PageCursor = z.string().regex(/^p\d{1,9}$/, "not a page cursor");
+
 const ListQuery = z.object({
   project_id: z.string().uuid().optional(),
+  /** ?open_project=1: only tasks that belong to a project still being worked
+   *  (not done, not given up). A task whose project was deleted, or that never
+   *  had one, is not work in hand of any project. */
+  open_project: z.enum(["0", "1"]).optional(),
+  /** ?no_project=1: tasks that belong to no project. Those a deleted project
+   *  left long ago cannot be told from a home list's, so they are found here
+   *  and chosen by a person; nothing guesses. */
+  no_project: z.enum(["0", "1"]).optional(),
+  cursor: PageCursor.optional(),
   status: z.enum(TASK_STATUSES).optional(),
   energy: z.enum(ENERGIES).optional(),
   // ?blocked=1 returns only tasks with at least one unsatisfied dep.
@@ -71,7 +85,7 @@ const ListQuery = z.object({
   assignee: z.union([z.literal("me"), z.string().uuid()]).optional(),
   blocked: z.enum(["0", "1"]).optional(),
   limit: z.coerce.number().int().min(1).max(200).default(100),
-});
+}).strict();
 
 const DependencyCreate = z.object({
   depends_on_task_id: optionalUuid(),
@@ -92,49 +106,74 @@ tasksRouter.get("/dashboard", asyncHandler(async (req, res) => {
 tasksRouter.get(
   "/",
   asyncHandler(async (req, res) => {
+    // An unknown name (`offset`, a typo) is refused with its name, never
+    // dropped: page 2 asked by a parameter nobody reads is page 1 again.
     const parsed = ListQuery.safeParse(req.query);
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
-    let q = db
-      .selectFrom("projects_tasks as t")
-      .leftJoin("projects_projects as p", "p.id", "t.project_id")
-      .select([
-        "t.id", "t.project_id", "t.title", "t.description",
-        "t.status", "t.priority", "t.energy", "t.due_date",
-        "t.completed_at", "t.metadata", "t.created_at", "t.updated_at", "t.checklist", "t.order_within", "t.repeat",
-        "p.name as project_name",
-        // Open blockers, so the UI can show "blocked: 2".
-        openBlockerCount("t.id").as("blocked_deps"),
-      ])
-      // The order a person put them in; untouched tasks (all 0) newest first,
-      // as before there was an order.
-      .orderBy("t.order_within", "asc")
-      .orderBy("t.created_at", "desc")
-      .limit(parsed.data.limit);
-
-    if (parsed.data.project_id) q = q.where("t.project_id", "=", parsed.data.project_id);
-    if (parsed.data.status) q = q.where("t.status", "=", parsed.data.status);
-    if (parsed.data.energy) q = q.where("t.energy", "=", parsed.data.energy);
-    if (parsed.data.assignee) {
-      const who =
-        parsed.data.assignee === "me"
-          ? await platform().accounts.personForUser(tenantContext(req).org.id, sessionUser(req).id)
-          : parsed.data.assignee;
-      // "Mine" for someone with no People entry is nothing, never everything.
-      q = q.where(sql<string>`t.metadata->>'assignee'`, "=", who ?? "00000000-0000-0000-0000-000000000000");
-    }
+    const askedBy = parsed.data;
+    const who = askedBy.assignee
+      ? askedBy.assignee === "me"
+        ? await platform().accounts.personForUser(tenantContext(req).org.id, sessionUser(req).id)
+        : askedBy.assignee
+      : null;
+    // The filters, one place, for the page and for the count beside it.
     // In SQL, before the limit: filtering the page afterwards dropped blocked
     // tasks that sat past the first 100.
-    if (parsed.data.blocked === "1") q = q.where(sql<boolean>`${openBlockerCount("t.id")} > 0`);
-    if (parsed.data.blocked === "0") q = q.where(sql<boolean>`${openBlockerCount("t.id")} = 0`);
-
-    const rows = await q.execute();
-    const items = rows.map((r) => ({
+    type Where = { where(a: unknown, b?: unknown, c?: unknown): Where };
+    const filtered = <Q,>(q: Q): Q => {
+      let r = q as unknown as Where;
+      if (askedBy.project_id) r = r.where("t.project_id", "=", askedBy.project_id);
+      if (askedBy.status) r = r.where("t.status", "=", askedBy.status);
+      if (askedBy.energy) r = r.where("t.energy", "=", askedBy.energy);
+      if (askedBy.assignee) {
+        // "Mine" for someone with no People entry is nothing, never everything.
+        r = r.where(sql<string>`t.metadata->>'assignee'`, "=", who ?? "00000000-0000-0000-0000-000000000000");
+      }
+      if (askedBy.blocked === "1") r = r.where(sql<boolean>`${openBlockerCount("t.id")} > 0`);
+      if (askedBy.blocked === "0") r = r.where(sql<boolean>`${openBlockerCount("t.id")} = 0`);
+      if (askedBy.no_project === "1") r = r.where(sql<boolean>`t.project_id is null`);
+      if (askedBy.no_project === "0") r = r.where(sql<boolean>`t.project_id is not null`);
+      if (askedBy.open_project === "1") r = r.where(sql<boolean>`exists (select 1 from projects_projects op where op.id = t.project_id and op.status not in ('done', 'abandoned'))`);
+      if (askedBy.open_project === "0") r = r.where(sql<boolean>`not exists (select 1 from projects_projects op where op.id = t.project_id and op.status not in ('done', 'abandoned'))`);
+      return r as unknown as Q;
+    };
+    const start = askedBy.cursor ? Number(askedBy.cursor.slice(1)) : 0;
+    const base = db.selectFrom("projects_tasks as t").leftJoin("projects_projects as p", "p.id", "t.project_id");
+    const [rows, counted] = await Promise.all([
+      filtered(base)
+        .select([
+          "t.id", "t.project_id", "t.title", "t.description",
+          "t.status", "t.priority", "t.energy", "t.due_date",
+          "t.completed_at", "t.metadata", "t.created_at", "t.updated_at", "t.checklist", "t.order_within", "t.repeat",
+          "p.name as project_name",
+          // Open blockers, so the UI can show "blocked: 2".
+          openBlockerCount("t.id").as("blocked_deps"),
+        ])
+        // The order a person put them in; untouched tasks (all 0) newest first,
+        // as before there was an order. The id last, so two pages never overlap.
+        .orderBy("t.order_within", "asc")
+        .orderBy("t.created_at", "desc")
+        .orderBy("t.id", "asc")
+        .limit(askedBy.limit + 1)
+        .offset(start)
+        .execute(),
+      filtered(db.selectFrom("projects_tasks as t")).select(sql<string>`count(*)`.as("n")).executeTakeFirst(),
+    ]);
+    const more = rows.length > askedBy.limit;
+    const items = rows.slice(0, askedBy.limit).map((r) => ({
       ...r,
       blocked_deps: Number(r.blocked_deps ?? 0),
     }));
-    // Person fields read as the person's name (assignee_label).
-    res.json({ items: await platform().entities.withFieldLabels(tenantContext(req).org.id, "projects:task", items) });
+    // Person fields read as the person's name (assignee_label). `complete` is
+    // true only when nothing is left past this page, so a caller can tell a
+    // whole list from a cut one.
+    res.json({
+      items: await platform().entities.withFieldLabels(tenantContext(req).org.id, "projects:task", items),
+      total: Number((counted as { n?: string } | undefined)?.n ?? items.length),
+      complete: !more,
+      next_cursor: more ? `p${start + askedBy.limit}` : null,
+    });
   }),
 );
 
@@ -206,7 +245,7 @@ tasksRouter.post(
           .where("project_id", "=", parsed.data.project_id)
           .executeTakeFirst()
       : undefined;
-    const inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+    const inserted = await withProjectTasks(ctx.org.id, [parsed.data.project_id], () => platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       // check-then-insert: the read only picks the list position or the source tasks; the insert leaves occurrence_of null, the only unique key.
       let inserted = await trx
         .insertInto("projects_tasks")
@@ -241,7 +280,7 @@ tasksRouter.post(
         diff: { title: inserted.title, project_id: inserted.project_id },
       });
       return inserted;
-    });
+    }));
 
     platform().events.emit("projects.task.created", {
       orgId: ctx.org.id,
@@ -298,7 +337,7 @@ tasksRouter.patch(
     }
 
     const action = completed ? "task_completed" : "task_updated";
-    const updated = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+    const updated = await withProjectTasks(ctx.org.id, [before?.project_id, parsed.data.project_id], () => platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       const updated = await trx
         .updateTable("projects_tasks")
         // Merge, never replace: one custom field saved must not erase the others.
@@ -316,7 +355,7 @@ tasksRouter.patch(
         before,
       });
       return updated;
-    });
+    }));
     if (!updated) {
       res.status(404).json({ error: { code: "not_found", message: "task not found" } });
       return;
@@ -367,11 +406,11 @@ tasksRouter.delete(
       return;
     }
     const db = tenantDb(req);
-    const deleted = await db
+    const deleted = await withTaskDeletion(tenantContext(req).org.id, () => db
       .deleteFrom("projects_tasks")
       .where("id", "=", id)
       .returning("id")
-      .executeTakeFirst();
+      .executeTakeFirst());
     if (!deleted) {
       res.status(404).json({ error: { code: "not_found", message: "task not found" } });
       return;

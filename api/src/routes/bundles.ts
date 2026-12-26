@@ -39,7 +39,9 @@ import {
 } from "../platform/platform-actions.js";
 import { getTenantDb } from "../db/tenant.js";
 import { resolveAppViewRefs, type SeededView } from "./bundle-app-view-refs.js";
-import { describeSettings, mergeBundleView, viewEdits, type BundleViewState } from "../platform/bundle-view-merge.js";
+import { describeSettings, mergeBundleView, type BundleViewState } from "../platform/bundle-view-merge.js";
+import { replaceBundleViews, stateOf, viewKey } from "../platform/replace-bundle-views.js";
+import { bringBackRemovedViews, carriedSettings, carriedViewShape, keepRemovedViews, type Carried } from "../platform/view-transfer.js";
 import { appsFromManifest, syncBundleApps, type BundleApp, type BundleAppRow, type BundleAppsDB } from "./bundle-apps.js";
 import * as activity from "../platform/activity.js";
 import { enableModuleForOrg, isDefaultModule } from "../modules/enable.js";
@@ -70,6 +72,7 @@ import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 // bundle_id. We declare the minimal columns we touch — the full
 // schema is in modules/core-views/src/db.ts (ViewsTable).
 interface CoreViewsViewsRow {
+  shared_roles?: string[] | null;
   id: string;
   entity_kind: string;
   name: string;
@@ -253,6 +256,7 @@ const SavedViewEntry = z.object({
   config: z.record(z.unknown()).default({}),
   pinned: z.boolean().optional(),
   is_default: z.boolean().optional(),
+  ...carriedViewShape,
 });
 
 /** A module INSTANCE a bundle creates on install — a skinned copy of a
@@ -865,7 +869,7 @@ interface DeclaringManifest {
 
 /** The views a (resolved) manifest ships, the base ones and each table's own,
  *  as the install writes them. */
-export function declaredViews(m: Pick<BundleManifestT, "saved_views" | "provides_instances">): Array<BundleViewState & { entity_kind: string }> {
+export function declaredViews(m: Pick<BundleManifestT, "saved_views" | "provides_instances">): Array<BundleViewState & Carried & { entity_kind: string }> {
   return [
     ...m.saved_views,
     ...m.provides_instances.flatMap((inst) => inst.saved_views.map((v) => ({ ...v, entity_kind: `${inst.instance_name}:item` }))),
@@ -876,14 +880,11 @@ export function declaredViews(m: Pick<BundleManifestT, "saved_views" | "provides
     config: (v.config ?? {}) as Record<string, unknown>,
     is_default: v.is_default ?? false,
     pinned: v.pinned ?? false,
+    ...(v.shared_roles ? { shared_roles: v.shared_roles } : {}),
+    ...(v.schedule ? { schedule: v.schedule } : {}),
   }));
 }
 
-const viewKey = (entityKind: string, key: string) => `${entityKind}\u0000${key}`;
-
-function stateOf(r: { name: string; view_type: string; config: unknown; is_default: boolean; pinned: boolean }): BundleViewState {
-  return { name: r.name, view_type: r.view_type, config: (r.config ?? {}) as Record<string, unknown>, is_default: r.is_default, pinned: r.pinned };
-}
 
 /** Every field a manifest declares, wherever it declares it: the base kinds,
  *  each table it provides (stored under `<instance_name>:item`, the kind the
@@ -1488,7 +1489,10 @@ bundlesRouter.get(
       // as wires + field defs — bundle-owned and module-owned rows
       // are excluded since re-install re-creates them; we only export
       // the user-authored ones.
+      let carried = new Map<string, Carried>();
       let savedViews: Array<{
+        id: string;
+        shared_roles?: string[] | null;
         entity_kind: string;
         name: string;
         view_type: string;
@@ -1508,13 +1512,14 @@ bundlesRouter.get(
         const tdb = (await getTenantDb(orgId)) as unknown as Kysely<BundleTenantDB>;
         savedViews = await tdb
           .selectFrom("core_views_views")
-          .select(["entity_kind", "name", "view_type", "config", "pinned", "is_default"])
+          .select(["id", "entity_kind", "name", "view_type", "config", "pinned", "is_default", "shared_roles"])
           .where("bundle_id", "is", null)
           .where("source_module", "is", null)
           // Workspace-shared only — private (owner_user_id set) views
           // are personal to the exporter and shouldn't ride along.
           .where("owner_user_id", "is", null)
           .execute();
+        carried = await carriedSettings(tdb as unknown as Kysely<unknown>, savedViews);
         // Catalogs the user created in this workspace (not installed
         // via a bundle). Definitions only — row data stays in place.
         userCatalogs = await tdb
@@ -1603,6 +1608,7 @@ bundlesRouter.get(
           config: (v.config ?? {}) as Record<string, unknown>,
           pinned: v.pinned,
           is_default: v.is_default,
+          ...carried.get(v.id),
         })),
         catalogs: userCatalogs.map((c) => ({
           // Derive a stable external_id from name — kebab-cased, ascii.
@@ -1950,6 +1956,8 @@ async function applyValidatedBundleUnlocked(
     /** Finishing an installation that stopped or part-failed: the same
      *  version again, so it writes no history entry. */
     repair?: boolean;
+    /** The snapshot being put back: a removal's kept views return with it. */
+    bringBackRemoval?: string;
   } = {},
 ): Promise<{
   bundle: { id: string; external_id: string; name: string; version: string };
@@ -1960,6 +1968,8 @@ async function applyValidatedBundleUnlocked(
      *  An install is idempotent over instances; the report is not allowed
      *  to be (the toast said "added a table" over a table that existed). */
     instances_created: string[]; instances_existing: string[];
+    /** Views that arrived for owners and admins only. */
+    closed_views?: string[];
   };
 }> {
   // The words each table's person picked, filled into its labels before any
@@ -2076,19 +2086,6 @@ async function applyValidatedBundleUnlocked(
   // the bundle first had them. A field still in the section the previous
   // version gave it follows the new version's.
   const keptSections = existing.length > 0 ? await personPlacedSections(orgId, existing) : new Map<string, string | null>();
-  // The views the previous version put here, as they are now: the replace below
-  // removes them and the new version's are written back under the SAME ids, with
-  // what a person changed carried over (bundle-view-merge.ts), so a pin, an app
-  // page or a wire narrowed to a view keeps pointing at it.
-  let priorViewRows: Array<{ id: string; entity_kind: string; name: string; view_type: string; config: unknown; is_default: boolean; pinned: boolean; owner_user_id: string | null; bundle_key: string | null; bundle_base: BundleViewState | null }> = [];
-  if (existing.length > 0) {
-    try {
-      const tdb = (await getTenantDb(orgId)) as unknown as Kysely<BundleTenantDB>;
-      priorViewRows = await tdb.selectFrom("core_views_views").selectAll().where("bundle_id", "in", existing.map((b) => b.id)).execute();
-    } catch (err) {
-      console.error(`[bundle-apply] could not read ${m.id}'s views before the update (they are written fresh):`, (err as Error).message);
-    }
-  }
   const takeViews = new Set((opts.resolutions ?? []).filter((r) => r.attr === "view" && r.choice === "theirs").map((r) => viewKey(r.entity_kind, r.name)));
   // The old version is kept in history now, but NOT removed here: it goes in
   // the same transaction that writes its replacement, so an update that stops
@@ -2523,6 +2520,7 @@ async function applyValidatedBundleUnlocked(
   // (the existing-version uninstall path cleans up first) to
   // recover. Logged loud so the partial state is visible.
   let viewsInstalled = 0;
+  const closedViews: string[] = [];
   // Base views (declared entity_kind) + per-instance views (scoped to
   // `<instance_name>:item`) are applied the same way.
   const allViews = declaredViews(m);
@@ -2531,71 +2529,22 @@ async function applyValidatedBundleUnlocked(
   const seededViews: SeededView[] = [];
   if (allViews.length > 0 || existing.length > 0) {
     try {
-      const tdb = (await getTenantDb(orgId)) as unknown as Kysely<BundleTenantDB>;
-      const priorByKey = new Map(priorViewRows.map((r) => [viewKey(r.entity_kind, r.bundle_key ?? r.name), r]));
-      const matched = new Set<string>();
-      // The old version's views go and the new ones come in one transaction:
-      // a failure keeps the old views rather than leaving the bundle with none.
-      await tdb.transaction().execute(async (ttrx) => {
-      if (existing.length > 0) {
-        await ttrx.deleteFrom("core_views_views").where("bundle_id", "in", existing.map((e) => e.id)).execute();
-      }
-      for (const v of allViews) {
-        const key = viewKey(v.entity_kind, v.name);
-        const prior = priorByKey.get(key);
-        const incoming: BundleViewState = { name: v.name, view_type: v.view_type, config: v.config, is_default: v.is_default, pinned: v.pinned };
-        let state = incoming;
-        if (prior) {
-          matched.add(key);
-          if (prior.bundle_base) state = mergeBundleView(stateOf(prior), prior.bundle_base, incoming, takeViews.has(key) ? new Set(["*"]) : new Set()).next;
-        }
-        // check-then-insert: applyValidatedBundle holds the workspace's bundle-apply advisory lock.
-        const inserted_view = await ttrx
-          .insertInto("core_views_views")
-          .values({
-            ...(prior ? { id: prior.id } : {}),
-            entity_kind: v.entity_kind,
-            name: state.name,
-            view_type: state.view_type,
-            config: sql`${JSON.stringify(state.config)}::jsonb`,
-            is_default: state.is_default,
-            pinned: state.pinned,
-            owner_user_id: prior?.owner_user_id ?? null,
-            bundle_id: inserted.id,
-            bundle_key: v.name,
-            bundle_base: sql`${JSON.stringify(incoming)}::jsonb`,
-            source_module: null,
-          } as never)
-          .returning(["id", "name", "entity_kind"])
-          .executeTakeFirst();
-        if (inserted_view) seededViews.push(inserted_view as SeededView);
-        viewsInstalled++;
-      }
-      // A view this version no longer ships: gone with it, unless a person had
-      // changed it. Theirs then stays, as their own view, with the same id.
-      for (const r of priorViewRows) {
-        if (matched.has(viewKey(r.entity_kind, r.bundle_key ?? r.name))) continue;
-        if (!r.bundle_base || viewEdits(stateOf(r), r.bundle_base).length === 0) continue;
-        // check-then-insert: the row was deleted with its bundle above, and applyValidatedBundle holds the workspace's bundle-apply advisory lock.
-        await ttrx
-          .insertInto("core_views_views")
-          .values({
-            id: r.id,
-            entity_kind: r.entity_kind,
-            name: r.name,
-            view_type: r.view_type,
-            config: sql`${JSON.stringify(r.config ?? {})}::jsonb`,
-            is_default: r.is_default,
-            pinned: r.pinned,
-            owner_user_id: r.owner_user_id,
-            bundle_id: null,
-            bundle_key: null,
-            bundle_base: null,
-            source_module: null,
-          } as never)
-          .execute();
-      }
+      const tdb = (await getTenantDb(orgId)) as unknown as Kysely<unknown>;
+      // One transaction: a failure keeps the old views rather than leaving the
+      // bundle with none. The advisory bundle-apply lock is already held.
+      const written = await tdb.transaction().execute(async (ttrx) => {
+        const back = !existing.length && opts.bringBackRemoval ? await bringBackRemovedViews(ttrx, opts.bringBackRemoval) : [];
+        return replaceBundleViews(ttrx, {
+          oldBundleIds: [...existing.map((e) => e.id), ...back],
+          bundleId: inserted.id,
+          views: allViews,
+          takeViews,
+          userId: sess.auth_method === "system" ? null : sess.id,
+        });
       });
+      closedViews.push(...written.filter((w) => w.closed).map((w) => w.name));
+      seededViews.push(...written);
+      viewsInstalled = written.length;
     } catch (err) {
       seededViews.length = 0;
       viewsInstalled = 0;
@@ -2804,6 +2753,7 @@ async function applyValidatedBundleUnlocked(
       migrations: migrationsRun,
       instances_created: instancesCreated,
       instances_existing: instancesExisting,
+      ...(closedViews.length ? { closed_views: closedViews } : {}),
     },
   };
 }
@@ -3420,6 +3370,7 @@ export async function revertBundleSnapshot(orgId: string, actor: BundleActor, sn
     orgId,
     actor,
     v,
+    { bringBackRemoval: snap.id },
   );
   await activity.log({
     orgId: orgId,
@@ -3583,10 +3534,12 @@ async function uninstallBundleId(
     snapshotId = await snapshotBundleRow(bundleRow, opts?.snapshotReason ?? "uninstalled");
     try {
       const tdb = (await getTenantDb(bundleRow.org_id)) as unknown as Kysely<BundleTenantDB>;
-      await tdb
-        .deleteFrom("core_views_views")
-        .where("bundle_id", "=", bundleId)
-        .execute();
+      // Kept first, in the same transaction: the removal's Undo brings back
+      // what each view carried.
+      await tdb.transaction().execute(async (ttrx) => {
+        await keepRemovedViews(ttrx as unknown as Kysely<unknown>, bundleId, snapshotId ?? null);
+        await ttrx.deleteFrom("core_views_views").where("bundle_id", "=", bundleId).execute();
+      });
     } catch (err) {
       console.error(
         `[bundle-uninstall] saved_views cleanup failed for bundle ${bundleId}:`,

@@ -25,6 +25,7 @@
   "core_scan_qr_rule_tallies": "How often a resolver rule matched in this workspace's own scans: a count of the owner's scanning, not what they wrote about the rule.",
   "core_services_job_files": "Files one service job used or made: the owner's own job.",
   "core_tags_assignments": "Which records carry a tag in the owner's workspace: tags are the owner's own vocabulary, shared as values on a record, not as this table.",
+  "core_views_sends": "Each person's own schedule for having a view sent to them: theirs, never part of what a shared record carries.",
   "digifab_arm_approvals": "A person's approval at the cell to start one program revision with the owner's tooling on the owner's arm: it authorizes physical work there and must never travel to another workspace.",
   "digifab_arm_copies": "A copy of one of the owner's arm programs onto another of their arms, with its re-teach checklist: work in the owner's own cell on their own machines, not what they wrote about the program.",
   "digifab_cell_steps": "The steps one of the owner's cell jobs ran in their own workshop: live machine history, not what the owner wrote about a record.",

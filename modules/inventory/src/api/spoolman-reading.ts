@@ -42,10 +42,19 @@ export async function readWorkspaceSpoolmans(orgId: string, db: Kysely<Inventory
 }
 
 export function registerSpoolmanReading(): void {
-  platform().sweeps.register(narrowSweep({
+  const pass = narrowSweep({
     name: SPOOLMAN_READ_PASS,
     module: "inventory",
     everyMs: SPOOLMAN_READ_EVERY_MS,
     visit: ({ orgId, db, now }) => readWorkspaceSpoolmans(orgId, db as Kysely<InventoryDB>, now),
-  }, hasSpoolmanToRead));
+  }, hasSpoolmanToRead);
+  const candidates = pass.candidates!;
+  platform().sweeps.register({
+    ...pass,
+    candidates: async (orgIds, ctx) => {
+      if (!orgIds.length) return [];
+      const enabled = new Set(await platform().devices.connections().enabledWorkspaces(orgIds));
+      return candidates(orgIds.filter((id) => enabled.has(id)), ctx);
+    },
+  });
 }

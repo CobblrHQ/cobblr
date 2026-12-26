@@ -44,6 +44,7 @@ import { asyncHandler, badBody, requireRole } from "../util.js";
 import { downloadCatalogImage } from "../../services/enrich.js";
 import { committedImagePath, commitThumbPath, itemPhotos, uncutGroupShot } from "../../services/committed-image.js";
 import { clampEntityName } from "../../services/item-name.js";
+import { FILING_CLAIMED_KEY } from "../../heal-stranded-filings.js";
 import { mergeMeta } from "../../services/metadata.js";
 import { metadataEchoesOfColumns, type NativeColumn, personValuesOnColumns } from "../../services/person-values-on-columns.js";
 import { assembleMergedMenu } from "../../services/matchmaker.js";
@@ -55,6 +56,7 @@ import { filingName, isBareCodeName } from "@cobblr/platform-contract/display-id
 import { suggestLocationForItem } from "../../services/suggest-location.js";
 import { receiptFacts, type ReceiptMeta } from "../../services/receipt-facts.js";
 import { receiptRecord, type ReceiptLineMeta } from "../../services/receipt-record.js";
+import { filingRequest, interruptedRecord, sendFilingRequest, type FilingRequest } from "../../services/filing-recovery.js";
 import { apiFetch } from "@cobblr/platform-contract/self-api";
 import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { bindToCatalogEntry } from "../../services/catalog-match.js";
@@ -162,6 +164,7 @@ export const ConfirmBody = z.object({
   /** A person saw that this row doesn't look like the table and said file it
    *  anyway. Without it, a row filed as one of many is held (bulkDoubt, #9179). */
   file_doubted: z.boolean().optional(),
+  file_interrupted_again: z.boolean().optional(),
   /** A person saw that an old receipt would date this perishable in the past
    *  and said file it anyway. Without it the filing is held (#9274). */
   file_past_date: z.boolean().optional(),
@@ -316,12 +319,17 @@ confirmRouter.post(
     // devices) both passed the read-guard above and both created the entity.
     // A compare-and-set on status makes the loser take the same 409 here.
     const into = parsed.data.container ?? null;
+    const previousMeta = (row.suggested_metadata ?? {}) as Record<string, unknown>;
+    const claimedAt = new Date().toISOString();
+    const claimTarget = resolveTargetKind(parsed.data.target_module ?? undefined, parsed.data.target_kind ?? undefined, previousMeta.entity_type);
+    const claimDestination = parsed.data.instance ?? (claimTarget.kind.includes(":") ? claimTarget.kind : `${claimTarget.module}:${claimTarget.kind}`);
+    let request = { ...((previousMeta.filing_request as FilingRequest | undefined) ?? filingRequest(id, claimDestination)) };
     const claim = await db
       .updateTable("core_scan_inbox_items")
       .set({
         status: "resolved",
         updated_at: new Date(),
-        suggested_metadata: mergeMeta({ [FILED_BY_KEY]: actOf(req) }) as never,
+        suggested_metadata: mergeMeta({ [FILED_BY_KEY]: actOf(req), [FILING_CLAIMED_KEY]: claimedAt, filing_request: request }) as never,
         ...(into ? { target_container_kind: into.kind, target_container_id: into.id, target_location_id: null } : {}),
       })
       .where("id", "=", id)
@@ -347,10 +355,11 @@ confirmRouter.post(
     // create flow alike, so an item can never strand resolved-without-entity.
     // The row is back before the failed answer goes out, so a page refetching
     // on the refusal never sees it resolved (#9759).
+    let createStarted = false;
     releaseBeforeAFailedAnswer(res, () =>
       db
         .updateTable("core_scan_inbox_items")
-        .set({ status: row.status, updated_at: new Date() })
+        .set({ status: row.status, updated_at: new Date(), ...(createStarted ? { suggested_metadata: mergeMeta({ filing_interrupted: (parsed.data.file_interrupted_again ? null : previousMeta.filing_interrupted) ?? { at: claimedAt, destination: request.destination } }) as never } : {}) })
         .where("id", "=", id)
         .where("status", "=", "resolved")
         .where("target_entity_id", "is", null)
@@ -1036,18 +1045,33 @@ confirmRouter.post(
     // second one. The record must still be there and of this kind.
     const owed = filingOwedOf(meta);
     const owedRecord = owed ? await platform().entities.lookup(ctx.org.id, kindKey, owed.entity_id).catch(() => null) : null;
-    const resumed = resumesOn(owed, kindKey, !!owedRecord) ? owedRecord : null;
-    const doCreate = () =>
-      resumed
-        ? Promise.resolve(new Response(JSON.stringify({ id: resumed.id, name: resumed.title }), { status: 201, headers: { "Content-Type": "application/json" } }))
-        : apiFetch(createUrl, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
+    const interrupted = meta.filing_interrupted as { at: string; destination: string } | undefined;
+    const destination = instance ?? kindKey;
+    let recovered: Awaited<ReturnType<typeof interruptedRecord>> = null;
+    if (interrupted && !owedRecord && !parsed.data.file_interrupted_again) {
+      if (interrupted.destination && interrupted.destination !== destination) {
+        res.status(409).json({ error: { code: "filing_destination_changed", message: `This filing was interrupted in ${interrupted.destination}. Resume it there first.` } }); return;
+      }
+      if (!interrupted.destination || !meta.filing_request || !targetColumns.some((c) => c.name === "metadata")) {
+        res.status(409).json({ error: { code: "filing_interrupted", message: `“${filingAs}” may already have been filed in ${destination}. Check that list, then file it again or mark this scan done.` } }); return;
+      }
+      recovered = await interruptedRecord(ctx.org.id, effectiveKindId, id, interrupted.at);
+    }
+    const resumed = resumesOn(owed, kindKey, !!owedRecord) ? owedRecord : recovered;
+    if (body.metadata && typeof body.metadata === "object") (body.metadata as Record<string, unknown>).scan_id = id;
+    request = filingRequest(id, destination, request);
+    if (parsed.data.file_interrupted_again) { request.attempt++; delete request.body; }
+    const saveRequest = () => db.updateTable("core_scan_inbox_items").set({ suggested_metadata: mergeMeta({ filing_request: request, ...(parsed.data.file_interrupted_again ? { filing_interrupted: { at: claimedAt, destination } } : {}) }) as never }).where("id", "=", id).execute();
+    const doCreate = async () => {
+      if (resumed) return Response.json({ id: resumed.id, name: resumed.title }, { status: 201 });
+      createStarted = true;
+      const attempt = request.attempt;
+      const createBody = { ...body };
+      if (!targetColumns.some((c) => c.name === "metadata")) delete createBody.metadata;
+      const response = await sendFilingRequest(request, createUrl, token, createBody, saveRequest);
+      if (request.attempt !== attempt) createStarted = false;
+      return response;
+    };
     testFaultHere("core-scan.confirm-create-fails", ctx.org.id);
     let createRes = await doCreate();
     // A value the scan found for a field the kind does not have (a book's
@@ -1394,7 +1418,7 @@ confirmRouter.post(
         target_module: target.module,
         target_kind: target.kind,
         target_entity_id: created.id,
-        suggested_metadata: sql`(coalesce(suggested_metadata, '{}'::jsonb) - ${FILING_OWED_KEY}) || ${JSON.stringify({ [FILED_INTO_KEY]: filedInto })}::jsonb` as never,
+        suggested_metadata: sql`(coalesce(suggested_metadata, '{}'::jsonb) - ${FILING_OWED_KEY} - 'filing_interrupted' - ${FILING_CLAIMED_KEY}) || ${JSON.stringify({ [FILED_INTO_KEY]: filedInto, filing_request: { destination: request.destination, key: request.key, attempt: request.attempt + 1 } })}::jsonb` as never,
         resolved_at: new Date(),
         updated_at: new Date(),
       })

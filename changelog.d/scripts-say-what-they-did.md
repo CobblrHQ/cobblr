@@ -3,6 +3,7 @@ type: feature
 scope: activity
 date: 2026-12-24
 docs_target: docs/user-guide/activity.md#4.6 Audit log (`/activity`)
+docs_published: 2026-12-26
 ---
 **See what your assistant's script really did.** When Claude or another assistant you connected answers with a script, Cobblr now lists its steps and, under each, every read that ran and whether it worked. You see it in the assistant's answer and in Activity, where the details open each step. What it searched for stays out of Activity.
 

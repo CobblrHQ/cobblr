@@ -24,6 +24,8 @@ export interface UsersTable {
   /** An optional name to sign in with beside the email, lower-case and unique (#6910). */
   username: string | null;
   password_hash: string;
+  /** Written by the database when the person changes it to one of their own (20261225-282). */
+  password_chosen_at: Generated<Date | null>;
   display_name: string;
   active: Generated<boolean>;
   /** Per-user theme preference: "light" | "dark" | null (follow device/OS).
@@ -279,6 +281,14 @@ export interface OrgMembershipsTable {
   is_default: Generated<boolean>;
 }
 
+/** When each owner of a workspace became one; a database trigger writes it (20261225-282). */
+export interface OrgOwnerTimesTable {
+  org_id: string;
+  user_id: string;
+  since: Generated<Date>;
+  ended_at: Date | null;
+}
+
 export interface MigrationsTable {
   id: Generated<number>;
   name: string;
@@ -482,6 +492,44 @@ export interface AssistantSettingRequestsTable {
   created_at: Generated<Date>;
   expires_at: Date;
   decided_at: Date | null;
+}
+
+/** Handing a stored secret to something outside this server (secret-handoff.ts). */
+export interface SecretHandoffSwitchTable {
+  org_id: string;
+  enabled_at: Generated<Date>;
+  enabled_by: string | null;
+}
+export interface SecretRecipientsTable {
+  id: Generated<string>;
+  org_id: string;
+  name: string;
+  public_key: string;
+  fingerprint: string;
+  created_by: string | null;
+  created_at: Generated<Date>;
+}
+export interface SecretHandoffsTable {
+  id: Generated<string>;
+  org_id: string;
+  recipient_id: string;
+  key_fingerprint: string;
+  /** What is handed over, by name, with a keyed digest of each value once sealed. Never a value. */
+  items: ColumnType<unknown, string, string>;
+  subject: string;
+  reason: string;
+  asked_by: string;
+  asker_door: string | null;
+  asker_name: Generated<string>;
+  status: Generated<"waiting" | "approved" | "collected" | "declined" | "expired" | "lapsed">;
+  /** Encrypted to the recipient's key; null once read or past its ten minutes. */
+  sealed: string | null;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  decided_at: Date | null;
+  decided_by: string | null;
+  collect_by: Date | null;
+  collected_at: Date | null;
 }
 
 /** Which of a person's own channels one kind of notification (or a family,
@@ -1856,6 +1904,14 @@ export interface HealShimRunsTable {
   zero_since: Date | null;
 }
 
+/** A workspace a heal pass found clean, remembered across restarts (20261225-281). */
+export interface HealPassSettledTable {
+  pass: string;
+  org_id: string;
+  residue: Generated<number>;
+  settled_at: Generated<Date>;
+}
+
 /** When this instance first ran a build carrying each heal pass (20261022-239). */
 export interface HealPassArrivalsTable {
   name: string;
@@ -2216,6 +2272,7 @@ export interface MetaDB {
   users: UsersTable;
   orgs: OrgsTable;
   org_memberships: OrgMembershipsTable;
+  org_owner_times: OrgOwnerTimesTable;
   migrations: MigrationsTable;
   org_modules: OrgModulesTable;
   org_module_parts: OrgModulePartsTable;
@@ -2237,6 +2294,9 @@ export interface MetaDB {
   upload_tickets: UploadTicketsTable;
   assistant_start_requests: AssistantStartRequestsTable;
   assistant_setting_requests: AssistantSettingRequestsTable;
+  secret_handoff_switch: SecretHandoffSwitchTable;
+  secret_recipients: SecretRecipientsTable;
+  secret_handoffs: SecretHandoffsTable;
   oauth_grants: OauthGrantsTable;
   oauth_codes: OauthCodesTable;
   oauth_refresh_tokens: OauthRefreshTokensTable;
@@ -2294,6 +2354,7 @@ export interface MetaDB {
   notification_delivery_windows: NotificationDeliveryWindowsTable;
   heal_shim_runs: HealShimRunsTable;
   heal_pass_arrivals: HealPassArrivalsTable;
+  heal_pass_settled: HealPassSettledTable;
   boot_sweep_marks: BootSweepMarksTable;
   notification_deferred: NotificationDeferredTable;
   push_vapid_keys: PushVapidKeysTable;

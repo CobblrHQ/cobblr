@@ -78,6 +78,7 @@ export function registerReflowActions() {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
       const a = row?.assembly, run = a?.reflow;
       if (!row || !a || !run || a.state !== "placed" || !["prepared", "controller-prepared"].includes(run.state)) throw new ActionRefusal("Prepare this oven run before sending its profile.");
+      // SECOND-CONNECTION: KNOWN: station authorization and device commands need a durable run intent and acknowledgement before the locked reflow transition.
       const grant = await station(ctx, run, p.station_token);
       if (["t962-ue", "yarc"].includes(run.model)) {
         const result = await command(ctx.orgId, run, "reflow.prepare", { profile: run.profile, slot: run.slot, controller_name: run.controller_name });
@@ -93,6 +94,7 @@ export function registerReflowActions() {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
       const a = row?.assembly, run = a?.reflow;
       if (!row || !a || !run || a.state !== "placed" || run.state !== "controller-prepared") throw new ActionRefusal("Send or confirm the selected profile at this station before Start. A started run cannot start again.");
+      // SECOND-CONNECTION: KNOWN: station authorization and device commands need a durable run intent and acknowledgement before the locked reflow transition.
       const grant = await station(ctx, run, p.station_token);
       if (grant.id !== run.station_id) throw new ActionRefusal("Prepare and Start at the same authorized oven screen.");
       const next: AssemblyReflow = { ...run, state: "starting", operator_id: ctx.userId, started_at: new Date().toISOString() };
@@ -111,6 +113,7 @@ export function registerReflowActions() {
     await db.transaction().execute(async trx => {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirstOrThrow(); const a = row.assembly, run = a?.reflow;
       if (!a || !run || !["running", "uncertain"].includes(run.state) || !["t962-ue", "yarc"].includes(run.model)) throw new ActionRefusal("Choose a running open-controller oven job.");
+      // SECOND-CONNECTION: KNOWN: station authorization and device commands need a durable run intent and acknowledgement before the locked reflow transition.
       await station(ctx, run, p.station_token); const data = await observed(ctx.orgId, run);
       await trx.updateTable("builds_planned").set({ assembly: { ...a, reflow: { ...run, samples: data.samples, state: data.state === "uncertain" || data.state === "interrupted" ? data.state : run.state } }, updated_at: new Date() }).where("id", "=", row.id).execute();
     });
@@ -121,6 +124,7 @@ export function registerReflowActions() {
     await db.transaction().execute(async trx => {
       const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirstOrThrow(); const a = row.assembly, run = a?.reflow;
       if (!a || !run) throw new ActionRefusal("Choose this board batch's reflow run.");
+      // SECOND-CONNECTION: KNOWN: station authorization and device commands need a durable run intent and acknowledgement before the locked reflow transition.
       await station(ctx, run, p.station_token);
       const signature = JSON.stringify({ source: p.source, peak_c: p.peak_c, duration_s: p.duration_s, above_liquidus_s: p.above_liquidus_s, notes: p.notes });
       if (run.state === "completed") { if (signature !== run.completion_signature) throw new ActionRefusal("A completed reflow log cannot change. Keep corrections in its rework notes."); return; }

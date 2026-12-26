@@ -55,8 +55,9 @@ export interface DeletionSnapshot {
 }
 
 export interface DeletionParticipant {
+  snapshotAfter?(orgId: string, ref: EntityRef, snapshot?: DeletionSnapshot): Promise<unknown>;
   snapshot(orgId: string, ref: EntityRef, snapshot?: DeletionSnapshot): Promise<unknown>;
-  restore(orgId: string, ref: EntityRef, image: unknown): Promise<void>;
+  restore(orgId: string, ref: EntityRef, image: unknown, after?: unknown): Promise<void>;
   purge?(orgId: string, ref: EntityRef, image: unknown): Promise<void>;
 }
 
@@ -73,6 +74,7 @@ export interface PlatformDeletedRecords {
   capture<T>(orgId: string, kind: string, id: string, work: () => Promise<T>): Promise<T>;
   keep(orgId: string, kind: string, id: string, image: Record<string, unknown>, details?: unknown, deletedBy?: string | null, deletedAt?: Date): Promise<string>;
   get(orgId: string, kind: string, id: string): Promise<DeletedRecordImage | null>;
+  retainedIds(orgId: string, kind: string, ids: readonly string[]): Promise<string[]>;
   forget(orgId: string, kind: string, id: string): Promise<void>;
   restore(orgId: string, kind: string, id: string, deletionId?: string): Promise<boolean>;
   registerParticipant(name: string, participant: DeletionParticipant): void;
@@ -104,6 +106,7 @@ export interface PlatformDispositions {
 }
 
 export interface HistoryWriter {
+  runDeletion?<T>(orgId: string, id: string, remove: () => Promise<T>): Promise<T>;
   /** The owning module's row table, for predicates applied before paging. */
   table?: string;
   snapshotDeletion?(orgId: string, id: string): Promise<DeletionSnapshot | null>;

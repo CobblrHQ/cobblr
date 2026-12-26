@@ -3,10 +3,12 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { recordsRouter } from "./records.js";
 import { registerRecordsResolvers } from "./resolvers.js";
+import { registerRecordsWriter } from "./sync-writer.js";
 import { registerAddEntry } from "./add-entry-action.js";
 import { registerRemoveEntry } from "./remove-entry-action.js";
 
 registerRecordsResolvers();
+registerRecordsWriter();
 registerAddEntry();
 registerRemoveEntry();
 // Declare records:record as a scan target. No qtyField — a record has no

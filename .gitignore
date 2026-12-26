@@ -38,3 +38,6 @@ _retained/
 docs/architecture/ai-capability-registry.md
 # the coverage matrix's rows: made by whoever reads them (lib/coverage-client.mjs surfaces()), never committed (59 regenerated merges a week)
 scripts/coverage-matrix/surfaces.generated.json
+
+# Local lane notes and scratch output
+.lane/

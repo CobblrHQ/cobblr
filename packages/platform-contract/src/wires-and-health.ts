@@ -70,6 +70,13 @@ export interface PlatformHealth {
    *  kept arrived with its merge). A heal's visit takes rows made before the
    *  later of its merge and this (heal-pass.ts). Throws when it cannot read. */
   healArrival(pass: { name: string; shim: string; since: Date }, bootedAt: Date): Promise<Date>;
+  /** The workspaces a heal pass found clean on an earlier run (with the rows
+   *  each still holds that no visit can heal), so a restart does not reopen every
+   *  workspace for every pass. A mark expires after a fortnight. Throws when it
+   *  cannot read: the pass then works from memory and asks again. */
+  healSettledLoad(pass: string): Promise<Map<string, number>>;
+  /** Remember workspaces a heal pass found clean. Never throws. */
+  healSettledSave(pass: string, rows: Array<{ orgId: string; residue: number }>): Promise<void>;
   /** A heal, reconcile or sweep pass caught a failure for one workspace (or
    *  module) and carried on. Record it here, never only in a log line: it is
    *  kept for /healthz, /readyz and tests, so "nothing happened" can never

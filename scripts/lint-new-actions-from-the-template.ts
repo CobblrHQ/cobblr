@@ -105,7 +105,7 @@ if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
       if (before.has(a.id)) continue;
       const [module, slug] = a.id.split(":");
       const handler = apiDirs(join("modules", module ?? mod)).some((d) => existsSync(join(d, `${slug}-action.ts`)));
-      const named = git(["grep", "-l", "-F", "-e", `"${a.id}"`, "-e", `"${module}.${slug}"`, "--", "api/tests", `modules/${module}`]) ?? "";
+      const named = git(["grep", "--untracked", "-l", "-F", "-e", `"${a.id}"`, "-e", `"${module}.${slug}"`, "--", "api/tests", `modules/${module}`]) ?? "";
       const test = named.split("\n").some((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
       const lack = missing(a, { handler, test });
       if (lack.length) violations.push(`  ${file}:${a.line}  ${a.id} was added without ${lack.join(", ")}`);

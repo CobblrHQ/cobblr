@@ -329,6 +329,7 @@ export async function decideOffer(
   const answered = await meta.transaction().execute(async (trx) => {
     const held = await trx.selectFrom("share_offers").select("status").where("id", "=", found.id).forNoKeyUpdate().executeTakeFirst();
     if (!held || !open(held.status)) return { done: false as const, status: held?.status ?? found.status };
+    // SECOND-CONNECTION: KNOWN: taking an offer receives into another workspace before marking the offer; it needs a durable keyed transfer intent.
     const r = await answerOffer(trx, orgId, inboxId, { ...found, status: held.status }, decision, opts);
     if (r.ok) await queueShareOpIn(trx, found.link_id!, "offer.decided", { offer_id: found.peer_offer_id, decision, by_name: byName }, `offer.decided:${found.id}:${decision}:${Date.now()}`);
     return { done: true as const, ...r };

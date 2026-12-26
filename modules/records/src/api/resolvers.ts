@@ -32,11 +32,15 @@ export function registerRecordsResolvers(): void {
     const offset = query.offset ?? 0;
     let q = db.selectFrom("records_records").selectAll();
     if (instance) q = q.where("instance", "=", instance as never);
+    // What left (sold, given away) is out of the lists unless the query asks
+    // for it by name, as inventory's lists do.
+    const namesArchived = query.include_retired === true || query.filter?.archived !== undefined || (query.where ?? []).some((p) => p.col === "archived");
+    if (!namesArchived) q = q.where("archived", "=", false);
     // A collection's own fields (a book's author, a wine's vintage) live in
     // metadata; a search that read the name only never found them.
     if (query.q?.trim()) q = q.where((eb) => textSearchWhere(eb, query.q, { unreadable: query.unreadable, text: ["name", "notes"], json: ["metadata"] })!);
     if (query.filter) {
-      const NATIVE = columnSet<RecordsDB["records_records"]>()(["location_id"]);
+      const NATIVE = columnSet<RecordsDB["records_records"]>()(["location_id", "archived"]);
       for (const [key, val] of Object.entries(query.filter)) {
         if (val === undefined || val === null) continue;
         if (key === "_tag") {
@@ -67,7 +71,7 @@ export function registerRecordsResolvers(): void {
     // Comparison predicates. Whitelist of comparable columns so unknown /
     // bogus cols fall through silently.
     if (query.where) {
-      const COMPARABLE = columnSet<RecordsDB["records_records"]>()(["created_at", "updated_at"]);
+      const COMPARABLE = columnSet<RecordsDB["records_records"]>()(["created_at", "updated_at", "archived"]);
       for (const p of query.where) {
         if (!COMPARABLE.has(p.col)) continue;
         if (!["<", "<=", ">", ">=", "=", "!="].includes(p.op)) continue;
@@ -127,6 +131,7 @@ function toResolvedRecord(row: {
     kind: "records:record",
     id: row.id,
     title: row.name,
+    ...(row.archived ? { retired: true } : {}),
     // Carry the photo so generic surfaces (the labels browser tiles) show it
     // instead of an initial-letter chip. Mirrors assets' toResolvedAsset.
     image_path: (row.image_path as string | null | undefined) ?? undefined,

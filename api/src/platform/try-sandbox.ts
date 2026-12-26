@@ -534,12 +534,13 @@ export async function keptSandboxForUser(
   return { orgId: row.org_id, email: row.email };
 }
 
-/** Whether this kept sandbox's owner has a password of their own. They start
- *  with a hash of random bytes and working sandbox links; choosing a password,
- *  here or from a reset email, closes the links. */
+/** Whether this kept sandbox's owner chose a password of their own. They start
+ *  with a hash of random bytes; the database notes when it is changed to one of
+ *  theirs (users.password_chosen_at). Whether a sandbox link is still open says
+ *  nothing: signing in by email closes it and chooses nothing. */
 export async function keptPasswordWasChosen(userId: string): Promise<boolean> {
-  const open = await meta.selectFrom("try_sandbox_tokens").select("user_id").where("user_id", "=", userId).where("revoked_at", "is", null).executeTakeFirst();
-  return !open;
+  const user = await meta.selectFrom("users").select("password_chosen_at").where("id", "=", userId).executeTakeFirst();
+  return !!user?.password_chosen_at;
 }
 
 /** Give a kept sandbox's owner a password. They were provisioned with a hash

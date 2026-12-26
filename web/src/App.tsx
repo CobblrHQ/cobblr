@@ -174,6 +174,7 @@ const MakesPage = lazy(() => import("./pages/MakesPage").then((m) => ({ default:
 const MakePage = lazy(() => import("./pages/MakesPage").then((m) => ({ default: m.MakePage })));
 const MaintenancePage = lazy(() => import("./pages/MaintenancePage").then((m) => ({ default: m.MaintenancePage })));
 const UnitsPage = lazy(() => import("./pages/UnitsPage").then((m) => ({ default: m.UnitsPage })));
+const SecretHandoffPage = lazy(() => import("./pages/SecretHandoffPage").then((m) => ({ default: m.SecretHandoffPage })));
 const BackupPage = lazy(() => import("./pages/BackupPage").then((m) => ({ default: m.BackupPage })));
 const OutboundEmailPage = lazy(() => import("./pages/OutboundEmailPage").then((m) => ({ default: m.OutboundEmailPage })));
 const CalendarPage = lazy(() => import("./pages/CalendarPage").then((m) => ({ default: m.CalendarPage })));
@@ -919,6 +920,7 @@ function ActiveOrgScopedRoutes() {
               element={<Navigate to="/maintenance" replace />}
             />
             <Route path="/configuration/units" element={<UnitsPage />} />
+            <Route path="/configuration/secret-hand-off" element={<SecretHandoffPage />} />
             <Route path="/configuration/backup" element={<BackupPage />} />
             <Route path="/configuration/email" element={<OutboundEmailPage />} />
             <Route path="/configuration/qr-tokens" element={<QrPage />} />

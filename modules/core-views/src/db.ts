@@ -25,6 +25,8 @@ export interface ViewsTable {
    *  the user actually wants pinned instead of the first 2 shared. */
   pinned: Generated<boolean>;
   owner_user_id: string | null;
+  /** The roles a shared view is for; null is everyone. */
+  shared_roles: Generated<string[] | null>;
   /** v1.5: bundle that shipped this view, if any. Cleared on bundle
    *  uninstall (manual cascade — bundles table lives cross-DB). */
   bundle_id: string | null;
@@ -40,8 +42,24 @@ export interface ViewsTable {
   updated_at: Generated<Date>;
 }
 
+export interface SendsTable {
+  id: Generated<string>;
+  view_id: string;
+  user_id: string;
+  every: string;
+  on_day: number | null;
+  hour: number;
+  time_zone: string;
+  next_at: Date;
+  last_sent_at: Date | null;
+  off: Generated<boolean>;
+  last_error: Generated<string | null>;
+  created_at: Generated<Date>;
+}
+
 export interface CoreViewsDB {
   core_views_views: ViewsTable;
+  core_views_sends: SendsTable;
 }
 
 /** Re-exported from the contract so this module cannot fall behind the

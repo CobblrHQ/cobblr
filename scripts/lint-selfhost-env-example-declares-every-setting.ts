@@ -64,6 +64,7 @@ export const INTERNAL: Record<string, string> = {
   COBBLR_GOOGLE_OAUTH_BASE: "tests and the CI harness only",
   COBBLR_LOAD_EXAMPLE_MODULES: "development only: loads the example modules",
   COBBLR_API: "the demo seed script's own target, not the api's",
+  COBBLR_MIN_WORKSPACE_POOLS: "a number a roll reads on the health page of a server with many workspaces; it changes nothing the server does",
   COBBLR_WEBHOOK_ALLOW_INTERNAL: "ignored in production, which every self-host install runs as",
   COBBLR_SKIP_HISTORICAL_MIGRATIONS: "a one-off for the hosted boxes' backfill",
   COBBLR_HOSTED: "the hosted service's own wiring, never set on a self-hosted box",

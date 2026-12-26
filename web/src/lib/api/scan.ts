@@ -1326,6 +1326,7 @@ export const scanApi = {
       /** An old receipt would date this perishable in the past; file it anyway. */
       file_past_date?: boolean;
       file_doubted?: boolean;
+      file_interrupted_again?: boolean;
     },
   ) =>
     filed(

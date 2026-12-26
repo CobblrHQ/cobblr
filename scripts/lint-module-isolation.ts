@@ -24,6 +24,7 @@
 //
 // Run: npx tsx scripts/lint-module-isolation.ts   (free, local, no CI minutes)
 
+import { isManifestFile } from "./lib/module-naming.mjs";
 import { readFileSync, readdirSync, statSync, existsSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -138,7 +139,7 @@ function checkModuleNaming(file: string, rawSrc: string): void {
   // family's manifest.ts, which is spread into it, and an action's own file in
   // src/actions/, which module.ts finds (scripts/lib/manifest-sources.ts, #7382):
   // an action's `changes: "records"` read there as naming the records module (#7356).
-  if (/\/module\.ts$|\/src\/families\/[a-z0-9-]+\/manifest\.ts$|\/src\/actions\/[^/]+\.ts$/.test(file.replace(/\\/g, "/"))) return;
+  if (isManifestFile(file)) return;
   const ownMod = /modules\/([a-z0-9-]+)\//.exec(file.replace(/\\/g, "/"))?.[1];
   const src = stripComments(rawSrc);
   src.split("\n").forEach((ln, i) => {

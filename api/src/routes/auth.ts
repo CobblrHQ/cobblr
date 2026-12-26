@@ -1013,7 +1013,7 @@ authRouter.post("/identity/deleted", async (req, res, next) => {
     if (!identityCallbackEnabled()) {
       return res.status(404).json({ error: { code: "identity_disabled", message: "Central identity is not enabled on this surface." } });
     }
-    if (!identityExchangeLimiter(req.ip ?? "unknown")) {
+    if (overLimit(identityExchangeLimiter, req)) {
       return rateLimited(res);
     }
     const parsed = IdentityDeletedBody.safeParse(req.body);
@@ -1169,7 +1169,7 @@ authRouter.post("/identity/callback", async (req, res, next) => {
         error: { code: "identity_disabled", message: "Central identity is not enabled on this surface." },
       });
     }
-    if (!identityExchangeLimiter(req.ip ?? "unknown")) {
+    if (overLimit(identityExchangeLimiter, req)) {
       return rateLimited(res);
     }
     const { code, app, source } = IdentityCallbackBody.parse(req.body);
@@ -1198,7 +1198,7 @@ authRouter.post("/identity/exchange", async (req, res, next) => {
     }
     // Unauthenticated + does a jwtVerify and a users lookup — cap bursts (token probing /
     // identity enumeration / CPU) like every other auth endpoint here.
-    if (!identityExchangeLimiter(req.ip ?? "unknown")) {
+    if (overLimit(identityExchangeLimiter, req)) {
       return rateLimited(res);
     }
     const { token } = IdentityExchangeBody.parse(req.body);
@@ -1996,7 +1996,7 @@ const PairStartBody = z.object({ org_slug: z.string().min(1).max(120) });
 authRouter.post("/pair/start", requireAuth, async (req, res, next) => {
   try {
     const userId = req.session!.id;
-    if (!pairStartLimiter(req.ip ?? "unknown")) {
+    if (overLimit(pairStartLimiter, req)) {
       res.status(429).json({ error: { code: "rate_limited", message: "Too many pair codes — wait a moment." } });
       return;
     }
@@ -2064,7 +2064,7 @@ const PairClaimBody = z.object({ code: z.string().min(1).max(200) });
 // REPLAY: spends a one-time code: a repeat finds it claimed
 authRouter.post("/pair/claim", async (req, res, next) => {
   try {
-    if (!pairClaimLimiter(req.ip ?? "unknown")) {
+    if (overLimit(pairClaimLimiter, req)) {
       rateLimited(res);
       return;
     }

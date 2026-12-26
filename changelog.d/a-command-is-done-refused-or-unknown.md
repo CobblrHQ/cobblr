@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-23
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-26
 ---
 
 A pause, a stop and the end of a print are recorded when the printer says so, and Cobblr asks how a print ended when its printer did not say

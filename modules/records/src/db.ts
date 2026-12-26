@@ -12,6 +12,8 @@ export interface RecordsRecordsTable {
   notes: string | null;
   location_id: string | null;
   metadata: ColJsonb;
+  /** Left the person's hands (sold, given away, thrown out): out of the lists, history kept. */
+  archived: Generated<boolean>;
   /** Multi-instance scope. Defaults to 'records' at the DB level so
    *  legacy code paths keep working; instance-aware writes set it. */
   instance: Generated<string>;

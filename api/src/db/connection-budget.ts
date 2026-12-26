@@ -22,6 +22,13 @@
  *  holding them beside the new api's (#6928). */
 export const IDLE_RELEASE_MS = 10_000;
 
+/** The fewest workspaces an api should be able to serve at once. A server whose
+ *  budget gives fewer is named in the boot line and in /healthz (`below_floor`),
+ *  which a roll reads: stock Postgres (100 connections) gave about six, and a
+ *  seventh active workspace evicted another's pool (PERF-01). 20 is what the
+ *  300-connection setting the compose files carry gives with room to spare. */
+export const MIN_WORKSPACE_POOLS = Math.max(1, Number(process.env.COBBLR_MIN_WORKSPACE_POOLS) || 20);
+
 /** What the server allows, what this api holds outside workspace pools, and
  *  the configured ceilings. */
 export interface BudgetInputs {
@@ -36,6 +43,8 @@ export interface BudgetInputs {
   configuredSweepPools: number;
   /** How many apis share the server at once: two while a roll overlaps them. */
   apis?: number;
+  /** The floor `below_floor` compares with; MIN_WORKSPACE_POOLS when unset. */
+  floorPools?: number;
 }
 
 export interface Budget {
@@ -50,6 +59,10 @@ export interface Budget {
   fits: boolean;
   /** True when a configured ceiling was lowered to fit. */
   lowered: boolean;
+  /** True when the workspace pools this api can hold are fewer than the floor. */
+  below_floor: boolean;
+  /** The floor it was compared with. */
+  workspace_pools_floor: number;
 }
 
 const HEADROOM = 5;
@@ -71,6 +84,8 @@ export function connectionBudget(i: BudgetInputs): Budget {
     worstCase,
     fits: apis * worstCase <= i.maxConnections - i.reserved - HEADROOM,
     lowered: tenantPools !== i.configuredTenantPools || sweepPools !== i.configuredSweepPools,
+    below_floor: tenantPools < (i.floorPools ?? MIN_WORKSPACE_POOLS),
+    workspace_pools_floor: i.floorPools ?? MIN_WORKSPACE_POOLS,
   };
 }
 

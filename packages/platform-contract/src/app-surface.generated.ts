@@ -394,6 +394,18 @@ export const GENERATED_SURFACE: Capability[] = [
     "module": "core-scan"
   },
   {
+    "feature": "Secret hand-off",
+    "does": "Hand a stored code or key to something outside this server: add who may receive it, and approve what an assistant asks for.",
+    "where": "/configuration/secret-hand-off",
+    "also": [
+      "secret",
+      "access code",
+      "api key",
+      "recipient",
+      "public key"
+    ]
+  },
+  {
     "feature": "Sharing",
     "does": "Share part of this workspace with someone, on this server or another one. They get a workspace of their own for it, and things can be handed over between you.",
     "where": "/configuration/sharing",

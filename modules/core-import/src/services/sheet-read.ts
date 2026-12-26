@@ -9,8 +9,8 @@
 // the columns under a group header would have no header at all.
 
 import { unguardCsvText } from "@cobblr/platform-contract/csv";
+import { XLSX } from "@cobblr/platform-contract/spreadsheet";
 import { zipUnpacksWithin } from "@cobblr/platform-contract/zip-capped";
-import * as XLSX from "xlsx";
 
 export type CellValue = string | number | boolean | Date;
 

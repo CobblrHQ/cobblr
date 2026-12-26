@@ -71,6 +71,14 @@ export interface TextSearchColumns<EB = unknown> {
   /** A jsonb array of the record's measured values read off its text
    *  (`measureReadings`), so a value still typed as text is found by value. */
   readings?: ColumnOf<EB>;
+  /** Picks, from an index, the rows that could match: given each typed word's spellings as like patterns
+   *  (every word, any of its spellings), returns a condition true of every row the exact match finds. It
+   *  is ANDed with the exact search, so the index picks the rows and the exact match checks them, instead
+   *  of folding every row (PERF-02). What it reads (inventory's `inventory_parts_searchtext`) holds every
+   *  searched column folded, then the same with spaces and hyphens taken out; it may hold more than the
+   *  asker may read, because it only narrows and the exact match decides. Never select it, and never put
+   *  a secret value in it. */
+  narrow?: (words: string[][]) => unknown;
   /** The fields the asker may not read (a field read scope they lack): never
    *  matched, as a column or as a key of a json column, so a search is not a
    *  way to learn what they hold (#7838). Required, so no search forgets it:
@@ -191,6 +199,18 @@ export function textSearchWhere<EB extends LikeBuilder>(eb: EB, q: string | unde
       : [];
   };
   const anywhere = (word: string): any[] => [...anywhereLike(foldedNeedle(word)), ...joinedLike(word)];
+  // The index's own narrowing, true of every row the exact match finds: each word as typed, or, when the
+  // exact match also reads it joined (joinedLike), the joined word. Only on the plain path: a value
+  // search or a near-words search reads other things.
+  const narrowed = (words: string[], exact: any): any => {
+    if (!columns.narrow || !eb.and) return exact;
+    const spellings = words.map((word) => {
+      const joined = word.replace(/-/g, "");
+      const readsJoined = joined.length >= JOINED_WORD_MIN && !/\s/.test(joined);
+      return readsJoined && joined !== word ? [foldedNeedle(word), foldedNeedle(joined)] : [foldedNeedle(word)];
+    });
+    return eb.and([columns.narrow(spellings), exact]);
+  };
   // Asked again because the exact search found nothing (#9624): every word
   // somewhere on the record, each long one by any spelling one edit away.
   if (nearWordsNow()) {
@@ -210,8 +230,8 @@ export function textSearchWhere<EB extends LikeBuilder>(eb: EB, q: string | unde
     // Every word somewhere on the record, in any order: as one phrase, "M3
     // bolts" found nothing in a workspace of "M3 x 10 bolts" (#8866).
     const words = needle.split(/\s+/).filter(Boolean);
-    if (words.length < 2 || !eb.and) return eb.or(exprs);
-    return eb.and(words.map((w) => eb.or(anywhere(w))));
+    if (words.length < 2 || !eb.and) return narrowed([needle], eb.or(exprs));
+    return narrowed(words, eb.and(words.map((w) => eb.or(anywhere(w)))));
   }
   return valueSearchWhere(eb, read, {
     text: anywhere,

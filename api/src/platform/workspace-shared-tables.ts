@@ -116,6 +116,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   warranty_reminder_deliveries: { travels: "never", why: "reminders already sent to accounts on this instance; a restored workspace sends its own reminders" },
   low_stock_alert_deliveries: { travels: "never", why: "daily notices already sent to accounts on this instance; a restored workspace sends its own notices" },
   org_memberships: { travels: "never", why: ACCESS },
+  org_owner_times: { travels: "never", why: "when each owner of a workspace on this server became one; a restored workspace notes its owners as they are added" },
   workspace_invites: { travels: "never", why: ACCESS },
   workspace_roles: { travels: "never", why: ACCESS },
   workspace_role_assignments: { travels: "never", why: ACCESS },
@@ -127,6 +128,9 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   upload_tickets: { travels: "never", why: "a one-use address that lets an assistant send one file to this server for a few minutes; it names a secret that exists only here and a restored workspace must never accept an old one" },
   assistant_start_requests: { travels: "never", why: "a start an assistant was refused, waiting thirty minutes for its owner to tap Start on this server; a restored workspace must never start a print from an old request" },
   assistant_setting_requests: { travels: "never", why: "a setting an assistant asked its owner to change on this server, naming a token or sign-in that exists only here; a restored workspace must never switch anything on from an old request" },
+  secret_handoff_switch: { travels: "never", why: "the owner's switch for handing secrets out of this server; a restored workspace starts with it off" },
+  secret_recipients: { travels: "never", why: "a public key the owner trusts on this server to receive its secrets; a restored workspace must never hand one to a key nobody there added" },
+  secret_handoffs: { travels: "never", why: "an ask to hand a secret out of this server, holding it encrypted for ten minutes at most; a restored workspace must never approve or replay an old one" },
   issued_undos: { travels: "never", why: "an undo step handed to one person for their own run; it is theirs for a week and means nothing in another workspace" },
   request_replays: { travels: "never", why: "the answer to one person's write, kept a day so a repeat of it changes nothing more; a restored workspace starts with no writes in flight" },
   notifications: { travels: "never", why: PERSONAL },
@@ -190,6 +194,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   try_sandbox_exports: { travels: "never", why: "try-it sandbox bookkeeping" },
   try_carry_tokens: { travels: "never", why: "try-it sandbox bookkeeping" },
   workspace_final_exports: { travels: "never", why: "the last backup of a deleted workspace, kept for its owners after the workspace is gone" },
+  heal_pass_settled: { travels: "never", why: "which workspaces a repair pass found clean on this server; a restored workspace is looked at again" },
   try_keep_joins: { travels: "never", why: "try-it sandbox bookkeeping: a pending link to join an account" },
 };
 

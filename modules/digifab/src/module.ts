@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.64.0",
+  version: "0.65.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -229,6 +229,7 @@ export default defineModule({
     },
     events: [
       "digifab.device.versions_reported",
+      "digifab.print-channels-ready",
       "digifab.connection.created",
       "digifab.connection.tested",
       "digifab.connection.updated",
@@ -290,6 +291,7 @@ export default defineModule({
     ],
     // Who hears that a print is waiting for its one yes (Configuration > Who gets told).
     notifications: [
+      { eventType: "digifab.print-channels-ready", label: "Printer channels are set up", description: "The result for every printer in an approved channel setup, with one press to switch updates off while keeping channels." },
       {eventType:"digifab.ink.low",label:"Printer ink is running low",description:"An IPP printer reports an ink or toner supply at 10 percent or less. One alert until a known refill."},
       { eventType: "digifab.filament.choose", label: "Which spool is on a printer", description: "A printer's tray changed to a filament Cobblr cannot tell which spool it is: one card, however many slots wait, opens a page where you scan the barcode, photograph the label or pick the spool, and say how much is left." },
       { eventType: "digifab.make.ready", label: "A print is ready to start", description: "Print this has sliced a model for a printer; the print waits on its Make for someone to start it." },
@@ -834,6 +836,8 @@ export default defineModule({
         scope: "workspace",
         invokeHandler: "digifab.sign-in-to-bambu-again",
         userInvokable: true,
+        effect: "none",
+        undoable: false,
         argsSchema: { connection: { label: "Bambu connection", type: "text", required: true } },
       },
       {

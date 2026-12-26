@@ -28,9 +28,27 @@ export interface RequestActor {
    *  itself, the door of the request that made the call. A person's own
    *  confirmation is only ever answered with this null (person-door.ts). */
   assistant?: "mcp" | "relay" | "code" | "assistant" | null;
+  /** When the person's own session was signed in (seconds). Null for a token,
+   *  an app's token, a chat grant or a borrowed view: none of those is the
+   *  person having just proved it is them (secret-handoff.ts). */
+  signedInAt?: number | null;
+  /** Which way in this request came: a token, an app, a chat grant, an
+   *  assistant, or the person's own screen. What one asks for, only it
+   *  collects (secret-handoff.ts). */
+  door?: string;
 }
 
 const storage = new AsyncLocalStorage<RequestActor>();
+
+const pressStorage = new AsyncLocalStorage<string>();
+/** Run fn as the press of a button on one notification (notification-press.ts). */
+export function runAsNoticePress<T>(notificationId: string, fn: () => T): T {
+  return pressStorage.run(notificationId, fn);
+}
+/** The notification whose button is being pressed, or null for any other way an action runs. */
+export function currentNoticePress(): string | null {
+  return pressStorage.getStore() ?? null;
+}
 
 /** Run the given function within an actor context. Used by
  *  requireAuth to wrap the rest of the request chain so anything

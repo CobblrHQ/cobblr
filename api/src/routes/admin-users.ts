@@ -36,7 +36,7 @@ import { hashPassword } from "../auth/password.js";
 import * as activity from "../platform/activity.js";
 import { ORG_ROLES } from "@cobblr/platform-contract/org-roles";
 import { canActOnRole } from "../auth/capability.js";
-import { makeIpLimiter, rateLimited } from "../platform/ip-limiter.js";
+import { makeIpLimiter, overLimit, rateLimited } from "../platform/ip-limiter.js";
 import { accountRefusal, accountRefusalMessage } from "../platform/account-authority.js";
 import { announceSignInsEnded, endSignIns } from "../platform/sign-ins-ended.js";
 import { MEMBER_PAIR_CODE_TTL_MS, mintPairCode, pairMintRefusal, revokeMemberPairCodes } from "../platform/pair-codes.js";
@@ -271,7 +271,7 @@ adminUsersRouter.post(
       }
       // Setting somebody's password takes the caller's own proof.
       if (await refusedWithoutProof(req, res)) return;
-      if (member.role === "owner" && (await refusedNewerAccount(req, res, parsed.data.user_id))) return;
+      if (await refusedNewerOwner(req, res, parsed.data.user_id)) return;
       const tempPassword = generateTempPassword();
       const passwordHash = await hashPassword(tempPassword);
       // Their other sign-ins end with the old password, and a reset link sent
@@ -315,13 +315,18 @@ adminUsersRouter.post(
 
 const MemberPairBody = z.object({ user_id: z.string().uuid(), current_password: z.string().max(200).optional() });
 
-/** For its first day an account cannot set the sign-in of an owner whose
- *  account is older than its own. */
-async function refusedNewerAccount(req: import("express").Request, res: import("express").Response, targetId: string): Promise<boolean> {
-  const rows = await meta.selectFrom("users").select(["id", "created_at"]).where("id", "in", [req.session!.id, targetId]).execute();
-  const at = (id: string) => new Date(rows.find((r) => r.id === id)!.created_at).getTime();
-  if (at(req.session!.id) <= Date.now() - 24 * 3_600_000 || at(req.session!.id) <= at(targetId)) return false;
-  res.status(403).json({ error: { code: "account_too_new", message: "Your account is less than a day old. Do this tomorrow, or ask them to choose Forgot password." } });
+/** For their first day here as an owner, nobody sets the sign-in of somebody
+ *  who was an owner before them: one now, or one until within the last day, so
+ *  taking the role away first changes nothing. */
+async function refusedNewerOwner(req: import("express").Request, res: import("express").Response, targetId: string): Promise<boolean> {
+  const rows = await meta.selectFrom("org_owner_times").selectAll().where("org_id", "=", req.tenant!.org.id).where("user_id", "in", [req.session!.id, targetId]).execute();
+  const dayAgo = Date.now() - 24 * 3_600_000;
+  const mine = rows.find((r) => r.user_id === req.session!.id);
+  const theirs = rows.find((r) => r.user_id === targetId);
+  if (!theirs || (theirs.ended_at && new Date(theirs.ended_at).getTime() <= dayAgo)) return false;
+  // No time on record for the caller says nothing about how long: refused.
+  if (mine && !mine.ended_at && (new Date(mine.since).getTime() <= dayAgo || new Date(mine.since) <= new Date(theirs.since))) return false;
+  res.status(403).json({ error: { code: "account_too_new", message: "Only somebody who has been an owner here for a day can do this to them. Try tomorrow, or ask them to choose Forgot password." } });
   return true;
 }
 const memberPairLimiter = makeIpLimiter(60_000, 20);
@@ -368,7 +373,7 @@ async function memberPairTarget(
 // UI-SCREEN: /configuration/permissions (Accounts: Sign in their phone)
 adminUsersRouter.post("/:slug/admin/users/pair-code", requireAuth, withTenant, async (req, res, next) => {
   try {
-    if (!memberPairLimiter(req.ip ?? "unknown")) {
+    if (overLimit(memberPairLimiter, req)) {
       rateLimited(res);
       return;
     }
@@ -381,8 +386,8 @@ adminUsersRouter.post("/:slug/admin/users/pair-code", requireAuth, withTenant, a
     if (!target) return;
     // A code that signs somebody else in takes the caller's own proof.
     if (await refusedWithoutProof(req, res)) return;
+    if (await refusedNewerOwner(req, res, target.userId)) return;
     if (target.role === "owner") {
-      if (await refusedNewerAccount(req, res, target.userId)) return;
       // DETACHED: the other owner's notice; the change stands whether or not it arrives
       void tellTheOtherOwner(req, target.userId, "made a code that signs a phone in as you");
     }

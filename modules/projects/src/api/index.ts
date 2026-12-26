@@ -59,6 +59,7 @@ export { projectsRouter as primaryRouter };
 import { registerDependencyHandlers } from "./dep-handlers.js";
 registerDependencyHandlers();
 import { registerOrderHandlers } from "./order.js";
+import { registerDeleteProjectHandlers } from "./delete-project-action.js";
 import { registerCopyProjectAction } from "./copy-project-action.js";
 import { registerReadPatternAction } from "./read-pattern-action.js";
 
@@ -66,3 +67,4 @@ registerReadPatternAction();
 
 registerCopyProjectAction();
 registerOrderHandlers();
+registerDeleteProjectHandlers();

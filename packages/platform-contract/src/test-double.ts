@@ -12,6 +12,8 @@ import type { Platform } from "./platform.js";
 const FAN_OUT_SHARE = 3;
 
 const DEFAULTS = {
+  exclusive: { serial: <T>(_name: string, work: () => Promise<T>) => work() },
+  deletedRecords: { exclusive: <T>(_orgId: string, _kind: string, _id: string, work: () => Promise<T>) => work() },
   fields: { hiddenNative: async () => [] as string[] },
   db: {
     fanOut: <T, R>(_orgId: string, items: readonly T[], fn: (item: T, i: number) => Promise<R>) => mapLimit(items, FAN_OUT_SHARE, fn),
@@ -125,6 +127,31 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
         return e ? { ...e, kind: (e.kind as string | undefined) ?? r.kind, id: (e.id as string | undefined) ?? r.id } : null;
       }));
       return found.filter((e) => e !== null);
+    };
+  }
+  const placement = out.placement as Record<string, unknown> | undefined;
+  if (placement && typeof placement.containerOf === "function" && typeof placement.contents === "function" && !("snapshot" in placement)) {
+    placement.snapshot = async ({ orgId, refs }: { orgId: string; refs: Array<{ kind: string; id: string }> }) => {
+      const containerOf = placement.containerOf as (args: unknown) => Promise<{ kind: string; id: string } | null>;
+      const contents = placement.contents as (args: unknown) => Promise<Array<{ kind: string; id: string; slot?: string | null; position?: unknown }>>;
+      const rows: unknown[] = [];
+      for (const ref of refs) {
+        const container = await containerOf({ orgId, containee: ref });
+        if (container) {
+          const placed = (await contents({ orgId, container })).find((r) => r.kind === ref.kind && r.id === ref.id);
+          rows.push({ containee: ref, container, slot: placed?.slot ?? null, position: placed?.position });
+        }
+        for (const r of await contents({ orgId, container: ref })) rows.push({ containee: { kind: r.kind, id: r.id }, container: ref, slot: r.slot ?? null, position: r.position });
+      }
+      return rows;
+    };
+  }
+  const deleted = out.deletedRecords as Record<string, unknown> | undefined;
+  if (deleted && typeof deleted.get === "function" && !("retainedIds" in deleted)) {
+    deleted.retainedIds = async (orgId: string, kind: string, ids: readonly string[]) => {
+      const get = deleted.get as (orgId: string, kind: string, id: string) => Promise<unknown>;
+      const rows = await Promise.all(ids.map(async (id) => (await get(orgId, kind, id)) ? id : null));
+      return rows.filter((id): id is string => id !== null);
     };
   }
   // A test that stands in log gets the change-with-its-line from it: a route

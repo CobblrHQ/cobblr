@@ -18,7 +18,7 @@ import type { NextFunction, Request, Response } from "express";
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
-import { getTenantDb, tenantOpenWait } from "../db/tenant.js";
+import { getTenantDb, notePersonServed, tenantOpenWait } from "../db/tenant.js";
 import { readyOrAnsweredUpdating } from "./workspace-updating.js";
 import { answerTenantTeardown } from "./tenant-errors.js";
 import { verifyImpersonation } from "../auth/jwt.js";
@@ -225,6 +225,7 @@ export async function withTenant(
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
     const db = await getTenantDb(row.org_id);
+    notePersonServed(row.org_id);
     // A guest reads what the workspace shares in its portal, not the
     // workspace itself, and changes only what auth/guest-reads.ts names.
     const readOnly = req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS";
@@ -400,6 +401,7 @@ async function resolveImpersonatedTenant(
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
     const db = await getTenantDb(row.org_id);
+    notePersonServed(row.org_id);
     if (row.role === "guest" && (req.method === "GET" || req.method === "HEAD")) {
       const match = /\/entities\/([^/]+)\/([^/]+)(?:\/|$)/.exec(req.originalUrl.split("?")[0]!);
       if (match && match[2] !== "export.csv" && !(await guestMayReadRecord(row.org_id, decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)))) {

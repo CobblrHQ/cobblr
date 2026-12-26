@@ -80,6 +80,7 @@ export function registerRenewDocumentAction(): void {
           if (state.current_expiry?.toISOString().slice(0, 10) !== d.previous_expiry) throw new ActionRefusal("This expiry changed while you checked the document. Check it again.");
           if (!schedule.expiry_field) schedule = await tx.updateTable("core_maintenance_schedules").set({ expiry_field: type.expiryField, current_expiry: null }).where("id", "=", schedule.id).returningAll().executeTakeFirstOrThrow();
         } else {
+          // SECOND-CONNECTION: KNOWN: expiry changes and Vault filing need one durable renewal intent with keyed delivery and undo; moving these writes loses crash recovery.
           const current = await platform().entities.lookup(ctx.orgId, d.record_kind, d.record_id, viewer);
           const values = { ...current?.fields, ...(current?.fields.metadata as Record<string, unknown> | undefined) };
           if (values[type.expiryField] != null && String(values[type.expiryField]).slice(0, 10) !== d.previous_expiry) throw new ActionRefusal("This expiry changed while you checked the document. Check it again.");
@@ -89,9 +90,11 @@ export function registerRenewDocumentAction(): void {
             current_expiry: d.previous_expiry, expiry_field: type.expiryField, anchor: d.previous_expiry.slice(5), every_n: 1, every_unit: "year", remind: { on: "month_start" } });
         }
         await sql`select pg_advisory_xact_lock(hashtext(${`vault:${ctx.userId}:${d.folder}`}))`.execute(tx);
+        // SECOND-CONNECTION: KNOWN: expiry changes and Vault filing need one durable renewal intent with keyed delivery and undo; moving these writes loses crash recovery.
         filed = await platform().vault.file(ctx.orgId, ctx.userId!, { name: ctx.document!.name, mimeType: ctx.document!.mimeType, bytes: ctx.document!.bytes, folder: d.folder });
         expiryTouched = true;
         const renewal = await renewSchedule(tx, ctx.orgId, ctx.userId, schedule, { new_expiry: d.new_expiry, expected_expiry: d.previous_expiry, cost_cents, currency: d.currency, reference: d.reference });
+        // SECOND-CONNECTION: KNOWN: expiry changes and Vault filing need one durable renewal intent with keyed delivery and undo; moving these writes loses crash recovery.
         await platform().vault.link(ctx.orgId, ctx.userId!, filed.fileId, { kind: "core-maintenance:term", id: renewal.entry.id });
         return { ...renewal, original_expiry: previous, created_schedule: created, old_binding: oldBinding };
       }));
@@ -138,12 +141,14 @@ export function registerRenewDocumentAction(): void {
       if (before.created_schedule) {
         await tx.deleteFrom("core_maintenance_entries").where("schedule_id", "=", scheduleId).where("performed_at", "is", null).execute();
         await tx.deleteFrom("core_maintenance_schedules").where("id", "=", scheduleId).execute();
+        // SECOND-CONNECTION: KNOWN: expiry changes and Vault filing need one durable renewal intent with keyed delivery and undo; moving these writes loses crash recovery.
         await platform().entities.mergeMetadata(ctx.orgId, String(before.record_kind), String(before.record_id), { [String(before.expiry_field)]: before.original_expiry ?? null });
       } else {
         await unroll(tx, ctx.orgId, was);
         const binding = before.old_binding as { expiry_field: string | null; current_expiry: string | null } | null;
         if (binding && !binding.expiry_field) {
           await tx.updateTable("core_maintenance_schedules").set({ expiry_field: null, current_expiry: binding.current_expiry ? new Date(binding.current_expiry) : null }).where("id", "=", scheduleId).execute();
+          // SECOND-CONNECTION: KNOWN: expiry changes and Vault filing need one durable renewal intent with keyed delivery and undo; moving these writes loses crash recovery.
           await platform().entities.mergeMetadata(ctx.orgId, String(before.record_kind), String(before.record_id), { [String(before.expiry_field)]: before.original_expiry ?? null });
         }
         const occurrence = before.occurrence as { nag_stopped_at?: string | null; nag_snoozed_until?: string | null; last_notified_at?: string | null } | null;

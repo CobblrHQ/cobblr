@@ -74,6 +74,8 @@ export const CREDENTIAL_ROUTE_FILES: Record<string, string> = {
   "modules/core-print/src/api/index.ts": "PATCH /api/v1/orgs/x/modules/core-print/printers/p1",
   "modules/digifab/src/api/connections.ts": "PATCH /api/v1/orgs/x/modules/digifab/connections/c1",
   "modules/digifab/src/families/printers/api/print-rules.ts": "PATCH /api/v1/orgs/x/modules/digifab/print-rules/channels/ch1",
+  // Keeps a server and category for printer updates, after an owner agreed; the same store as the channels above.
+  "modules/digifab/src/families/printers/api/printer-channel-proposal.ts": "PATCH /api/v1/orgs/x/modules/digifab/print-rules/channels/ch1",
   "modules/digifab/src/families/printers/api/failure.ts": "PATCH /api/v1/orgs/x/modules/digifab/failure/detectors/d1",
   "modules/digifab/src/families/printers/api/bambu.ts": "POST /api/v1/orgs/x/modules/digifab/bambu/sign-in-again",
   "modules/digifab/src/families/printers/api/bambu-lan-access.ts": "PUT /api/v1/orgs/x/modules/digifab/fleet/c1/d1/lan",

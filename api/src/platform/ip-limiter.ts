@@ -5,9 +5,17 @@ import type { Request, Response } from "express";
 // express-rate-limit dependency. Per-instance + best-effort: brute-forcing a
 // 128-bit, short-lived, single-use code is already infeasible; this just caps
 // accidental floods + abusive bursts. Keyed by client IP.
-export function makeIpLimiter(windowMs: number, max: number): (key: string) => boolean {
+export interface IpLimiter {
+  (key: string): boolean;
+  /** Give one try back: for a limit that is on wrong answers only, once the
+   *  answer turned out right. It counts while it is being checked, so many
+   *  guesses at once cannot all slip in before the first is found wrong. */
+  takeBack(key: string): void;
+}
+
+export function makeIpLimiter(windowMs: number, max: number): IpLimiter {
   const hits = new Map<string, number[]>();
-  return (key: string): boolean => {
+  const allow = (key: string): boolean => {
     const now = Date.now();
     const recent = (hits.get(key) ?? []).filter((t) => now - t < windowMs);
     if (recent.length >= max) {
@@ -24,6 +32,7 @@ export function makeIpLimiter(windowMs: number, max: number): (key: string) => b
     }
     return true;
   };
+  return Object.assign(allow, { takeBack: (key: string) => void hits.get(key)?.pop() });
 }
 
 // The CI test harness logs in thousands of times from ONE ip (localhost) — the limits

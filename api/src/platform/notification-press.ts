@@ -20,6 +20,7 @@
 // notification" tells a prober which ids exist, and that reasoning is inherited
 // from the Discord route rather than reinvented.
 
+import { runAsNoticePress } from "../lib/request-context.js";
 import { platform } from "@cobblr/platform-contract";
 import { meta } from "../db/meta.js";
 import { resolvePress, pressMayAct, type StoredNotification } from "./discord-interaction.js";
@@ -106,7 +107,7 @@ export async function pressNotificationAction(args: {
 
   let result: unknown;
   try {
-    result = await platform().actions.invoke(resolved.action, {
+    result = await runAsNoticePress(args.notificationId, () => platform().actions.invoke(resolved.action, {
       orgId: resolved.orgId,
       userId: resolved.userId,
       ...(entity ? { scope: "entity" as const, entity } : {}),
@@ -122,7 +123,7 @@ export async function pressNotificationAction(args: {
         trigger_type: "user-invoked",
       },
       args: args.extraArgs ? { ...resolved.args, ...args.extraArgs } : resolved.args,
-    });
+    }));
   } catch (err) {
     console.error("[notification-press]", (err as Error).message);
     return { ok: false, reason: "failed" };

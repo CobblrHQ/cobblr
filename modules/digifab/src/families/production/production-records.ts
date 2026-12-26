@@ -44,7 +44,9 @@ export async function mintProductionUnit(db: Kysely<DigifabDB>, orgId: string, u
   if (!input.serial) await trx.updateTable("digifab_test_numbering").set({ next_number: next + 1 }).where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).execute();
   const source = `${input.product.id}:${serial}`;
   const unitId = await findByKey(orgId, { field: "production_unit_key", metadata: true }, source) ?? await writer.create(orgId, { name: `${model.title} · ${serial}`, qty: 1, unit: "each", serial_number: serial, metadata: { production_unit_key: source, ...input.details } });
+  // SECOND-CONNECTION: KNOWN: serial allocation needs a committed unit intent with source-key writer deduplication before pairing and acknowledging the unit.
   const pairs = await platform().entities.walkPairings(orgId, { kind: input.product.kind, id: unitId }, { rel: "unit-of", dir: "out" });
+  // SECOND-CONNECTION: KNOWN: serial allocation needs a committed unit intent with source-key writer deduplication before pairing and acknowledging the unit.
   if (!pairs.some(p => p.id === input.product.id)) await platform().pairings.create({ orgId, sourceKind: input.product.kind, sourceId: unitId, targetKind: input.product.kind, targetId: input.product.id, relationshipKind: "unit-of", createdBy: userId });
   return trx.insertInto("digifab_test_units").values({ unit_kind: input.product.kind, unit_id: unitId, product_kind: input.product.kind, product_id: input.product.id, serial, details: input.details }).returningAll().executeTakeFirstOrThrow();
  });
@@ -66,9 +68,8 @@ export async function saveProductionJig(db: Kysely<DigifabDB>, orgId: string, ra
  return row;
 }
 export async function reconcileProductionJig(db: Kysely<DigifabDB>, orgId: string, id: string) {
- return db.transaction().execute(async trx => {
- await sql`select pg_advisory_xact_lock(hashtext(${`production-jig-projection:${id}`}))`.execute(trx);
- const row = await trx.selectFrom("digifab_test_jigs").selectAll().where("asset_id", "=", id).executeTakeFirstOrThrow();
+ return platform().exclusive.serial(`production-jig-projection:${orgId}:${id}`, async () => {
+ const row = await db.selectFrom("digifab_test_jigs").selectAll().where("asset_id", "=", id).executeTakeFirstOrThrow();
  const writer = await platform().entities.getWriter(orgId, "assets:asset");
  if (!writer?.mergeMetadata) throw new Error("Enable the jig asset's usage counter before Start.");
  await writer.mergeMetadata(orgId, id, { production_cycles: row.cycle_count });

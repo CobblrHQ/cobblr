@@ -40,6 +40,7 @@ export interface PlacementExpectation {
 }
 
 export interface PlatformPlacement {
+  snapshot(args: { orgId: string; refs: readonly EntityRef[] }): Promise<Array<{ containee: EntityRef; container: EntityRef; slot: string | null; position?: PlacementPosition | null }>>;
   /** Database expressions for a grouped list's reserved room and stock values.
    *  Canonicalizes the kind before reading placement; no records leave SQL. */
   groupValues(args: { orgId: string; kind: string }): Promise<Pick<GroupPlan, "values" | "numbers">>;

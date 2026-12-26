@@ -1,3 +1,5 @@
+import { discordChannelName } from "@cobblr/platform-contract/discord-server-channels";
+export { discordChannelName } from "@cobblr/platform-contract/discord-server-channels";
 // A linked Discord server and the channels Cobblr manages in it (#9912).
 //
 // The rules, in the order they matter:
@@ -66,18 +68,6 @@ export type Fail = { ok: false; code: "not_found" | "not_managed" | "cap_server"
 export type Done<T> = ({ ok: true } & T) | Fail;
 
 const kindOf = (type: number): ChannelRow["kind"] => (type === 4 ? "category" : type === 0 ? "text" : "other");
-
-/** A name the way Discord writes a text channel's: lowercase, no spaces. */
-export function discordChannelName(raw: string): string {
-  const n = raw
-    .toLowerCase()
-    .replace(/[\s_]+/g, "-")
-    .replace(/[^\p{L}\p{N}-]+/gu, "")
-    .replace(/-{2,}/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 100);
-  return n || "channel";
-}
 
 /** `{{printer}}` / `{{family}}` / `{{tag}}` filled in, then written the way Discord wants. */
 export function channelNameFromPattern(pattern: string, values: Record<string, string>): string {
@@ -168,7 +158,7 @@ export async function createCategory(d: DiscordDeps, serverId: string, name: str
   }
 }
 
-export async function createChannel(d: DiscordDeps, serverId: string, o: { name: string; categoryId?: string | null; ownerKey?: string; subjectKey?: string }): Promise<Done<{ channel: ChannelRow }>> {
+export async function createChannel(d: DiscordDeps, serverId: string, o: { name: string; categoryId?: string | null; ownerKey?: string; subjectKey?: string; topic?: string }): Promise<Done<{ channel: ChannelRow }>> {
   const server = await d.store.getServer(serverId);
   if (!server) return { ok: false, code: "not_found", message: "That server is not linked to this workspace." };
   const name = discordChannelName(o.name);
@@ -179,7 +169,7 @@ export async function createChannel(d: DiscordDeps, serverId: string, o: { name:
   const cap = capProblem(rows, 1, o.categoryId ?? null);
   if (cap) return cap;
   try {
-    const made = await d.rest.createChannel(server.guild_id, { name, type: 0, parentId: o.categoryId ?? null });
+    const made = await d.rest.createChannel(server.guild_id, { name, type: 0, parentId: o.categoryId ?? null, ...(o.topic ? { topic: o.topic } : {}) });
     const channel = await adopt(d, serverId, made, { owner_key: o.ownerKey ?? null, subject_key: o.subjectKey ?? null });
     await d.log({ action: "discord-channel_created", channelId: channel.id, diff: { server: server.name, name: made.name, category: made.parent_id } });
     return { ok: true, channel };
@@ -314,8 +304,22 @@ export async function ensureSubjectChannels(d: DiscordDeps, serverId: string, pl
   if (!live(rows).some((c) => c.discord_id === plan.categoryId && c.kind === "category")) return { ok: false, code: "not_found", message: "The category for these channels is not in this server any more." };
   const found: Record<string, ChannelRow> = {};
   const missing: Subject[] = [];
+  const server = await d.store.getServer(serverId);
+  if (!server) return { ok: false, code: "not_found", message: "That server is no longer linked." };
+  let remote: DiscordChannel[];
+  try { remote = await d.rest.channels(server.guild_id); } catch (error) { return failFrom(error); }
+  const marker = (s: Subject) => d.rest.subjectMarker?.(serverId, s.key);
   for (const s of plan.subjects) {
-    const have = await d.store.subjectChannel(serverId, plan.ownerKey, s.key);
+    let have = await d.store.subjectChannel(serverId, plan.ownerKey, s.key);
+    have ??= rows.find((row) => row.managed && row.subject_key === s.key && !row.gone_at) ?? null;
+    if (!have || have.gone_at) {
+      const recovered = remote.find((channel) => channel.type === 0 && !!marker(s) && channel.topic === marker(s));
+      const local = recovered && rows.find((row) => row.discord_id === recovered.id);
+      if (local && !local.managed) {
+        await d.store.updateChannel(local.id, { managed: true, managed_by: "cobblr", owner_key: plan.ownerKey, subject_key: s.key });
+        have = { ...local, managed: true, managed_by: "cobblr", owner_key: plan.ownerKey, subject_key: s.key };
+      }
+    }
     if (have && !have.gone_at) found[s.key] = have;
     else missing.push(s);
   }
@@ -337,7 +341,7 @@ export async function ensureSubjectChannels(d: DiscordDeps, serverId: string, pl
     let n = 2;
     const base = name;
     while (taken.has(name)) name = `${base.slice(0, 96)}-${n++}`;
-    const made = await createChannel(d, serverId, { name, categoryId: plan.categoryId, ownerKey: plan.ownerKey, subjectKey: s.key });
+    const made = await createChannel(d, serverId, { name, categoryId: plan.categoryId, ownerKey: plan.ownerKey, subjectKey: s.key, topic: marker(s) });
     if (!made.ok) {
       const left = missing.filter((m) => !found[m.key]).map((m) => m.name);
       return made.code === "rate_limited" ? { ...made, message: `${made.message}. ${created.length} channel${created.length === 1 ? " was" : "s were"} made; still to make: ${left.join(", ")}. They are made the next time the rule runs.` } : made;

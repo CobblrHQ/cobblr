@@ -69,6 +69,7 @@ export async function quickFileRow(
   slug: string,
   item: ScanInboxItem,
   dest: Pick<ScanCandidate, "module" | "instance" | "fields" | "quantity" | "bundle_external_id">,
+  fileInterruptedAgain = false,
 ): Promise<{ installed: BundleInstallSummary | null; filed: { item: ScanInboxItem; created: { id: string } } }> {
   if (!item.suggested_name) throw new Error("not ready to file: it has no name yet");
   let installed: BundleInstallSummary | null = null;
@@ -83,6 +84,7 @@ export async function quickFileRow(
     ...(dest.fields && Object.keys(dest.fields).length ? { metadata: dest.fields } : {}),
   };
   const filed = await api.confirmScanItem(slug, item, {
+    file_interrupted_again: fileInterruptedAgain,
     target_module: dest.module,
     target_kind: baseKind(dest.module),
     instance,

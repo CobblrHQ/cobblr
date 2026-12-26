@@ -165,7 +165,7 @@ async function setExplicitRoutes(
           .where("credential_id", "!=", credentialId)
           // Same kind only: a workspace with a live parcel bridge and no AI has
           // a vacancy for an AI, and used to look occupied.
-          .where("credential_id", "in", credentialIdsOfKind(await kindOfCredential(credentialId)))
+          .where("credential_id", "in", credentialIdsOfKind(await kindOfCredential(credentialId, trx), trx))
           .execute()
       ).map((r) => r.org_id),
     );
@@ -711,13 +711,13 @@ export async function setMyConnectionOrder(
  *
  * So every query about the active default is scoped to one kind.
  */
-function credentialIdsOfKind(kind: string) {
-  return meta.selectFrom("user_credentials").select("id").where("kind", "=", kind);
+function credentialIdsOfKind(kind: string, db: typeof meta = meta) {
+  return db.selectFrom("user_credentials").select("id").where("kind", "=", kind);
 }
 
 /** The kind of one credential, for scoping the queries above. */
-async function kindOfCredential(credentialId: string): Promise<string> {
-  const row = await meta
+async function kindOfCredential(credentialId: string, db: typeof meta = meta): Promise<string> {
+  const row = await db
     .selectFrom("user_credentials")
     .select("kind")
     .where("id", "=", credentialId)

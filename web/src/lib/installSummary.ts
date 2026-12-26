@@ -99,6 +99,9 @@ export function installChanges(s: BundleInstallSummary, names?: ModuleNames): In
   if (s.catalogs > 0) {
     out.push({ text: plural(s.catalogs, "catalog") });
   }
+  if (s.closed_views?.length) {
+    out.push({ text: `For owners and admins only, until you choose who they are for: ${listed(s.closed_views)}` });
+  }
   if (s.modules_enabled.length > 0) {
     out.push({
       text: `Turned on ${listed(s.modules_enabled.map((m) => moduleName(m, names)))}`,

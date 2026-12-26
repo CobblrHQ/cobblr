@@ -1,3 +1,6 @@
+import { platform } from "@cobblr/platform-contract";
+import type { Kysely } from "kysely";
+import type { CoreIntegrationsDB } from "../db.js";
 // discord-server — the seam a module uses to manage channels in a linked
 // Discord server (packages/platform-contract/src/discord-server-channels.ts).
 // The actions are called by modules through invokeConnector, with the linked
@@ -31,6 +34,7 @@ export function register(): void {
       label: "Discord server channels",
       describeCredentials: () => ({}),
       actions: [
+        { id: DISCORD_SERVER_ACTIONS.resolveCategory, label: "Find a linked server category without contacting Discord" },
         { id: DISCORD_SERVER_ACTIONS.ensureSubjectChannels, label: "Make a channel for each", description: "Make one channel per subject in a category of a linked server, once." },
         { id: DISCORD_SERVER_ACTIONS.renameSubjectChannel, label: "Rename a subject's channel" },
         { id: DISCORD_SERVER_ACTIONS.archiveSubjectChannel, label: "Archive a subject's channel" },
@@ -38,11 +42,23 @@ export function register(): void {
         { id: DISCORD_SERVER_ACTIONS.checkCategory, label: "Check a category is in a linked server" },
       ],
       invoke: async (ctx, actionId) => {
+        if (actionId === DISCORD_SERVER_ACTIONS.resolveCategory) {
+          const db = await platform().tenants.getDb(ctx.orgId) as Kysely<CoreIntegrationsDB>;
+          const servers = await db.selectFrom("core_integrations_discord_servers").select(["id", "name"]).execute();
+          const matches = servers.filter((s) => s.id === ctx.args?.server || s.name.toLowerCase() === String(ctx.args?.server ?? "").toLowerCase());
+          if (matches.length !== 1) return { ok: false, message: "Name exactly one linked Discord server." };
+          const server = matches[0]!;
+          const rows = await db.selectFrom("core_integrations_discord_channels").select(["discord_id", "name"]).where("server_id", "=", server.id).where("kind", "=", "category").where("gone_at", "is", null).execute();
+          const categories = rows.filter((c) => c.discord_id === ctx.args?.category || c.name.toLowerCase() === String(ctx.args?.category ?? "").toLowerCase());
+          if (categories.length !== 1) return { ok: false, message: "Name exactly one category in that linked server. Refresh its channels in Connections if it is missing." };
+          const channels = await db.selectFrom("core_integrations_discord_channels").select(["name", "subject_key", "managed", "parent_id"]).where("server_id", "=", server.id).where("gone_at", "is", null).execute();
+          return { ok: true, subjects: channels.filter((c) => c.managed && c.subject_key).map((c) => ({ key: c.subject_key!, name: c.name })), names: channels.filter((c) => c.parent_id === categories[0]!.discord_id).map((c) => c.name), server_id: server.id, server: server.name, category_id: categories[0]!.discord_id, category: categories[0]!.name };
+        }
         const deps = await discordDepsFor(ctx.orgId, null);
         if (!deps) return notConfigured;
         if (actionId === DISCORD_SERVER_ACTIONS.ensureSubjectChannels) {
           const a = ctx.args as unknown as EnsureSubjectChannelsArgs;
-          const r = await ensureSubjectChannels(deps, a.server_id, { ownerKey: a.owner_key, categoryId: a.category_id, pattern: a.pattern, subjects: a.subjects });
+          const r = await platform().exclusive.serial(`discord-subjects:${ctx.orgId}:${a.server_id}`, () => ensureSubjectChannels(deps, a.server_id, { ownerKey: a.owner_key, categoryId: a.category_id, pattern: a.pattern, subjects: a.subjects }));
           if (!r.ok) return failure(r);
           const out: EnsureSubjectChannelsResult = { ok: true, created: r.created, channels: Object.fromEntries(Object.entries(r.channels).map(([k, c]) => [k, { channel_id: c.id, name: c.name }])) };
           return out;

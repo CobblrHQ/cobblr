@@ -179,6 +179,7 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "member_left": "left",
   "member_removed": "removed a member from",
   "member_role_changed": "changed a member\u2019s role in",
+  "owner_notice_not_sent": "could not send a security notice to",
   "phone_sign_in_code_minted": "made a phone sign-in code for",
   "phone_sign_in_code_revoked": "cancelled a phone sign-in code for",
   "metric_created": "created",
@@ -431,6 +432,7 @@ const ON_THEMSELVES: Readonly<Record<string, (their: string, them: string) => st
   email_changed: (their) => `changed ${their} email address`,
   sessions_revoked: (their) => `signed out all ${their} sessions`,
   personal_export_requested: (their) => `requested a copy of ${their} data`,
+  owner_notice_not_sent: (_their, them) => `could not send ${them} the notice about their account. Tell them yourself`,
   phone_sign_in_code_minted: (_their, them) => `made a phone sign-in code for ${them}`,
   phone_sign_in_code_revoked: (_their, them) => `cancelled a phone sign-in code for ${them}`,
 };

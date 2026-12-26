@@ -3,14 +3,14 @@
 // reach someone else's private view.
 import type { Kysely, Selectable } from "kysely";
 import type { CoreViewsDB, ViewsTable } from "../db.js";
-import { visibleTo } from "./views.js";
+import { roleOf, visibleTo } from "../visibility.js";
 
 export type ViewRow = Selectable<ViewsTable>;
 
-export async function findVisibleView(db: Kysely<CoreViewsDB>, userId: string | null, named: string): Promise<ViewRow | { error: string }> {
+export async function findVisibleView(db: Kysely<CoreViewsDB>, orgId: string, userId: string | null, named: string): Promise<ViewRow | { error: string }> {
   const want = named.trim();
   if (!want) return { error: "Say which view." };
-  const rows = await db.selectFrom("core_views_views").selectAll().where(visibleTo(userId)).execute();
+  const rows = await db.selectFrom("core_views_views").selectAll().where(visibleTo({ userId, role: await roleOf(orgId, userId) })).execute();
   const byId = rows.find((r) => r.id === want);
   if (byId) return byId;
   const byName = rows.filter((r) => r.name.toLowerCase() === want.toLowerCase());

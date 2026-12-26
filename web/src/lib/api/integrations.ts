@@ -1,3 +1,4 @@
+import type { HandoffState } from "@cobblr/platform-contract/secret-handoff";
 import { productName } from "@cobblr/platform-web";
 import type { ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
 import { ApiError, request } from "./client";
@@ -515,6 +516,18 @@ export const integrationsApi = {
   /** Tap Start or Don't start on a print an assistant was refused starting (assistant-start-requests.ts). */
   answerAssistantStart: (slug: string, id: string, answer: "start" | "decline") =>
     request<{ ok: true; message: string }>("POST", `/orgs/${slug}/assistant-start-requests/${id}/${answer}`, {}), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
+
+  /** Handing a stored secret to something outside Cobblr: the owner's screen (secret-handoff.ts). */
+  getSecretHandoff: (slug: string) =>
+    request<HandoffState>("GET", `/orgs/${slug}/secret-handoff`), // lint-fetch-mounts-ignore: mounted by secretHandoffRouter under platformOrgRouter, a sub-router the lint does not follow
+  setSecretHandoff: (slug: string, body: { on: boolean; current_password?: string }) =>
+    request<{ ok: true; message?: string }>("PUT", `/orgs/${slug}/secret-handoff/switch`, body), // lint-fetch-mounts-ignore: mounted by secretHandoffRouter under platformOrgRouter, a sub-router the lint does not follow
+  addSecretRecipient: (slug: string, body: { name: string; public_key: string; current_password?: string }) =>
+    request<{ ok: true; message?: string }>("POST", `/orgs/${slug}/secret-handoff/recipients`, body), // lint-fetch-mounts-ignore: mounted by secretHandoffRouter under platformOrgRouter, a sub-router the lint does not follow
+  removeSecretRecipient: (slug: string, id: string) =>
+    request<{ ok: true; message?: string }>("DELETE", `/orgs/${slug}/secret-handoff/recipients/${id}`), // lint-fetch-mounts-ignore: mounted by secretHandoffRouter under platformOrgRouter, a sub-router the lint does not follow
+  answerSecretHandoff: (slug: string, id: string, answer: "approve" | "decline", body: { current_password?: string }) =>
+    request<{ ok: true; message?: string }>("POST", `/orgs/${slug}/secret-handoff/requests/${id}/${answer}`, body), // lint-fetch-mounts-ignore: mounted by secretHandoffRouter under platformOrgRouter, a sub-router the lint does not follow
 
   /** Everything assistants are waiting on this person for, both kinds (assistant-approvals.ts). */
   listAssistantApprovals: (slug: string) =>

@@ -25,6 +25,8 @@ export interface AppliedCounts {
    *  from before the install said which (read as "created", the old story). */
   instances_created?: string[];
   instances_existing?: string[];
+  /** Views that arrived for owners and admins only. */
+  closed_views?: string[];
 }
 
 /** A bundle manifest, in the shape this summary reads. */
@@ -63,6 +65,9 @@ export interface BundleInstallSummary {
   /** Modules this install had to turn on. Empty when they were all already on,
    *  which is itself worth knowing - it is why nothing appeared in the nav. */
   modules_enabled: string[];
+  /** Views that arrived for owners and admins only: they name a role not found
+   *  here. */
+  closed_views?: string[];
   /** The entity kinds whose fields changed, so the caller can link to them. */
   kinds_touched: string[];
 }
@@ -116,5 +121,6 @@ export function bundleInstallSummary(
     catalogs: applied.catalogs,
     modules_enabled: applied.auto_enabled_modules,
     kinds_touched: kinds,
+    ...(applied.closed_views?.length ? { closed_views: applied.closed_views } : {}),
   };
 }

@@ -3,6 +3,7 @@ type: feature
 scope: records
 date: 2026-12-24
 docs_target: docs/user-guide/machines.md#3.30 Machines
+docs_published: 2026-12-26
 ---
 
 A printer's page now keeps a dated list of its changes, when you turn on Changes in 3D Printers.

@@ -22,7 +22,7 @@ recordsRouter.use((req, res, next) => {
   next();
 });
 
-const RecordCreate = z.object({
+export const RecordCreate = z.object({
   name: z.string().min(1).max(200),
   image_path: imagePathField().nullable().optional(),
   notes: z.string().max(RECORD_NOTES_MAX).nullable().optional(),
@@ -31,18 +31,21 @@ const RecordCreate = z.object({
 });
 
 const RECORD_NATIVE_KEYS = new Set(Object.keys(RecordCreate.shape));
-const RecordUpdate = RecordCreate.partial();
+export const RecordUpdate = RecordCreate.partial();
 
 recordsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
     const page = readListPage(req.query);
-    const rows = await db
+    let list = db
       .selectFrom("records_records")
       .selectAll()
       .select(sql<string>`count(*) over()`.as(TOTAL_COLUMN))
-      .where("instance", "=", instanceOf(req))
+      .where("instance", "=", instanceOf(req));
+    // What was sold or given away is out of the list unless asked for.
+    if (req.query.include_retired !== "true") list = list.where("archived", "=", false);
+    const rows = await list
       .orderBy(byName("name"))
       .orderBy("id")
       .limit(page.limit)

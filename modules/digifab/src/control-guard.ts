@@ -48,6 +48,7 @@ export async function controlRefusal(db: Kysely<DigifabDB>, args: { connectionId
   try { devices = await args.driver.listDevices(); } catch { return "Cobblr could not read the printer's state just now, so it will not move or heat it. Try again when the printer answers."; }
   const device = devices.find((d) => d.id === args.deviceId) ?? (devices.length === 1 ? devices[0] : undefined);
   const kind = classify(device?.state ?? "");
+  // Finished counts: a Bambu says so until its next print starts, so "idle only" would lock its controls for days.
   if (kind === "idle" || kind === "complete") return null;
   if (kind === "printing") return "This printer is printing. Moving or heating it would ruin the print; pause or stop it first.";
   if (kind === "paused") return "This printer's print is paused. Resume or stop it before moving or heating it.";

@@ -11,6 +11,7 @@ import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { copyProject } from "./copy-project.js";
+import { chooseSaid, deleteProjectRow, openTasksOf, TaskChoiceSchema } from "./delete-project.js";
 import { routeUnknownToMetadata, refuseUnknownFields, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import {
   latestPatternFileId,
@@ -259,6 +260,10 @@ projectsRouter.patch(
   }),
 );
 
+/** What a person says about a project's open tasks when deleting it: take
+ *  them with it, or keep them in the task list. */
+const DeleteQuery = z.object({ tasks: TaskChoiceSchema }).strict();
+
 // AI-REACH: crud
 projectsRouter.delete(
   "/:id",
@@ -268,17 +273,29 @@ projectsRouter.delete(
       res.status(400).json({ error: { code: "missing_id", message: "id required" } });
       return;
     }
+    const parsed = DeleteQuery.safeParse(req.query);
+    if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
-    const deleted = await db
-      .deleteFrom("projects_projects")
-      .where("id", "=", id)
-      .where("instance", "=", instanceOf(req))
-      .returning("id")
-      .executeTakeFirst();
-    if (!deleted) {
+    const instance = instanceOf(req);
+    const project = await db.selectFrom("projects_projects").select(["id", "instance"]).where("id", "=", id).where("instance", "=", instance).executeTakeFirst();
+    if (!project) {
       res.status(404).json({ error: { code: "not_found", message: "project not found" } });
       return;
     }
+    // Open tasks are work somebody means to do. Said, never guessed: the
+    // person (or the assistant on their word) chooses whether they go too.
+    const open = await openTasksOf(db, id);
+    if (open > 0 && !parsed.data.tasks) {
+      res.status(409).json({
+        error: {
+          code: "choose_what_happens_to_tasks",
+          message: chooseSaid(open, "the delete takes tasks=delete or tasks=keep"),
+          details: { open_tasks: open, choices: ["delete", "keep"] },
+        },
+      });
+      return;
+    }
+    await deleteProjectRow(db, project, parsed.data.tasks);
     res.status(204).end();
   }),
 );

@@ -4,6 +4,7 @@
 // What the assistant does NOT touch, on purpose: a channel's address (a secret anyone can post
 // with), a rule's machine steps (what a printer does unattended), and deleting a rule. Those stay
 // with the page, where the routes say so (print-rules.ts).
+import { registerPrinterChannelProposal } from "./printer-channel-proposal.js";
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
@@ -14,13 +15,14 @@ const text = (v: unknown): string | undefined => (typeof v === "string" && v.tri
 const SCOPES = ["all", "printer", "tag", "family"];
 
 export function describeScope(type: string, value: string | null): string {
-  if (type === "all") return "every printer";
+  if (type === "all") return value?.startsWith("except:") ? "printers linked after this setup" : "every printer";
   if (type === "printer") return `the printer ${value}`;
   if (type === "tag") return `printers tagged "${value}"`;
   return `printers of the family "${value}"`;
 }
 
 export function registerPrintUpdateActions(): void {
+  registerPrinterChannelProposal();
   platform().actions.registerHandler("digifab.list-print-updates", async (ctx) => {
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<DigifabDB>;
     const channels = await db.selectFrom("digifab_channels").select(["id", "label", "kind", "enabled"]).orderBy("created_at", "asc").execute();

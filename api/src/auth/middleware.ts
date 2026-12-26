@@ -657,7 +657,11 @@ export async function requireAuth(
       return;
     }
     runWithActor(
-      { userId: user.id, authMethod, apiTokenId, titlePref: user.title_pref ?? null, linkOrigin: linkOrigin(req), assistant },
+      {
+        userId: user.id, authMethod, apiTokenId, titlePref: user.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
+        signedInAt: authMethod === "session" && !appScope && mcpReadSlug === null && mcpWriteSlug === null && shareViewSid === null ? signedInAt : null,
+        door: apiTokenId ? `token:${apiTokenId}` : appScope ? `app:${appScope}` : mcpReadSlug !== null || mcpWriteSlug !== null ? "relay" : assistant ? `assistant:${assistant}` : "person",
+      },
       () => (via ? runVia(via, () => next()) : next()),
     );
   } catch (err) {

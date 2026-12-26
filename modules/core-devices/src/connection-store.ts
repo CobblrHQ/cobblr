@@ -66,13 +66,28 @@ function changed(orgId: string, id: string, type: string, change: "created" | "u
 }
 
 export const connectionStore: DeviceConnectionStore = {
+  async enabledWorkspaces(orgIds) {
+    if (!orgIds.length) return [];
+    const meta = platform().db.meta as Kysely<{ org_modules: { org_id: string; module_name: string } }>;
+    const rows = await meta.selectFrom("org_modules").select("org_id")
+      .where("module_name", "=", "core-devices").where("org_id", "in", orgIds).execute();
+    const enabled = new Set(rows.map((r) => r.org_id));
+    return orgIds.filter((id) => enabled.has(id));
+  },
   async list(orgId) {
-    const rows = await (await db(orgId))
-      .selectFrom("core_devices_connections")
-      .select(PUBLIC_COLS)
-      .orderBy("created_at", "desc")
-      .execute();
-    return rows.map((r) => toPublic(r as unknown as Record<string, unknown>));
+    try {
+      const rows = await (await db(orgId))
+        .selectFrom("core_devices_connections")
+        .select(PUBLIC_COLS)
+        .orderBy("created_at", "desc")
+        .execute();
+      return rows.map((r) => toPublic(r as unknown as Record<string, unknown>));
+    } catch (err) {
+      // Connections are optional: an uninstalled module has no table to read.
+      const error = err as { code?: string; message?: string };
+      if (error.code === "42P01" && error.message === 'relation "core_devices_connections" does not exist') return [];
+      throw err;
+    }
   },
 
   async get(orgId, id) {

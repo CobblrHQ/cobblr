@@ -31,6 +31,11 @@ export async function applyConnectionBudget(): Promise<void> {
     console.log(
       `[db] connection budget: server allows ${maxConnections}, this api ${b.perApi} (at most ${b.worstCase} held); workspace pools ${b.tenantPools} of ${CONFIGURED_TENANT_POOLS}, sweeps ${b.sweepPools}${b.lowered ? " (lowered to fit the server)" : ""}${b.fits ? "" : "; two apis at their worst do NOT fit"}`,
     );
+    if (b.below_floor) {
+      console.warn(
+        `[db] BELOW FLOOR: this api can serve ${b.tenantPools} workspaces at once, under the ${b.workspace_pools_floor} it should; raise max_connections on the database (docs/operations/PRODUCTION_DEPLOY.md)`,
+      );
+    }
   } catch (err) {
     notePassFailure("applyConnectionBudget", null, err);
     console.warn("[db] could not read the server's connection limit; keeping the configured pool sizes:", (err as Error).message);

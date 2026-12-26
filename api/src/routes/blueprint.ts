@@ -14,6 +14,7 @@
 // owner/admin only (an export reveals every wire/field/view/surface; an
 // install enables modules + creates public surfaces).
 
+import { addArrivedSchedule, arrivingRoles, carriedSettings, carriedViewShape } from "../platform/view-transfer.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
 import { randomBytes } from "node:crypto";
@@ -36,6 +37,7 @@ import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 // ── Minimal tenant-DB shape (the columns we read/write) ──────────────
 // The full schemas live in modules/core-views + modules/core-public-surfaces.
 interface BlueprintViewsRow {
+  shared_roles?: string[] | null;
   id: string;
   entity_kind: string;
   name: string;
@@ -139,6 +141,7 @@ export const BlueprintManifest = z.object({
         config: z.record(z.unknown()).default({}),
         pinned: z.boolean().optional(),
         is_default: z.boolean().optional(),
+        ...carriedViewShape,
       }),
     )
     .default([]),
@@ -262,12 +265,14 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
     const tdb = (await getTenantDb(orgId)) as unknown as Kysely<BlueprintTenantDB>;
     const views = await tdb
       .selectFrom("core_views_views")
-      .select(["id", "entity_kind", "name", "view_type", "config", "pinned", "is_default"])
+      .select(["id", "entity_kind", "name", "view_type", "config", "pinned", "is_default", "shared_roles"])
       .where("bundle_id", "is", null)
       .where("source_module", "is", null)
       .where("owner_user_id", "is", null)
       .execute();
+    const carried = await carriedSettings(tdb as unknown as Kysely<unknown>, views);
     savedViews = views.map((v) => ({
+      ...carried.get(v.id),
       entity_kind: v.entity_kind,
       name: v.name,
       view_type: v.view_type,
@@ -398,6 +403,8 @@ export interface BlueprintApplyResult {
   created_wires: number;
   created_field_defs: number;
   created_saved_views: number;
+  /** Views that arrived for owners and admins only. */
+  closed_views: string[];
   created_public_surfaces: number;
 }
 
@@ -414,6 +421,7 @@ export async function applyBlueprint(
     created_wires: 0,
     created_field_defs: 0,
     created_saved_views: 0,
+    closed_views: [],
     created_public_surfaces: 0,
   };
 
@@ -573,6 +581,7 @@ export async function applyBlueprint(
       for (const v of m.saved_views) {
         const key = `${v.entity_kind}\x00${v.name}`;
         if (viewIdByName.has(key)) continue;
+        const arriving = arrivingRoles(v.shared_roles);
         const row = await tdb
           .insertInto("core_views_views")
           .values({
@@ -585,6 +594,7 @@ export async function applyBlueprint(
             owner_user_id: null,
             bundle_id: null,
             source_module: null,
+            shared_roles: arriving.shared_roles,
           } as never)
           // A default view the workspace already has (a second import at once):
           // kept, and this one is not made twice.
@@ -594,6 +604,8 @@ export async function applyBlueprint(
         if (row?.id) {
           viewIdByName.set(key, row.id);
           result.created_saved_views++;
+          if (arriving.closed) result.closed_views.push(v.name);
+          if (v.schedule && sess.auth_method !== "system") await addArrivedSchedule(tdb as unknown as Kysely<unknown>, row.id, sess.id, v.schedule);
         }
       }
       // 7. Public surfaces — resolve the view by name, mint a FRESH token

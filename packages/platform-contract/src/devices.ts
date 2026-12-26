@@ -76,6 +76,9 @@ export interface DeviceConnectionPatch {
  *  (core-devices); a connection-MANAGING consumer (digifab's CRUD routes) calls
  *  it so the table can live in one place without cross-module table access. */
 export interface DeviceConnectionStore {
+  /** Filter a sweep's scope to workspaces with the connection owner enabled,
+   *  in input order, using one meta lookup rather than one per workspace. */
+  enabledWorkspaces(orgIds: string[]): Promise<string[]>;
   list(orgId: string): Promise<DeviceConnectionPublic[]>;
   /** Public shape (no creds) by id. */
   get(orgId: string, id: string): Promise<DeviceConnectionPublic | null>;

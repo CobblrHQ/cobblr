@@ -5,11 +5,12 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Send, Bell, X, Copy } from "lucide-react";
-import { Modal, useToast, NumberField, SecretInput, NumberInput } from "@cobblr/platform-web";
+import { useRunAction, Modal, useToast, NumberField, SecretInput, NumberInput } from "@cobblr/platform-web";
 import { api, type DigifabChannel, type DigifabRule, type DigifabCadence, type DigifabStep } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
 
 const lbl = "text-[10px] uppercase tracking-widest text-faint";
+const main = "px-3 py-1.5 min-h-[2.75rem] sm:min-h-0 text-sm rounded bg-cobble-600 hover:bg-cobble-700 text-white disabled:opacity-50";
 const field = "px-2 py-1 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900 w-full";
 
 export function PrintUpdatesPanel({ slug }: { slug: string }) {
@@ -39,6 +40,8 @@ export function PrintUpdatesPanel({ slug }: { slug: string }) {
         <h2 className="text-sm font-display font-semibold text-content dark:text-mortar-100">Print updates</h2>
         <span className="text-xs text-faint"> - post a photo + status to Discord as prints run</span>
       </div>
+
+      <PrinterChannelSheet slug={slug} printers={printers} rules={rules.data?.items ?? []} />
 
       {/* Destinations */}
       <ChannelsSection slug={slug} channels={chans} />
@@ -95,7 +98,7 @@ export function PrintUpdatesPanel({ slug }: { slug: string }) {
 }
 
 function ruleSummary(r: DigifabRule, chans: DigifabChannel[]): string {
-  const scope = r.scope_type === "all" ? "All printers" : r.scope_type === "printer" ? "One printer" : r.scope_type;
+  const scope = r.scope_type === "all" ? (r.scope_value?.startsWith("except:") ? "Printers linked after setup" : "All printers") : r.scope_type === "printer" ? "One printer" : r.scope_type;
   const ch = chans.find((c) => c.id === r.channel_id)?.label ?? "—";
   const cad = r.cadence.length ? r.cadence.map((c) => `every ${c.every} ${c.type === "minutes" ? "min" : c.type}`).join(" or ") : "lifecycle only";
   const cap = r.cap_minutes ? `, ≤1/${r.cap_minutes}min` : "";
@@ -103,6 +106,8 @@ function ruleSummary(r: DigifabRule, chans: DigifabChannel[]): string {
 }
 
 function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabChannel[] }) {
+  // PRESS-ARGS: the destination row supplies the stop action's required destination id.
+  const run = useRunAction();
   const qc = useQueryClient();
   const toast = useToast();
   const [adding, setAdding] = useState(false);
@@ -162,9 +167,10 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
       {channels.length > 0 && (
         <ul className="divide-y divide-line dark:divide-slate-800 border border-line dark:border-slate-700 rounded mb-2">
           {channels.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
+            <li key={c.id} id={`print-updates-${c.id}`} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
               <span className="text-content dark:text-mortar-100 flex-1 truncate">{c.label}{c.kind === "discord_template" && <span className="text-faint"> · in a linked Discord server</span>}</span>
               <button type="button" aria-label={`Edit ${c.label}`} onClick={() => { setEditing(c); setLabel(c.label); setUrl(""); setEnabled(c.enabled); setAdding(true); }} className="text-accent hover:underline">Edit</button>
+              {c.kind === "discord_template" && c.enabled && <button type="button" className="text-accent hover:underline" onClick={() => { void run( { actionId: "digifab:pause-discord-printer-channels", args: { destination: c.id } }).then(() => { inval(); void qc.invalidateQueries({ queryKey: ["digifab-rules", slug] }); }).catch((error: unknown) => toast.error(errorSentence(error))); }}>Switch updates off (keep channels)</button>}
               {!c.enabled && <span className="text-muted">Paused</span>}
               <button aria-label="Send a test message" type="button" onClick={() => test.mutate(c.id)} disabled={test.isPending} title="Send a test message" className="text-faint hover:text-accent"><Send size={13} /></button>
               <button aria-label="Remove" type="button" onClick={() => del.mutate(c.id)} disabled={del.isPending} title="Remove" className="text-faint hover:text-ember-500"><Trash2 size={13} /></button>
@@ -264,7 +270,7 @@ function RuleEditor({
   const body_ = () => ({
     label: label.trim() || "Print updates",
     scope_type: scopeType,
-    scope_value: scopeType === "printer" ? scopeValue : null,
+    scope_value: scopeType === "printer" ? scopeValue : scopeType === "all" && rule?.scope_value?.startsWith("except:") ? rule.scope_value : null,
     channel_id: channelId,
     events,
     cadence,
@@ -289,7 +295,7 @@ function RuleEditor({
     mutationFn: () => api.testFireDigifabRule(slug, {
       channel_id: channelId,
       message: { title: title.trim() || undefined, body: body.trim() || undefined, photo },
-      scope_type: scopeType, scope_value: scopeType === "printer" ? scopeValue : null,
+      scope_type: scopeType, scope_value: scopeType === "printer" ? scopeValue : scopeType === "all" && rule?.scope_value?.startsWith("except:") ? rule.scope_value : null,
       pre_actions: pre, post_actions: post,
     }),
     onSuccess: (r) => toast.success(`Sent to ${r.printer}. Check the channel`),
@@ -312,7 +318,7 @@ function RuleEditor({
             <span className={lbl + " block mb-1"}>Which printers</span>
             <div className="flex gap-1.5">
               <select aria-label="Which printers" value={scopeType} onChange={(e) => setScopeType(e.target.value as DigifabRule["scope_type"])} className={field + " flex-1"}>
-                <option value="all">All printers</option>
+                <option value="all">{rule?.scope_value?.startsWith("except:") ? "Printers linked after setup" : "All printers"}</option>
                 <option value="printer">A specific printer</option>
               </select>
               {scopeType === "printer" && (
@@ -468,4 +474,57 @@ function StepEditor({ steps, onChange }: { steps: DigifabStep[]; onChange: (s: D
       <button type="button" onClick={() => onChange([...steps, makeStep("light_on")])} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> add a step</button>
     </div>
   );
+}
+
+function PrinterChannelSheet({ slug, printers, rules }: { slug: string; printers: Array<{ value: string; label: string }>; rules: DigifabRule[] }) {
+  // PRESS-ARGS: this sheet collects server, category and words; its saved card supplies the request id.
+  const run = useRunAction();
+  const toast = useToast();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [server, setServer] = useState("");
+  const [category, setCategory] = useState("");
+  const [selection, setSelection] = useState<string[]>([]);
+  const [copyRule, setCopyRule] = useState("");
+  const [every, setEvery] = useState(10);
+  const [unit, setUnit] = useState("percent");
+  const [photo, setPhoto] = useState(true);
+  const [future, setFuture] = useState(true);
+  const [plan, setPlan] = useState<{ summary: string; id: string } | null>(null);
+  const [outcome, setOutcome] = useState("");
+  const servers = useQuery({ queryKey: ["discord-servers", slug], queryFn: () => api.listDiscordServers(slug), enabled: open, staleTime: 0 }); // asked again on each opening: the sheet itself sends people off to link a server
+  const channels = useQuery({ queryKey: ["discord-server-channels", slug, server], queryFn: () => api.listDiscordChannels(slug, server), enabled: open && !!server });
+  const propose = useMutation({
+    mutationFn: () => run( { actionId: "digifab:propose-discord-printer-channels", args: { server, category, printers: selection.length ? selection.join(",") : "all", copy_rule: copyRule, every, unit, photo, future, words: "Set up these printers' Discord channels with these updates." } }),
+    onSuccess: (response) => {
+      const result = response.result as { data: { requests: Array<{ id: string }>; plan: { summary: string } } };
+      setPlan({ summary: result.data.plan.summary, id: result.data.requests[0]!.id });
+    }, onError: (error: unknown) => toast.error(errorSentence(error)),
+  });
+  const answer = useMutation({
+    mutationFn: (approve: boolean) => run( { actionId: approve ? "platform:approve-setting-request" : "platform:decline-setting-request", args: { request_id: plan!.id } }),
+    onSuccess: (response) => { setOutcome(String((response.result as { summary?: string }).summary ?? "Answered.")); setPlan(null); void qc.invalidateQueries({ queryKey: ["digifab-rules", slug] }); void qc.invalidateQueries({ queryKey: ["digifab-channels", slug] }); },
+    onError: (error: unknown) => toast.error(errorSentence(error)),
+  });
+  return <>
+    <button type="button" className="btn" onClick={() => { setOpen(true); setPlan(null); setOutcome(""); }}>Set up printer channels and updates</button>
+    {open && <Modal open title="A Discord channel for every printer" onClose={() => setOpen(false)}>
+      {outcome ? <p className="whitespace-pre-wrap text-sm">{outcome}</p> : plan ? <div className="space-y-3">
+        <p className="whitespace-pre-wrap text-sm">{plan.summary}</p>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={main} disabled={answer.isPending} onClick={() => answer.mutate(true)}>Approve this setup</button>
+          <button type="button" className="btn" disabled={answer.isPending} onClick={() => answer.mutate(false)}>Decline</button>
+        </div>
+      </div> : servers.data?.items.length === 0 ? <p className="text-sm">No Discord server is linked yet. Link one first under Configuration, Integrations, Discord servers.</p> : <div className="space-y-3 text-sm">
+        {servers.isLoading ? <p>Loading servers…</p> : <label className="block">Discord server<select className={field} value={server} onChange={(event) => { setServer(event.target.value); setCategory(""); }}><option value="">Choose a linked server</option>{servers.data?.items.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>}
+        <label className="block">Category<select className={field} disabled={!server} value={category} onChange={(event) => setCategory(event.target.value)}><option value="">Choose a category</option>{channels.data?.items.filter((item) => item.kind === "category").map((item) => <option key={item.id} value={item.discord_id}>{item.name}</option>)}</select></label>
+        <fieldset><legend className="mb-1">Printers (tick none for every printer)</legend>{printers.map((printer) => <label key={printer.value} className="flex min-h-[2.75rem] sm:min-h-0 items-center gap-2"><input type="checkbox" checked={selection.includes(printer.value)} onChange={(event) => setSelection(event.target.checked ? [...selection, printer.value] : selection.filter((key) => key !== printer.value))} /> {printer.label}</label>)}</fieldset>
+        <label className="block">Updates<select className={field} value={copyRule} onChange={(event) => setCopyRule(event.target.value)}><option value="">Standard: started, progress, finished, failed</option>{rules.map((rule) => <option key={rule.id} value={rule.id}>Copy {rule.label}</option>)}</select></label>
+        {!copyRule && <><div className="flex flex-wrap items-center gap-2"><span>Progress every</span><NumberField label="Progress every" className={field + " !w-20"} value={every} min={1} onChange={setEvery} /><select aria-label="Progress cadence unit" className={field + " !w-32"} value={unit} onChange={(event) => setUnit(event.target.value)}>{["percent", "minutes", "layers"].map((value) => <option key={value}>{value}</option>)}</select></div><label className="flex min-h-[2.75rem] sm:min-h-0 items-center gap-2"><input type="checkbox" checked={photo} onChange={(event) => setPhoto(event.target.checked)} /> Pictures where a camera is available</label></>}
+        <label className="flex min-h-[2.75rem] sm:min-h-0 items-center gap-2"><input type="checkbox" checked={future} onChange={(event) => setFuture(event.target.checked)} /> Printers linked later get channels too</label>
+        <p className="text-xs text-muted">Nothing is made until an admin approves. Undo switches updates off; the channels and their history stay.</p>
+        <button type="button" className={main} disabled={!server || !category || propose.isPending} onClick={() => propose.mutate()}>Review the setup</button>
+      </div>}
+    </Modal>}
+  </>;
 }

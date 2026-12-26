@@ -15,7 +15,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-search",
-  version: "0.1.7",
+  version: "0.1.8",
   displayName: "Search",
   description:
     "One search across everything you keep.",

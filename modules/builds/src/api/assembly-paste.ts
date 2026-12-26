@@ -18,7 +18,9 @@ export function registerAssemblyPasteActions() {
     return a.paste_intent;
    }
    const { spec } = await revision(trx, row.build_id);
+   // SECOND-CONNECTION: KNOWN: stencil and paste readiness need a versioned snapshot checked against the locked revision before recording the application intent.
    if (!spec.stencil_id || !await platform().entities.lookup(ctx.orgId, spec.stencil_kind, spec.stencil_id, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Link this revision's stencil before applying paste.");
+   // SECOND-CONNECTION: KNOWN: stencil and paste readiness need a versioned snapshot checked against the locked revision before recording the application intent.
    const part = await platform().entities.lookup(ctx.orgId, p.kind, p.part_id, { userId: ctx.userId ?? undefined }); const stock = part?.fields.stock as { shape?: string; unit?: string } | undefined;
    if (!part || part.retired || stock?.shape !== "liquid" || stock.unit !== "ml") throw new ActionRefusal("Choose available liquid paste measured in ml.");
    const ready = await invoke<{ usable: boolean; reason: string | null; revision: number; state: { lot: string } | null }>(ctx, "inventory:paste-readiness", { partId: p.part_id });

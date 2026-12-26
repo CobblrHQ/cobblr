@@ -12,12 +12,12 @@ export const DELETED_RECORD_DAYS = 30;
 const participants = new Map<string, DeletionParticipant>();
 type Lifecycle = { restore(orgId: string, id: string): Promise<void>; purge(orgId: string, id: string): Promise<boolean> };
 const lifecycles = new Map<string, Lifecycle>();
-interface Capture { key: string; entryId?: string; restoring?: boolean }
+interface Capture { key: string; entryId?: string; restoring?: boolean; parent?: Capture }
 const captures = new AsyncLocalStorage<Capture>();
 interface Kept {
   id: string; org_id: string; entity_kind: string; entity_id: string; name: string;
   instance: string | null; deleted_by: string | null; deleted_at: Date;
-  image: Record<string, unknown>; details: unknown; related: { writer?: unknown; participants?: Record<string, unknown>; kind?: string }; ready: boolean; restoring: boolean;
+  image: Record<string, unknown>; details: unknown; related: { writer?: unknown; participants?: Record<string, unknown>; participantAfter?: Record<string, unknown>; kind?: string }; ready: boolean; restoring: boolean;
 }
 const platformDb = async () => (await import("../db/meta.js")).meta as unknown as Kysely<unknown>;
 const dbOf = platformDb;
@@ -27,10 +27,16 @@ const cutoff = () => new Date(Date.now() - DELETED_RECORD_DAYS * 86_400_000);
 export function registerParticipant(name: string, participant: DeletionParticipant): void { participants.set(name, participant); }
 export function registerLifecycle(kind: string, lifecycle: Lifecycle): void { lifecycles.set(kind, lifecycle); }
 
+function captureFor(key: string): Capture | undefined {
+  for (let current = captures.getStore(); current; current = current.parent) if (current.key === key) return current;
+  return undefined;
+}
+
 async function locked<T>(orgId: string, kind: string, id: string, work: () => Promise<T>): Promise<T> {
   const key = keyOf(orgId, kind, id);
-  if (captures.getStore()?.key === key) return work();
-  return runSerialised(`deleted-record:${key}`, () => captures.run({ key }, work));
+  if (captureFor(key)) return work();
+  const parent = captures.getStore();
+  return runSerialised(`deleted-record:${key}`, () => captures.run({ key, parent }, work));
 }
 
 export async function exclusive<T>(orgId: string, kind: string, id: string, work: () => Promise<T>): Promise<T> {
@@ -39,8 +45,8 @@ export async function exclusive<T>(orgId: string, kind: string, id: string, work
 
 export async function keep(orgId: string, kind: string, id: string, image: Record<string, unknown>, details?: unknown, deletedBy?: string | null, deletedAt?: Date, related?: Kept["related"]): Promise<string> {
   kind = await baseKindOf(orgId, kind);
-  const active = captures.getStore();
-  const entryId = active?.key === keyOf(orgId, kind, id) ? active.entryId : undefined;
+  const active = captureFor(keyOf(orgId, kind, id));
+  const entryId = active?.entryId;
   if (entryId) {
     if (details !== undefined) await sql`update deleted_records set details = ${JSON.stringify(details)}::jsonb where id = ${entryId} and org_id = ${orgId}`.execute(await dbOf());
     return entryId;
@@ -62,6 +68,13 @@ export async function get(orgId: string, kind: string, id: string): Promise<Dele
   const r = (await sql<Kept>`select * from deleted_records where org_id = ${orgId} and entity_kind = ${kind} and entity_id = ${id} and deleted_at > ${cutoff()}`.execute(await dbOf())).rows[0];
   return r ? { id: r.id, image: r.image, details: r.details, deletedBy: r.deleted_by, deletedAt: r.deleted_at } : null;
 }
+export async function retainedIds(orgId: string, kind: string, ids: readonly string[]): Promise<string[]> {
+  if (!ids.length) return [];
+  kind = await baseKindOf(orgId, kind);
+  return (await sql<{ entity_id: string }>`select entity_id from deleted_records where org_id = ${orgId} and entity_kind = ${kind}
+    and entity_id in (${sql.join(ids)}) and deleted_at > ${cutoff()}`.execute(await dbOf())).rows.map((r) => r.entity_id);
+}
+
 export async function forget(orgId: string, kind: string, id: string): Promise<void> {
   kind = await baseKindOf(orgId, kind);
   if (captures.getStore()?.restoring) return;
@@ -70,30 +83,36 @@ export async function forget(orgId: string, kind: string, id: string): Promise<v
 
 export async function captureDelete<T>(orgId: string, kind: string, id: string, work: () => Promise<T>): Promise<{ value: T; deletionId?: string }> {
   kind = await baseKindOf(orgId, kind);
-  if (captures.getStore()?.key === keyOf(orgId, kind, id)) return { value: await work(), deletionId: captures.getStore()?.entryId };
+  const active = captureFor(keyOf(orgId, kind, id));
+  if (active?.entryId || captures.getStore()?.key === keyOf(orgId, kind, id)) return { value: await work(), deletionId: active?.entryId };
   return locked(orgId, kind, id, async () => {
     const writer = await getHistoryWriterFor(orgId, kind);
     if (!writer) throw new Error("This record cannot yet be safely deleted.");
-    const snapshot = writer.snapshotDeletion ? await writer.snapshotDeletion(orgId, id) : (() => null)();
-    const image = snapshot?.image ?? await writer.snapshot(orgId, id);
-    if (!image) return { value: await work() };
-    const related: Kept["related"] = { writer: snapshot?.related, participants: {}, kind: typeof image.instance === "string" && image.instance !== kind.split(":")[0] ? `${image.instance}:item` : kind };
-    for (const [name, participant] of participants) related.participants![name] = await participant.snapshot(orgId, { kind: related.kind!, id }, snapshot ?? { image });
-    // Kept with what goes with it in one write: the row is not ready until
-    // the delete is done, so nothing reads it in between.
-    const deletionId = await keep(orgId, kind, id, image, undefined, undefined, undefined, related);
-    try {
-      const value = await work();
-      const current = await writer.snapshot(orgId, id);
-      if (current && !current.deleted_at) { await forget(orgId, kind, id); return { value }; }
-      await sql`update deleted_records set ready = true where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
-      return { value, deletionId };
-    } catch (err) {
-      const now = await writer.snapshot(orgId, id);
-      if (now && !now.deleted_at) await forget(orgId, kind, id);
-      else await sql`update deleted_records set ready = true where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
-      throw err;
-    }
+    const remove = async () => {
+      const snapshot = writer.snapshotDeletion ? await writer.snapshotDeletion(orgId, id) : (() => null)();
+      const image = snapshot?.image ?? await writer.snapshot(orgId, id);
+      if (!image) return { value: await work() };
+      const related: Kept["related"] = { writer: snapshot?.related, participants: {}, kind: typeof image.instance === "string" && image.instance !== kind.split(":")[0] ? `${image.instance}:item` : kind };
+      for (const [name, participant] of participants) related.participants![name] = await participant.snapshot(orgId, { kind: related.kind!, id }, snapshot ?? { image });
+      // Kept with what goes with it in one write: the row is not ready until
+      // the delete is done, so nothing reads it in between.
+      const deletionId = await keep(orgId, kind, id, image, undefined, undefined, undefined, related);
+      try {
+        const value = await work();
+        const current = await writer.snapshot(orgId, id);
+        if (current && !current.deleted_at) { await forget(orgId, kind, id); return { value }; }
+        related.participantAfter = {};
+        for (const [name, participant] of participants) if (participant.snapshotAfter) related.participantAfter[name] = await participant.snapshotAfter(orgId, { kind: related.kind!, id }, snapshot ?? { image });
+        await sql`update deleted_records set ready = true, related = ${JSON.stringify(related)}::jsonb where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
+        return { value, deletionId };
+      } catch (err) {
+        const now = await writer.snapshot(orgId, id);
+        if (now && !now.deleted_at) await forget(orgId, kind, id);
+        else await sql`update deleted_records set ready = true where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
+        throw err;
+      }
+    };
+    return writer.runDeletion ? writer.runDeletion(orgId, id, remove) : remove();
   });
 }
 
@@ -132,7 +151,7 @@ export async function restore(orgId: string, kind: string, id: string, expectedI
     for (const [name, image] of Object.entries(row.related.participants ?? {})) {
       const participant = participants.get(name);
       if (!participant) throw new DeletedRecordError(409, "Enable this record's related apps before restoring it.");
-      await participant.restore(orgId, { kind: row.related.kind ?? kind, id }, image);
+      await participant.restore(orgId, { kind: row.related.kind ?? kind, id }, image, row.related.participantAfter?.[name]);
     }
     captures.getStore()!.restoring = false;
     await forget(orgId, kind, id);

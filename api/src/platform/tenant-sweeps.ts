@@ -34,7 +34,8 @@
 // reaching tenants.getDb / withDb outside this file, so the next pass is a
 // registration.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { sql } from "kysely";
+import { sql, type Kysely } from "kysely";
+import type { MetaDB } from "../db/schema.js";
 import type {
   PlatformSweeps,
   TenantSweepPass,
@@ -185,7 +186,7 @@ export function failingTenantSweeps(): Array<{ name: string; held?: ReturnType<t
 }
 
 /** Start the rounds. `startAfterMs` keeps the first round clear of boot. */
-export function startTenantSweeps(opts: { startAfterMs?: number } = {}): { stop: () => void } {
+export function startTenantSweeps(opts: { startAfterMs?: number; anyHas?: (module: string) => Promise<boolean> } = {}): { stop: () => void } {
   if (started) return started;
   const startAt = Date.now() + (opts.startAfterMs ?? 0);
   for (const r of registry.values()) r.nextDue = firstDue(r.pass, startAt);
@@ -194,7 +195,7 @@ export function startTenantSweeps(opts: { startAfterMs?: number } = {}): { stop:
   // (openLockSession), so a second api against the same database sits that
   // pass out.
   const timer = setInterval(() => {
-    void round(Date.now()).catch((err) => console.error("[tenant-sweeps] round failed:", (err as Error).stack ?? (err as Error).message));
+    void round(Date.now(), opts.anyHas).catch((err) => console.error("[tenant-sweeps] round failed:", (err as Error).stack ?? (err as Error).message));
   }, SWEEP_TICK_MS);
   timer.unref?.();
   const names = [...registry.keys()];
@@ -209,12 +210,44 @@ export function startTenantSweeps(opts: { startAfterMs?: number } = {}): { stop:
   return started;
 }
 
+/** Whether any workspace has this module on: one index probe on
+ *  org_modules(module_name), not the workspace list. */
+async function someWorkspaceHasModule(module: string): Promise<boolean> {
+  const { meta } = await import("../db/meta.js");
+  const { rows } = await sql<{ yes: boolean }>`select exists(select 1 from org_modules where module_name = ${module}) as yes`.execute(meta);
+  return rows[0]?.yes !== false;
+}
+
+/** The passes whose module no workspace has on are left out of the round
+ *  before it takes a lock or lists a workspace (PERF-07). The short-cadence
+ *  digifab monitors (5 to 15 s) are registered by every api whether or not
+ *  any workspace has digifab, and each round that found one due listed every
+ *  workspace with its modules, 155,000 rows at 5,000 workspaces, only to find
+ *  nobody to visit. One probe per distinct module answers it; a probe that
+ *  fails keeps the pass in, so an unreadable meta never silences a sweep. */
+export async function passesWithWorkspaces<T extends { pass: TenantSweepPass }>(
+  due: T[],
+  anyHas: (module: string) => Promise<boolean> = someWorkspaceHasModule,
+): Promise<{ run: T[]; idle: T[] }> {
+  const answers = new Map<string, boolean>();
+  for (const m of new Set(due.flatMap((r) => (r.pass.module ? [r.pass.module] : [])))) {
+    answers.set(m, await anyHas(m).catch(() => true));
+  }
+  const run: T[] = [];
+  const idle: T[] = [];
+  for (const r of due) (r.pass.module && answers.get(r.pass.module) === false ? idle : run).push(r);
+  return { run, idle };
+}
+
 /** One round: every pass that is due, walked together. */
-async function round(now: number): Promise<void> {
-  const due = [...registry.values()].filter((r) => r.nextDue !== null && r.nextDue <= now && !r.running);
-  if (due.length === 0) return;
-  for (const r of due) r.running = true;
+async function round(now: number, anyHas?: (module: string) => Promise<boolean>): Promise<void> {
+  const ready = [...registry.values()].filter((r) => r.nextDue !== null && r.nextDue <= now && !r.running);
+  if (ready.length === 0) return;
+  for (const r of ready) r.running = true;
   try {
+    const { run: due, idle } = await passesWithWorkspaces(ready, anyHas);
+    for (const r of idle) r.nextDue = Date.now() + r.pass.everyMs;
+    if (due.length === 0) return;
     const results = await walk(
       due.map((r) => r.pass),
       { now: new Date(now) },
@@ -227,7 +260,7 @@ async function round(now: number): Promise<void> {
       if (res && !res.skipped) recordLastRound(r.pass.name, res);
     }
   } finally {
-    for (const r of due) r.running = false;
+    for (const r of ready) r.running = false;
   }
 }
 
@@ -280,6 +313,15 @@ export async function runTenantSweep(name: string, opts: { orgIds?: string[]; no
   return results.get(name)!;
 }
 
+export const SETUP_GRACE_MS = 10 * 60_000;
+
+interface SweepWorkspace {
+  id: string;
+  modules: string[];
+  quiet?: boolean;
+  setupPendingSince?: Date;
+}
+
 interface Scoped {
   pass: TenantSweepPass;
   orgs: Set<string>;
@@ -299,12 +341,43 @@ export interface WalkDeps {
   /** Every workspace (or the ones asked for), oldest first, with what it has
    *  enabled, and whether it is a share space nothing has happened in for a
    *  week (`quiet`). */
-  listWorkspaces: (orgIds?: string[]) => Promise<Array<{ id: string; modules: string[]; quiet?: boolean }>>;
+  listWorkspaces: (orgIds?: string[]) => Promise<SweepWorkspace[]>;
   openDb: (orgId: string) => Promise<unknown>;
   releaseDb: (orgId: string) => Promise<void>;
   concurrency: number;
   /** Lets go of the walk's lock connection, after every lock is released. */
   done?: () => Promise<void>;
+}
+
+export async function listSweepWorkspaces(meta: Kysely<MetaDB>, orgIds?: string[]): Promise<SweepWorkspace[]> {
+  // One meta read for the round: every workspace and what it has enabled.
+  const q = sql<{ id: string; modules: string[] | null; quiet: boolean; created_at: Date; setup_ready: boolean }>`
+    select o.id, o.created_at,
+           -- Only a new workspace can still be in setup; the log of an old one is not searched.
+           (o.created_at < now() - interval '1 day' or (o.db_credentials_encrypted is not null and exists (
+             select 1 from activity_log ready where ready.org_id = o.id
+               and ready.action = case when o.sandbox then 'sandbox_handed_over' else 'org_created' end
+           ))) as setup_ready,
+           array_remove(array_agg(m.module_name), null) as modules,
+           (o.kind = 'share'
+             and not exists (select 1 from activity_log a where a.org_id = o.id and a.occurred_at > now() - interval '7 days')
+             and not exists (select 1 from share_links l where l.org_id = o.id and l.last_synced_at > now() - interval '7 days')) as quiet
+      from orgs o
+      left join org_modules m on m.org_id = o.id
+     -- A sandbox waiting for its visitor is visited by nothing (sandbox-awaiting.ts).
+     where not (o.sandbox and o.trial_expires_at is null)
+     ${orgIds ? sql`and o.id = any(${orgIds})` : sql``}
+     -- A pooled test workspace a test has checked out is the test's until
+     -- it ends: a scheduled round writing into it mid-test rewrote rows
+     -- the test had just made (#7282). A test that wants a pass runs it
+     -- by name, which names the workspace and still reaches it.
+     ${orgIds ? sql`` : sql`and not exists (select 1 from test_org_pool p where p.org_id = o.id and p.status = 'taken')`}
+     group by o.id, o.created_at, o.kind
+     order by o.created_at asc`;
+  return (await q.execute(meta)).rows.map((r) => ({
+    id: r.id, modules: r.modules ?? [], quiet: r.quiet === true,
+    ...(!r.setup_ready ? { setupPendingSince: new Date(r.created_at) } : {}),
+  }));
 }
 
 async function realDeps(): Promise<WalkDeps> {
@@ -319,27 +392,7 @@ async function realDeps(): Promise<WalkDeps> {
   return {
     holdLock: locks.tryHold,
     done: locks.close,
-    listWorkspaces: async (orgIds) => {
-      // One meta read for the round: every workspace and what it has enabled.
-      const q = sql<{ id: string; modules: string[] | null; quiet: boolean }>`
-        select o.id, array_remove(array_agg(m.module_name), null) as modules,
-               (o.kind = 'share'
-                 and not exists (select 1 from activity_log a where a.org_id = o.id and a.occurred_at > now() - interval '7 days')
-                 and not exists (select 1 from share_links l where l.org_id = o.id and l.last_synced_at > now() - interval '7 days')) as quiet
-          from orgs o
-          left join org_modules m on m.org_id = o.id
-         -- A sandbox waiting for its visitor is visited by nothing (sandbox-awaiting.ts).
-         where not (o.sandbox and o.trial_expires_at is null)
-         ${orgIds ? sql`and o.id = any(${orgIds})` : sql``}
-         -- A pooled test workspace a test has checked out is the test's until
-         -- it ends: a scheduled round writing into it mid-test rewrote rows
-         -- the test had just made (#7282). A test that wants a pass runs it
-         -- by name, which names the workspace and still reaches it.
-         ${orgIds ? sql`` : sql`and not exists (select 1 from test_org_pool p where p.org_id = o.id and p.status = 'taken')`}
-         group by o.id, o.created_at, o.kind
-         order by o.created_at asc`;
-      return (await q.execute(meta)).rows.map((r) => ({ id: r.id, modules: r.modules ?? [], quiet: r.quiet === true }));
-    },
+    listWorkspaces: (orgIds) => listSweepWorkspaces(meta, orgIds),
     openDb: getTenantDb,
     releaseDb: releaseSweepPool,
     // The budget's sweep share (connection-budget.ts): four workspaces open
@@ -416,7 +469,7 @@ export async function walkWith(
   if (scoped.length === 0) return out;
 
   try {
-    let rows: Array<{ id: string; modules: string[]; quiet?: boolean }>;
+    let rows: SweepWorkspace[];
     try {
       rows = await deps.listWorkspaces(opts.orgIds);
     } catch (err) {
@@ -424,6 +477,9 @@ export async function walkWith(
       for (const s of scoped) s.result.failed++;
       return out;
     }
+    // Old or interrupted signups must eventually surface real failures.
+    if (opts.orgIds === undefined) rows = rows.filter((r) =>
+      !r.setupPendingSince || opts.now.getTime() - r.setupPendingSince.getTime() >= SETUP_GRACE_MS);
     const quiet = new Set(rows.filter((r) => r.quiet).map((r) => r.id));
     for (const s of scoped) {
       const inScope = rows

@@ -5,6 +5,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { placeLine, platform } from "@cobblr/platform-contract";
+import { nearWithinBudget } from "./near-pass.js";
 
 const router = Router({ mergeParams: true });
 
@@ -103,7 +104,9 @@ router.get("/search", (req, res, next) => {
       // `kinds_failed` rather than counted as "no matches": a search that could
       // not ask two kinds looked exactly like one that asked and found nothing,
       // for three weeks (#3824).
-      const ask = (near: boolean) => platform().db.fanOut(orgId, candidateIds, async (kind) => {
+      const ask = (near: boolean, wanted: () => boolean = () => true) => platform().db.fanOut(orgId, candidateIds, async (kind) => {
+          // The near pass is asked for only inside its budget: past it no further kind is started (PERF-03).
+          if (!wanted()) return { items: [], failed: false, total: undefined };
           // Search finds what was retired too: "where is my old drill" is a
           // question about something archived, and a search that cannot find
           // it lies by omission. Lists and views leave retired records out
@@ -127,7 +130,7 @@ router.get("/search", (req, res, next) => {
       // answered: a kind that failed is not "found nothing".
       let near = false;
       if (q && offset === 0 && perKindResults.every((r) => !r.failed && r.items.length === 0)) {
-        const widened = await Promise.race([ask(true), new Promise<null>((done) => setTimeout(() => done(null), NEAR_BUDGET_MS).unref?.())]);
+        const widened = await nearWithinBudget((wanted) => ask(true, wanted), NEAR_BUDGET_MS);
         if (widened && widened.some((r) => r.items.length > 0)) {
           perKindResults = widened;
           near = true;

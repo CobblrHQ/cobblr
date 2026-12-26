@@ -69,6 +69,7 @@ inboundTokensRouter.post(
         .executeTakeFirstOrThrow();
       // Mirror into cobblr_meta lookup so the unauthenticated receiver
       // can resolve without scanning every tenant DB.
+      // SECOND-CONNECTION: The lookup writes the separate server pool, never this workspace pool; committing it first prevents publishing an unreachable token.
       await meta
         .insertInto("integration_inbound_token_lookup")
         .values({

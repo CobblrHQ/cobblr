@@ -15,7 +15,7 @@ import { SHEET_IMPORT_QUEUE } from "./services/sheet-import.js";
 const OLDER_THAN_ANY_IMPORT_MS = 3 * 60 * 60_000;
 
 export function registerStuckImportRunsHeal(): void {
-  registerHealPass({ name: "core-import.stuck-runs", since: "2026-10-27T13:00:00Z", shim: "modules/core-import/src/heal-stuck-runs.ts", module: "core-import", visit: async ({ orgId, db, since }) => {
+  registerHealPass({ name: "core-import.stuck-runs", processOnly: true, since: "2026-10-27T13:00:00Z", shim: "modules/core-import/src/heal-stuck-runs.ts", module: "core-import", visit: async ({ orgId, db, since }) => {
     const stuck = await (db as ImportDb).selectFrom("core_import_runs").select("id")
       .where("status", "=", "running").where("heartbeat_at", "is", null)
       .where("created_at", "<", since).where("created_at", "<", new Date(Date.now() - OLDER_THAN_ANY_IMPORT_MS))

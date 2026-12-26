@@ -75,6 +75,7 @@ interface SurfaceRow {
   enabled: boolean;
   expires_at: Date | null;
   revoked_at: Date | null;
+  created_by: string | null;
 }
 
 interface PageRow {
@@ -94,6 +95,12 @@ interface PageRow {
   accent: string | null;
 }
 
+/** A view kept to some roles is on no public link. A person's own view is only
+ *  on a link that same person made: sharing it was their choice. */
+function viewIsForTheLink(view: ViewRow, surface: SurfaceRow): boolean {
+  return !view.shared_roles && (!view.owner_user_id || view.owner_user_id === surface.created_by);
+}
+
 /** What one link to a page shows: the page's visibility, with whatever the
  *  link sets for itself over it. */
 function pageLinkVisibility(page: PageRow, surface: SurfaceRow) {
@@ -103,6 +110,8 @@ function pageLinkVisibility(page: PageRow, surface: SurfaceRow) {
 }
 
 interface ViewRow {
+  owner_user_id: string | null;
+  shared_roles: string[] | null;
   id: string;
   entity_kind: string;
   view_type: string;
@@ -500,7 +509,7 @@ async function surfacePayload(token: string | undefined): Promise<
       .selectAll()
       .where("id", "=", surface.scope_id)
       .executeTakeFirst();
-    if (!view) {
+    if (!view || !viewIsForTheLink(view, surface)) {
       return { ok: false, status: 404, body: { error: { code: "view_missing", message: "surface points at a deleted view" } } };
     }
     payload.view = {
@@ -543,7 +552,7 @@ async function surfacePayload(token: string | undefined): Promise<
         .selectAll()
         .where("id", "=", viewId)
         .executeTakeFirst();
-      if (!view) continue;
+      if (!view || !viewIsForTheLink(view, surface)) continue;
       resolved.push({
         title: typeof s.title === "string" && s.title ? s.title : view.name,
         entity_kind: view.entity_kind,
@@ -593,7 +602,7 @@ async function surfacePayload(token: string | undefined): Promise<
       .selectFrom("core_views_views")
       .selectAll()
       .execute();
-    const viewById = new Map(allViews.map((v) => [v.id, v]));
+    const viewById = new Map(allViews.filter((v) => viewIsForTheLink(v, surface)).map((v) => [v.id, v]));
     const wanted = new Set<string>();
     for (const page of pages) {
       for (const b of page.blocks ?? []) {

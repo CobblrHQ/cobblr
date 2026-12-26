@@ -16,6 +16,7 @@ import type { TenantDB } from "./tenant-schema.js";
 import { mayFastClose } from "./pool-release-rule.js";
 import { createPool } from "./client-error-guard.js";
 import { appliedBudget, IDLE_RELEASE_MS } from "./connection-budget.js";
+import { markPersonServed, personServedRecently } from "./person-pool-idle.js";
 import { poolCounts, type PoolCounts } from "./pool-stats.js";
 import { connectThroughEnds, createConnectionLimit, poolIsIdle } from "./tenant-connection-limit.js";
 
@@ -78,6 +79,18 @@ let seqCounter = 0;
 // release past the window keeps the guarantee: touched pools stay, quiet pools
 // close.
 const pendingRelease = new Map<string, NodeJS.Timeout>();
+
+// When a person's request last used each workspace's pool (person-pool-idle.ts).
+const personAt = new Map<string, number>();
+
+/** A person's request is using this workspace: its pool keeps idle connections
+ *  for a minute and a sweep does not end it. Never throws; a pool that is not
+ *  open yet is marked by the next call. */
+export function notePersonServed(orgId: string): void {
+  personAt.set(orgId, Date.now());
+  const entry = cache.get(orgId);
+  if (entry) void entry.then(({ pool }) => markPersonServed(pool), () => {});
+}
 
 // How many times THIS pool generation has been handed out (reset when the pool
 // is opened). The seq answers "did anyone access after me?"; it cannot answer
@@ -373,6 +386,7 @@ export async function releaseIdleTenantPool(orgId: string, ifSeqIs?: number): Pr
   accessSeq.delete(orgId);
   handouts.delete(orgId);
   rawAt.delete(orgId);
+  personAt.delete(orgId);
   const pending = pendingRelease.get(orgId);
   if (pending) {
     clearTimeout(pending);
@@ -403,7 +417,7 @@ export async function withTenantDbForSweep<T>(
     try {
       return await fn(db);
     } finally {
-      await releaseIdleTenantPool(orgId, mySeq);
+      if (!personServedRecently(personAt.get(orgId))) await releaseIdleTenantPool(orgId, mySeq);
     }
   });
 }
@@ -426,6 +440,7 @@ export async function releaseSweepPool(orgId: string): Promise<void> {
     return;
   }
   if (cache.get(orgId) !== entry) return;
+  if (personServedRecently(personAt.get(orgId))) return;
   if (!poolIsIdle(pool)) {
     await releaseIdleTenantPool(orgId);
     return;
@@ -455,6 +470,7 @@ export async function evictTenantPool(
   accessSeq.delete(orgId);
   handouts.delete(orgId);
   rawAt.delete(orgId);
+  personAt.delete(orgId);
   const pending = pendingRelease.get(orgId);
   if (pending) {
     clearTimeout(pending);

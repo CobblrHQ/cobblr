@@ -430,3 +430,5 @@ export { forgetPhoto, keepPhoto, keptDoor, keptPhotos, lostConnection, type Kept
 export { deviceKeeper, keeperKey, keeperOwner, type KeeperOwner, OWN_ACCOUNT } from "./device-keeper";
 export { KeptPhotoNote, keptPhotoDoor, newKeptPhotoKey, useKeptPhotos, type KeptPhotoState } from "./useKeptPhoto";
 export { NearSpellings, nearSpellings } from "./NearSpellings";
+
+export { RecordActionItem } from "./RecordActionContributions";

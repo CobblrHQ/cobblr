@@ -15,6 +15,9 @@ const norm = (s: string) => s.trim().toLowerCase();
 export function scopeMatches(scopeType: string, scopeValue: string | null, me: string, traits: PrinterTraits): boolean {
   switch (scopeType) {
     case "all":
+      if (scopeValue?.startsWith("except:")) {
+        try { return !(JSON.parse(scopeValue.slice(7)) as string[]).includes(me); } catch { return false; }
+      }
       return true;
     case "printer":
       return scopeValue === me;

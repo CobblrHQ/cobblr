@@ -10,6 +10,7 @@
 // Shares ViewCreate with the HTTP route, so what counts as a valid view cannot
 // mean one thing when a person saves one and another when the assistant does.
 
+import { removeView } from "../removed.js";
 import { platform, readJsonArg } from "@cobblr/platform-contract";
 import { kindWordsFrom, viewTypeLabel } from "@cobblr/platform-contract/kind-label";
 import type { Kysely } from "kysely";
@@ -118,9 +119,9 @@ function registerUndos(): void {
     const named = String(args.view_id ?? args.view ?? "").trim();
     if (!named) return { ok: false, error: "Say which view." };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreViewsDB>;
-    const view = await findVisibleView(db, ctx.userId, named);
+    const view = await findVisibleView(db, ctx.orgId, ctx.userId, named);
     if ("error" in view) return args.view_id ? { ok: true, skipped: true, reason: "already gone" } : { ok: false, error: view.error };
-    await db.deleteFrom("core_views_views").where("id", "=", view.id).execute();
+    await removeView(db, view.id);
     await platform().events.emit("core-views.view.deleted", { orgId: ctx.orgId, viewId: view.id });
     return { ok: true, summary: `Removed the ${view.name} view.`, removed: view.id, data: { view } };
   });

@@ -48,6 +48,7 @@ export interface BundleInstallSummary {
   /** This install found the table already there rather than creating it
    *  (#2919). Absent from an older api: read as created. */
   instance_existed?: boolean;
+  closed_views?: string[];
   module: string | null;
   fields: number;
   wires: number;

@@ -811,12 +811,13 @@ async function guestRecordIds(orgId: string, kind: string, viewer?: EntityViewer
     const ids = new Set<string>();
     if (!pinned.length) return ids;
     const { getTenantDb } = await import("../db/tenant.js");
-    const db = await getTenantDb(orgId) as unknown as Kysely<{ core_views_views: { id: string; entity_kind: string; owner_user_id: string | null; config: Record<string, unknown> } }>;
-    const views = await db.selectFrom("core_views_views").select("config")
+    const db = await getTenantDb(orgId) as unknown as Kysely<{ core_views_views: { id: string; entity_kind: string; owner_user_id: string | null; config: Record<string, unknown>; shared_roles?: string[] | null } }>;
+    const views = await db.selectFrom("core_views_views").selectAll()
       .where("id", "in", pinned).where("entity_kind", "=", kind)
       // A workspace view, the one kind a guest can open (core-views visibleTo): a private one shares nothing.
       .where("owner_user_id", "is", null).execute();
-    for (const view of views) {
+    // A view shared with some roles only shares nothing with a guest unless guests are one.
+    for (const view of views.filter((v) => !v.shared_roles || v.shared_roles.includes("guest"))) {
       // SYSTEM-READ: evaluate the owner's selection, including hidden filter fields; only ids leave this scope.
       const selected = await walkListPages((limit, offset) => listUnscoped(orgId, kind, { ...viewQuery(view.config), limit, offset }, SYSTEM_VIEWER));
       if (!selected.complete || selected.failed || selected.unapplied?.length) throw new GuestScopeError();

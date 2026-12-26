@@ -834,6 +834,7 @@ const FileSelectedBody = z.object({
   allow_duplicate: z.boolean().optional(),
   /** File a perishable from an old receipt anyway, dated in the past (#9274). */
   file_past_date: z.boolean().optional(),
+  file_interrupted_again: z.boolean().optional(),
   /** Resolve these without adding stock: perishables from an old receipt that
    *  are past their shelf life, already eaten or thrown out (#9274). */
   already_gone: z.boolean().optional(),

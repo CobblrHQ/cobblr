@@ -73,12 +73,15 @@ export async function intakeRound(db: Kysely<SalesDB>, orgId: string, instance: 
     const s = row?.value as unknown as IntakeSetting | undefined;
     if (!s?.on || (s.error && !retry)) return s ?? null;
     try {
+      // SECOND-CONNECTION: KNOWN: the source cursor and imported orders need a durable page intent with per-order acknowledgements before advancing the cursor.
       const connections = await platform().services.connectionsFor(orgId, ORDER_INTAKE);
       if (!connections.some((c) => c.credentialId === s.connection && c.shared)) throw new Error("The order connection is no longer shared with this workspace. Reconnect it, then check again.");
       if (!s.job) {
+        // SECOND-CONNECTION: KNOWN: the source cursor and imported orders need a durable page intent with per-order acknowledgements before advancing the cursor.
         const ref = await platform().services.invoke({ orgId, capability: ORDER_INTAKE, via: { credentialId: s.connection }, input: { cursor: s.cursor, limit: 20 }, idempotencyKey: `sales-intake:${instance}:${s.run}` });
         s.job = ref.id;
       }
+      // SECOND-CONNECTION: KNOWN: the source cursor and imported orders need a durable page intent with per-order acknowledgements before advancing the cursor.
       const job = await platform().services.job(orgId, s.job);
       if (!job) { s.job = null; s.run = randomUUID(); throw new Error("The intake job is no longer available. Check again to read the source page."); }
       if (job.status === "failed" || job.status === "cancelled") {
@@ -88,7 +91,9 @@ export async function intakeRound(db: Kysely<SalesDB>, orgId: string, instance: 
       if (job.status !== "done") { s.error = null; await writeIntake(trx, instance, s); return s; }
       const page = job.output as { orders?: IncomingOrder[]; cursor?: string | null } | null;
       if (!page || !Array.isArray(page.orders) || page.orders.length > 20 || !(typeof page.cursor === "string" || page.cursor === null)) throw new Error("The order service returned an invalid page.");
+      // SECOND-CONNECTION: KNOWN: the source cursor and imported orders need a durable page intent with per-order acknowledgements before advancing the cursor.
       const currency = await platform().money.currency(orgId);
+      // SECOND-CONNECTION: KNOWN: the source cursor and imported orders need a durable page intent with per-order acknowledgements before advancing the cursor.
       const counts = await intakePage(page.orders, s.mapping, async (args) => {
         for (const item of args.items) if (item.part_id && !await platform().entities.lookup(orgId, "inventory:part", item.part_id)) throw new Error(`The part mapped to ${String(item.metadata?.source_sku)} is no longer available. Choose another part.`);
         return platform().actions.invoke("sales:create-order", { orgId, userId: s.by, args: { ...args, instance }, event: { name: "sales.order-intake", payload: {}, timestamp: new Date().toISOString(), trigger_type: "schedule", actor: { user_id: s.by, display_name: null, auth_method: "system" } } });

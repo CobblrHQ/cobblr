@@ -11,6 +11,7 @@ export interface FakeChannel {
   name: string;
   parent_id: string | null;
   position: number;
+  topic?: string | null;
 }
 export interface FakeGuild {
   id: string;
@@ -23,11 +24,14 @@ export interface FakeCall {
   body: unknown;
 }
 
+let fakeTokenNumber = 0;
 export class FakeDiscord {
+  private readonly token = `test-token-${++fakeTokenNumber}`;
   guilds = new Map<string, FakeGuild>();
   calls: FakeCall[] = [];
   /** Answer 429 to the Nth channel create (1-based) and every one after it. */
   rateLimitFromCreate: number | null = null;
+  refuseChannelName: string | null = null;
   private creates = 0;
   private next = 100_000_000_000_000_000n;
 
@@ -66,11 +70,13 @@ export class FakeDiscord {
       if (method === "GET") return json(200, g.channels);
       if (method === "POST") {
         this.creates++;
+        if (body?.name === this.refuseChannelName) return json(403, { message: "Channel refused" });
         if (this.rateLimitFromCreate !== null && this.creates >= this.rateLimitFromCreate) return json(429, { retry_after: 7 }, { "retry-after": "7" });
         if (g.channels.length >= MAX_CHANNELS_PER_SERVER) return json(400, { message: "Maximum number of server channels reached (500)" });
         const parent = (body?.parent_id as string | undefined) ?? null;
         if (parent && g.channels.filter((c) => c.parent_id === parent).length >= MAX_CHANNELS_PER_CATEGORY) return json(400, { message: "Maximum number of channels in category reached (50)" });
         const ch = this.seed(g.id, { type: Number(body?.type ?? 0), name: String(body?.name), parent_id: parent });
+        ch.topic = typeof body?.topic === "string" ? body.topic : null;
         return json(201, ch);
       }
     }
@@ -94,7 +100,7 @@ export class FakeDiscord {
   };
 
   rest(): DiscordRest {
-    return createDiscordRest({ token: "test-token", fetchImpl: this.fetchImpl });
+    return createDiscordRest({ token: this.token, fetchImpl: this.fetchImpl });
   }
   messagesTo(channelId: string): FakeCall[] {
     return this.calls.filter((c) => c.method === "POST" && c.path === `/channels/${channelId}/messages`);

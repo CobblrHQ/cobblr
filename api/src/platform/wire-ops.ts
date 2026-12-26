@@ -5,6 +5,7 @@
 // event something sends, a filter that parses, a lifecycle trigger the kind
 // can carry, an action the wire can run (#6528).
 
+import { HANDOFF_APPROVE_ACTION, HANDOFF_DECLINE_ACTION } from "@cobblr/platform-contract/secret-handoff";
 import { z } from "zod";
 import { sql } from "kysely";
 import rrulePkg from "rrule";
@@ -182,6 +183,10 @@ function openTemplateRefusal(template: string | null | undefined, args: unknown)
 
 /** Why a wire on this action cannot run, or null. A wire keeps its action by
  *  id, so a mistyped one saved and then failed every time it fired. */
+/** Actions that are answered on their own request and nowhere else. */
+const NEVER_ON_A_BUTTON: ReadonlySet<string> = new Set([HANDOFF_APPROVE_ACTION, HANDOFF_DECLINE_ACTION]);
+const ON_ITS_OWN_REQUEST = "This is answered only on the request itself, so it cannot be put on a button or an automation.";
+
 async function unknownActionRefusal(actionId: string): Promise<string | null> {
   const row = await meta.selectFrom("entity_actions").select("id").where("id", "=", actionId).executeTakeFirst();
   return row ? null : unknownActionSaid(actionId);
@@ -228,6 +233,9 @@ export async function createWire(orgId: string, userId: string | null, data: z.i
   const badSchedule = scheduleRefusal(data.trigger_type, data.trigger_schedule);
   if (badSchedule) {
     return { ok: false, status: 400, code: "wire_never_runs", message: badSchedule };
+  }
+  if (NEVER_ON_A_BUTTON.has(data.action_id)) {
+    return { ok: false, status: 400, code: "wire_cannot_run", message: ON_ITS_OWN_REQUEST };
   }
   const noAction = await unknownActionRefusal(data.action_id);
   if (noAction) {
@@ -300,6 +308,9 @@ export async function updateWire(orgId: string, id: string, data: z.infer<typeof
     if (ferr) {
       return { ok: false, status: 400, code: "invalid_wire_filter", message: ferr };
     }
+  }
+  if (data.action_id !== undefined && NEVER_ON_A_BUTTON.has(data.action_id)) {
+    return { ok: false, status: 400, code: "wire_cannot_run", message: ON_ITS_OWN_REQUEST };
   }
   if (data.source_kind !== undefined || data.trigger_type !== undefined) {
     const before = await meta
