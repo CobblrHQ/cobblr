@@ -41,6 +41,7 @@ if (process.env.FAKE_CLAUDE_LOG) {
   writeFileSync(
     join(process.env.FAKE_CLAUDE_LOG, `${Date.now()}-${process.pid}.json`),
     JSON.stringify({
+      pid: process.pid,
       argv,
       prompt,
       cwd: process.cwd(),
@@ -95,6 +96,15 @@ switch (mode) {
     setInterval(() => {}, 1000);
     break;
   }
+  case "fenced-json":
+    done('Here is the answer:\n```json\n{"items":[{"name":"spool"}]}\n```');
+    break;
+  case "repair-json":
+    done(prompt.includes("Your previous reply was not valid JSON") ? '{"items":[{"name":"spool"}]}' : '{"items":[');
+    break;
+  case "broken-json":
+    done('{"items":[');
+    break;
   case "slow":
     setTimeout(() => done("OK"), 600);
     break;

@@ -3,7 +3,7 @@
 // same search, status and month), from the same figures an order's own page
 // reads, so they add up to what the file and the orders say.
 import { useQuery } from "@tanstack/react-query";
-import { formatStoredMoney } from "@cobblr/platform-contract/money";
+import { formatStoredMoney, notCountedWords } from "@cobblr/platform-contract/money";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import type { MoneySummaryView, SalesApi, SalesOrderStatus } from "./api.js";
@@ -14,8 +14,10 @@ export function SalesSummary({ api, orgSlug, q, status, month }: { api: SalesApi
   const summary = useQuery({ queryKey: ["sales-orders", orgSlug, "summary", q, status, month], queryFn: () => api.ordersSummary({ q, status, month }) });
   const rows = summary.data?.by_currency ?? [];
   if (!summary.data || rows.length === 0) return null;
+  const leftOut = summary.data.not_counted_in_file;
   return (
     <div data-testid="sales-summary" className="space-y-1.5">
+      {leftOut > 0 && <p data-testid="file-not-counted" className="text-xs text-ember-600 dark:text-ember-400">Export for accountant: {notCountedWords(leftOut)}. The file names {leftOut === 1 ? "it" : "each"} in its Not counted column.</p>}
       {rows.map((m) => <SummaryRow key={m.currency} m={m} many={rows.length > 1} />)}
       <WhoOwesYou api={api} orgSlug={orgSlug} />
     </div>
@@ -41,6 +43,7 @@ function SummaryRow({ m, many }: { m: MoneySummaryView; many: boolean }) {
       <p className="mt-1 text-xs text-muted">
         {m.orders} {m.orders === 1 ? "order" : "orders"}{m.cancelled ? `, ${m.cancelled} cancelled (not counted as sold)` : ""}{many ? ` in ${m.currency}` : ""}.
       </p>
+      {m.impossible_lines > 0 && <p data-testid="summary-not-counted" className="text-xs text-ember-600 dark:text-ember-400">{notCountedWords(m.impossible_lines)}. The orders below that say so have a line to correct.</p>}
     </div>
   );
 }
@@ -61,7 +64,7 @@ function WhoOwesYou({ api, orgSlug }: { api: SalesApi; orgSlug: string }) {
           {items.map((o) => (
             <li key={o.id}>
               <Link to={`/sales/${o.id}`} className="flex flex-wrap items-baseline gap-x-3 px-3 py-2 hover:bg-subtle dark:hover:bg-slate-800">
-                <span className="flex-1 min-w-0">{o.customer_name || "No customer"}<span className="block text-xs text-muted">{o.order_number ?? ""}{o.order_date ? ` · ${o.order_date.slice(0, 10)}` : ""}{o.state === "part" ? " · part paid" : ""}</span></span>
+                <span className="flex-1 min-w-0">{o.customer_name || "No customer"}<span className="block text-xs text-muted">{o.order_number ?? ""}{o.order_date ? ` · ${o.order_date.slice(0, 10)}` : ""}{o.state === "part" ? " · part paid" : ""}</span>{o.impossible_lines > 0 && <span data-testid="owed-not-counted" className="block text-xs text-ember-600 dark:text-ember-400">{notCountedWords(o.impossible_lines)}</span>}</span>
                 <span className="font-semibold tabular-nums">{say(o.owed, o.currency)}</span>
               </Link>
             </li>

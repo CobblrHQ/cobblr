@@ -5,7 +5,7 @@
 
 import { fetchKinds, READ_TOOLS, READ_TOOLS_THAT_POST, type WorkspaceApi, type WorkspaceTool } from "@cobblr/workspace-tools";
 import { z } from "zod";
-import { RUN_DESCRIPTION, RUN_PARAMS, TYPES_DESCRIPTION, TYPES_PARAMS } from "./tool-words.js";
+import { CODE_MODE_TOOL_WORDS, RUN_DESCRIPTION, RUN_PARAMS, TYPES_DESCRIPTION, TYPES_PARAMS, type CodeModeToolWords } from "./tool-words.js";
 import { interfaceNameOf, kindDeclaration, moduleOf, toolsDeclaration } from "./declarations.js";
 import type { RunRecord } from "@cobblr/platform-contract/run-record";
 import { DEFAULT_LIMITS, runScript, type LimitName, type RunEvent, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
@@ -196,23 +196,15 @@ export async function describeTypes(ctx: CodeModeContext, args: { module?: strin
 
 export { RUN_PARAMS, TYPES_PARAMS, RUN_DESCRIPTION, TYPES_DESCRIPTION };
 
-export interface CodeModeTool {
-  name: "cobblr_run" | "cobblr_types";
-  title: string;
-  description: string;
-  params: z.ZodRawShape;
+export interface CodeModeTool extends CodeModeToolWords {
   run(ctx: CodeModeContext, args: Record<string, unknown>): Promise<CodeModeAnswer>;
 }
 
-export const CODE_MODE_TOOLS: CodeModeTool[] = [
-  { name: "cobblr_run", title: "Run a read-only script", description: RUN_DESCRIPTION, params: RUN_PARAMS, run: (ctx, args) => runCode(ctx, String(args.script ?? "")) },
-  {
-    name: "cobblr_types",
-    title: "Describe what a script can call",
-    description: TYPES_DESCRIPTION,
-    params: TYPES_PARAMS,
-    run: (ctx, args) => describeTypes(ctx, { module: typeof args.module === "string" ? args.module : undefined, kind: typeof args.kind === "string" ? args.kind : undefined }),
-  },
-];
+const RUNS: Record<CodeModeToolWords["name"], CodeModeTool["run"]> = {
+  cobblr_run: (ctx, args) => runCode(ctx, String(args.script ?? "")),
+  cobblr_types: (ctx, args) => describeTypes(ctx, { module: typeof args.module === "string" ? args.module : undefined, kind: typeof args.kind === "string" ? args.kind : undefined }),
+};
+
+export const CODE_MODE_TOOLS: CodeModeTool[] = CODE_MODE_TOOL_WORDS.map((t) => ({ ...t, run: RUNS[t.name] }));
 
 export const codeModeTool = (name: string): CodeModeTool | undefined => CODE_MODE_TOOLS.find((t) => t.name === name);

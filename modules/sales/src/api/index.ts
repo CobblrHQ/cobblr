@@ -19,6 +19,9 @@ import { registerDeliveryCloseHeal } from "../close-delivered.js";
 import { registerFollowSweep } from "../follow-parcels.js";
 import { registerDueSweep } from "../due-reminders.js";
 
+import { registerSalesPrintForms } from "../print-forms.js";
+
+registerSalesPrintForms();
 registerSalesResolvers();
 registerSalesActionHandlers();
 registerFollowSweep();
@@ -67,6 +70,12 @@ import { registerReleaseHoldAction } from "./release-hold-action.js";
 import { registerHoldSweep } from "../holds.js";
 import { registerSalesDashboardReads } from "../dashboard-reads.js";
 import { registerAddParcelAction } from "./add-parcel-action.js";
+import { registerSetAsideIntakeOrderAction } from "./set-aside-intake-order-action.js";
+import { registerRestoreIntakeOrderAction } from "./restore-intake-order-action.js";
+
+registerRestoreIntakeOrderAction();
+
+registerSetAsideIntakeOrderAction();
 
 registerAddParcelAction();
 

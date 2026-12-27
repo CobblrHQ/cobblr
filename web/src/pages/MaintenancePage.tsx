@@ -41,8 +41,25 @@ export function MaintenancePage() {
     enabled: !!activeSlug,
   });
 
-  const invalidate = () =>
+  const broken = useQuery({
+    queryKey: ["maintenance", activeSlug, "needing-attention"],
+    queryFn: () => api.schedulesNeedingAttention(activeSlug),
+    enabled: !!activeSlug,
+  });
+
+  const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["maintenance", activeSlug] });
+    void qc.invalidateQueries({ queryKey: ["attention"] });
+  };
+
+  const removeSchedule = useMutation({
+    mutationFn: (id: string) => api.deleteMaintenanceSchedule(activeSlug, id),
+    onSuccess: () => {
+      toast.success("Schedule removed. What was already done stays in the history.");
+      invalidate();
+    },
+    onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't remove the schedule")),
+  });
 
   const complete = useMutation({
     // Through the action, so a tap made by mistake can be taken back.
@@ -72,6 +89,48 @@ export function MaintenancePage() {
           workspace-wide service log - scheduled upkeep + history
         </span>
       </div>
+
+      {broken.isError && <QueryError what="the schedules that need attention" onRetry={() => void broken.refetch()} />}
+      {(broken.data?.items.length ?? 0) > 0 && (
+        <section
+          aria-label="Schedules that need attention"
+          className="rounded-xl border border-ember-300 dark:border-ember-700 bg-surface dark:bg-slate-900 p-3 space-y-2"
+        >
+          <h2 className="text-sm font-semibold text-content dark:text-mortar-100">Schedules that need attention</h2>
+          <ul className="space-y-2">
+            {broken.data!.items.map((s) => (
+              <li key={s.id} className="flex items-start gap-2">
+                <div className="flex-1 min-w-0 text-sm text-content dark:text-mortar-100">
+                  <span className="font-medium">{s.name}</span>{" "}
+                  {!s.record_gone && (
+                    <Link to={`/open/${encodeURIComponent(`${s.entity_module}:${s.entity_type}`)}/${s.entity_id}`} className="text-xs text-accent hover:underline">
+                      {s.entity_title ?? "Open its record"}
+                    </Link>
+                  )}
+                  <div className="text-xs text-ember-700 dark:text-ember-300">{s.needs_attention}</div>
+                </div>
+                <button
+                  type="button"
+                  aria-label={`Remove the ${s.name} schedule`}
+                  disabled={removeSchedule.isPending}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Remove this schedule?",
+                      message: `${s.name} will no longer be scheduled. What was already done stays in the history.`,
+                      confirmLabel: "Remove",
+                      destructive: true,
+                    });
+                    if (ok) removeSchedule.mutate(s.id);
+                  }}
+                  className="shrink-0 min-h-11 px-2 text-xs text-accent hover:underline disabled:opacity-50"
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         <SegmentedChoice

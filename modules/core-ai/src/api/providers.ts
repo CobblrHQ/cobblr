@@ -147,6 +147,11 @@ providersRouter.post(
       return;
     }
     const ctx = tenantContext(req);
+    const refusal = def.workspaceRefusal?.(ctx.org.id);
+    if (refusal) {
+      res.status(403).json({ error: { code: "workspace_not_allowed", message: refusal } });
+      return;
+    }
     if (refusedAsAnothersKey(res, parsed.data.provider_id, parsed.data.credentials)) return;
     // The key is tested before the connection is presented as ready. A
     // rejected key is not saved unless the person says so, and then it is

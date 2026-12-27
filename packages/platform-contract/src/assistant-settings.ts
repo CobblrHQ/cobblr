@@ -10,7 +10,7 @@
 // decision made here, one row, and the api's registry (assistant-setting-
 // requests.ts) must give it an `apply` or the types refuse to compile.
 
-export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "registered-change"] as const;
+export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "secret-recipient", "registered-change"] as const;
 export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
 
 export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
@@ -28,6 +28,14 @@ export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; ask
     label: "May start prints when I tell it to",
     asks: (who) => `${who} asks to be allowed to start prints when you tell it to.`,
     alreadyOn: "This connection is already allowed to start prints when the owner tells it to.",
+  },
+  "secret-recipient": {
+    label: "Who may be handed a stored secret",
+    asks: (who, args) => {
+      const a = (args ?? {}) as { name?: unknown; fingerprint?: unknown; switch_on?: unknown };
+      return `${who} asks to add “${String(a.name ?? "")}” as a recipient of secrets, with key ${String(a.fingerprint ?? "")}.${a.switch_on ? " This also switches the secret hand-off on." : ""} Every secret still needs its own yes from you.`;
+    },
+    alreadyOn: "That recipient is already added, with that key.",
   },
   "notification-channels": {
     label: "Which channels a kind of notification uses",

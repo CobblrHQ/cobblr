@@ -8,7 +8,8 @@ import { countsAsBought } from "../price-stats.js";
 // so downstream wires (e.g. bump inventory stock) can react.
 
 import { arrivedEverywhere } from "@cobblr/platform-contract";
-import { receiveIfArrived, receiveOrderLines, setReceivedCount } from "../receive.js";
+import { receiveIfArrived, receiveOrderLines } from "../receive.js";
+import { receiveUnits } from "./receive-units-action.js";
 import { lineQty } from "../line-qty.js";
 import { createHash } from "node:crypto";
 import { Router } from "express";
@@ -763,32 +764,20 @@ ordersRouter.patch(
 
 // How many of a line's units are in hand, counted one by one (#5734): each
 // scan of a spool of ten that fills one of its line's slots in the scan
-// inbox. The tenth receives the line (setReceivedCount).
-// AI-REACH: exempt — the scan inbox's slot count reports here; the assistant counts a unit through fill_order_line, which calls this
-// UI-REACH: the scan inbox reports each unit a person scans in on the line (OrderLineUnits); no screen sets a count by hand
+// inbox, or each code read into "Scan to receive". The tenth receives the line.
+// AI-REACH: action purchases:receive-units
 ordersRouter.post(
   "/:id/items/:itemId/received",
   asyncHandler(async (req, res) => {
-    const body = z.object({ received: z.number().int().min(0).max(100_000) }).safeParse(req.body ?? {});
+    if (!(await requireCapability(req, res, "purchases:receive-units"))) return;
+    const body = z.union([z.object({ received: z.number().int().min(0).max(100_000) }), z.object({ operation_id: z.string().uuid() })]).safeParse(req.body ?? {});
     if (!body.success) return badBody(res, body.error);
-    const db = tenantDb(req);
-    const ctx = tenantContext(req);
-    const line = await db.selectFrom("purchases_order_items").select(["id", "description", "received_qty", "received_at", "qty"]).where("id", "=", req.params.itemId ?? "").where("order_id", "=", req.params.id ?? "").executeTakeFirst();
-    if (!line) {
+    const r = await receiveUnits(tenantDb(req), tenantContext(req).org.id, sessionUser(req).id, req.params.id ?? "", req.params.itemId ?? "", "received" in body.data ? body.data.received : { operationId: body.data.operation_id });
+    if (!r) {
       res.status(404).json({ error: { code: "not_found", message: "order line not found" } });
       return;
     }
-    const was = line.received_qty != null ? Number(line.received_qty) : line.received_at ? Number(line.qty ?? 0) : 0;
-    const r = await setReceivedCount(db, ctx.org.id, line.id, body.data.received, arrivedEverywhere(new Date()));
-    if (r && r.received !== was) {
-      // capability-except activity:a-change-and-its-history-line-commit-together: setReceivedCount owns the receipt transaction and flushes stock to inventory before it answers, as the package-scan receipt does (#9035)
-      await platform().activity.log({
-        orgId: ctx.org.id, userId: sessionUser(req).id, action: "order_item_received",
-        ref: { module: "purchases", entityType: "order", entityId: req.params.id ?? "" },
-        diff: { line: line.id, item: line.description, from: was, to: r.received, of: r.qty },
-      });
-    }
-    res.json(r);
+    res.json({ received: r.received, qty: r.qty, receivedAt: r.receivedAt });
   }),
 );
 

@@ -283,3 +283,97 @@ describe("what goes wrong is named", () => {
     expect(statuses).toEqual(["ok", "ok", "ok", "queue_full"]);
   }, 15_000);
 });
+
+describe("a caller who has gone spends no more of the plan", () => {
+  it("stops a running request and its children when the response closes", async () => {
+    const h = await start({ BRIDGE_CONCURRENCY: "1" });
+    const controller = new AbortController();
+    const response = fetch(`${h.url}/api/chat`, {
+      method: "POST", signal: controller.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+      body: JSON.stringify({ messages: [{ role: "user", content: "FAKE:hang" }] }),
+    }).catch(() => null);
+    await vi.waitFor(() => expect(existsSync(join(h.log, "grandchild.pid"))).toBe(true));
+    const run = lastRun(h);
+    const descendant = Number(readFileSync(join(h.log, "grandchild.pid"), "utf8"));
+    controller.abort();
+    await response;
+    await vi.waitFor(() => {
+      expect(alive(run.pid)).toBe(false);
+      expect(alive(descendant)).toBe(false);
+      expect(existsSync(run.cwd)).toBe(false);
+    }, { timeout: 5_000 });
+    expect((await chat(h, "next caller")).status).toBe(200);
+  });
+
+  it("removes an abandoned waiting request so it never starts and frees its place", async () => {
+    const h = await start({ BRIDGE_CONCURRENCY: "1", BRIDGE_MAX_WAITING: "1" });
+    const firstController = new AbortController();
+    const first = fetch(`${h.url}/api/chat`, {
+      method: "POST", signal: firstController.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+      body: JSON.stringify({ messages: [{ role: "user", content: "FAKE:hang" }] }),
+    }).catch(() => null);
+    await vi.waitFor(() => expect(runs(h)).toHaveLength(1));
+    const controller = new AbortController();
+    const waiting = fetch(`${h.url}/api/chat`, {
+      method: "POST", signal: controller.signal,
+      headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+      body: JSON.stringify({ messages: [{ role: "user", content: "abandoned question" }] }),
+    }).catch(() => null);
+    await vi.waitFor(async () => expect((await (await fetch(`${h.url}/health`)).json()).queue.waiting).toBe(1));
+    controller.abort();
+    await waiting;
+    await vi.waitFor(async () => expect((await (await fetch(`${h.url}/health`)).json()).queue.waiting).toBe(0));
+    firstController.abort();
+    await first;
+    expect((await chat(h, "replacement question")).status).toBe(200);
+    expect(runs(h).some((r) => r.prompt.includes("abandoned question"))).toBe(false);
+  });
+});
+
+describe("a schema answer can be read without spending on endless repairs", () => {
+  const schema = { type: "object", required: ["items"], properties: { items: { type: "array" } } };
+
+  it("cleans a recorded fenced answer for a schema request and includes the schema in the prompt", async () => {
+    const r = await chat(main, "FAKE:fenced-json", { format: schema });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body.message.content)).toEqual({ items: [{ name: "spool" }] });
+    expect(lastRun(main).prompt).toContain(JSON.stringify(schema));
+  });
+
+  it("repairs a recorded broken schema answer once and counts both attempts", async () => {
+    const before = runs(main).length;
+    const r = await chat(main, "FAKE:repair-json", { format: schema });
+    expect(r.status).toBe(200);
+    expect(JSON.parse(r.body.message.content)).toEqual({ items: [{ name: "spool" }] });
+    expect(r.body).toMatchObject({ prompt_eval_count: 6, eval_count: 4 });
+    expect(runs(main).length - before).toBe(2);
+  });
+
+  it("reports a schema answer still broken after one repair instead of trying forever", async () => {
+    const before = runs(main).length;
+    const r = await chat(main, "FAKE:broken-json", { format: schema });
+    expect(r.status).toBe(502);
+    expect(r.body.error.code).toBe("bad_output");
+    expect(runs(main).length - before).toBe(2);
+  });
+
+  it("cleans schema answers for an OpenAI caller too", async () => {
+    const r = await fetch(`${main.url}/v1/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${SECRET}` },
+      body: JSON.stringify({ model: "sonnet", messages: [{ role: "user", content: "FAKE:fenced-json" }], response_format: { type: "json_schema", json_schema: { name: "items", schema } } }),
+    });
+    expect(r.status).toBe(200);
+    const reply = await r.json();
+    expect(JSON.parse(reply.choices[0].message.content)).toEqual({ items: [{ name: "spool" }] });
+  });
+
+  it("never reuses an answer made for a different schema", async () => {
+    const h = await start();
+    await chat(h, "FAKE:fenced-json", { format: schema, no_cache: false });
+    await chat(h, "FAKE:fenced-json", { format: { type: "object", required: ["other"] }, no_cache: false });
+    expect(runs(h)).toHaveLength(2);
+  });
+});

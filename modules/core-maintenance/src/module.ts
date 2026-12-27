@@ -13,7 +13,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-maintenance",
-  version: "0.2.28",
+  version: "0.2.31",
   displayName: "Maintenance",
   description:
     "Remember when things need servicing: log what was done and get a reminder when the next one is due.",
@@ -387,6 +387,7 @@ export default defineModule({
         userInvokable: false,
         invokeHandler: "core-maintenance.undo-document-renewal",
         argsSchema: {
+          intent_key: { label: "Renewal delivery", type: "text" },
           entry_id: { label: "Term", type: "text" },
           schedule_id: { label: "Schedule", type: "text" },
           vault_file_id: { label: "Document", type: "text" },
@@ -440,6 +441,8 @@ export default defineModule({
       registerTermResolvers();
       const { startMaintenanceSweeper } = await import("./sweeper.js");
       startMaintenanceSweeper();
+      const { registerDocumentRecovery } = await import("./api/renew-document-action.js");
+      registerDocumentRecovery();
       const { registerAnsweredReminders } = await import("./answered-reminders.js");
       registerAnsweredReminders();
       const { registerMaintenanceContext, registerRenewalContext } = await import("./computed-context.js");

@@ -23,8 +23,13 @@ registerPlannedOrderAction();
 registerReturnActions();
 registerShipmentActions();
 registerPackageArrivals();
+import { PURCHASE_ORDER_FORM } from "../print-forms.js";
+import { registerReceiveUnitsAction } from "./receive-units-action.js";
+
+platform().printForms.register(PURCHASE_ORDER_FORM);
 registerPurchasesResolvers();
 registerPurchasesActionHandlers();
+registerReceiveUnitsAction();
 registerPurchasesCalendarSource();
 // Asks "did it turn up?" on the day an order was due. Cheap when nothing is
 // due: one indexed read per workspace that has purchases enabled.

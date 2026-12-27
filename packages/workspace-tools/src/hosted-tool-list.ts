@@ -8,7 +8,7 @@ import { mcpParamsOf } from "./retry-key.js";
 import { WORKSPACE_TOOLS, mcpToolName } from "./tools.js";
 
 const WORKSPACE_PROP = {
-  workspace: { type: "string", description: "Workspace (org) slug. Optional if ?workspace= is set on the endpoint URL, or use cobblr_list_workspaces." },
+  workspace: { type: "string", description: "Workspace slug (cobblr_list_workspaces). Optional with ?workspace= on the endpoint URL." },
 };
 
 /** `cobblr_list_workspaces` stays hand-written: it is the ONLY tool that is not

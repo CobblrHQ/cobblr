@@ -13,6 +13,10 @@
 // the folder's owner; the workspace activity log, which everyone reads, never
 // names a vault file.
 
+import { sql } from "kysely";
+import { createHash } from "node:crypto";
+import { runSerialised } from "./exclusive.js";
+
 /** The largest document the Vault keeps. */
 export const VAULT_MAX_BYTES = 25 * 1024 * 1024;
 
@@ -95,8 +99,8 @@ async function fileRow(orgId: string, userId: string, fileId: string) {
   return { file, folder };
 }
 
-async function event(orgId: string, folderId: string | null, userId: string, action: string, file?: { id: string; name: string } | null, detail: Record<string, unknown> = {}) {
-  await (await db())
+async function event(orgId: string, folderId: string | null, userId: string, action: string, file?: { id: string; name: string } | null, detail: Record<string, unknown> = {}, store?: Pick<Awaited<ReturnType<typeof db>>, "insertInto">) {
+  await (store ?? await db())
     .insertInto("vault_events")
     .values({ org_id: orgId, folder_id: folderId, file_id: file?.id ?? null, file_name: file?.name ?? null, user_id: userId, action, detail: JSON.stringify(detail) as never })
     .execute();
@@ -220,6 +224,7 @@ export async function deleteVaultFolder(orgId: string, userId: string, folderId:
 }
 
 export interface VaultUpload {
+  deliveryKey?: string;
   name: string;
   mimeType?: string | null;
   bytes: Uint8Array;
@@ -234,9 +239,22 @@ export async function addVaultFile(orgId: string, userId: string, folderId: stri
   if (up.bytes.length > VAULT_MAX_BYTES) throw new VaultError(413, "too_large", "A Vault document is at most 25 MB.");
   const { encryptBytes, tenantCredsKeyId } = await import("../db/crypto.js");
   const record = up.record && up.record.kind && up.record.id ? up.record : null;
-  const row = await (await db())
+  const deliveryHash = up.deliveryKey ? createHash("sha256").update(up.bytes).update(JSON.stringify([up.name, up.mimeType ?? null])).digest("hex") : null;
+  const row = await (await db()).transaction().execute(async tx => {
+    if (up.deliveryKey) {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vault-delivery:${orgId}:${userId}:${up.deliveryKey}`}, 0))`.execute(tx);
+      const receipt = await tx.selectFrom("vault_delivery_receipts").select("file_id").where("org_id", "=", orgId).where("user_id", "=", userId).where("delivery_key", "=", up.deliveryKey).executeTakeFirst();
+      if (receipt) {
+        const prior = await tx.selectFrom("vault_files").selectAll().where("id", "=", receipt.file_id).where("org_id", "=", orgId).executeTakeFirst();
+        if (!prior) throw new VaultError(409, "delivery_removed", "The original for this delivery was removed. It cannot be filed a second time.");
+        return prior;
+      }
+    }
+    const inserted = await tx
     .insertInto("vault_files")
     .values({
+      delivery_key: up.deliveryKey ?? null,
+      delivery_hash: deliveryHash,
       org_id: orgId,
       folder_id: folderId,
       name: cleanName(up.name, "document"),
@@ -248,9 +266,21 @@ export async function addVaultFile(orgId: string, userId: string, folderId: stri
       record_id: record?.id ?? null,
       created_by: userId,
     })
-    .returning(["id", "folder_id", "name", "mime_type", "size_bytes", "record_kind", "record_id", "created_by", "created_at"])
+    .onConflict(oc => oc.columns(["org_id", "created_by", "delivery_key"]).where("delivery_key", "is not", null).doUpdateSet({ delivery_key: up.deliveryKey ?? null }))
+    .returning(["id", "folder_id", "name", "mime_type", "size_bytes", "record_kind", "record_id", "created_by", "created_at", "delivery_hash"])
     .executeTakeFirstOrThrow();
-  await event(orgId, folderId, userId, "file_added", row, record ? { record } : {});
+    if (up.deliveryKey) await tx.insertInto("vault_delivery_receipts").values({ org_id: orgId, user_id: userId, delivery_key: up.deliveryKey, file_id: inserted.id }).execute();
+    return inserted;
+  });
+  if (deliveryHash && row.delivery_hash !== deliveryHash) throw new VaultError(409, "changed_delivery", "This delivery key already holds a different original.");
+  await folderRow(orgId, userId, row.folder_id);
+  if (up.deliveryKey) {
+    await (await db()).transaction().execute(async tx => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${`vault-file-added:${row.id}`}, 0))`.execute(tx);
+      const announced = await tx.selectFrom("vault_events").select("id").where("org_id", "=", orgId).where("file_id", "=", row.id).where("action", "=", "file_added").executeTakeFirst();
+      if (!announced) await event(orgId, row.folder_id, userId, "file_added", row, record ? { record } : {}, tx);
+    });
+  } else await event(orgId, row.folder_id, userId, "file_added", row, record ? { record } : {});
   const who = await people([userId]);
   return {
     id: row.id,
@@ -377,8 +407,9 @@ export async function fileIntoVault(
   userId: string,
   doc: VaultUpload & { folder?: string | null },
 ): Promise<{ file: VaultFile; folder: { id: string; name: string } }> {
-  const m = await db();
   const named = typeof doc.folder === "string" ? doc.folder.trim() : "";
+  return runSerialised(`vault-folder:${orgId}:${userId}:${(named || PERSONAL_FOLDER).toLowerCase()}`, async () => {
+  const m = await db();
   const mine = await m.selectFrom("vault_folders").select(["id", "name"]).where("org_id", "=", orgId).where("owner_id", "=", userId).execute();
   let folder =
     named && /^[0-9a-f-]{36}$/i.test(named)
@@ -390,7 +421,9 @@ export async function fileIntoVault(
     folder = { id: made.id, name: made.name };
   }
   const file = await addVaultFile(orgId, userId, folder.id, doc);
-  return { file, folder };
+  const original = file.folder_id === folder.id ? folder : await folderRow(orgId, userId, file.folder_id);
+  return { file, folder: { id: original.id, name: original.name } };
+  });
 }
 
 /** Say which record a document filed for this person belongs to, once that
@@ -403,4 +436,15 @@ export async function linkVaultFile(orgId: string, userId: string, fileId: strin
   if (record !== null && (typeof record?.kind !== "string" || typeof record?.id !== "string" || !record.kind || !record.id)) throw new VaultError(400, "bad_record", "Name the record by its kind and id.");
   await (await db()).updateTable("vault_files").set({ record_kind: record?.kind ?? null, record_id: record?.id ?? null }).where("id", "=", file.id).execute();
   await event(orgId, file.folder_id, userId, record ? "file_linked" : "file_unlinked", file, record ? { record } : {});
+}
+
+export async function vaultDelivery(orgId: string, userId: string, deliveryKey: string): Promise<{ fileId: string; folderId: string | null; folderName: string | null } | null> {
+ const m = await db();
+ const receipt = await m.selectFrom("vault_delivery_receipts").select("file_id").where("org_id", "=", orgId).where("user_id", "=", userId).where("delivery_key", "=", deliveryKey).executeTakeFirst();
+ if (!receipt) return null;
+ const file = await m.selectFrom("vault_files").select("folder_id").where("id", "=", receipt.file_id).where("org_id", "=", orgId).executeTakeFirst();
+ if (!file) return { fileId: receipt.file_id, folderId: null, folderName: null };
+ const folder = await folderRow(orgId, userId, file.folder_id);
+ if (folder.owner_id !== userId) throw gone();
+ return { fileId: receipt.file_id, folderId: folder.id, folderName: folder.name };
 }

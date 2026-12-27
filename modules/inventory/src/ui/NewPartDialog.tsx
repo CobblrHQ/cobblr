@@ -2,7 +2,7 @@ import { readStockCount } from "@cobblr/platform-contract/stock-count";
 import { errorSentence } from "@cobblr/platform-web";
 import type { RenewalReceiptDraft } from "@cobblr/platform-contract/record-creation";
 import { moneyStorageOf } from "@cobblr/platform-contract/money";
-import { CreateDraftNote, EntityThumb, LocationPicker, useCreateDraft, useNewRecordBarcode, RecordFormModal, useToast, useMoneyCurrency, ColourInput, MoneyInput, AddressPicker, fieldInputText, missingRequired, usePasteImage, isKeptOffline, KEPT_SENTENCE, NumberInput } from "@cobblr/platform-web";
+import { CreateDraftNote, EntityThumb, LocationPicker, useCreateDraft, useNewRecordBarcode, RecordFormModal, useToast, useMoneyCurrency, ColourInput, MoneyInput, AddressPicker, fieldInputText, missingRequired, fieldDefaults, usePasteImage, isKeptOffline, KEPT_SENTENCE, NumberInput } from "@cobblr/platform-web";
 // Modal to create a new part. Minimum fields only — name + qty +
 // optional category/location.
 //
@@ -176,6 +176,12 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
   }
   usePasteImage(receiptArea, { enabled: !!receiptDraft && !readingReceipt, accept: "image/*,application/pdf,text/plain,text/csv", onFiles: files => { if (files[0]) void uploadAndDraft(files[0]); } });
   const [meta, setMeta] = useState<Record<string, unknown>>(seed?.fields ?? {});
+  // The role's defaults, under anything already there: a scan's value and what
+  // the person types both win.
+  const roleDefaults = JSON.stringify(fieldDefaults(customFields));
+  useEffect(() => {
+    setMeta((m) => ({ ...(JSON.parse(roleDefaults) as Record<string, unknown>), ...m }));
+  }, [roleDefaults]);
   const [barcodeImage, setBarcodeImage] = useState("");
   const [parentRef, setParentRef] = useState<ParentRef | null>(seed?.parent ?? null);
   const [printLabel, setPrintLabel] = useState(false);

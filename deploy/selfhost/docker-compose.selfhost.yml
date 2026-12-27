@@ -58,6 +58,7 @@ services:
       COBBLR_DUMP_DIR: /backups
       # Where the api writes the secret it shares with the claude-helper service.
       COBBLR_CLAUDE_HELPER_DIR: /var/cobblr/claude-helper
+      COBBLR_CLAUDE_HELPER_WORKSPACES: ${COBBLR_CLAUDE_HELPER_WORKSPACES:-}
     networks: [default, claude-helper]
     # Only the host bridge reaches this loopback API port.
     ports: !override
@@ -148,7 +149,7 @@ services:
       - claude-helper-cli:/opt/claude-cli
     networks: [claude-helper]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=512m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     init: true

@@ -10,6 +10,7 @@ export interface DigifabReflowProfilesTable {
 
 declare module "../../db.js" {
   interface DigifabDB {
+  digifab_test_unit_intents: { request_key: string; input: import("zod").z.infer<typeof import("./production-records.js").NewProductionUnit>; serial: string; name: string; user_id: string; delivered: Generated<boolean> };
   digifab_reflow_profiles: DigifabReflowProfilesTable;
   digifab_test_numbering: import("./production-store.js").TestNumbering;
   digifab_test_delivery: import("./production-store.js").TestDelivery;

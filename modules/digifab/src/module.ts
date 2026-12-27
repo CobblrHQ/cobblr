@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.65.0",
+  version: "0.66.1",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -28,7 +28,7 @@ export default defineModule({
   // files to their managers) and on the files it sends (Print this on a
   // model file's page). Keeps it out of the funnel's "track a kind of
   // thing" column — what-to-do-funnel.md option (c).
-  operatesOn: ["machines", "core-files"],
+  operatesOn: ["machines", "core-files", "projects"],
 
   // Families of machines a workspace has on or off on their own: robot arms
   // first (docs/modules/digifab-families.md).
@@ -301,6 +301,10 @@ export default defineModule({
       { eventType: "digifab.print.completed", label: "A print finished", description: "A print finished on a printer." },
       { eventType: "digifab.print.failed", label: "A print failed", description: "A print stopped on a printer before it finished." },
       { eventType: "digifab.alarm", label: "A machine raised an alarm", description: "A machine or robot arm raised an alarm: its operators are told at once, its supervisors and then its integrators if no one acknowledges it." },
+      // notification-sent-elsewhere: the slicer door, families/printers/slicer-host/door.ts tell()
+      { eventType: "digifab.slicer.waiting", label: "A file from a slicer is waiting for a printer", description: "Upload and print from a slicer to the farm saved the file, but no single printer could be chosen: pick one." },
+      // notification-sent-elsewhere: the slicer door, families/printers/slicer-host/door.ts tell()
+      { eventType: "digifab.slicer.unknown", label: "A print from a slicer may not have started", description: "Upload and print from a slicer sent the file, but the printer never said whether it started. The notice opens the print." },
       ...FAMILY_NOTIFICATIONS,
     ],
     actions: [

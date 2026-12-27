@@ -14,7 +14,7 @@ const Request = z.object({
   require_ready: z.boolean().default(false),
 });
 export function registerKitActions() {
-  platform().actions.registerHandler("inventory.assembly-kit", async (ctx: ActionInvokeContext) => {
+  platform().actions.registerHandler("inventory.assembly-kit", async (ctx: ActionInvokeContext) => platform().exclusive.serial(`inventory:kit:${ctx.orgId}:${String(ctx.args?.target_kind)}:${String(ctx.args?.target_id)}`, async () => {
     const args = ctx.args ?? {};
     const p = Request.parse({ ...args, lines: args.lines === undefined ? undefined : readJsonArg(args, "lines"), output: args.output === undefined ? undefined : readJsonArg(args, "output") });
     const [targetModule, targetType] = p.target_kind.split(":") as [string, string];
@@ -123,5 +123,5 @@ export function registerKitActions() {
       await stockMoved(db, ctx.orgId, { partId: p.output.part_id, delta: p.output.qty, newQty: Number(part.qty), minQty: part.min_qty == null ? null : Number(part.min_qty), reason: "assembly_placed", ledger: false });
     }
     return { ok: true, changed: result.changed, data: result };
-  });
+  }));
 }

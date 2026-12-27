@@ -4,7 +4,8 @@ import { platform } from "@cobblr/platform-contract";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { PrepareDocument, prepareDocument, documentPayment } from "../documents.js";
-import { documentPdf } from "../document-pdf.js";
+import { addedLines } from "../print-forms.js";
+import { documentPdf, shopForm } from "../document-pdf.js";
 import { DocumentSendRefusal, sendDocument } from "../document-send.js";
 import { asyncHandler, badBody } from "./util.js";
 
@@ -45,7 +46,7 @@ documentsRouter.get("/:kind/pdf", asyncHandler(async (req, res) => {
   if (!kind.success || !order) { res.status(404).json({ error: { code: "not_found", message: "Document not found." } }); return; }
   const doc = await tenantDb(req).selectFrom("sales_order_documents").selectAll().where("order_id", "=", order.id).where("kind", "=", kind.data).executeTakeFirst();
   if (!doc) { res.status(404).json({ error: { code: "not_found", message: "Prepare the document first." } }); return; }
-  res.type("application/pdf").attachment(`${kind.data}-${doc.id}.pdf`).send(Buffer.from(await documentPdf(doc.snapshot, await documentPayment(order, sessionUser(req)?.id ?? null))));
+  res.type("application/pdf").attachment(`${kind.data}-${doc.id}.pdf`).send(Buffer.from(await documentPdf(doc.snapshot, await documentPayment(order, sessionUser(req)?.id ?? null), await shopForm(tenantContext(req).org.id, doc.kind, () => addedLines(tenantContext(req).org.id, order.instance, order.metadata, sessionUser(req) ? { userId: sessionUser(req)!.id, role: tenantContext(req).role } : undefined)))));
 }));
 
 // AI-REACH: action sales:send-document

@@ -11,7 +11,7 @@ const tool: WorkspaceTool = {
   // to choose this tool and to NOT choose it over an action - the longer
   // rationale that used to sit here cost 900 chars on every turn.
   description:
-    "ESCORT to configuration you cannot operate (prefill, never submit). An action: list_actions, never an escort. Destinations: " +
+    "ESCORT to setup you cannot do (prefill, never submit). Actions: list_actions, never this. Destinations: " +
     ESCORT_DESTINATIONS.map(
       (d) =>
         `${d.id} (${d.why}${d.covered_by?.length ? `; actions: ${d.covered_by.join(", ")}` : ""})`,

@@ -24,7 +24,7 @@ import { onlyChanged } from "./lib/lint-only-files.ts";
 
 /** Where the rule bites. Keep it narrow: a lint over the whole repo judges
  *  files whose authors never heard of it. */
-const ROOTS = ["packages/platform-contract/src", "packages/platform-net/src"];
+const ROOTS = ["packages/platform-contract/src", "packages/platform-net/src", "packages/spreadsheet/src"];
 
 /** One offending place. `line` is 1-based for a clickable path:line. */
 interface Violation {

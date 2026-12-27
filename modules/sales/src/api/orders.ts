@@ -1,3 +1,4 @@
+import { startOrderWork, undoStartedOrderWork } from "../start-order-work.js";
 // /orders — sales orders + their nested /items, plus POST /:id/fulfill which
 // decrements the sold parts from inventory stock. customer_name is dual-written
 // from a linked customer's name so cross-module readers stay correct.
@@ -10,7 +11,7 @@ import { orderTotal } from "../invoice.js";
 import { beforeTax, invoiceTaxRates, moneyOfOrders, orderMoney, recordReturn, undoReturn } from "../returns.js";
 import { recordPayment, syncPaid, undoPayment } from "../payments.js";
 import { heldByOthers, holdOrder, releaseHold, undoHold } from "../holds.js";
-import { accountingCsv, MoneyFileRefused, summarise } from "../summary.js";
+import { accountingCsv, linesTheFileLeavesOut, MoneyFileRefused, summarise } from "../summary.js";
 import { paidAsRead, readsPaid } from "../reads-paid.js";
 import { arrivedEverywhere } from "@cobblr/platform-contract/day";
 import { Router } from "express";
@@ -179,13 +180,13 @@ ordersRouter.get(
     const withTotals = rows.map((r) => {
       const sum = orderTotal(lines.filter((l) => l.order_id === r.id), fieldCurrency(r.metadata, "total", shop));
       const m = money.get(r.id)!;
-      return { ...r, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, currency: m.currency, net_total: m.net_total, refunded: m.refunded, refund_due: m.refund_due, owed: m.owed, kept: m.kept };
+      return { ...r, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, currency: m.currency, net_total: m.net_total, refunded: m.refunded, refund_due: m.refund_due, owed: m.owed, kept: m.kept, impossible_lines: m.impossible_lines };
     });
     res.json(pagedAnswer(withTotals, page));
   }),
 );
 
-/** What a month of orders came to: sold, received, refunded, owed to the shop and owed back, per currency (#8786). Same filters and same figures as the list and the file. */
+/** What a month of orders came to: sold, received, refunded, owed to the shop and owed back, per currency (#8786). Same filters and same figures as the list and the file; `not_counted_in_file` is how many lines the accountant's file will leave out. */
 // AI-REACH: a read of figures the order list and its page already carry
 ordersRouter.get(
   "/summary",
@@ -195,11 +196,12 @@ ordersRouter.get(
     // Every matching order, never a cut: a total over a part of the month would be wrong.
     const rows = await matchingOrders(req, f.data).orderBy("id").execute();
     const money = await moneyOfOrders(tenantDb(req), rows, await platform().money.currency(tenantContext(req).org.id));
-    res.json({ month: f.data.month ?? null, orders: rows.length, by_currency: summarise(rows.map((r) => ({ status: r.status, paid: r.paid, money: money.get(r.id)! }))) });
+    const orders = rows.map((r) => ({ status: r.status, paid: r.paid, money: money.get(r.id)! }));
+    res.json({ month: f.data.month ?? null, orders: rows.length, by_currency: summarise(orders), not_counted_in_file: linesTheFileLeavesOut(orders) });
   }),
 );
 
-/** Who owes the shop, and how much: every order with something still to pay, oldest first, and the sum per currency (#8838). It is the summary's owed, listed. */
+/** Who owes the shop, and how much: every order with something still to pay, oldest first, and the sum per currency (#8838). It is the summary's owed, listed. An order with a line nothing can add up is listed too: what it owes isn't known. */
 // AI-REACH: a read of figures the order list and its page already carry
 ordersRouter.get(
   "/owed",
@@ -208,9 +210,9 @@ ordersRouter.get(
     const money = await moneyOfOrders(tenantDb(req), rows, await platform().money.currency(tenantContext(req).org.id));
     const items = rows.flatMap((r) => {
       const m = money.get(r.id)!;
-      return m.owed > 0 ? [{ id: r.id, order_number: r.order_number, customer_name: r.customer_name, order_date: r.order_date, status: r.status, currency: m.currency, owed: m.owed, state: m.state }] : [];
+      return m.owed > 0 || m.impossible_lines > 0 ? [{ id: r.id, order_number: r.order_number, customer_name: r.customer_name, order_date: r.order_date, status: r.status, currency: m.currency, owed: m.owed, state: m.state, impossible_lines: m.impossible_lines }] : [];
     });
-    const by_currency = summarise(rows.map((r) => ({ status: r.status, paid: r.paid, money: money.get(r.id)! }))).filter((s) => s.owed > 0).map((s) => ({ currency: s.currency, owed: s.owed, orders: items.filter((i) => i.currency === s.currency).length }));
+    const by_currency = summarise(rows.map((r) => ({ status: r.status, paid: r.paid, money: money.get(r.id)! }))).filter((s) => s.owed > 0 || s.impossible_lines > 0).map((s) => ({ currency: s.currency, owed: s.owed, orders: items.filter((i) => i.currency === s.currency && i.owed > 0).length, impossible_lines: s.impossible_lines }));
     res.json({ by_currency, items });
   }),
 );
@@ -782,6 +784,23 @@ ordersRouter.post(
     res.status(201).json(r);
   }),
 );
+
+// AI-REACH: action sales:start-order-work
+ordersRouter.post("/:id/start-work", asyncHandler(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:start-order-work"))) return;
+  const r = await startOrderWork(tenantDb(req), tenantContext(req).org.id, sessionUser(req)?.id ?? null, req.params.id!, instanceOf(req));
+  res.status(r.ok ? 200 : 409).json(r.ok ? r : { error: { code: "work_not_started", message: r.error } });
+}));
+// AI-REACH: action sales:undo-start-order-work
+ordersRouter.post("/:id/undo-start-work", asyncHandler(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:undo-start-order-work"))) return;
+  const body = z.object({ receipt: z.string().uuid() }).safeParse(req.body);
+  if (!body.success) return badBody(res, body.error);
+  const order = await tenantDb(req).selectFrom("sales_orders").select("id").where("id", "=", req.params.id!).where("instance", "=", instanceOf(req)).executeTakeFirst();
+  if (!order) { res.status(404).json({ error: { code: "not_found", message: "That order is not here." } }); return; }
+  const r = await undoStartedOrderWork(tenantContext(req).org.id, sessionUser(req)?.id ?? null, order.id, body.data.receipt);
+  res.status(r.ok ? 200 : 409).json(r.ok ? r : { error: { code: "work_not_started", message: r.error } });
+}));
 
 // ── ship ───────────────────────────────────────────────────────────
 // What Ship will say to the customer, and whether it can email it, before

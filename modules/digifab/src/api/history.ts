@@ -14,8 +14,10 @@ import { Router } from "express";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { tenantContext, tenantDb } from "../db.js";
+import { MODELS_ITEM_KIND } from "../library/keep-model.js";
 import { asyncHandler } from "./util.js";
 import { decorateHistory } from "../print-seams.js";
+import { makerworldOf, type MakerWorldRef } from "../library/makerworld.js";
 
 export const historyRouter = Router({ mergeParams: true });
 
@@ -50,7 +52,7 @@ function tidyProfile(s: string | null | undefined): string | null {
   return out.replace(/\s+/g, " ").replace(/\s*,\s*/g, ", ").trim() || null;
 }
 
-export type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number; timelapse?: unknown };
+export type Item = { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label: string | null; cover: string | null; device: string; connection_id: string | null; device_id: string | null; status: string; outcome: "good" | "scrap" | null; good_qty: number | null; scrap_qty: number | null; filament_g: number | null; cost: number | null; cost_currency: string | null; at: string; duration_s: number; timelapse?: unknown; task_id?: string; makerworld?: MakerWorldRef & { record_id: string | null } };
 
 /** What the printer itself last reported (digifab_bambu_status.report): the
  *  fields that say whether a task ran. */
@@ -97,7 +99,7 @@ export function taskOutcome(raw: Record<string, unknown>, report?: PrinterReport
  *  slicer estimates (a failed task keeps the whole file's weight), so they are
  *  reported only for a print that completed; a failed one reports the time it
  *  actually ran. */
-export function cloudTaskItem(t: { connection_id: string; task_id: string; raw: unknown; captured_at: Date | string }, report?: PrinterReport | null): Item & { printer: { connection_id: string; device_id: string | null } } {
+export function cloudTaskItem(t: { connection_id: string; task_id: string; raw: unknown; captured_at: Date | string }, report?: PrinterReport | null): Item & { task_id: string; printer: { connection_id: string; device_id: string | null } } {
   const r = t.raw as Record<string, unknown>;
   const serial = (r.deviceId as string) || null;
   const name = (r.designTitleTranslated as string) || (r.designTitle as string) || (r.title as string) || "(print)";
@@ -124,6 +126,8 @@ export function cloudTaskItem(t: { connection_id: string; task_id: string; raw: 
     cost_currency: null,
     at,
     duration_s: dur,
+    task_id: t.task_id,
+    makerworld: ((ref) => (ref ? { ...ref, record_id: null } : undefined))(makerworldOf(r)),
     printer: { connection_id: t.connection_id, device_id: serial },
   };
 }
@@ -309,6 +313,12 @@ historyRouter.get(
       })),
       ...taskItems.map(({ printer: _printer, ...t }) => t),
     ].sort((a, b) => b.at.localeCompare(a.at)).slice(0, 50);
+    // A print of a model already kept says which record it is, so the page opens it instead of offering to keep it.
+    // The row is trusted only while its record is there: one deleted since is no model to open, and Keep is offered again.
+    const keptRows = await db.selectFrom("digifab_model_designs").select(["design_id", "source_id"]).execute();
+    const present = keptRows.length ? new Set((await platform().entities.lookupMany(orgId, keptRows.map((d) => ({ kind: MODELS_ITEM_KIND, id: d.source_id })))).map((e) => e.id)) : new Set<string>();
+    const kept = new Map(keptRows.filter((d) => present.has(d.source_id)).map((d) => [d.design_id, d.source_id]));
+    for (const item of recentMerged) if (item.makerworld) item.makerworld.record_id = kept.get(item.makerworld.design_id) ?? null;
     // The timelapse of each print, when it has one: the video and its thumbnail ride on the entry.
     await decorateHistory(db, recentMerged as never);
 

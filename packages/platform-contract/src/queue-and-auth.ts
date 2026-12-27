@@ -43,12 +43,18 @@ export interface PlatformQueue {
  *  grants are stored. See
  *  docs/modules/member-portal-and-permissions.md. */
 export interface PlatformAuth {
+  /** The person as an entity lookup reads for them, with the role they hold
+   *  now. Someone who left reads as a viewer, never as the system. */
+  entityReader(orgId: string, userId: string): Promise<{ userId: string; role: string }>;
   /** Checks workspace membership against the same ranked roles as REST guards. */
   userHasRole(args: { orgId: string; userId: string; minRole: import("./org-roles.js").OrgRoleName }): Promise<boolean>;
   /** May this person run `actionId` here: their role in the workspace, then
    *  userHasCapability, the question the action's route asks. For a handler's
    *  own check, so its door and its page agree (#6672). */
   userMayRun(args: { orgId: string; userId: string; actionId: string }): Promise<boolean>;
+  /** Is this API key still good now (not revoked or expired, its person active)? Asked again before work a key
+   *  was let in for a while ago does something to a machine. */
+  apiKeyStillLive(tokenId: string): Promise<boolean>;
   userHasCapability(args: {
     orgId: string;
     userId: string;

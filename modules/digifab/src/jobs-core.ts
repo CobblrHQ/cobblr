@@ -930,6 +930,7 @@ export async function sendJob(
   jobId: string,
   approval?: JobApproval,
   batchPermit?: BatchStartPermit,
+  beforeSubmit?: () => Promise<void>,
 ): Promise<SendJobResult> {
   const job = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
   if (!job) return { ok: false, code: "not_found" };
@@ -956,9 +957,9 @@ export async function sendJob(
   try {
     const driver = await buildDriverById(db, orgId, job.connection_id);
     if (await driver?.jobReviewRequired?.()) {
-      const run = await platform().exclusive.run(`laser-start:${orgId}:${job.connection_id}:${job.target_device}`, async () => { r = await sendClaimed(db, orgId, jobId, job, token, approval); });
+      const run = await platform().exclusive.run(`laser-start:${orgId}:${job.connection_id}:${job.target_device}`, async () => { r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit); });
       if (!run.ran) r = { ok: false, code: "already_sending" };
-    } else r = await sendClaimed(db, orgId, jobId, job, token, approval);
+    } else r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit);
     return r;
   } catch (error) {
     const message = plainDriverError(error, await managerName(orgId, job.connection_id), "preparing the job").slice(0, 300);
@@ -976,6 +977,7 @@ async function sendClaimed(
   job: Selectable<DigifabDB["digifab_jobs"]>,
   token: string,
   approval?: JobApproval,
+  beforeSubmit?: () => Promise<void>,
 ): Promise<SendJobResult> {
   const connectionId = job.connection_id!;
   const driver = await buildDriverById(db, orgId, connectionId);
@@ -1048,7 +1050,8 @@ async function sendClaimed(
         .execute();
       return { ok: false, code: "file_missing" };
     }
-    fileBytes = new Uint8Array(f.bytes);
+    // A view, not a copy: a print file runs to hundreds of MB.
+    fileBytes = new Uint8Array(f.bytes.buffer as ArrayBuffer, f.bytes.byteOffset, f.bytes.byteLength);
     uploadName = f.filename;
   }
 
@@ -1163,6 +1166,7 @@ async function sendClaimed(
     // the file was going across ends the job, and the printer is never told to start it. A cancel from before this send is the
     // earlier attempt's: Retry leaves its mark on the row, and it must not stop the print a person has just asked for again.
     const stillMine = async () => {
+      await beforeSubmit?.();
       const cur = await db.selectFrom("digifab_jobs").select(["cancel_requested_at", "status", "send_token", "send_claimed_at"]).where("id", "=", jobId).executeTakeFirst();
       const cancelledNow = !!cur?.cancel_requested_at && (!cur.send_claimed_at || cur.cancel_requested_at >= cur.send_claimed_at);
       if (!cur || cur.send_token !== token || cancelledNow || TERMINAL.has(cur.status)) throw new ReviewRequired("This job was cancelled while its file was being sent, so it was not started.");
@@ -1280,7 +1284,7 @@ async function checkJobMaterial(
 ): Promise<string | null> {
   const machine = await machineOfJob(db, { ...job, target_device: deviceId });
   if (!machine) return null;
-  const metadata = bytes ? extractPlateMetadata(filename, Buffer.from(bytes)) : {};
+  const metadata = bytes ? extractPlateMetadata(filename, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)) : {};
   const requirements = {
     ...job,
     material_type: metadata.material ?? job.material_type,

@@ -3,6 +3,7 @@ type: feature
 scope: core-scan, core-catalogs, records
 date: 2026-12-25
 docs_target: docs/modules/core-scan.md#The pages
+docs_published: 2026-12-27
 ---
 Unfinished scans return to the inbox after their filing claim ages, and retrying a record creation resumes the same record. Spreadsheet entries stay in their named Records collection. Catalog imports save their rows, count and columns together.
 

@@ -43,10 +43,12 @@ import {
   KeyRound,
   LayoutGrid,
   Link2,
+  ListChecks,
   ListTodo,
   Mail,
   MousePointerClick,
   Package,
+  Printer,
   Plug,
   Ruler,
   ScanLine,
@@ -241,6 +243,7 @@ export const CONFIG_DESTINATIONS: ConfigDestination[] = [
   { section: "system", icon: Trash2, label: "Recently deleted", description: "Restore records deleted in the last 30 days, or remove them forever.", to: "/configuration/recently-deleted", minRole: "member", keywords: ["trash", "restore", "undo", "deleted"] },
   { label: "Tidy", description: "Tidy-up suggestions for the things you keep.", icon: Home, section: "workspace", to: "/configuration/tidy", keywords: ["tidy", "organise", "overnight"] },
   { section: "system", icon: KeyRound, label: "Secret hand-off", description: "Hand a stored code or key to something outside this server: add who may receive it, and approve what an assistant asks for.", to: "/configuration/secret-hand-off", minRole: "governance", keywords: ["secret", "access code", "api key", "recipient", "public key"] },
+  { section: "connections", icon: ListChecks, label: "Approvals", description: "What your AI assistants asked you to allow, waiting for your yes or no.", to: "/approvals", minRole: "member", keywords: ["approve", "requests", "assistant", "permission", "allow", "waiting"] },
   // ── Workspace ─────────────────────────────────────────────────────
   {
     section: "workspace",
@@ -259,6 +262,14 @@ export const CONFIG_DESTINATIONS: ConfigDestination[] = [
       "Rename, re-icon, hide and reorder any nav entry in your workspace, and pick what a table calls its things (balls or skeins). Workspace edits override module + bundle defaults.",
     to: "/configuration/presentation",
     keywords: ["nav", "sidebar", "rename", "icons", "reorder", "customize", "navigation", "word", "noun", "call", "unit", "skein", "ball", "hank"],
+  },
+  {
+    section: "workspace",
+    icon: Printer,
+    label: "Ways of working",
+    description: "What each role calls a field or a screen, what their forms ask for and start with, and how your quotes, purchase orders, packing slips and travelers print.",
+    to: "/configuration/ways-of-working",
+    keywords: ["role", "rename", "required", "default", "print", "layout", "traveler", "quote", "invoice", "purchase order", "packing slip", "certificate", "form", "logo"],
   },
   {
     section: "workspace",

@@ -331,6 +331,9 @@ export const purchasesApi = {
   /** `edit` from editOf: only what changed, and what it was when the form opened (#7925). */
   updateOrderItem: (slug: string, orderId: string, itemId: string, edit: Edit<{ description?: string | null; qty?: number; unit_cost?: number | null; currency?: string }>) =>
     request<OrderItem>("PATCH", `/orgs/${slug}/modules/purchases/orders/${orderId}/items/${itemId}`, edit.body, edit.headers),
+  /** How many of a line's units are in hand; the last one receives the line. */
+  receiveLineUnits: (slug: string, orderId: string, itemId: string, operationId: string) =>
+    request<{ received: number; qty: number; receivedAt: string | null }>("POST", `/orgs/${slug}/modules/purchases/orders/${orderId}/items/${itemId}/received`, { operation_id: operationId }),
   listOrderReturns: (slug: string, orderId: string) =>
     request<{ items: OrderReturn[] }>("GET", `/orgs/${slug}/modules/purchases/orders/${orderId}/returns`),
   /** Start a return on one line: how many and why. */

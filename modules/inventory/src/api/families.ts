@@ -25,6 +25,8 @@ import { TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 import { instanceOf, sessionUser, tenantContext, tenantDb, type InventoryDB } from "../db.js";
 import { isLowStock, onHandCount, openUnitsFor } from "../on-hand.js";
 import { canonicalColour, coloursFromName, filamentFieldsFromName, formatColour, parseColour } from "@cobblr/platform-contract/colour";
+import { filingUnderway, inTypeTurn } from "../type-turn.js";
+import { isLineType, lineTypeName } from "../lift-line.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
@@ -40,6 +42,8 @@ export interface Family {
   child: string;
   rel: string;
   keyFields: string[];
+  /** The looser key of a whole line of product (lift-line.ts); none for most pairs. */
+  lineKeyFields?: string[];
   copyFields: string[];
   childNoun: string | null;
   parentNoun: string | null;
@@ -53,13 +57,14 @@ export async function familiesOf(orgId: string): Promise<Family[]> {
   const configs = new Map<string, Record<string, unknown>>();
   for (const i of insts) configs.set(i.instance_name, (await platform().instances.configOf(orgId, i.instance_name)) ?? {});
   for (const [name, cfg] of configs) {
-    const p = cfg.parent as { instance?: string; relationship_kind?: string; key_fields?: string[]; copy_fields?: string[] } | undefined;
+    const p = cfg.parent as { instance?: string; relationship_kind?: string; key_fields?: string[]; line_key_fields?: string[]; copy_fields?: string[] } | undefined;
     if (!p?.instance || !configs.has(p.instance)) continue;
     out.push({
       parent: p.instance,
       child: name,
       rel: p.relationship_kind || "instance-of",
       keyFields: Array.isArray(p.key_fields) ? p.key_fields : [],
+      lineKeyFields: Array.isArray(p.line_key_fields) ? p.line_key_fields : [],
       copyFields: Array.isArray(p.copy_fields) ? p.copy_fields : [],
       childNoun: typeof cfg.item_noun === "string" ? cfg.item_noun : null,
       parentNoun: typeof configs.get(p.instance)!.item_noun === "string" ? (configs.get(p.instance)!.item_noun as string) : null,
@@ -148,6 +153,13 @@ export async function addChild(
 
 /** A new type in the type collection, from the fields given. */
 export async function addType(db: Kysely<InventoryDB>, orgId: string, fam: Family, t: { name: string; manufacturer?: string | null; metadata?: Record<string, unknown> }): Promise<Row> {
+  const row = await insertType(db, fam, t);
+  await platform().events.emit("inventory.part.created", { orgId, partId: row.id });
+  return row;
+}
+
+/** The type's row alone. The caller says it was made, once it holds no turn. */
+async function insertType(db: Kysely<InventoryDB>, fam: Family, t: { name: string; manufacturer?: string | null; metadata?: Record<string, unknown> }): Promise<Row> {
   const row = await db
     .insertInto("inventory_parts")
     .values({
@@ -158,7 +170,6 @@ export async function addType(db: Kysely<InventoryDB>, orgId: string, fam: Famil
     })
     .returningAll()
     .executeTakeFirstOrThrow();
-  await platform().events.emit("inventory.part.created", { orgId, partId: row.id });
   return row as unknown as Row;
 }
 
@@ -253,6 +264,27 @@ export function healFamily(orgId: string, db: Kysely<InventoryDB>, fam: Family):
   return slot.queued;
 }
 
+/** The type a thing with none belongs under: its exact type, else its whole
+ *  line's (lift-line.ts), found or made by the same rule the lift files a new
+ *  one by. Read inside the turn, so a type made a moment ago is seen. */
+async function typeForThing(db: Kysely<InventoryDB>, fam: Family, thing: PartRow): Promise<{ type: Row; made: boolean }> {
+  const types = (await db.selectFrom("inventory_parts").selectAll().where("instance", "=", fam.parent as never).where("archived", "=", false).execute()) as unknown as Row[];
+  const key = typeKey(thing, fam.keyFields);
+  const exact = types.find((t) => typeKey(t as never, fam.keyFields) === key);
+  if (exact) return { type: exact, made: false };
+  const lineKeys = fam.lineKeyFields ?? [];
+  const val = (row: Record<string, unknown>, f: string) => norm(valueOf(row, f));
+  const asLine = lineKeys.length > 0 && lineKeys.every((f) => val(thing, f) !== "");
+  const lineOf = (row: Record<string, unknown>) => lineKeys.map((f) => val(row, f)).join("|");
+  if (asLine) {
+    const line = types.find((t) => isLineType(val, t as never, fam.keyFields, lineKeys) && lineOf(t as never) === lineOf(thing));
+    if (line) return { type: line, made: false };
+  }
+  const shared = sharedFields(thing, asLine ? { ...fam, keyFields: lineKeys } : fam);
+  const name = (asLine && lineTypeName(shared.manufacturer, shared.metadata)) || thing.name;
+  return { type: await insertType(db, fam, { name, manufacturer: shared.manufacturer as string | null, metadata: shared.metadata }), made: true };
+}
+
 async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Family): Promise<number> {
   // The folded field's definition goes too: its values now live in the colour.
   for (const inst of [fam.parent, fam.child]) {
@@ -308,22 +340,21 @@ async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Fam
     console.log(`[inventory] org ${orgId}: ${fam.parent} "${t.name}" held ${count}; filed one ${fam.childNoun ?? "thing"} under it${count > 1 ? `, ${count - 1} more to confirm` : ""}`);
   }
 
-  // Spools with no type.
-  const byKey = new Map(types.map((t) => [typeKey(t as never, fam.keyFields), t]));
+  // Spools with no type. One that is being added right now is not one of them:
+  // its row is there and its type comes a moment later (parts.ts, the lift), and
+  // a type made here in that moment was named for the spool. The next read looks
+  // again. Asked after the rows were read, so a spool seen above is either still
+  // being filed now, or has its link by the time it is looked for below.
+  if (filingUnderway(orgId, fam.child)) return healed;
   for (const s of things) {
     if (claimed.has(s.id)) continue;
     const already = await platform().pairings.findBySources({ orgId, sourceKind: PART, sourceIds: [s.id], targetKind: PART, relationshipKind: fam.rel });
     if (already.length) continue;
-    const key = typeKey(s as never, fam.keyFields);
-    let type = byKey.get(key);
-    if (!type) {
-      const shared = sharedFields(s as never, fam);
-      type = (await addType(db, orgId, fam, { name: s.name, manufacturer: shared.manufacturer as string | null, metadata: shared.metadata })) as never;
-      byKey.set(key, type!);
-    }
-    await platform().pairings.create({ orgId, sourceKind: PART, sourceId: s.id, targetKind: PART, targetId: type!.id, relationshipKind: fam.rel, createdBy: null });
+    const { type, made } = await inTypeTurn(orgId, fam.parent, () => typeForThing(db, fam, s));
+    if (made) await platform().events.emit("inventory.part.created", { orgId, partId: type.id });
+    await platform().pairings.create({ orgId, sourceKind: PART, sourceId: s.id, targetKind: PART, targetId: type.id, relationshipKind: fam.rel, createdBy: null });
     healed++;
-    console.log(`[inventory] org ${orgId}: ${fam.child} "${s.name}" had no type; filed it under "${type!.name}"`);
+    console.log(`[inventory] org ${orgId}: ${fam.child} "${s.name}" had no type; filed it under "${type.name}"`);
   }
   return healed;
 }

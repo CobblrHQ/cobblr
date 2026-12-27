@@ -14,7 +14,7 @@
 //     auto-registers the capability, so it appears as a new column in
 //     the matrix above.
 
-import { errorSentence } from "@cobblr/platform-web";
+import { errorSentence, useRunAction } from "@cobblr/platform-web";
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,6 +27,7 @@ import { CapabilityMatrix } from "../components/CapabilityMatrix";
 import { ApprovalRequestsCard } from "../components/ApprovalRequestsCard";
 import { useSearchParams } from "react-router-dom";
 
+import { SettingsSection } from "../components/SettingsSection";
 import { UsersPage } from "./UsersPage";
 import { RolesPage } from "./RolesPage";
 
@@ -193,6 +194,7 @@ function PermissionsOverview() {
     <div className={settled ? "space-y-6" : "hidden"}>
       {/* What people are asking for, first: the same cards the bell and the
           Discord DM carried, for an approver who missed both. */}
+      <ViewerPrivacy />
       <ApprovalRequestsCard slug={activeSlug} />
       {members.length > 0 && (
         <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-2">
@@ -393,4 +395,25 @@ function PermissionsOverview() {
 function suggestCap(moduleName: string | undefined, field: string): string {
   if (!moduleName || !field) return "";
   return `${moduleName}:view-${field}`;
+}
+
+
+function ViewerPrivacy() {
+  const { activeOrg, activeSlug } = useActiveOrg();
+  const qc = useQueryClient();
+  const toast = useToast();
+  // PRESS-ARGS: each checkbox sends both required visibility booleans from the loaded settings.
+  const run = useRunAction();
+  const owner = activeOrg?.role === "owner";
+  const read = useQuery({ queryKey: ["viewer-visibility", activeSlug], queryFn: () => api.viewerVisibility(activeSlug), enabled: owner });
+  const change = useMutation({
+    mutationFn: (next: { money: boolean; personal: boolean }) => run({ actionId: "platform:set-viewer-visibility", args: next }),
+    onSuccess: (_result, next) => { qc.setQueryData(["viewer-visibility", activeSlug], next); void qc.invalidateQueries({ queryKey: ["viewer-visibility", activeSlug] }); },
+    onError: e => toast.error(errorSentence(e)),
+  });
+  if (!owner) return null;
+  return <SettingsSection title="Viewer privacy"><p className="text-sm">Viewers see operational shop data and cannot change anything. Only you can open money or personal details to them.</p>
+    {read.isError && <p role="alert">Viewer privacy could not be read.</p>}
+    {read.data && <>{(["money", "personal"] as const).map(key => <label key={key} className="flex gap-2 items-center"><input type="checkbox" checked={read.data[key]} disabled={change.isPending} onChange={e => change.mutate({ ...read.data!, [key]: e.target.checked })} />Show {key === "money" ? "money" : "personal details"} to viewers</label>)}</>}
+  </SettingsSection>;
 }

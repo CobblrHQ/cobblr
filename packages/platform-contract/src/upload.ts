@@ -123,6 +123,12 @@ export function uploadSizeRowFor(
 
 export interface UploadOptions {
   personalDocument?: true;
+  /** The route takes only sliced machine files and refuses every other by its
+   *  bytes, so what arrives is never read as a document (a large G-code file is
+   *  text, and the privacy read holds text in memory and stops at 25 MB). */
+  machineFile?: true;
+  /** Refuse the upload before reading it unless the disk keeps this many bytes free after it. */
+  leaveFree?: number;
   /** A route's own cap, in bytes (a backup, an image). "largest": the most
    *  any one file may be on this deployment (a zip of files). Absent: each
    *  file's limit comes from this deployment's size policy by its kind. Never

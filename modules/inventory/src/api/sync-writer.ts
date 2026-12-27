@@ -99,17 +99,28 @@ export function registerInventoryWriter(): void {
     findByKey: async (orgId, key, value) => findRowIdByKey(await platform().tenants.getDb(orgId), "inventory_parts", key, value),
     mergeMetadata: async (orgId, id, fields) => mergeRowMetadata(await platform().tenants.getDb(orgId), "inventory_parts", id, fields),
     async create(orgId, fields) {
-      const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
-      const inserted = await db
-        .insertInto("inventory_parts")
-        .values({
-          name: String(fields.name ?? "Untitled"),
-          ...nativeValues(checked({ ...fields, name: fields.name ?? "Untitled" }, true)),
-          metadata: sql`${JSON.stringify(fields.metadata ?? {})}::jsonb` as never,
-        } as never)
-        .returning("id")
-        .executeTakeFirstOrThrow();
-      return inserted.id;
+      return createPart(await platform().tenants.getDb(orgId) as Kysely<InventoryDB>, fields);
+    },
+    async createKeyed(orgId, key, value, fields) {
+      if (!/^[a-z_][a-z0-9_]*$/i.test(key.field) || !value) throw new ActionRefusal("Choose a stable stock source.");
+      const db = await platform().tenants.getDb(orgId) as Kysely<InventoryDB>;
+      const source = JSON.stringify([key.metadata, key.field, value]);
+      return db.transaction().execute(async trx => {
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`inventory-create:${source}`}, 0))`.execute(trx);
+        const old = await trx.selectFrom("inventory_create_receipts").selectAll().where("source", "=", source).executeTakeFirst();
+        if (old) {
+          if (JSON.stringify(canonical(old.fields)) !== JSON.stringify(canonical(fields))) throw new ActionRefusal("This stock source already describes a different record.");
+          const present = await trx.selectFrom("inventory_parts").select("id").where("id", "=", old.part_id).executeTakeFirst();
+          if (!present) throw new ActionRefusal("The stock created for this operation was deleted. Restore it before retrying.");
+          return old.part_id;
+        }
+        const adopted = await findRowIdByKey(trx, "inventory_parts", key, value);
+        const metadata = { ...(fields.metadata as Record<string, unknown> ?? {}), [key.field]: value };
+        const stamped = key.metadata ? { ...fields, metadata } : { ...fields, [key.field]: value };
+        const id = adopted ?? await createPart(trx, stamped);
+        await trx.insertInto("inventory_create_receipts").values({ source, fields: sql`${JSON.stringify(fields)}::jsonb`, part_id: id }).execute();
+        return id;
+      });
     },
 
     async update(orgId, id, fields) {
@@ -236,4 +247,19 @@ function asDate(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const m = v.trim().match(/^\d{4}-\d{2}-\d{2}/);
   return m ? m[0] : null;
+}
+
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, entry]) => [key, canonical(entry)]));
+  return value;
+}
+async function createPart(db: Kysely<InventoryDB>, fields: Record<string, unknown>): Promise<string> {
+  const inserted = await db.insertInto("inventory_parts").values({
+    description: null, category_id: null, location_id: null, cost: null, min_qty: null, manufacturer: null, supplier_url: null, image_path: null, notes: null, serial_number: null, model_number: null, assigned_to: null, approximate_qty: null, estimated_at: null, warranty_expires: null, warranty_details: null, measures_for: null,
+    name: String(fields.name ?? "Untitled"),
+    ...nativeValues(checked({ ...fields, name: fields.name ?? "Untitled" }, true)),
+    metadata: sql<Record<string, unknown>>`${JSON.stringify(fields.metadata ?? {})}::jsonb`,
+  }).returning("id").executeTakeFirstOrThrow();
+  return inserted.id;
 }

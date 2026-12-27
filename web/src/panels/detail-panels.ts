@@ -33,6 +33,16 @@ registerDetailPanel(
 );
 
 registerDetailPanel(
+  "digifab:model",
+  lazy(() => import("../features/digifab/ModelPanel").then((m) => ({ default: m.ModelPanel }))),
+);
+
+registerDetailPanel(
+  "digifab:slicer-connect",
+  lazy(() => import("../features/digifab/slicerConnect").then((m) => ({ default: m.SlicerConnectPanel }))),
+);
+
+registerDetailPanel(
   "digifab:print-this",
   lazy(() => import("../features/digifab/printThis").then((m) => ({ default: m.PrintThisFilePanel }))),
 );

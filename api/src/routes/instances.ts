@@ -13,6 +13,7 @@ import { InstanceNameRegex } from "@cobblr/platform-contract";
 import { requireAuth } from "../auth/middleware.js";
 import { withTenant } from "../middleware/tenant.js";
 import { requireRole } from "../auth/capability.js";
+import { applyScreenLayouts, roleLayoutsFor } from "../platform/role-layouts.js";
 import { getMover } from "../platform/move-records.js";
 import { bundlesByInstance } from "../platform/bundle-claims.js";
 import {
@@ -33,6 +34,7 @@ import {
 } from "../platform/entity-kind-overrides.js";
 import { mergeOverrideConfig } from "../platform/override-config-merge.js";
 import { intakeFiles, type FileIntakeDecl } from "../platform/instance-file-intake.js";
+import { declaredIntake, previewLink, saveLink } from "../platform/link-intake.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
 export const instancesRouter = Router({ mergeParams: true });
@@ -113,10 +115,87 @@ const FileIntakeBody = z.object({
         path: z.string().max(1000).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
         file_id: z.string().max(100).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
         mime_type: z.string().max(200).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
+        zip: z.string().max(500).optional(), // none-refused-ok: absent means the file was dropped loose
       }),
     )
     .max(2000),
   values: z.record(z.string().max(80), z.string().max(200)).optional(),
+});
+
+const LinkBody = z.object({ url: z.string().min(1).max(2000) });
+const LinkSaveBody = LinkBody.extend({
+  keep_images: z.array(z.string().max(2000)).max(20).optional(), // none-refused-ok: absent means keep every picture the page offered
+  keep_files: z.array(z.string().max(2000)).max(40).optional(), // none-refused-ok: absent means keep every file the page offered
+  name: z.string().max(200).optional(), // none-refused-ok: absent means the page's own title
+  values: z.record(z.string().max(80), z.string().max(200)).optional(),
+});
+
+// POST /:instance/link/preview — what a pasted page address offers: its name,
+// credit, license, pictures and the files it links to. Reads one page and
+// changes nothing (platform/link-intake.ts).
+//
+// UI-SCREEN: /instances/:name (Save from a link, in the box files are dropped on: TableFileIntake)
+// AI-ACTION: platform:save-from-link
+instancesRouter.post("/:instance/link/preview", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (!(await requireCapability(req, res, "platform:save-from-link"))) return;
+    const parsed = LinkBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: "invalid_body", message: "url is required.", details: parsed.error.issues } });
+      return;
+    }
+    const orgId = req.tenant!.org.id;
+    const instance = String(req.params.instance ?? "");
+    const decl = await declaredIntake(orgId, instance);
+    if (!decl?.from_link) {
+      res.status(404).json({ error: { code: "no_from_link", message: "This table does not save from a link." } });
+      return;
+    }
+    const out = await previewLink({ orgId, slug: req.tenant!.org.slug, userId: req.session!.id, instance, decl }, parsed.data.url);
+    if (!out.ok) {
+      res.status(400).json({ error: { code: out.code, message: out.message } });
+      return;
+    }
+    res.json(out.preview);
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /:instance/link/save — read the page again and keep what the person
+// left ticked as ONE record of this table, through the same intake a dropped
+// file takes: files deduped by their bytes, the link kept on the record, a
+// second save of the same link making nothing new.
+//
+// UI-SCREEN: /instances/:name (Save from a link, in the box files are dropped on: TableFileIntake)
+// AI-ACTION: platform:save-from-link
+instancesRouter.post("/:instance/link/save", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (!(await requireCapability(req, res, "platform:save-from-link"))) return;
+    const parsed = LinkSaveBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: { code: "invalid_body", message: "url is required.", details: parsed.error.issues } });
+      return;
+    }
+    const orgId = req.tenant!.org.id;
+    const instance = String(req.params.instance ?? "");
+    const decl = await declaredIntake(orgId, instance);
+    if (!decl?.from_link) {
+      res.status(404).json({ error: { code: "no_from_link", message: "This table does not save from a link." } });
+      return;
+    }
+    const out = await saveLink(
+      { orgId, slug: req.tenant!.org.slug, userId: req.session!.id, instance, decl },
+      { url: parsed.data.url, keepImages: parsed.data.keep_images, keepFiles: parsed.data.keep_files, name: parsed.data.name, values: parsed.data.values },
+    );
+    if (!out.ok) {
+      res.status(out.code === "no_name" || out.code === "no_link" || out.code === "bad_link" ? 400 : 502).json({ error: { code: out.code, message: out.message } });
+      return;
+    }
+    res.json(out);
+  } catch (err) {
+    next(err);
+  }
 });
 
 // AI-REACH: an upload; the files arrive from the person's device, which the assistant does not hold
@@ -158,6 +237,7 @@ instancesRouter.post(
         results,
         created: results.filter((r) => r.outcome === "created").length,
         existing: results.filter((r) => r.outcome === "existing").length,
+        attached: results.filter((r) => r.outcome === "attached").length,
         skipped: results.filter((r) => r.outcome === "skipped").length,
         failed: results.filter((r) => r.outcome === "failed").length,
       });
@@ -411,7 +491,10 @@ overridesRouter.get(
   async (req, res, next) => {
     try {
       const items = await listOverrides(req.tenant!.org.id);
-      res.json({ items });
+      // ?for=me is the screens' read: the names this person's role uses. Every
+      // other reader gets the workspace's own.
+      if (req.query.for !== "me") return void res.json({ items });
+      res.json({ items: applyScreenLayouts(items, await roleLayoutsFor(req.tenant!.org.id, req.session!.id, req.tenant!.role)) });
     } catch (err) {
       next(err);
     }

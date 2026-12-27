@@ -45,11 +45,11 @@ export function PlannedPrintsPanel({ slug }: { slug: string }) {
               onDragOver={(e) => { if (drag !== null) e.preventDefault(); }}
               onDrop={() => { if (drag !== null && drag !== i) move(drag, i); setDrag(null); }}
               onDragEnd={() => setDrag(null)}
-              className="flex items-center gap-2 rounded-md border border-line px-2 py-1.5 text-sm"
+              className="flex flex-wrap items-center gap-2 rounded-md border border-line px-2 py-1.5 text-sm"
             >
               {orders && <GripVertical size={14} className="shrink-0 text-faint cursor-grab" aria-hidden />}
               <span className="w-5 shrink-0 text-xs text-faint">{i + 1}</span>
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 basis-20">
                 <div className="truncate font-medium">{p.title}{p.project?.name ? <span className="text-faint font-normal"> · {p.project.name}</span> : null}</div>
                 <div className="truncate text-[11px] text-faint">
                   {p.pool ? `Pool ${p.pool.name}` : p.printers.map((x) => x.name).join(", ")}
@@ -59,7 +59,7 @@ export function PlannedPrintsPanel({ slug }: { slug: string }) {
                 </div>
               </div>
               {orders && (
-                <span className="flex shrink-0">
+                <span className="ml-auto flex shrink-0">
                   <button type="button" aria-label={`Move ${p.title} up`} title="Move up" disabled={i === 0 || order.isPending} onClick={() => move(i, i - 1)} className="p-1 disabled:opacity-30"><ArrowUp size={14} /></button>
                   <button type="button" aria-label={`Move ${p.title} down`} title="Move down" disabled={i === items.length - 1 || order.isPending} onClick={() => move(i, i + 1)} className="p-1 disabled:opacity-30"><ArrowDown size={14} /></button>
                 </span>

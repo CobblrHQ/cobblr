@@ -12,6 +12,7 @@ import { productName } from "@cobblr/platform-web";
 import { MAIN_ID, RouteAnnouncer, SkipToAdd, SkipToContent } from "./a11y/shell-landmarks";
 import { JustFiledNotice } from "./JustFiledNotice";
 import { Fragment, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { ViewerWorkspace } from "./ViewerWorkspaceLazy";
 import { lazyShellHost } from "../lib/lazyShellHost";
 import { Moon, PanelLeft, PanelTop, Pin, PinOff, Sliders, Sun } from "lucide-react";
 import { ModuleOffGate } from "./ModuleOffGate";
@@ -92,6 +93,12 @@ export function panelCoversThePage(): boolean {
 }
 
 export function AppLayout({ activeSlug }: { activeSlug: string }) {
+  const { activeOrg } = useActiveOrg();
+  if (activeOrg?.role === "viewer") return <ViewerWorkspace activeSlug={activeSlug} />;
+  return <EditableAppLayout activeSlug={activeSlug} />;
+}
+
+function EditableAppLayout({ activeSlug }: { activeSlug: string }) {
   const location = useLocation();
   // A link to a section (#who-answers) lands on it, once the page has drawn it.
   useScrollToHash();

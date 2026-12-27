@@ -7,7 +7,7 @@
 // server into a folder the helper reads: nothing for anyone to copy.
 
 import { randomBytes } from "node:crypto";
-import { chmod, chown, mkdir, readFile, writeFile } from "node:fs/promises";
+import { chmod, chown, link, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { platform, type AiCapability } from "@cobblr/platform-contract";
 import { providerError, type ProviderError, type ProviderReason } from "@cobblr/platform-contract/provider-reason";
@@ -100,25 +100,64 @@ export function helperFailure(code: string, detail: { resets?: string; retryAfte
 /** The sentence inside a helper failure's message. */
 export const helperSentence = (message: string): string => message.replace(new RegExp(`^${CLAUDE_HELPER_ID}: `), "");
 
+let makingSecret: Promise<string> | null = null;
+
 async function requestSecret(): Promise<string> {
+  if (makingSecret) return makingSecret;
+  makingSecret = makeRequestSecret();
+  try {
+    return await makingSecret;
+  } finally {
+    makingSecret = null;
+  }
+}
+
+async function makeRequestSecret(): Promise<string> {
   const dir = process.env.COBBLR_CLAUDE_HELPER_DIR;
   if (!dir) throw helperFailure("not_in_compose");
   const file = join(dir, "secret");
-  const read = async () => (await readFile(file, "utf8").catch(() => "")).trim();
+  const read = async () => readFile(file, "utf8").then(
+    (value) => value.trim(),
+    (err: NodeJS.ErrnoException) => {
+      if (err.code === "ENOENT") return null;
+      throw err;
+    },
+  );
   const had = await read();
   if (had) return had;
   await mkdir(dir, { recursive: true });
-  // `wx`: two first calls at once keep one secret.
-  const made = await writeFile(file, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 }).then(
-    () => true,
-    () => false,
-  );
-  if (made) {
-    // Only the helper's user may read it; where that cannot be given, anyone on
-    // this container's mount may, and the folder is the server's own.
-    await chown(file, HELPER_UID, HELPER_UID).catch(() => chmod(file, 0o644));
+  const temporary = join(dir, `secret-${randomBytes(16).toString("hex")}`);
+  try {
+    await writeFile(temporary, randomBytes(32).toString("hex"), { flag: "wx", mode: 0o600 });
+    await chown(temporary, HELPER_UID, HELPER_UID).catch(() => chmod(temporary, 0o644));
+    // Publish only a complete, readable secret. A leftover empty file has no
+    // credential to preserve; concurrent calls in this process share the work.
+    if ((await read()) === "") await unlink(file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "ENOENT") throw err;
+    });
+    await link(temporary, file).catch((err: NodeJS.ErrnoException) => {
+      if (err.code !== "EEXIST") throw err;
+    });
+    const secret = await read();
+    if (!secret) throw helperFailure("not_paired");
+    return secret;
+  } finally {
+    await unlink(temporary).catch(() => {});
   }
-  return read();
+}
+
+export const HELPER_WORKSPACE_REFUSAL = "The server operator decides which workspaces may use the Claude helper; ask them to allow this workspace.";
+
+export function helperWorkspaceRefusal(orgId: string | null): string | null {
+  const setting = process.env.COBBLR_CLAUDE_HELPER_WORKSPACES?.trim();
+  if (!setting) return null;
+  const allowed = setting.split(/[,\s]+/).filter(Boolean);
+  return orgId && allowed.includes(orgId) ? null : HELPER_WORKSPACE_REFUSAL;
+}
+
+function requireWorkspace(orgId: string | null): void {
+  const refusal = helperWorkspaceRefusal(orgId);
+  if (refusal) throw new Error(refusal);
 }
 
 async function post(path: string, body: unknown, timeoutMs = CALL_TIMEOUT_MS): Promise<Record<string, unknown>> {
@@ -155,6 +194,7 @@ export function register(): void {
     // For a person's own instance and their own plan: a hosted server neither
     // lists it nor runs it.
     selfHostedOnly: true,
+    workspaceRefusal: helperWorkspaceRefusal,
     autoSelectable: false,
     rank: 30,
     callTimeoutMs: CALL_TIMEOUT_MS,
@@ -182,9 +222,14 @@ export function register(): void {
     },
     capabilities: SUPPORTED,
     promptFingerprint,
-    invoke: bridgeInvoke(() => post),
+    invoke: bridgeInvoke((ctx) => {
+      requireWorkspace(ctx.orgId);
+      return post;
+    }),
     listModels: async () => ["sonnet", "opus", "haiku"],
     testConnection: async (credentials) => {
+      const refusal = helperWorkspaceRefusal(typeof credentials.__org_id === "string" ? credentials.__org_id : null);
+      if (refusal) return { ok: false, error: refusal, own_words: true };
       const chosen = typeof credentials.model === "string" && credentials.model.trim() ? credentials.model.trim() : "sonnet";
       return bridgeTest((body) => post("/api/chat", { ...body, no_cache: true }), chosen, (err) => ({
         reason: (err as ProviderError).reason ?? "unknown",

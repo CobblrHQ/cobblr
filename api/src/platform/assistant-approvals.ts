@@ -13,7 +13,9 @@ import { ASSISTANT_SETTINGS, isAssistantSettingId } from "@cobblr/platform-contr
 import { bedRequestAsks } from "@cobblr/platform-contract/assistant-start";
 import { meta } from "../db/meta.js";
 import { declineStartRequest, startStartRequest, type StartRequestDeps, realDeps } from "./assistant-start-requests.js";
-import { approveSettingRequest, declineSettingRequest, realSettingDeps, type SettingDeps } from "./assistant-setting-requests.js";
+import { approveSettingRequest, declineSettingRequest, realSettingDeps, settingNeedsProof, type SettingDeps } from "./assistant-setting-requests.js";
+import { currentActor } from "../lib/request-context.js";
+import { handoffProofRefusal, type Proof } from "./secret-handoff.js";
 import type { RequestKind } from "./assistant-request-notices.js";
 
 export interface ApprovalItem {
@@ -30,6 +32,8 @@ export interface ApprovalItem {
   note: string | null;
   /** A print held only for the bed: approving all never presses it, because the press is the person's word that the bed is clear. */
   bed?: true;
+  /** Approving it wants the owner's password, or a sign-in in the last ten minutes. */
+  needs_proof?: true;
 }
 
 /** What waits for this person, oldest first. A request whose time is up is not listed. */
@@ -58,6 +62,7 @@ export async function listApprovals(orgId: string, userId: string, now: Date = n
       asked_at: iso(r.created_at),
       expires_at: iso(r.expires_at),
       note: null,
+      ...(settingNeedsProof(r.setting) ? { needs_proof: true as const } : {}),
     })),
     ...starts.map((r): ApprovalItem => ({
       kind: "start",
@@ -90,6 +95,19 @@ export interface ApprovalDeps {
 
 export const realApprovalDeps: ApprovalDeps = { start: realDeps, setting: realSettingDeps, person: () => isAPersonsOwnAnswer({}) };
 
+/** What stands between this person and approving these, when one of them needs
+ *  their own proof: null when none does, or they have given it. */
+export async function proofForApprovals(
+  orgId: string,
+  userId: string,
+  which: Array<{ kind: RequestKind; id: string }> | null,
+  given: Proof,
+): Promise<{ code: string; message: string } | null> {
+  const named = which && new Set(which.map((w) => `${w.kind}:${w.id}`));
+  const needs = (await listApprovals(orgId, userId)).some((w) => w.needs_proof && (!named || named.has(`${w.kind}:${w.id}`)));
+  return needs ? handoffProofRefusal(userId, { signedInAt: currentActor()?.signedInAt ?? null, ...given }, new Date()) : null;
+}
+
 /** Answer several at once, one after another, as the person. `which` null means
  *  everything now waiting; otherwise only those named, and only if they still
  *  wait for THIS person in THIS workspace (an id from elsewhere is "not waiting"). */
@@ -99,6 +117,7 @@ export async function answerApprovals(
   decision: "approve" | "decline",
   which: Array<{ kind: RequestKind; id: string }> | null,
   deps: ApprovalDeps = realApprovalDeps,
+  proof: Proof = {},
 ): Promise<AnswerResult[]> {
   const waiting = await listApprovals(orgId, userId, deps.setting.now());
   const mayAnswer = new Set(waiting.map((w) => `${w.kind}:${w.id}`));
@@ -117,7 +136,7 @@ export async function answerApprovals(
     try {
       const done =
         t.kind === "setting"
-          ? decision === "approve" ? await approveSettingRequest(t.id, orgId, userId, deps.setting) : await declineSettingRequest(t.id, orgId, userId, deps.setting)
+          ? decision === "approve" ? await approveSettingRequest(t.id, orgId, userId, deps.setting, proof) : await declineSettingRequest(t.id, orgId, userId, deps.setting)
           : decision === "approve" ? await startStartRequest(t.id, userId, deps.start) : await declineStartRequest(t.id, userId, deps.start);
       results.push({ kind: t.kind, id: t.id, ok: done.ok, message: done.message });
     } catch (err) {

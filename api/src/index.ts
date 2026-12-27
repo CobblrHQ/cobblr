@@ -1,4 +1,6 @@
+import { registerJoinInviteWorker } from "./platform/join-invite.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { entityReader } from "./platform/entity-reader.js";
 import { refuseStaleEditOf, staleSaveRefusal } from "./platform/stale-edit.js";
 import { stopAtGate } from "./lib/gate-probe.js";
 import { registerPanelPresence } from "./platform/panel-presence.js";
@@ -33,6 +35,7 @@ import { sumPlaceWorth } from "./platform/placement-worth.js";
 // cobblr_meta is more dangerous than an offline api.
 
 import { userHasCapability } from "./auth/user-has-capability.js";
+import { apiKeyStillLive } from "./auth/api-tokens.js";
 import { logUploadRefused, startStaleUploadSweeper, uploadMiddleware, uploadSizeFor } from "./platform/uploads.js";
 import { fileURLToPath } from "node:url";
 import { withFieldLabels } from "./platform/field-labels.js";
@@ -128,6 +131,7 @@ import * as wires from "./platform/wires.js";
 import * as health from "./platform/health.js";
 import * as recurrenceRegistry from "./platform/recurrence-registry.js";
 import * as calendarRegistry from "./platform/calendar-registry.js";
+import * as printForms from "./platform/print-forms.js";
 import { registerDateFieldSource, queryDateField, unreadableDateField, registerOverdueSource, overdue } from "./platform/date-field-calendar.js";
 import { registerUsedAddressSource } from "./platform/addresses-used.js";
 import { workspaceZoneIfKnown, dayForPerson } from "./platform/person-day.js";
@@ -194,6 +198,7 @@ import { registerGmailProvider } from "./platform/mail-source/provider.js";
 import { registerServiceConnections, serviceConnectionPort } from "./platform/service-connections.js";
 import { registerMailSourceSweep } from "./platform/mail-source/sync.js";
 import { completeApp, createApp } from "./server.js";
+import { keepIdleConnections } from "./lib/keep-idle-connections.js";
 import { splitEntityKind } from "@cobblr/platform-contract/entity-kind";
 import { FIELD_PRESETS } from "./platform/field-presets.js";
 import { turnPresetOn } from "./platform/field-preset-switch.js";
@@ -485,11 +490,11 @@ async function boot() {
       get: async (orgId) => {
         const row = await meta
           .selectFrom("orgs")
-          .select(["id", "slug", "app_mode", "portal_config", "time_zone"])
+          .select(["id", "slug", "name", "app_mode", "portal_config", "time_zone"])
           .where("id", "=", orgId)
           .executeTakeFirst();
         const accent = (row?.portal_config as { admin_theme?: { accent?: unknown } } | undefined)?.admin_theme?.accent;
-        return row ? { id: row.id, slug: row.slug, time_zone: row.time_zone || await workspaceZoneIfKnown(orgId), app_mode: row.app_mode ?? null, accent: typeof accent === "string" ? accent : null } : null;
+        return row ? { id: row.id, slug: row.slug, name: row.name, time_zone: row.time_zone || await workspaceZoneIfKnown(orgId), app_mode: row.app_mode ?? null, accent: typeof accent === "string" ? accent : null } : null;
       },
     },
     resolvables: {
@@ -639,6 +644,7 @@ async function boot() {
       walkPath: entities.walkPath,
       listKinds: entities.listKinds,
       listKindsForOrg: entities.listKindsForOrg,
+      kindIsHere: entities.kindIsHere,
       getKind: entities.getKind,
       detailPathForEntity: entities.detailPathForEntity,
       recordAddressForEntity: entities.recordAddressForEntity,
@@ -710,6 +716,7 @@ async function boot() {
       registerScanner: recurrenceRegistry.registerScanner,
       listScanners: recurrenceRegistry.listScanners,
     },
+    printForms: { register: printForms.registerPrintForm, layout: printForms.printLayout },
     calendar: {
       registerSource: calendarRegistry.registerSource,
       registerDateFieldSource,
@@ -935,6 +942,10 @@ async function boot() {
       count: countProductMetric,
     },
     vault: {
+      delivery: async (orgId, userId, deliveryKey) => {
+        const { vaultDelivery } = await import("./platform/vault.js");
+        return vaultDelivery(orgId, userId, deliveryKey);
+      },
       file: async (orgId, userId, doc) => {
         const { fileIntoVault } = await import("./platform/vault.js");
         const got = await fileIntoVault(orgId, userId, doc);
@@ -1015,6 +1026,7 @@ async function boot() {
       get: hostedSeams.getHostedPanel,
     },
     auth: {
+      entityReader,
       userHasRole: async ({ orgId, userId, minRole }) => {
         const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
         const { roleSatisfies } = await import("@cobblr/platform-contract/org-roles");
@@ -1022,6 +1034,7 @@ async function boot() {
       },
       // A handler's own check, the question its route asks (#6672): the
       // person's role in the workspace, then userHasCapability below.
+      apiKeyStillLive,
       userMayRun: async ({ orgId, userId, actionId }) => {
         const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
         if (!membership) return false;
@@ -1199,6 +1212,7 @@ async function boot() {
       },
       withRole: async ({ orgId, kind, role }) =>
         (await resolveFieldDefsForKind(orgId, kind)).filter((d) => d.field_role === role).map((d) => d.name),
+      labelled: printForms.labelledFields,
     },
     // Tags — the in-process seam over core-tags' tables for writers that have
     // no request bearer (the sync engine). Same semantics as POST /attachments:
@@ -2219,6 +2233,7 @@ async function boot() {
   const servicePort = serviceConnectionPort();
   setServiceConnectionPort(servicePort);
   registerServicesWorker();
+  registerJoinInviteWorker();
   // The confirm (services.md section 9): a yes is bound to what was shown.
   // The gate needs no wiring; the kernel calls it directly.
   setServiceConfirm(confirmServiceJob);
@@ -2237,6 +2252,7 @@ async function boot() {
   const server = app.listen(env.API_PORT, () => {
     console.log(`[cobblr-api] listening on :${env.API_PORT} (${env.NODE_ENV})`);
   });
+  keepIdleConnections(server);
   // What the bounded boot walk did not reach, now and not at the next sweep round (#8921).
   void drainDeferredMigrations().catch((err) => console.error("[migrate-sync] catch-up after listen failed:", (err as Error).message));
   // The cross-tenant passes, once the api is serving: one walk per round with

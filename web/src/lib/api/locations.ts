@@ -27,6 +27,7 @@ export interface LocationImportResponse {
   committed: number;
   created?: number;
   updated?: number;
+  unchanged?: number;
 }
 
 /** What "Move everything to…" did: enough to say it and to put it back. */

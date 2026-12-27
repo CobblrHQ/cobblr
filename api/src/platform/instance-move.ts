@@ -36,11 +36,15 @@ export interface SatelliteRef {
   /** True when this table stores the SHORT type ("part") beside a module
    *  column, rather than the full kind ("inventory:part"). */
   splitKind?: boolean;
+  /** The reader normalizes to the owning module's base kind, which an
+   *  instance move never changes. */
+  stableKind?: boolean;
 }
 
-/** Tables that point AT a record. Rewritten during a move, scoped by the
+/** Tables that point AT a record. Instance kinds are rewritten, scoped by the
  *  record's (unchanged) id AND filtered on the old kind so a re-run after a
- *  crash between the two transactions is a no-op rather than a double-apply. */
+ *  crash between the two transactions is a no-op rather than a double-apply.
+ *  A reader's canonical base kind is explicitly marked stable and retained. */
 export const SATELLITE_TABLES: SatelliteRef[] = [
   // ── meta ────────────────────────────────────────────────────────────────
   // The printed label. The token itself is untouched, so a sticker already on
@@ -72,11 +76,18 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
   // The emails a record sent (a shipping notice on an order): the record's
   // "who was told, when" follows it to its new home.
   { table: "outbound_email_log", db: "meta", kindCol: "source_kind", idCol: "source_id" },
+  { table: "external_message_log", db: "meta", kindCol: "record_kind", idCol: "record_id" },
+  { table: "vault_files", db: "meta", kindCol: "record_kind", idCol: "record_id" },
+  { table: "tidy_suppressions", db: "meta", kindCol: "record_kind", idCol: "record_id" },
   // A friend's edit on the record, waiting or applied: it follows the record,
   // so Accept or Undo still finds it after a move.
   { table: "share_suggestions", db: "meta", kindCol: "entity_kind", idCol: "entity_id" },
 
   // ── tenant ──────────────────────────────────────────────────────────────
+  { table: "core_documents_records", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_documents_suggestions", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_documents_linked", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "digifab_bench_readings", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   // Photos and files on the record. Invisible to the first two lint regexes
   // because it uses the `source_*` convention; losing these would be the most
   // visible possible failure.
@@ -97,12 +108,8 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
     moduleCol: "source_module",
     splitKind: true,
   },
-  // What people said about the record follows it. Discussion normalises its
-  // source_type to the BASE kind, so an instance move does not actually change
-  // the triple — but it is declared here anyway, with the same shape as tags
-  // and files, because the day someone stops normalising is the day a move
-  // would silently strand the conversation, and a table listed here fails
-  // loudly instead of quietly.
+  // Discussion reads the BASE kind. Rewriting it to the instance kind would
+  // strand both the thread and its follows when the page normalizes its read.
   {
     table: "core_discussion_conversations",
     db: "tenant",
@@ -110,6 +117,7 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
     idCol: "source_id",
     moduleCol: "source_module",
     splitKind: true,
+    stableKind: true,
   },
   // Following follows the record. You chose to hear about THIS thing, and
   // moving it between instances does not change which thing it is — being
@@ -122,6 +130,7 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
     idCol: "source_id",
     moduleCol: "source_module",
     splitKind: true,
+    stableKind: true,
   },
   // Consumption history follows the record. The ledger is the ONLY source of a
   // thing's learned cadence, so leaving it behind on a move would silently reset
@@ -189,6 +198,9 @@ export const KIND_SCOPED_CONFIG = [
   "record_action_layouts",
   "record_panel_layouts",
   "record_action_pins",
+  // A role's wording and form rules belong to the kind or the screen, never to
+  // one record.
+  "role_field_layouts",
   // A deleted record is absent, so it cannot move between collections. Its
   // recovery image keeps the collection it belonged to when it was deleted.
   "deleted_records",

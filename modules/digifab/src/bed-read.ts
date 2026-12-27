@@ -11,6 +11,8 @@ export interface BedPayload {
   sub_status: string | null;
   confirmed_by: "person" | "camera" | "person_via_assistant" | null;
   confirmed_via: string | null;
+  /** A person has marked this bed clear at least once; a slicer starts nothing onto one that has not been. */
+  person_confirmed: boolean;
   pictures: string[];
   since: string | null;
   removal_enabled: boolean;
@@ -21,6 +23,7 @@ export interface BedPayload {
 export function bedPayload(b: BedReport, parts: PartOutcomeRow[]): BedPayload {
   return {
     state: b.state, ended_how: b.ended_how, sub_status: b.sub_status, confirmed_by: b.confirmed_by, confirmed_via: b.confirmed_via,
+    person_confirmed: !!b.person_confirmed_at,
     pictures: b.picture_urls, since: b.state_since.getTime() > 0 ? b.state_since.toISOString() : null, removal_enabled: b.removal_enabled,
     print: b.print_ref && b.print_kind ? { id: b.print_ref, kind: b.print_kind } : null,
     parts: parts.map((p) => ({ name: p.part_name, whole_plate: p.whole_plate, outcome: p.outcome, by: p.by_kind, at: new Date(p.recorded_at).toISOString(), pictures: p.picture_urls })),

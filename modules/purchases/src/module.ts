@@ -9,7 +9,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "purchases",
-  version: "0.19.3",
+  version: "0.20.2",
   displayName: "Purchases",
   description:
     "Orders you placed and what they cost, with each line tied to the parts it bought and what they went into.",
@@ -179,6 +179,21 @@ export default defineModule({
       "purchases.vendor.created",
     ],
     actions: [
+      // NO-PHRASING: the material outlook reads this projection, not a separate human command.
+      // UI-REACH: the Material outlook page source shows incoming material quantities.
+      {
+        id: "purchases:incoming-materials",
+        examples: ["which materials are on their way"],
+        changes: "records",
+        runBy: "member",
+        group: "more",
+        label: "Materials on their way",
+        description: "Unreceived material quantities on ordered or in-transit purchases, with their stated arrival dates. An absent arrival date stays unknown.",
+        scope: "workspace",
+        invokeHandler: "purchases.incoming-materials",
+        effect: "none",
+        userInvokable: false,
+      },
       {
         id: "purchases:start-return", changes: "records", group: "buy", label: "Start a return", examples: ["return two of those", "I'm sending this back"],
         runBy: "member",
@@ -389,6 +404,26 @@ export default defineModule({
           shipmentId: { label: "One parcel of the order: only its lines arrived", type: "text" },
           arrivedOn: { label: "The date it arrived, defaults to today", type: "text" },
           add_to_stock: { label: "Add its lines to stock (default yes; no for a past purchase whose stock is already counted)", type: "boolean" },
+        },
+        userInvokable: true,
+      },
+      {
+        group: "buy",
+        id: "purchases:receive-units",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["three of the ten spools are here", "count two of those bearings in"],
+        label: "Count units of an order line in",
+        description:
+          "Say how many of one purchase order line's units are in hand (count is the total so far; alternatively operation_id counts one scanned unit once). When the count reaches the line's quantity the line is received and its stock added. Use purchases:mark-arrived when the whole order turned up.",
+        icon: "package-check",
+        appliesTo: { kinds: ["purchases:order"] },
+        invokeHandler: "purchases.receive-units",
+        argsSchema: {
+          line_id: { label: "The line's id", type: "text", required: true },
+          operation_id: { label: "Unique operation id for counting one scanned unit", type: "text", oneOf: "how_many" },
+          count: { label: "How many are in hand now", type: "number", oneOf: "how_many" },
         },
         userInvokable: true,
       },

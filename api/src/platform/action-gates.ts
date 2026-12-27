@@ -49,6 +49,7 @@ export function actionGateOf(actionId: string): ActionGate {
  *  userHasCapability: its role floor, or a grant of the capability it shares.
  *  A guest never runs by role. */
 export function gatePasses(actionId: string, role: string, held: (capability: string) => boolean): boolean {
+  if (role === "viewer") return false;
   const g = actionGateOf(actionId);
   if (g.runBy && g.runBy !== "requester" && role !== "guest" && roleSatisfies(role, [g.runBy])) return true;
   return !!g.grantedAs && held(g.grantedAs);

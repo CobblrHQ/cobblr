@@ -346,8 +346,8 @@ customRolesRouter.post(
         res.status(404).json({ error: { code: "not_member", message: "User isn't a member." } });
         return;
       }
-      if (member.role === "guest") {
-        res.status(403).json({ error: { code: "guest_read_only", message: "Guests are read-only. Change this person's role before assigning a custom role." } });
+      if (member.role === "guest" || member.role === "viewer") {
+        res.status(403).json({ error: { code: member.role === "viewer" ? "viewer_read_only" : "guest_read_only", message: member.role === "viewer" ? "Viewers cannot receive custom write roles." : "Guests are read-only. Change this person's role before assigning a custom role." } });
         return;
       }
       // Verify the role belongs to this workspace.

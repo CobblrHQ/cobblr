@@ -5,7 +5,7 @@
 import type { Kysely } from "kysely";
 import { platform, SYSTEM_VIEWER, type EntityViewer } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
-import { addressDrifts, notOnTheFloor, type AddressDrift, type MachineRecord, type NotOnFloorPrinter } from "./farm-connect.js";
+import { addressDrifts, isKnown3dPrinter, notOnTheFloor, type AddressDrift, type MachineRecord, type NotOnFloorPrinter } from "./farm-connect.js";
 import { readEdgeConfig } from "./bridge-identity.js";
 
 // SYSTEM-READ: the add and link actions decide which record a name or serial means from every machine, whatever fields their caller may read; the floor passes its viewer, so what it shows stays projected.
@@ -23,6 +23,10 @@ export async function machineRecords(orgId: string, viewer: EntityViewer = SYSTE
     // No machines module in this workspace, or it cannot be read: nothing to offer.
   }
   return out;
+}
+
+export async function known3dPrinterIds(orgId: string): Promise<Set<string>> {
+  return new Set((await machineRecords(orgId)).filter(isKnown3dPrinter).map((r) => r.id));
 }
 
 export async function printersNotOnTheFloor(db: Kysely<DigifabDB>, orgId: string, viewer: EntityViewer): Promise<NotOnFloorPrinter[]> {

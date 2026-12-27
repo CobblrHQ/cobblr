@@ -191,7 +191,14 @@ export const entitiesApi = {
 
   // Workspace presentation overrides — rename / hide / re-icon / reorder
   // for any nav entry (entity kind, instance, bundle).
+  // The screens read the names this person's role uses; the settings page
+  // reads the workspace's own.
   listOverrides: (slug: string) =>
+    request<{ items: EntityKindOverride[] }>(
+      "GET",
+      `/orgs/${slug}/entity-kind-overrides?for=me`,
+    ),
+  listWorkspaceOverrides: (slug: string) =>
     request<{ items: EntityKindOverride[] }>(
       "GET",
       `/orgs/${slug}/entity-kind-overrides`,

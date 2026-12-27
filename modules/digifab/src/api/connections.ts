@@ -165,7 +165,7 @@ connectionsRouter.get(
     const types = Object.keys(type_names);
     const driveable = new Set(types);
     const items = (await store().list(ctx.org.id)).filter((c) => driveable.has(c.type));
-    res.json({ items: await Promise.all(items.map(async c => c.type === "edge_adapter" ? { ...c, config: await readBridgeConfig(ctx.org.id, c.id) } : c)), types, type_names });
+    res.json({ items: await platform().db.fanOut(ctx.org.id, items, async (c) => (c.type === "edge_adapter" ? { ...c, config: await readBridgeConfig(ctx.org.id, c.id) } : c)), types, type_names });
   }),
 );
 

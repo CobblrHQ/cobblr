@@ -7,7 +7,8 @@ import { OWNER_MAY_ALLOW, OWNER_WORDS_SWITCHES } from "@cobblr/platform-contract
 import { declineStartRequest, startStartRequest, waitingStartRequests } from "../../platform/assistant-start-requests.js";
 import { answerSetStartSwitch, connectionsWithSwitch } from "../../platform/assistant-start.js";
 import { approveSettingRequest, declineSettingRequest } from "../../platform/assistant-setting-requests.js";
-import { answerApprovals, listApprovals } from "../../platform/assistant-approvals.js";
+import { isProofCode } from "../../auth/own-proof.js";
+import { answerApprovals, listApprovals, proofForApprovals } from "../../platform/assistant-approvals.js";
 import { confirmHeldChange, keepHeldChange, readHeldChange } from "../../platform/ai-held-changes.js";
 
 export const assistantConnectionsRouter = Router({ mergeParams: true });
@@ -84,7 +85,7 @@ assistantConnectionsRouter.post("/:slug/assistant-approvals/answer", requireAuth
   try {
     // ROLE: any member, for what was left for them, in their own session
     if (!(await requireAPerson(req, res))) return;
-    const body = (req.body ?? {}) as { decision?: unknown; all?: unknown; items?: unknown };
+    const body = (req.body ?? {}) as { decision?: unknown; all?: unknown; items?: unknown; current_password?: unknown };
     const decision = body.decision === "approve" || body.decision === "decline" ? body.decision : null;
     const items = Array.isArray(body.items)
       ? body.items.flatMap((i) => (i && typeof i === "object" && ((i as { kind?: unknown }).kind === "setting" || (i as { kind?: unknown }).kind === "start") && typeof (i as { id?: unknown }).id === "string" ? [{ kind: (i as { kind: "setting" | "start" }).kind, id: (i as { id: string }).id }] : []))
@@ -93,7 +94,12 @@ assistantConnectionsRouter.post("/:slug/assistant-approvals/answer", requireAuth
       res.status(400).json({ error: { code: "invalid_body", message: "Say { decision: \"approve\" | \"decline\" } and either all: true or the items to answer." } });
       return;
     }
-    res.json({ results: await answerApprovals(req.tenant!.org.id, req.session!.id, decision, body.all === true ? null : items.slice(0, 50)) });
+    const which = body.all === true ? null : items.slice(0, 50);
+    const proof = typeof body.current_password === "string" && body.current_password ? { password: body.current_password.slice(0, 200) } : {};
+    // Asked once, before anything is answered, so the app can ask for the password and send the same answer again.
+    const unproven = decision === "approve" ? await proofForApprovals(req.tenant!.org.id, req.session!.id, which, proof) : null;
+    if (unproven) return void res.status(unproven.code === "too_many_tries" ? 429 : 403).json({ error: { code: unproven.code, message: unproven.message } });
+    res.json({ results: await answerApprovals(req.tenant!.org.id, req.session!.id, decision, which, undefined, proof) });
   } catch (err) {
     next(err);
   }
@@ -106,6 +112,7 @@ for (const [verb, answer] of [["approve", approveSettingRequest], ["decline", de
       // ROLE: any member, for a request left for them, in their own session
       if (!(await requireAPerson(req, res))) return;
       const done = await answer(String(req.params.id), req.tenant!.org.id, req.session!.id);
+      if (!done.ok && isProofCode(done.code)) return void res.status(403).json({ error: { code: done.code, message: done.message } });
       res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_changed", message: done.message } });
     } catch (err) {
       next(err);

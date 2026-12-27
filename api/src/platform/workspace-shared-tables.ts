@@ -62,6 +62,10 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   scan_tag_aliases: { travels: "backup" },
   field_sections: { travels: "backup", id: "id" },
   native_field_overrides: { travels: "backup", id: "id", drop: ["bundle_id"] },
+  // How a workspace words its forms per role, and lays out what it prints. A row
+  // for a custom role whose id does not travel is simply never read.
+  role_field_layouts: { travels: "backup", users: ["updated_by"] },
+  print_form_layouts: { travels: "backup", users: ["updated_by"] },
   entity_kind_overrides: { travels: "backup", id: "id" },
   workspace_field_scopes: { travels: "backup", id: "id", users: ["created_by"] },
   workspace_nav_headings: { travels: "backup", id: "id" },
@@ -81,6 +85,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   vault_folders: { travels: "backup", id: "id", users: ["owner_id"] },
   vault_folder_members: { travels: "backup", id: "id", users: ["user_id", "added_by"] },
   vault_files: { travels: "backup", id: "id", users: ["created_by"] },
+  vault_delivery_receipts: { travels: "backup", users: ["user_id"], mayRefuse: "the original was filed by an account outside the restored workspace" },
   vault_events: { travels: "backup", drop: ["id"], users: ["user_id"] },
   operator_sandboxes: { travels: "never", why: "the operator's audit of a sandbox made from the box; it outlives the sandbox, and a backup of the sandbox is not that operator's record" },
   service_job_cards: { travels: "never", why: "cards a running job already sent to people; the jobs they belong to do not travel" },

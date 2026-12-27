@@ -43,6 +43,7 @@ import { poolCounts } from "./db/pool-stats.js";
 import { errors5xxRecent, noteResponse } from "./platform/error-rate.js";
 import { noteServerFault } from "./platform/server-hearing.js";
 import { guardRefusals } from "./platform/guard-refusals.js";
+import { refusedMail } from "./platform/refused-mail.js";
 import { outboundReport, outboundSnapshot } from "./platform/outbound-reach.js";
 import compression from "compression";
 import cors from "cors";
@@ -78,6 +79,7 @@ import { orgsRouter } from "./routes/orgs.js";
 import { servicesRouter } from "./routes/services.js";
 import { servicesTestRouter } from "./platform/services-test-doors.js";
 import { platformOrgRouter } from "./routes/platform.js";
+import { workWaysRouter } from "./routes/work-ways.js";
 import { fieldDefRestoreRouter } from "./routes/field-def-restore.js";
 import { calendarOrgRouter, calendarPublicRouter } from "./routes/calendar.js";
 import { bundlesRouter } from "./routes/bundles.js";
@@ -324,6 +326,10 @@ export function createApp(): AppHandles {
       // this process started; auth_last_hour is what the box's alert reads. A guard that
       // refused silently made "nobody was refused" a guess (2026-10-07).
       rate_limited: guardRefusals(),
+      // Mail sent to a forwarding address that is not in use, in the last hour and since
+      // this process started (refused-mail.ts). A jump means addresses people saved stopped
+      // working: one number, no reason, because this answer is public.
+      mail_refused: refusedMail(),
       // The files of workspaces deleted before deletes erased them: counted at
       // boot, erased by nothing yet (heal-orphan-files.ts). null = not counted
       // yet in this process.
@@ -513,6 +519,7 @@ export function createApp(): AppHandles {
   // onto /orgs so it inherits the same routing tree.
   v1.use("/orgs/:slug/field-defs/restore", fieldDefRestoreRouter);
   v1.use("/orgs", platformOrgRouter);
+  v1.use("/orgs", workWaysRouter);
   // Services: capabilities, starting a job, reading and answering it.
   v1.use("/orgs", servicesRouter);
   if (testDoorsEnabled(env.COBBLR_ENV || env.NODE_ENV, process.env.COBBLR_TEST_DOORS)) v1.use("/orgs", servicesTestRouter);

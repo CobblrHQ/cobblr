@@ -383,37 +383,62 @@ export interface LinesTotal {
   complete: boolean;
 }
 
+/** Past this a line's figure is not a real amount: it is on its way to overflowing the sums it joins. */
+export const LINE_ADDS_UP_BELOW = 1e300;
+
+const noPriceYet = (price: unknown): boolean => price === null || price === undefined || price === "";
+
+/** The one test for a line whose stored quantity or price is Infinity, NaN or too big to add up (#9322).
+ *  A line with no price yet is not one: it is waiting for a price, this one is wrong. */
+export function lineIsUnusable(line: { qty: unknown; price: unknown }): boolean {
+  const qty = Number(line.qty);
+  if (noPriceYet(line.price)) return !Number.isFinite(qty);
+  const price = parseMoneyAmount(line.price);
+  return price === null || !(Math.abs(qty * price) < LINE_ADDS_UP_BELOW);
+}
+
+/** What stands beside every figure that leaves such lines out. */
+export function notCountedWords(lines: number): string {
+  return lines === 1 ? "1 line has no usable price and is not counted" : `${lines} lines have no usable price and are not counted`;
+}
+
 export function totalOfLines(lines: readonly { qty: unknown; price: unknown; currency?: string }[], currency: string): LinesTotal {
   let amount = 0;
   let unpriced = 0;
   let impossible = 0;
   const other: Record<string, number> = {};
   for (const line of lines) {
+    if (lineIsUnusable(line)) {
+      unpriced++;
+      impossible++;
+      continue;
+    }
     const price = parseMoneyAmount(line.price);
-    const qty = Number(line.qty);
-    const noPrice = line.price === null || line.price === undefined || line.price === "";
-    if (noPrice && Number.isFinite(qty)) {
+    if (price === null) {
       unpriced++;
       continue;
     }
     const own = line.currency && line.currency !== currency ? line.currency : currency;
-    const sum = price === null || !Number.isFinite(qty) ? NaN : (own === currency ? amount : other[own] ?? 0) + roundMoneyAmount(qty * price, own);
-    if (!Number.isFinite(roundMoneyAmount(sum, own))) {
-      unpriced++;
-      impossible++;
-    } else if (own === currency) amount = sum;
-    else other[own] = sum;
+    const value = roundMoneyAmount(Number(line.qty) * price, own);
+    if (own === currency) amount += value;
+    else other[own] = (other[own] ?? 0) + value;
   }
   for (const c of Object.keys(other)) other[c] = roundMoneyAmount(other[c]!, c);
   return { amount: roundMoneyAmount(amount, currency), currency, lines: lines.length, unpriced, impossible, other, complete: unpriced === 0 && Object.keys(other).length === 0 };
 }
 
+/** The lines a total leaves out: the ones waiting for a price, then the ones that are wrong. */
+function leftOutWords(total: Pick<LinesTotal, "unpriced"> & { impossible?: number }): string {
+  const impossible = total.impossible ?? 0;
+  const waiting = total.unpriced - impossible;
+  return [...(waiting > 0 ? [`${waiting} ${waiting === 1 ? "line" : "lines"} unpriced`] : []), ...(impossible > 0 ? [notCountedWords(impossible)] : [])].join(", ");
+}
+
 /** The label beside a lines total: "Total", "Total so far, 1 line unpriced",
  *  or "Total not recorded, 2 lines unpriced" when no line has a price. */
-export function linesTotalLabel(total: Pick<LinesTotal, "lines" | "unpriced">, label = "Total"): string {
+export function linesTotalLabel(total: Pick<LinesTotal, "lines" | "unpriced"> & { impossible?: number }, label = "Total"): string {
   if (total.unpriced === 0) return label;
-  const unpriced = `${total.unpriced} ${total.unpriced === 1 ? "line" : "lines"} unpriced`;
-  return total.unpriced >= total.lines ? `${label} not recorded, ${unpriced}` : `${label} so far, ${unpriced}`;
+  return `${label} ${total.unpriced >= total.lines ? "not recorded" : "so far"}, ${leftOutWords(total)}`;
 }
 
 /** The amount a lines total may show: null when no line has a price. */
@@ -425,7 +450,7 @@ export function linesTotalAmount(total: LinesTotal, opts: { locale?: string } = 
 export function linesTotalWords(total: LinesTotal, label = "Total", opts: { locale?: string } = {}): string {
   const money = linesTotalAmount(total, opts);
   const others = Object.entries(total.other).map(([c, n]) => formatStoredMoney(n, "amount", { currency: c, locale: opts.locale }));
-  if (others.length) return `${label}: ${[...(total.amount > 0 || total.unpriced === 0 ? [money] : []), ...others].join(" + ")}${total.unpriced ? `, ${total.unpriced} ${total.unpriced === 1 ? "line" : "lines"} unpriced` : ""}`;
+  if (others.length) return `${label}: ${[...(total.amount > 0 || total.unpriced === 0 ? [money] : []), ...others].join(" + ")}${total.unpriced ? `, ${leftOutWords(total)}` : ""}`;
   if (total.complete) return `${label} ${money}`;
   return money === null ? linesTotalLabel(total, label) : `${linesTotalLabel(total, label)}: ${money}`;
 }

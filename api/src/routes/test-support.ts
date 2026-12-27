@@ -586,7 +586,8 @@ testSupportRouter.post("/test-support/hand-over-hold", async (req, res, next) =>
 });
 // A workspace's backup counts as large from `line` bytes (0: always; null: the
 // real line), and one that takes the box's slot holds it up to `hold_ms`; 0
-// lets it go (#7715). GET says which workspace holds the slot.
+// lets it go (#7715). GET says which workspace holds the slot, and what each
+// backup being read back is on (#10005).
 testSupportRouter.post("/test-support/backup-heavy", async (req, res, next) => {
   try {
     const { slug, line, hold_ms } = (req.body ?? {}) as { slug?: string; line?: number | null; hold_ms?: number };
@@ -607,7 +608,8 @@ testSupportRouter.get("/test-support/backup-heavy", async (_req, res, next) => {
     const { heavyBackupHolder } = await import("./backup-heavy-slot.js");
     const id = heavyBackupHolder();
     const o = id ? await meta.selectFrom("orgs").select("slug").where("id", "=", id).executeTakeFirst() : undefined;
-    res.json({ holder: o?.slug ?? null });
+    const { backupsBeingRead } = await import("./backup-archive.js");
+    res.json({ holder: o?.slug ?? null, reading: backupsBeingRead() });
   } catch (err) {
     next(err);
   }

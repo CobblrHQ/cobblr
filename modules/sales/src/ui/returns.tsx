@@ -6,8 +6,9 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Modal, NumberField, useToast } from "@cobblr/platform-web";
-import { formatStoredMoney, roundMoneyAmount } from "@cobblr/platform-contract/money";
+import { formatStoredMoney, notCountedWords, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { SalesApi, SalesOrderDetail } from "./api.js";
+import { lineCannotAddUp } from "../invoice.js";
 import { errorSentence } from "@cobblr/platform-web";
 
 const money = (n: number, currency: string) => formatStoredMoney(n, "amount", { currency }) ?? String(n);
@@ -40,10 +41,13 @@ export function ReturnsPanel({ api, order }: { api: SalesApi; order: SalesOrderD
           <button type="button" onClick={() => setOpen(true)} className="text-xs text-accent hover:underline">Record a return or refund…</button>
         )}
       </div>
+      {m.impossible_lines > 0 && order.status !== "cancelled" && (m.refund_due > 0 || m.refunded > 0 || m.returned_value > 0) && (
+        <p data-testid="returns-not-counted" className="text-xs text-ember-600 dark:text-ember-400">{notCountedWords(m.impossible_lines)} in these figures. Correct {m.impossible_lines === 1 ? "the line" : "those lines"} before sending a refund.</p>
+      )}
       {m.refund_due > 0 && (
         <p data-testid="refund-due" className="text-sm font-medium text-ember-700 dark:text-ember-300">
           Refund due {money(m.refund_due, currency)}
-          <span className="block text-xs font-normal text-muted">{order.status === "cancelled" ? "This order is cancelled and was paid." : "Goods came back on a paid order."} Record the refund once you have sent it; nothing here moves money.</span>
+          <span className="block text-xs font-normal text-muted">{order.status === "cancelled" ? "This order is cancelled and was paid." : m.returned_value > 0 ? "Goods came back on a paid order." : "More was paid than the lines counted come to."} Record the refund once you have sent it; nothing here moves money.</span>
         </p>
       )}
       {(m.refunded > 0 || m.returned_value > 0) && (
@@ -84,7 +88,7 @@ function ReturnForm({ api, order, currency, lines, onClose, onDone }: { api: Sal
   const [refund, setRefund] = useState<number | null>(null);
   const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const price = line?.unit_price ? Number(line.unit_price) : null;
+  const price = line?.unit_price && !lineCannotAddUp(line) ? Number(line.unit_price) : null;
   const m = order.money!;
   const left = Math.max(0, roundMoneyAmount(m.paid_amount - m.refunded, m.currency));
   const save = useMutation({

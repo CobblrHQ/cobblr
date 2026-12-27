@@ -11,6 +11,7 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { meta } from "../db/meta.js";
 import { getTenantDb } from "../db/tenant.js";
+import { existingTables } from "./existing-tables.js";
 import { SATELLITE_TABLES, type SatelliteRef } from "./instance-move.js";
 import { getInstance } from "./instances.js";
 
@@ -140,6 +141,7 @@ async function rewrite(
   toKind: string,
   ids: string[],
 ): Promise<number> {
+  if (ref.stableKind) return 0;
   const [fromModule, fromType] = fromKind.split(":");
   const [toModule, toType] = toKind.split(":");
   const t = sql.table(ref.table);
@@ -171,21 +173,6 @@ async function rewrite(
              and ${kindCol} = ${fromKind}
         `.execute(db);
   return Number(res.numAffectedRows ?? 0);
-}
-
-/** Which of a set of tables actually exist here. Modules are OPT-IN, so a
- *  workspace that never enabled `labels` has no `labels_codes`, and rewriting
- *  it fails the whole move with `relation "labels_codes" does not exist`. That
- *  is not hypothetical: the integration test missed it because its workspace
- *  enables every module, and the first run against a REAL workspace (inventory
- *  only) hit it immediately. One cheap lookup per database beats a per-table
- *  guard, and keeps the affected-row counts. */
-async function existingTables(db: Kysely<never>, names: string[]): Promise<Set<string>> {
-  const rows = await sql<{ table_name: string }>`
-    select table_name from information_schema.tables
-     where table_schema = 'public' and table_name in (${sql.join(names.map((n) => sql`${n}`))})
-  `.execute(db);
-  return new Set(rows.rows.map((r) => r.table_name));
 }
 
 /** Build the preview: what would move, and what the user is agreeing to. */

@@ -217,7 +217,7 @@ function record(res: Response, store: ReplayStore, key: string): void {
   }) as typeof res.end;
   function settle() {
     const done =
-      !answerEndsTheWrite(res.statusCode, codeOf(chunks), !!res.getHeader("retry-after"))
+      res.locals.aRepeatRunsAgain === true || !answerEndsTheWrite(res.statusCode, codeOf(chunks), !!res.getHeader("retry-after"))
         ? store.forget(key)
         : once() || (res.statusCode < 400 && res.locals.answerIsNotKept === true)
           ? store.settle(key, { state: "unreplayable", status: res.statusCode, content_type: SECRET })

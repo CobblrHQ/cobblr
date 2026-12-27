@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorSentence, useToast, usePageTitle } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
@@ -14,7 +15,7 @@ const keyOf = (a: { kind: string; id: string }) => `${a.kind}:${a.id}`;
  *  every assistant), so nothing here can be pressed for them. */
 export function ApprovalsPage() {
   usePageTitle("Approvals");
-  const { activeSlug } = useActiveOrg();
+  const { activeSlug, activeOrg } = useActiveOrg();
   const slug = activeSlug ?? "";
   const toast = useToast();
   const qc = useQueryClient();
@@ -27,12 +28,16 @@ export function ApprovalsPage() {
     enabled: !!slug,
     refetchInterval: 30_000,
   });
+  // A secret to hand over is answered on its own page; say so here, where they came looking.
+  // role-gate: exact: an admin has no part in the hand-off; the server answers the owner alone.
+  const handoff = useQuery({ queryKey: ["secret-handoff", slug], queryFn: () => api.getSecretHandoff(slug), enabled: !!slug && activeOrg?.role === "owner", refetchInterval: 30_000 });
+  const secrets = handoff.data?.asks.filter((a) => a.status === "waiting").length ?? 0;
   const items: AssistantApproval[] = list.data?.items ?? [];
 
   const answer = async (decision: "approve" | "decline", which: AssistantApproval[] | "all") => {
     setBusy(true);
     try {
-      const r = await api.answerAssistantApprovals(slug, which === "all" ? { decision, all: true } : { decision, items: which.map((w) => ({ kind: w.kind, id: w.id })) });
+      const r = await api.answerAssistantApprovals(slug, { decision, ...(which === "all" ? { all: true } : { items: which.map((w) => ({ kind: w.kind, id: w.id })) }) });
       setResults((prev) => [...r.results, ...prev]);
       const failed = r.results.filter((x) => !x.ok).length;
       if (failed) toast.error(`${failed} of ${r.results.length} could not be ${decision === "approve" ? "approved" : "declined"}. See the list below.`);
@@ -64,7 +69,12 @@ export function ApprovalsPage() {
       <p className="text-sm text-muted">
         Things your AI assistants asked for. Nothing changes and nothing starts until you approve it here. The words quoted are the assistant's report of what you said; they cannot be checked as yours.
       </p>
-      {items.length === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
+      {secrets > 0 && (
+        <Link to="/configuration/secret-handoff" data-testid="approvals-handoff" className="flex min-h-11 items-center rounded-xl border border-line bg-surface p-3 text-sm font-medium text-accent hover:underline">
+          {secrets === 1 ? "A request to hand over a secret is waiting. Answer it" : `${secrets} requests to hand over a secret are waiting. Answer them`}
+        </Link>
+      )}
+      {items.length === 0 && secrets === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
       {several && (
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || chosen.length === 0} onClick={() => void answer("approve", chosen)} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">

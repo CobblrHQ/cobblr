@@ -1,3 +1,4 @@
+import { guardViewer } from "../auth/viewer.js";
 // Tenant routing middleware. Composes after requireAuth — looks up
 // the org by slug (from path param or header), verifies the session
 // user is a member, attaches { org, role, db } to the request.
@@ -152,6 +153,8 @@ export async function withTenant(
       "o.trial_expires_at",
       "o.shape_version",
       "o.portal_config",
+      "o.viewer_money",
+      "o.viewer_personal",
       "o.dropping_at",
       "m.role",
     ])
@@ -224,6 +227,7 @@ export async function withTenant(
 
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
+    if (row.role === "viewer" && !guardViewer(req, res, row)) return;
     const db = await getTenantDb(row.org_id);
     notePersonServed(row.org_id);
     // A guest reads what the workspace shares in its portal, not the
@@ -363,7 +367,7 @@ async function resolveImpersonatedTenant(
   const row = await meta
     .selectFrom("org_memberships as m")
     .innerJoin("orgs as o", "o.id", "m.org_id")
-    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.shape_version", "m.role"])
+    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.shape_version", "o.viewer_money", "o.viewer_personal", "m.role"])
     .where("m.user_id", "=", claims.act)
     .where("o.slug", "=", slug)
     .executeTakeFirst();
@@ -400,6 +404,7 @@ async function resolveImpersonatedTenant(
     .catch(() => {});
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
+    if (row.role === "viewer" && !guardViewer(req, res, row)) return;
     const db = await getTenantDb(row.org_id);
     notePersonServed(row.org_id);
     if (row.role === "guest" && (req.method === "GET" || req.method === "HEAD")) {

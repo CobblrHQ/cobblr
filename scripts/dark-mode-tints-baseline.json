@@ -81,7 +81,6 @@
   "web/src/pages/DigifabPage.tsx::\"text-amber-600\"",
   "web/src/pages/DigifabPage.tsx::\"text-moss-600 bg-moss-50 dark:bg-moss-950/40\"",
   "web/src/pages/DigifabPage.tsx::\"text-moss-600\"",
-  "web/src/pages/DigifabPage.tsx::\"w-40 shrink-0 text-xs text-amber-600\"",
   "web/src/pages/DiscussionInboxPage.tsx::\"shrink-0 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] bg-amber-400 text-cobble-900\"",
   "web/src/pages/HostedPanelPage.tsx::\"text-amber-600\"",
   "web/src/pages/HostedPanelPage.tsx::\"text-xs text-amber-600 mt-1\"",

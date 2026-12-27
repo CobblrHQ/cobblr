@@ -59,6 +59,8 @@ export interface SalesOrder {
   net_total?: number;
   refund_due?: number;
   owed?: number;
+  /** Lines with no usable amount; the figures above leave them out. */
+  impossible_lines?: number;
 }
 
 export interface SalesOrderItem {
@@ -139,9 +141,10 @@ export interface OwedOrderView {
   currency: string;
   owed: number;
   state: "paid" | "part" | "unpaid";
+  impossible_lines: number;
 }
 export interface OwedView {
-  by_currency: Array<{ currency: string; owed: number; orders: number }>;
+  by_currency: Array<{ currency: string; owed: number; orders: number; impossible_lines: number }>;
   items: OwedOrderView[];
 }
 
@@ -154,6 +157,7 @@ export interface MoneySummaryView {
   refunded: number;
   refund_due: number;
   owed: number;
+  impossible_lines: number;
 }
 
 /** One box an order went out in (#9505). */
@@ -289,6 +293,7 @@ export class SalesApi {
   intake() { return this.req<IntakeView>("GET", "/intake"); }
   setIntake(config: { on: boolean; connection: string; mapping: Record<string, string> }) { return this.req<IntakeSetting>("PUT", "/intake", config); }
   checkIntake() { return this.req<IntakeSetting | null>("POST", "/intake/check", {}); }
+  setAsideIntakeOrder(key: string) { return this.req<{ result: { ok: boolean; error?: string; summary?: string }; undo: unknown }>("POST", "/intake/held/set-aside", { key }); }
   constructor(private readonly slug: string, readonly getToken: () => string | null) {}
 
   private headers(json = false): Record<string, string> {
@@ -355,13 +360,13 @@ export class SalesApi {
     qs.set("limit", String(f.limit ?? 50));
     return this.req<Paged<SalesOrder>>("GET", `/orders?${qs}`);
   }
-  /** What the orders that match came to (#8786): sold, received, refunded, owed, refund due, per currency. */
+  /** What the orders that match came to (#8786): sold, received, refunded, owed, refund due, per currency, and how many lines the accountant's file will leave out (#9322). */
   ordersSummary(f: { q?: string; status?: SalesOrderStatus | ""; month?: string } = {}) {
     const qs = new URLSearchParams();
     if (f.q) qs.set("q", f.q);
     if (f.status) qs.set("status", f.status);
     if (f.month) qs.set("month", f.month);
-    return this.req<{ month: string | null; orders: number; by_currency: MoneySummaryView[] }>("GET", `/orders/summary?${qs}`);
+    return this.req<{ month: string | null; orders: number; by_currency: MoneySummaryView[]; not_counted_in_file: number }>("GET", `/orders/summary?${qs}`);
   }
   /** The accountant's file for the same orders (#8787). */
   async accountingCsv(f: { q?: string; status?: SalesOrderStatus | ""; month?: string } = {}) {
@@ -392,6 +397,12 @@ export class SalesApi {
   }
   setParcelTracking(orderId: string, parcelId: string, trackingNumber: string) {
     return this.req<{ tracking_number: string }>("PATCH", `/orders/${orderId}/parcels/${parcelId}`, { tracking_number: trackingNumber });
+  }
+  startWork(orderId: string) {
+    return this.req<{ ok: boolean; receipt?: string; summary?: string; error?: string; items?: Array<{ planned_id?: string; reused?: boolean }> }>("POST", `/orders/${orderId}/start-work`, {});
+  }
+  undoStartWork(orderId: string, receipt: string) {
+    return this.req<{ ok: boolean; summary?: string; error?: string }>("POST", `/orders/${orderId}/undo-start-work`, { receipt });
   }
   makeLine(orderId: string, lineId: string, qty: number) {
     return this.req<{ ok: true; plannedId: string; buildName: string; qty: number; reused: boolean; makeId: string | null }>("POST", `/orders/${orderId}/items/${lineId}/make`, { qty });

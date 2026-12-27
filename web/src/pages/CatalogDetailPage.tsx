@@ -16,6 +16,7 @@ import { CatalogFieldValue, NoImage } from "../components/CatalogFieldValue";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 import { errorSentence } from "@cobblr/platform-web";
+import { importCounts } from "../lib/import-counts";
 export function CatalogDetailPage() {
   const { activeSlug } = useActiveOrg();
   const { id } = useParams<{ id: string }>();
@@ -41,7 +42,7 @@ export function CatalogDetailPage() {
   const pullMut = useMutation({
     mutationFn: () => api.pullCatalog(activeSlug, id!),
     onSuccess: (r) => {
-      toast.success(`Imported ${r.imported.toLocaleString()} entries from source.`);
+      toast.success(`Pulled from the source: ${importCounts(r)}.`);
       void qc.invalidateQueries({ queryKey: ["core-catalog", activeSlug, id] });
       void qc.invalidateQueries({ queryKey: ["core-catalog-entries", activeSlug, id] });
     },
@@ -380,7 +381,7 @@ function ImportCsvModal({
         },
       }),
     onSuccess: (r) => {
-      toast.success(`Imported ${r.imported} of ${countOf(r.total, "total entry")}.`);
+      toast.success(`Imported: ${importCounts(r)}. The catalog holds ${countOf(r.total, "entry")}.`);
       onDone();
     },
     onError: (err) => {

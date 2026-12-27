@@ -5,7 +5,7 @@ import { actionGateOf, gatePasses, capabilitiesHeldBy } from "../platform/action
 import { MEMBER_DEFAULT_CAPABILITIES, MEMBER_LEND_CAPABILITIES, memberHoldsByDefault } from "../platform/capability-grants.js";
 
 export const userHasCapability: PlatformAuth["userHasCapability"] = async ({ orgId, userId, role, actionId }) => {
-  if (role === "guest") return false;
+  if (role === "guest" || role === "viewer") return false;
   if (roleHoldsEveryCapability(role)) return true;
   // The action's own declaration (#5170): the role it runs by, read by
   // every door alike (a route that does the same thing gates here too).

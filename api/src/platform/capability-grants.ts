@@ -11,6 +11,7 @@ import { meta } from "../db/meta.js";
 import { listEntries } from "../modules/registry.js";
 import { capabilityModule, scopeToWorkspace } from "./grantable-scope.js";
 import * as activity from "./activity.js";
+import { runsHere } from "./actions.js";
 
 // Capabilities that requireCapability() gates check but that aren't
 // invokable "actions" in the entity_actions registry. A module now declares
@@ -41,12 +42,12 @@ export { MEMBER_DEFAULT_CAPABILITIES, MEMBER_LEND_CAPABILITIES, memberHoldsByDef
 export async function grantableActions(
   orgId?: string,
 ): Promise<Array<{ action_id: string; label: string; description: string; module: string }>> {
-  const registered = await meta
+  const registered = (await meta
     .selectFrom("entity_actions")
-    .select(["id", "label", "description", "module_name"])
+    .select(["id", "label", "description", "module_name", "invoke_handler"])
     .where("user_invokable", "=", true)
     .orderBy("id")
-    .execute();
+    .execute()).filter(runsHere);
   const items = registered.map((r) => ({
     action_id: r.id,
     label: r.label,
@@ -147,7 +148,7 @@ async function onlyEnabledHere<T extends { module: string }>(
 
 export type GrantOutcome =
   | { ok: true; grant: { id: string; org_id: string; user_id: string; action_id: string } | null; already: boolean }
-  | { ok: false; status: 400 | 403 | 404; code: "not_member" | "guest_read_only" | "unknown_action"; message: string };
+  | { ok: false; status: 400 | 403 | 404; code: "not_member" | "guest_read_only" | "viewer_read_only" | "unknown_action"; message: string };
 
 /** Grant one capability to one member, with the rules every door shares. */
 export async function grantCapability(args: {
@@ -169,12 +170,12 @@ export async function grantCapability(args: {
   // capability gates a MUTATION, so handing one to a guest quietly makes them
   // a writer the rest of the code still treats as read-only. Refuse it; change
   // their role first if they should be able to act. (audit L-GUESTGRANT)
-  if (member.role === "guest") {
+  if (member.role === "guest" || member.role === "viewer") {
     return {
       ok: false,
       status: 403,
-      code: "guest_read_only",
-      message: "Guests are read-only. Change this person's role before granting a capability.",
+      code: member.role === "viewer" ? "viewer_read_only" : "guest_read_only",
+      message: member.role === "viewer" ? "Viewers cannot receive write capabilities." : "Guests are read-only. Change this person's role before granting a capability.",
     };
   }
   // Don't persist arbitrary action_id strings: a grant for a cap

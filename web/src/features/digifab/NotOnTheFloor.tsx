@@ -95,7 +95,7 @@ export function NotOnTheFloor({ slug }: { slug: string }) {
       <ul className="divide-y divide-line dark:divide-slate-800">
         {items.map((p) => (
           <li key={p.machine_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
-            <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1 basis-20">
               <div className="text-sm font-medium text-content dark:text-mortar-100 truncate">{p.name}</div>
               <div className="text-xs text-muted dark:text-slate-400 truncate">{[p.kind_label, p.host].filter(Boolean).join(" at ") || "Address not on its record"}</div>
             </div>

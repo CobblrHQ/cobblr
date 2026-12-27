@@ -9,7 +9,7 @@
 // "received" and in "refund due" until a refund is recorded.
 
 import { toCsv } from "@cobblr/platform-contract/csv";
-import { addMoney, roundMoneyAmount } from "@cobblr/platform-contract/money";
+import { addMoney, notCountedWords, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { OrderMoney } from "./returns.js";
 
 export interface SummaryOrder {
@@ -28,6 +28,8 @@ export interface MoneySummary {
   refunded: number;
   refund_due: number;
   owed: number;
+  /** Lines with no usable amount on the orders counted: every figure above leaves them out. */
+  impossible_lines: number;
 }
 
 /** One summary per currency: amounts in different currencies are never added together. */
@@ -35,9 +37,12 @@ export function summarise(orders: readonly SummaryOrder[]): MoneySummary[] {
   const by = new Map<string, MoneySummary>();
   for (const o of orders) {
     const c = o.money.currency;
-    const s = by.get(c) ?? { currency: c, orders: 0, cancelled: 0, sold: 0, received: 0, refunded: 0, refund_due: 0, owed: 0 };
+    const s = by.get(c) ?? { currency: c, orders: 0, cancelled: 0, sold: 0, received: 0, refunded: 0, refund_due: 0, owed: 0, impossible_lines: 0 };
     if (o.status === "cancelled") s.cancelled++;
-    else s.orders++;
+    else {
+      s.orders++;
+      s.impossible_lines += o.money.impossible_lines;
+    }
     s.sold = addMoney(s.sold, o.money.net_total, c);
     s.received = addMoney(s.received, o.money.kept, c);
     s.refunded = addMoney(s.refunded, o.money.refunded, c);
@@ -63,22 +68,28 @@ export interface AccountingOrder extends SummaryOrder {
   paid_on: string | null;
 }
 
+/** How many lines the accountant's file will name as not counted, so the page can say it before the download.
+ *  The file has a row for a cancelled order too, so unlike the month's figures this counts those lines as well. */
+export function linesTheFileLeavesOut(orders: readonly SummaryOrder[]): number {
+  return orders.reduce((n, o) => n + o.money.impossible_lines, 0);
+}
+
 /** A file that would carry a figure nothing can add up. The route answers with its sentence. */
 export class MoneyFileRefused extends Error {}
 
 /** The accountant's file: one row per order, every amount the same figure the order's page shows.
- *  Refused while an order has a line nothing can add up, as its figures would leave that line out. */
+ *  An order with a line nothing can add up names that line beside its figures, which leave it out. */
 export function accountingCsv(orders: readonly AccountingOrder[]): string {
   const wrong = orders.filter((o) => {
     const m = o.money;
-    return (o.status !== "cancelled" && m.impossible_lines > 0) || ![m.gross, m.tax, m.returned_value, m.refunded, m.net_total, m.kept, m.refund_due, m.owed].every(Number.isFinite);
+    return ![m.gross, m.tax, m.returned_value, m.refunded, m.net_total, m.kept, m.refund_due, m.owed].every(Number.isFinite);
   });
   if (wrong.length) {
     const named = wrong.slice(0, 5).map((o) => o.order_number ?? "an order with no number").join(", ");
     throw new MoneyFileRefused(`Check the quantities and prices before exporting: ${named}${wrong.length > 5 ? ` and ${wrong.length - 5} more` : ""}.`);
   }
   return toCsv(
-    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Tax in total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed"],
+    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Tax in total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed", "Not counted"],
     orders.map((o) => [
       o.order_number ?? "",
       o.order_date?.slice(0, 10) ?? "",
@@ -95,6 +106,7 @@ export function accountingCsv(orders: readonly AccountingOrder[]): string {
       o.money.kept,
       o.money.refund_due,
       o.money.owed,
+      o.money.impossible_lines > 0 ? `${notCountedWords(o.money.impossible_lines)}: ${o.money.not_counted.join("; ")}` : "",
     ]),
   );
 }

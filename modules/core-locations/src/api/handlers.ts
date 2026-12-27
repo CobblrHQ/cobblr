@@ -144,7 +144,8 @@ export function registerLocationsHandlers(): void {
 
     // The order before, so the way back is the same action the other way.
     const previous = previousOrder(rows);
-    await applyOrder(db as never, parsed.data);
+    const stray = await applyOrder(db as never, parsed.data);
+    if (stray.length > 0) return { ok: false, error: `no location with id ${stray.join(", ")}` };
     const byId = new Map(rows.map((r) => [r.id, r.name]));
     return {
       ok: true,

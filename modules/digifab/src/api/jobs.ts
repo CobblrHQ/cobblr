@@ -385,8 +385,8 @@ const SEND_REFUSALS: Record<string, string> = {
  *  page's button (the route above) and the digifab:send action alike, so the
  *  action's physical effect is the only way a job reaches a machine (Services
  *  §9, §14.3). */
-export async function sendAndWatch(db: Parameters<typeof sendJob>[0], orgId: string, jobId: string, approval?: JobApproval, batchPermit?: import("../batch-start-permit.js").BatchStartPermit) {
-  const r = await sendJob(db, orgId, jobId, approval, batchPermit);
+export async function sendAndWatch(db: Parameters<typeof sendJob>[0], orgId: string, jobId: string, approval?: JobApproval, batchPermit?: import("../batch-start-permit.js").BatchStartPermit, beforeSubmit?: () => Promise<void>) {
+  const r = await sendJob(db, orgId, jobId, approval, batchPermit, beforeSubmit);
   if (!r.ok) {
     if(r.code==="send_failed"&&r.shouldPoll)await enqueuePoll(orgId,jobId);
     // A refusal that carries its own sentence says it; the table covers the rest.

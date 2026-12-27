@@ -113,6 +113,10 @@ export interface PlatformActionDecl {
 
 export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
   {
+    // UI-SCREEN: /configuration/permissions (Viewer privacy)
+    id: "platform:set-viewer-visibility", changes: "setup", group: "more", label: "Choose what viewers may see", description: "The owner may open money or personal details to shop viewers. They remain unable to write or run actions.", icon: "eye", scope: "workspace", min_role: "owner", invoke_handler: "platform.set-viewer-visibility", user_invokable: true, undoable: false, examples: ["hide money from viewers", "let the shop viewers see prices"], args_schema: { money: { label: "Show money", type: "boolean", required: true }, personal: { label: "Show personal details", type: "boolean", required: true } }, version: "0.1.0",
+  },
+  {
     // UI-SCREEN: /configuration/record-actions
     id: "platform:edit-record-actions", changes: "setup", group: "organise", label: "Arrange record actions", description: "Rename or reorder action groups, move actions, hide them or choose primaries on a kind of record. Changes can be undone.", icon: "sliders", scope: "workspace", min_role: "admin", invoke_handler: "platform.edit-record-actions", user_invokable: true, undoable: true,
     examples: ["put Log service and Set a schedule under Vehicle care on printers", "hide Print label on parts"],
@@ -675,6 +679,49 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     version: "0.1.0",
   },
   {
+    // UI-SCREEN: /instances/:instance (Save from a link on a table that makes records from files)
+    group: "more",
+    id: "platform:save-from-link", changes: "data", run_by: "member",
+    min_role: "member",
+    label: "Save a page from its link",
+    description:
+      "Read a web page from its address, with a plain request (no browser, no sign-in), and keep it as ONE record of a table that makes records from files (Models in 3D Printers): its name, designer, license, description, the pictures, the files the page itself links to, and the address as its source. A second save of the same link makes nothing new, and a file already stored is never copied. A page that needs a sign-in or a browser keeps what could be read and says so; a site whose terms forbid fetching its files by program is read for its name and pictures only, with the table's guide for downloading by hand. Needs the table to have Save from a link turned on by its bundle.",
+    icon: "link",
+    scope: "workspace",
+    invoke_handler: "platform.save-from-link",
+    user_invokable: true,
+    // Undo takes back only the record this save made (to Recently deleted, with what was kept on it); a link already saved made nothing and hands back no undo.
+    undoable: true,
+    examples: ["save this page to my models: https://www.printables.com/model/123-wall-hook", "keep this Thingiverse link in Models"],
+    args_schema: {
+      list: { label: "The table to save it in, by its name in the app (e.g. Models)", type: "text", required: true },
+      url: { label: "The address of the page", type: "text", required: true },
+      name: { label: "What to call it (default: the page's own title)", type: "text" },
+    },
+    version: "0.1.0",
+  },
+  {
+    // UI-REACH: the Undo of platform:save-from-link; the card's Undo runs it, no screen offers it of its own
+    group: "more",
+    id: "platform:take-back-saved-link", changes: "data", run_by: "member",
+    min_role: "member",
+    label: "Take back a page saved from a link",
+    description:
+      "Internal, the inverse of saving a page from its link: removes the one record that save made (it goes to Recently deleted for 30 days, with the pictures and files kept on it). Runs from Undo on the card; not for direct use.",
+    icon: "link",
+    scope: "workspace",
+    invoke_handler: "platform.take-back-saved-link",
+    user_invokable: false,
+    // The way back itself: what it deletes stays in Recently deleted, where Restore puts it back.
+    undoable: false,
+    examples: ["take back the page I just saved"],
+    args_schema: {
+      instance: { label: "The table it was saved in", type: "text", required: true },
+      record_id: { label: "The record that save made", type: "text", required: true },
+    },
+    version: "0.1.0",
+  },
+  {
     // UI-SCREEN: / (the dashboard's offer to move records into the collection they belong in)
     group: "more",
     id: "platform:move-records", changes: "data",
@@ -1180,6 +1227,27 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     version: "0.2.0",
   },
   {
+    // UI-SCREEN: /fabrication, the Print from your slicer card (Revoke)
+    group: "more",
+    id: "platform:end-my-slicer-keys", version: "0.1.0", changes: "setup",
+    // Anyone, on their own keys only: the handler finds them by the caller.
+    min_role: "guest",
+    label: "Revoke my slicer keys",
+    description:
+      "End your keys made for printing from a slicer in this workspace. A slicer using one can no longer test or send. Keys for other workspaces, your other API tokens and your sign-in stay.",
+    icon: "key",
+    scope: "workspace",
+    invoke_handler: "platform.end-my-slicer-keys",
+    run_by: "member",
+    user_invokable: false,
+    // An ended key can't be brought back; the assistant asks the person first.
+    undoable: false,
+    examples: ["revoke my slicer key", "stop my slicer from sending prints"],
+    args_schema: {
+      reason: { label: "Why, for the activity log", type: "text", required: false },
+    },
+  },
+  {
     // UI-SCREEN: /me/identity (a new password's confirmation, End them too)
     group: "more",
     id: "platform:end-my-api-tokens", changes: "setup",
@@ -1204,7 +1272,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
   {
     // UI-SCREEN: /me/communication (the device list's Send a test)
     group: "more",
-    id: "platform:test-push-device", changes: "setup",
+    id: "platform:test-push-device", changes: "setup", effect: "signal",
     // Anyone, on their own device only: the handler finds the device by the caller.
     min_role: "guest",
     label: "Send a test notification to a device",
@@ -1216,7 +1284,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     // Anyone in the workspace, on their own devices: the page gates it the same way.
     run_by: "member",
     user_invokable: true,
-    // A push, once sent, is not taken back; the assistant asks the person first.
+    // A harmless signal to the caller's own device: an assistant helping them check may send it.
     undoable: false,
     examples: ["send a test notification to my iPhone", `check my phone gets ${productName()} notifications`],
     args_schema: {
@@ -1607,6 +1675,64 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
       item_noun_plural: { label: "What several records are called; empty derives it from the singular", type: "text" },
     },
     version: "0.1.0",
+  },
+  // UI-SCREEN: /configuration/ways-of-working
+  // ACTION-TEMPLATE: kernel actions live in this registry, outside the module scaffolder.
+  {
+    group: "organise",
+    id: "platform:set-role-field", changes: "setup",
+    min_role: "grantable",
+    label: "Change what one role sees: a field's name, order, whether it shows or is required, its default",
+    description:
+      "Word a field or a whole screen for one role (everyone, owner, admin, editor, member, guest, or a custom role by name): rename it, hide it or show it, move it, make the form ask for it, give new records a default. Name a field with entity_kind and field, or a screen with screen. Only what that role's screens show changes: what the API and other readers see and what anyone may do stay the same. To change a field for the whole workspace use platform:edit-field. reset puts it back to what the workspace has.",
+    icon: "users",
+    scope: "workspace",
+    invoke_handler: "platform.set-role-field",
+    user_invokable: true,
+    undoable: true,
+    examples: ["for members, call the PO number field Customer PO", "hide the cost centre field from members", "make Material cert required for the Receiver role"],
+    args_schema: {
+      role: { label: "Which role: everyone, a stock role, or a custom role's name", type: "text", required: true },
+      entity_kind: { label: "Which kind of record the field is on (e.g. inventory:part)", type: "text" },
+      field: { label: "The field, by its name on the form", type: "text" },
+      screen: { label: "A screen to rename or hide instead of a field, by its current name", type: "text" },
+      display_label: { label: "What this role calls it; empty goes back to the workspace's name", type: "text" },
+      hidden: { label: "Whether this role does not see it", type: "boolean" },
+      position: { label: "Order on the form for an added field; lower comes first", type: "number" },
+      required: { label: "Whether this role's forms ask for it", type: "boolean" },
+      default_value: { label: "What a new record starts with; empty for none", type: "text" },
+      reset: { label: "Put it back to what the workspace has", type: "boolean" },
+      previous: { label: "An earlier setting to put back (undo)", type: "text" },
+      expected: { label: "The setting being undone", type: "text" },
+    },
+    version: "0.1.1",
+  },
+  // UI-SCREEN: /configuration/ways-of-working
+  // ACTION-TEMPLATE: kernel actions live in this registry, outside the module scaffolder.
+  {
+    group: "organise",
+    id: "platform:set-print-form", changes: "setup",
+    min_role: "grantable",
+    label: "Lay out a printed form",
+    description:
+      "Lay out a printed form (quote, invoice, packing slip, certificate, purchase order, traveler) for the whole workspace: its title, which blocks and table columns print and in what order, and the shop's own wording. blocks and columns are comma-separated names in order; anything not named is left off, except what the form must keep. reset goes back to the standard form.",
+    icon: "printer",
+    scope: "workspace",
+    invoke_handler: "platform.set-print-form",
+    user_invokable: true,
+    undoable: true,
+    examples: ["title our quote Estimate", "print only item and quantity on the packing slip", "put the purchase order back to the standard form"],
+    args_schema: {
+      form: { label: "Which printed form", type: "text", required: true },
+      title: { label: "Its heading; empty goes back to the standard one", type: "text" },
+      blocks: { label: "Blocks to print, in order, comma-separated", type: "text" },
+      columns: { label: "Table columns to print, in order, comma-separated", type: "text" },
+      wording: { label: "The shop's own wording, printed at the end; empty removes it", type: "text" },
+      reset: { label: "Go back to the standard form", type: "boolean" },
+      layout: { label: "A whole layout to put back (undo)", type: "text" },
+      expected: { label: "The layout being undone", type: "text" },
+    },
+    version: "0.1.1",
   },
   {
     group: "organise",
@@ -2142,7 +2268,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     min_role: "member",
     label: "Ask the owner to change a setting",
     description:
-      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). To change the notifications of the person you act for, platform:set-notification-delivery does it directly, with Undo. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
+      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); secret-recipient (let something outside this server receive stored secrets the owner approves one by one: give `recipient` and `public_key`; it switches the hand-off on if it is off); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). To change the notifications of the person you act for, platform:set-notification-delivery does it directly, with Undo. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
     examples: ["ask the owner to let me start prints"],
     icon: "bell",
     scope: "workspace",
@@ -2150,9 +2276,11 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     user_invokable: true,
     undoable: false,
     args_schema: {
-      settings: { label: "Settings to ask for, separated by commas (may-start-prints, notification-channels)", type: "text", required: true },
+      settings: { label: "Settings to ask for, separated by commas (may-start-prints, notification-channels, secret-recipient)", type: "text", required: true },
       kind: { label: "notification-channels only: the kind, an event type like platform.assistant.print_started or a family like platform.assistant.*", type: "text" },
       channels: { label: "notification-channels only: the channels besides the bell, from browser_push and discord_dm, separated by commas; none for the bell alone", type: "text" },
+      recipient: { label: "secret-recipient only: a name for what is to receive secrets", type: "text" },
+      public_key: { label: "secret-recipient only: its X25519 public key", type: "text" },
       words: { label: "The owner's words, quoted", type: "text", required: true },
       request_id: { label: "Your own id for this ask, so a repeat is the same ask", type: "text" },
     },

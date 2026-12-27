@@ -323,6 +323,11 @@ const InstanceEntry = z.object({
       folder_field: z.string().min(1).optional(),
       ask: z.array(z.string().min(1)).optional(),
       label: z.string().min(1).optional(),
+      /** "zip": one dropped zip is one record, named after the zip, holding
+       *  every file in it; `companions` says which other files it keeps and
+       *  in what role. */
+      group: z.literal("zip").optional(),
+      companions: z.array(z.object({ role: z.string().min(1), accept: z.array(z.string().min(1)).min(1) })).max(10).optional(),
       /** How to get the files out of a place, shown when the batch question
        *  is answered with it (FileIntakeGuide). */
       guides: z
@@ -334,6 +339,34 @@ const InstanceEntry = z.object({
           }),
         )
         .max(20)
+        .optional(),
+      /** Save from a link on this table (FileLinkDecl): a page address becomes
+       *  a record, read by a plain request. Which sites give files, and which
+       *  never do, is declared here. */
+      from_link: z
+        .object({
+          label: z.string().min(1).max(60).optional(),
+          fields: z
+            .object({
+              designer: z.string().min(1).optional(),
+              license: z.string().min(1).optional(),
+              url: z.string().min(1).optional(),
+              site: z.string().min(1).optional(),
+              description: z.string().min(1).optional(),
+            })
+            .optional(),
+          sites: z
+            .array(
+              z.object({
+                host: z.string().min(3).max(120),
+                files: z.enum(["links", "never"]),
+                reason: z.string().min(1).max(300).optional(),
+                guide: z.object({ title: z.string().min(1).max(120), steps: z.array(z.string().min(1).max(400)).min(1).max(12) }).optional(),
+              }),
+            )
+            .max(30)
+            .optional(),
+        })
         .optional(),
     })
     .optional(),

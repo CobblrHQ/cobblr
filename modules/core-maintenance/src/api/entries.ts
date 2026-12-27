@@ -196,6 +196,10 @@ entriesRouter.post(
     const ctx = tenantContext(req);
     const session = sessionUser(req);
     const db = tenantDb(req);
+    const kind = `${parsed.data.entity_module}:${parsed.data.entity_type}`;
+    if (await platform().entities.recordIsGone(ctx.org.id, kind, parsed.data.entity_id)) {
+      throw new MaintenanceRefusal(`There is no record here with the id ${parsed.data.entity_id}, so there is nothing to log a service on.`);
+    }
     const zone = await serviceTimeZone(ctx.org.id);
     const scheduled = instantFromInput(parsed.data.scheduled_at);
 

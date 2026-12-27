@@ -33,6 +33,7 @@ COPY api/package.json ./api/
 COPY web/package.json ./web/
 COPY packages/platform-contract/package.json ./packages/platform-contract/
 COPY packages/platform-net/package.json ./packages/platform-net/
+COPY packages/spreadsheet/package.json ./packages/spreadsheet/
 COPY packages/platform-web/package.json ./packages/platform-web/
 COPY packages/workspace-tools/package.json ./packages/workspace-tools/
 COPY packages/code-mode/package.json ./packages/code-mode/
@@ -96,6 +97,7 @@ RUN --mount=type=cache,sharing=shared,target=/root/.local/share/pnpm/store \
 # Source for every workspace the runtime needs.
 COPY packages/platform-contract ./packages/platform-contract
 COPY packages/platform-net ./packages/platform-net
+COPY packages/spreadsheet ./packages/spreadsheet
 # workspace-tools: the shared AI tool registry (chat + MCP). Multi-file, so it
 # ships dist (built by the fast-build pass below) — type-stripping cannot
 # follow its internal .js relative imports.
@@ -219,6 +221,7 @@ COPY --from=builder /app/api/migrations ./api/migrations
 COPY --from=builder /app/api/package.json ./api/
 COPY --from=builder /app/packages/platform-contract ./packages/platform-contract
 COPY --from=builder /app/packages/platform-net ./packages/platform-net
+COPY --from=builder /app/packages/spreadsheet ./packages/spreadsheet
 COPY --from=builder /app/packages/workspace-tools ./packages/workspace-tools
 COPY --from=builder /app/packages/code-mode ./packages/code-mode
 # Each module ships its compiled dist/ + migrations/ alongside its

@@ -148,6 +148,13 @@ export function WorkspaceSwitcher({ inline = false }: { inline?: boolean } = {})
     </li>
   );
 
+  if (activeOrg?.role === "viewer") return <div className="relative min-w-0">
+    <button ref={btnRef} type="button" className="btn" aria-expanded={open} onClick={() => setOpen(v => !v)}>{activeOrg.name}</button>
+    {open && <div className="absolute z-50 max-h-[60dvh] overflow-y-auto overscroll-contain rounded border border-line bg-surface p-2" ref={menuRef}>
+      {orgs.map(org => <button type="button" key={org.slug} className="block px-3 py-2" onClick={() => pick(org.slug)}>{org.name}</button>)}
+    </div>}
+  </div>;
+
   // min-w-0 here AND on the button so the name actually truncates to the space
   // left after the icons — otherwise on a narrow (mobile) header the full
   // workspace name renders and the action icons overlap it. A phone's sides

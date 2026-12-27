@@ -1,6 +1,28 @@
 // Unpacking a file a person uploaded. The size a zip declares for an entry is only a claim: a few kilobytes can unpack to
 // gigabytes. Everything that unzips an upload counts the bytes as they come out and stops at its cap.
+import { open } from "node:fs/promises";
 import { inflateRawSync } from "node:zlib";
+
+/** Entries a print file's zip may list: far past any real one, far short of what fills memory with names. */
+export const PRINT_ENTRIES_MAX = 10_000;
+
+/** How many entries a zip on disk says it has, from its end record, before anything reads the list. Infinity for a
+ *  zip64 one, which no print file needs. 0 when there is no end record. */
+export async function zipEntryCount(path: string): Promise<number> {
+  const file = await open(path, "r");
+  try {
+    const { size } = await file.stat();
+    const tail = Buffer.alloc(Math.min(size, 65536 + 22));
+    await file.read(tail, 0, tail.length, size - tail.length);
+    const end = tail.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
+    if (end < 0 || end + 22 > tail.length) return 0;
+    const count = tail.readUInt16LE(end + 10);
+    const wide = tail.readUInt16LE(end + 4) === 0xffff || count === 0xffff || tail.readUInt32LE(end + 16) === 0xffffffff;
+    return wide ? Infinity : count;
+  } finally {
+    await file.close();
+  }
+}
 
 export class UnpackedTooLarge extends Error {
   readonly code = "unpacked_too_large";

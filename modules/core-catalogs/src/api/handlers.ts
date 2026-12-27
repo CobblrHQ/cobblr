@@ -41,8 +41,11 @@ export function registerCatalogsHandlers(): void {
       ok: true,
       result: {
         imported: outcome.imported,
+        created: outcome.created,
+        updated: outcome.updated,
+        unchanged: outcome.unchanged,
         total: outcome.total,
-        note: `Refreshed from the source: ${outcome.imported} of ${outcome.total} row(s) imported.`,
+        note: `Refreshed from the source: ${outcome.created} new, ${outcome.updated} changed, ${outcome.unchanged} unchanged. The catalog holds ${outcome.total}.`,
       },
     };
   });

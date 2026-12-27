@@ -2,7 +2,8 @@ import { z } from "zod";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { SalesDB } from "./db.js";
-import { documentPdf } from "./document-pdf.js";
+import { addedLines } from "./print-forms.js";
+import { documentPdf, shopForm } from "./document-pdf.js";
 import { documentPayment } from "./documents.js";
 import { documentText } from "./invoice.js";
 import { orderHappened } from "./history.js";
@@ -34,7 +35,7 @@ export async function sendDocument(db: Kysely<SalesDB>, orgId: string, userId: s
   const result = await platform().outboundEmail.send(orgId, {
     to, subject, text: documentText(doc.snapshot, payment), sentBy: sender, category: "sales_document",
     source: { kind: "sales:order", id: order.id },
-    attachments: [{ filename: `${doc.kind}-${doc.id}.pdf`, contentType: "application/pdf", content: await documentPdf(doc.snapshot, payment) }],
+    attachments: [{ filename: `${doc.kind}-${doc.id}.pdf`, contentType: "application/pdf", content: await documentPdf(doc.snapshot, payment, await shopForm(orgId, doc.kind, () => addedLines(orgId, order.instance, order.metadata, { userId: sender, role: "owner" }))) }],
   });
   if (result.logId) await orderHappened(db, orgId, order.id, { kind: "email", by_user: sender, detail: { document: doc.kind, number: doc.number, to, subject, log_id: result.logId, status: result.ok ? result.status : "failed" } });
   if (!result.ok) throw new DocumentSendRefusal(result.reason === "rate_limited" ? 429 : 409, result.reason, result.message);

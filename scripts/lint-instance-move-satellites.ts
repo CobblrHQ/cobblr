@@ -18,7 +18,8 @@
 // Every kind-referencing table must be declared in api/src/platform/
 // instance-move.ts as exactly one of:
 //
-//   SATELLITE_TABLES      - rewritten during a move (it points AT the record)
+//   SATELLITE_TABLES      - record references: rewritten, or explicitly stable
+//                           when their reader uses the canonical base kind
 //   KIND_SCOPED_CONFIG    - left alone (it belongs to the INSTANCE, not the
 //                           record; moving one book must not drag the
 //                           Bookshelf's view layout onto Inventory)
@@ -40,7 +41,7 @@ import { join } from "node:path";
  *  `source_type` and was invisible to an earlier version of this regex that
  *  only knew the first two. */
 const KIND_COL =
-  /^\s*(entity_kind|entity_type|target_kind|target_entity_type|source_kind|source_type|consumed_by_entity_type)\b/m;
+  /^\s*(record_kind|entity_kind|entity_type|target_kind|target_entity_type|source_kind|source_type|consumed_by_entity_type)\b/m;
 
 const MIGRATION_DIRS = ["api/migrations/platform", "api/migrations/tenant-base"];
 
@@ -64,7 +65,7 @@ function kindTablesIn(sql: string, file: string): Table[] {
     // rather than against a naming pattern that happens to be wrong.
     const cols = new Set<string>();
     for (const line of body.split("\n")) {
-      const c = /^\s{2,}([a-z][a-z0-9_]*)\s+(text|uuid|int|integer|boolean|numeric|timestamptz|date|jsonb|bigint|smallint|real)/.exec(line);
+      const c = /^\s+([a-z][a-z0-9_]*)\s+(text|uuid|int|integer|boolean|numeric|timestamptz|date|jsonb|bigint|smallint|real)/i.exec(line);
       if (c?.[1]) cols.add(c[1]);
     }
     if (cols.size) columnsByTable.set(name, new Set([...(columnsByTable.get(name) ?? []), ...cols]));

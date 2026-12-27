@@ -39,3 +39,11 @@ export function answerEndsTheWrite(status: number, code: string | null | undefin
 export function answerIsNotKept(res: { locals: Record<string, unknown> }): void {
   res.locals.answerIsNotKept = true;
 }
+
+/** A route whose answer is a short-lived pass that writes nothing (an app
+ *  block's key to read with) says so before it answers: nothing is kept, and
+ *  the same request sent again gets a pass of its own. Never on a route that
+ *  makes a record, an account, a link or a code: there a repeat would double. */
+export function aRepeatRunsAgain(res: { locals: Record<string, unknown> }): void {
+  res.locals.aRepeatRunsAgain = true;
+}

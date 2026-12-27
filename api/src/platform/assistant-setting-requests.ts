@@ -23,6 +23,7 @@ import {
   ASSISTANT_SETTINGS,
   settingChangeProvider,
   ASSISTANT_SETTING_IDS,
+  SETTING_REQUEST_SUBJECT,
   SETTING_REQUEST_TTL_MS,
   SETTING_WORDS_NEEDED,
   isAssistantSettingId,
@@ -36,6 +37,8 @@ import { meta } from "../db/meta.js";
 import * as activity from "./activity.js";
 import { settleCard, tellTheOwner } from "./assistant-request-notices.js";
 import { connectionName, connectionOfToken, setStartSwitch, startSwitchHint, startSwitchIsOn, type Connection } from "./assistant-start.js";
+import { currentActor, currentNoticePress } from "../lib/request-context.js";
+import { addRecipient, handoffProofRefusal, preparedRecipient, recipientIsThere, setSwitch, type Proof } from "./secret-handoff.js";
 import { alreadyDecided } from "./request-closing.js";
 import { registerSettingAskCloser } from "./assistant-start-request-subject.js";
 import { KIND_CHANNEL_WORDS, choiceSentence, isKindChannel, isKnownKindPattern, kindPatternLabel, listKindChoices, setKindChoice, KIND_CHANNELS, type KindChannel } from "./notification-kind-channels.js";
@@ -97,8 +100,14 @@ export interface SettingDef {
    *  side by side while a repeat of one is the same ask. Absent: the setting
    *  takes none. */
   prepare?(args: SettingArgs, context: { orgId: string }): Promise<Prepared>;
+  /** A step whose own page wants the owner's password or a fresh sign-in wants
+   *  it here too. Asked before the request is claimed, so a missing password
+   *  leaves it waiting. */
+  proof?(userId: string, proof: Proof, now: Date): Promise<{ code: string; message: string } | null>;
+  /** The owner's no holds for a day for the same ask. */
+  quietAfterNo?: boolean;
   isOn(orgId: string, conn: Connection, ctx: { userId: string; args: SettingArgs | null }): Promise<boolean>;
-  apply(orgId: string, userId: string, conn: Connection, args: SettingArgs | null): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
+  apply(orgId: string, userId: string, conn: Connection, args: SettingArgs | null, proof?: Proof): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
 }
 
 /** The channels an assistant named, or why they cannot be read. "none" and
@@ -135,6 +144,30 @@ const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingD
     apply: async (orgId, userId, conn) => {
       const done = await setStartSwitch(orgId, userId, conn, true);
       return done.ok ? { ok: true, summary: `${done.name} may now start prints when you tell it to.` } : { ok: false, message: done.message };
+    },
+  },
+  "secret-recipient": {
+    approver: "owner",
+    quietAfterNo: true,
+    prepare: (args, ctx) => preparedRecipient(ctx.orgId, args),
+    proof: async (userId, proof, now) => {
+      const no = await handoffProofRefusal(userId, proof, now);
+      if (!no) return null;
+      return { code: no.code, message: no.code === "password_needed" ? "Confirm with your password on the approvals page." : no.message };
+    },
+    isOn: (orgId, _conn, ctx) => recipientIsThere(orgId, ctx.args),
+    apply: async (orgId, userId, _conn, args, proof = {}) => {
+      const a = args ?? {};
+      // What the card said is what happens: it named the switch, or it did not.
+      const now = await preparedRecipient(orgId, { recipient: a.name, public_key: a.public_key });
+      if (!now.ok) return { ok: false, message: now.message };
+      if (now.args.switch_on && !a.switch_on) return { ok: false, message: "The secret hand-off was switched off since this was asked. Nothing was changed. It can be asked for again." };
+      if (now.args.switch_on) {
+        const on = await setSwitch(orgId, userId, true, proof);
+        if (!on.ok) return { ok: false, message: on.message };
+      }
+      const added = await addRecipient(orgId, userId, { name: a.name, public_key: a.public_key }, proof);
+      return added.ok ? { ok: true, summary: `Added “${String(a.name)}”, key ${added.fingerprint}. Each secret it asks for still waits for your yes.` } : { ok: false, message: added.message };
     },
   },
   "notification-channels": {
@@ -246,6 +279,14 @@ export async function raiseSettingRequests(
         .where("org_id", "=", asker.orgId).where("connection_kind", "=", conn.kind).where("connection_id", "=", conn.id)
         .where("setting", "=", setting).where("subject", "=", subject).where("status", "=", "waiting")
         .executeTakeFirst();
+    if (defs[setting]!.quietAfterNo) {
+      const no = await meta
+        .selectFrom("assistant_setting_requests").select("id")
+        .where("org_id", "=", asker.orgId).where("setting", "=", setting).where("subject", "=", subject).where("status", "=", "declined")
+        .where("decided_at", ">", new Date(now.getTime() - 24 * 60 * 60_000))
+        .executeTakeFirst();
+      if (no) return refuse("declined", "The owner declined this within the last day. Do not ask again unless they tell you to, after that.");
+    }
     const open = await waitingRow();
     if (open) {
       prepared.set(setting, { args: open.args as SettingArgs | null, subject });
@@ -298,7 +339,8 @@ export async function raiseSettingRequests(
 
 // ── answering it ─────────────────────────────────────────────────────────
 
-export type Answer = { ok: true; message: string } | { ok: false; message: string };
+/** `code`: why, when the answer needs the person's own proof first (auth/own-proof.ts). */
+export type Answer = { ok: true; message: string } | { ok: false; message: string; code?: string };
 
 const NOT_A_PERSON = "Only you can answer this, in the app. An assistant cannot approve its own request.";
 
@@ -368,7 +410,7 @@ export async function declineSettingRequest(id: string, orgId: string, userId: s
 }
 
 /** Approve: change the setting as the person, once. */
-export async function approveSettingRequest(id: string, orgId: string, userId: string, deps: SettingDeps = realSettingDeps): Promise<Answer> {
+export async function approveSettingRequest(id: string, orgId: string, userId: string, deps: SettingDeps = realSettingDeps, given: Proof = {}): Promise<Answer> {
   if (!(await deps.person())) return { ok: false, message: NOT_A_PERSON };
   const got = await load(id, orgId, userId);
   if ("refusal" in got) return { ok: false, message: got.refusal };
@@ -380,6 +422,10 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
   if (await closeIfAlreadyOn(got.row, deps)) return { ok: false, message: alreadyDecided("that setting is already as it asked, changed another way, so nothing was changed", new Date()) };
   if (!roleMeets(await deps.roleOf(orgId, userId), def.approver)) return { ok: false, message: def.approver === "owner" ? "Only the workspace owner can allow this." : def.approver === "admin" ? "Only a workspace connection manager can allow this." : "Only a member of this workspace can allow this." };
 
+  const proof: Proof = { signedInAt: currentActor()?.signedInAt ?? null, ...given };
+  const unproven = def.proof ? await def.proof(userId, proof, now) : null;
+  if (unproven) return { ok: false, message: unproven.message, code: unproven.code };
+
   const claimed = await meta
     .updateTable("assistant_setting_requests")
     .set({ status: "approved", outcome: "approving", decided_at: now })
@@ -388,7 +434,7 @@ export async function approveSettingRequest(id: string, orgId: string, userId: s
     .executeTakeFirst();
   if (!claimed) return { ok: false, message: "That was already answered, or ran out of time." };
   const row = claimed as unknown as SettingRequestRow;
-  const done = await def.apply(orgId, userId, { kind: row.connection_kind, id: row.connection_id }, row.args).catch((err: Error) => ({ ok: false as const, message: err.message }));
+  const done = await def.apply(orgId, userId, { kind: row.connection_kind, id: row.connection_id }, row.args, proof).catch((err: Error) => ({ ok: false as const, message: err.message }));
   if (!done.ok) {
     await meta.updateTable("assistant_setting_requests").set({ status: "failed", outcome: done.message.slice(0, 500) }).where("id", "=", id).execute();
     await settleCard(row.notification_id, orgId, userId, now);
@@ -411,6 +457,24 @@ async function log(row: SettingRequestRow, userId: string, outcome: string): Pro
       diff: { connection: row.connection_name, setting: row.setting, words_the_assistant_reported: row.words, confirmed_by_the_owner: true, outcome },
     })
     .catch((err) => console.warn(`[assistant-setting-requests] could not log the answer: ${(err as Error).message}`));
+}
+
+/** Does approving this setting want the owner's password or a fresh sign-in? */
+export function settingNeedsProof(setting: string): boolean {
+  return !!SETTINGS[setting]?.proof;
+}
+
+/** A press through the action door. One that wants proof counts only from the
+ *  request's own notice: somebody else's button or automation could otherwise
+ *  borrow an owner who has just signed in. */
+export async function approveSettingPress(id: string, orgId: string, userId: string): Promise<Answer> {
+  const row = /^[0-9a-f-]{36}$/i.test(id) ? await meta.selectFrom("assistant_setting_requests").select("setting").where("id", "=", id).where("org_id", "=", orgId).executeTakeFirst() : undefined;
+  if (row && settingNeedsProof(row.setting)) {
+    const press = currentNoticePress();
+    const n = press ? await meta.selectFrom("notifications").select(["org_id", "entity_type", "entity_id"]).where("id", "=", press).executeTakeFirst() : undefined;
+    if (!n || n.org_id !== orgId || n.entity_type !== SETTING_REQUEST_SUBJECT || n.entity_id !== id) return { ok: false, message: "Answer this on its own notification or on the approvals page." };
+  }
+  return approveSettingRequest(id, orgId, userId);
 }
 
 /** The person a setting request is for. */

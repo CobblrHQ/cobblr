@@ -1,4 +1,5 @@
 import "./db.js";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -6,7 +7,7 @@ import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { ProductionJigPins, jigPinProblem } from "@cobblr/platform-contract/production-test";
 import type { DigifabDB } from "../../db.js";
 import { ProductionUnitRef } from "./production-store.js";
-export const NewProductionUnit = z.object({ product: ProductionUnitRef, serial: z.string().trim().min(1).max(160).optional(), pattern: z.string().min(1).max(120).optional(), customer_code: z.string().max(30).optional(), product_code: z.string().max(30).optional(), details: z.object({ revision: z.string().max(200).optional(), customer: ProductionUnitRef.optional(), lot: z.string().max(160).optional(), panel: z.string().max(160).optional(), bom_revision: z.string().max(200).optional(), firmware_hash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().default({}) }).strict();
+export const NewProductionUnit = z.object({ request_key: z.string().trim().min(1).max(160), product: ProductionUnitRef, serial: z.string().trim().min(1).max(160).optional(), pattern: z.string().min(1).max(120).optional(), customer_code: z.string().max(30).optional(), product_code: z.string().max(30).optional(), details: z.object({ revision: z.string().max(200).optional(), customer: ProductionUnitRef.optional(), lot: z.string().max(160).optional(), panel: z.string().max(160).optional(), bom_revision: z.string().max(200).optional(), firmware_hash: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict().default({}) }).strict();
 function weekOf(date: Date) {
  const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
  d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
@@ -23,10 +24,15 @@ export async function mintProductionUnit(db: Kysely<DigifabDB>, orgId: string, u
  const kind = await platform().entities.getKind(input.product.kind);
  if (!model || kind?.profile !== "stock-material") throw new Error("Choose a stock product to give each board its own unit record.");
  const writer = await platform().entities.getWriter(orgId, input.product.kind);
- if (!writer?.findByKey) throw new Error("Enable this product's inventory writer before serializing boards.");
- const findByKey = writer.findByKey.bind(writer);
- return db.transaction().execute(async trx => {
+ if (!writer?.createKeyed) throw new Error("Enable this product's inventory writer before serializing boards.");
+ const intent = await db.transaction().execute(async trx => {
+  await sql`select pg_advisory_xact_lock(hashtext(${`production-request:${input.request_key}`}))`.execute(trx);
   await sql`select pg_advisory_xact_lock(hashtext(${`production-serial:${input.product.kind}:${input.product.id}`}))`.execute(trx);
+  const prior = await trx.selectFrom("digifab_test_unit_intents").selectAll().where("request_key", "=", input.request_key).executeTakeFirst();
+  if (prior) {
+   if (!isDeepStrictEqual(prior.input, input)) throw new Error("This unit key already describes another board.");
+   return prior;
+  }
   await trx.insertInto("digifab_test_numbering").values({ product_kind: input.product.kind, product_id: input.product.id }).onConflict(c => c.columns(["product_kind", "product_id"]).doNothing()).execute();
   let numbering = await trx.selectFrom("digifab_test_numbering").selectAll().where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).forUpdate().executeTakeFirstOrThrow();
   if (input.pattern || input.customer_code || input.product_code) {
@@ -35,22 +41,34 @@ export async function mintProductionUnit(db: Kysely<DigifabDB>, orgId: string, u
   }
   let serial = input.serial ?? productionSerial(numbering.pattern, numbering.next_number, numbering.customer_code, numbering.product_code);
   let existing = await trx.selectFrom("digifab_test_units").selectAll().where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).where("serial", "=", serial).executeTakeFirst();
-  if (input.serial && existing) return existing;
+
+  const reserved = async (value: string) => trx.selectFrom("digifab_test_unit_intents").select("request_key").where("serial", "=", value).where(sql<boolean>`input->'product'->>'kind' = ${input.product.kind} and input->'product'->>'id' = ${input.product.id}`).executeTakeFirst();
+  let pending = !input.serial && await reserved(serial);
   let next = numbering.next_number;
-  while (!input.serial && existing) {
+  while (!input.serial && (existing || pending)) {
    serial = productionSerial(numbering.pattern, ++next, numbering.customer_code, numbering.product_code);
+   pending = await reserved(serial);
    existing = await trx.selectFrom("digifab_test_units").selectAll().where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).where("serial", "=", serial).executeTakeFirst();
   }
   if (!input.serial) await trx.updateTable("digifab_test_numbering").set({ next_number: next + 1 }).where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).execute();
-  const source = `${input.product.id}:${serial}`;
-  const unitId = await findByKey(orgId, { field: "production_unit_key", metadata: true }, source) ?? await writer.create(orgId, { name: `${model.title} · ${serial}`, qty: 1, unit: "each", serial_number: serial, metadata: { production_unit_key: source, ...input.details } });
-  // SECOND-CONNECTION: KNOWN: serial allocation needs a committed unit intent with source-key writer deduplication before pairing and acknowledging the unit.
-  const pairs = await platform().entities.walkPairings(orgId, { kind: input.product.kind, id: unitId }, { rel: "unit-of", dir: "out" });
-  // SECOND-CONNECTION: KNOWN: serial allocation needs a committed unit intent with source-key writer deduplication before pairing and acknowledging the unit.
-  if (!pairs.some(p => p.id === input.product.id)) await platform().pairings.create({ orgId, sourceKind: input.product.kind, sourceId: unitId, targetKind: input.product.kind, targetId: input.product.id, relationshipKind: "unit-of", createdBy: userId });
-  return trx.insertInto("digifab_test_units").values({ unit_kind: input.product.kind, unit_id: unitId, product_kind: input.product.kind, product_id: input.product.id, serial, details: input.details }).returningAll().executeTakeFirstOrThrow();
+  return trx.insertInto("digifab_test_unit_intents").values({ request_key: input.request_key, input, serial, name: `${model.title} · ${serial}`, user_id: userId }).returningAll().executeTakeFirstOrThrow();
+ });
+ const registered = await db.selectFrom("digifab_test_units").selectAll().where("product_kind", "=", input.product.kind).where("product_id", "=", input.product.id).where("serial", "=", intent.serial).executeTakeFirst();
+ if (registered) {
+  await db.updateTable("digifab_test_unit_intents").set({ delivered: true }).where("request_key", "=", input.request_key).execute();
+  return registered;
+ }
+ const saved = intent.input;
+ const unitId = await writer.createKeyed(orgId, { field: "production_unit_key", metadata: true }, `${saved.product.id}:${intent.serial}`, { name: intent.name, qty: 1, unit: "each", serial_number: intent.serial, metadata: { production_unit_key: `${saved.product.id}:${intent.serial}`, ...saved.details } });
+ await platform().pairings.create({ orgId, sourceKind: saved.product.kind, sourceId: unitId, targetKind: saved.product.kind, targetId: saved.product.id, relationshipKind: "unit-of", createdBy: intent.user_id });
+ return db.transaction().execute(async trx => {
+  await trx.selectFrom("digifab_test_unit_intents").select("request_key").where("request_key", "=", input.request_key).forUpdate().executeTakeFirstOrThrow();
+  const unit = await trx.insertInto("digifab_test_units").values({ unit_kind: saved.product.kind, unit_id: unitId, product_kind: saved.product.kind, product_id: saved.product.id, serial: intent.serial, details: saved.details }).onConflict(c => c.columns(["product_kind", "product_id", "serial"]).doNothing()).returningAll().executeTakeFirst();
+  await trx.updateTable("digifab_test_unit_intents").set({ delivered: true }).where("request_key", "=", input.request_key).execute();
+  return unit ?? await trx.selectFrom("digifab_test_units").selectAll().where("product_kind", "=", saved.product.kind).where("product_id", "=", saved.product.id).where("serial", "=", intent.serial).executeTakeFirstOrThrow();
  });
 }
+
 export const NewProductionJig = z.object({ asset_id: z.string().uuid().optional(), name: z.string().trim().min(1).max(200), plans: z.array(z.string().uuid()).min(1).max(100), pin_map: z.string().max(16_000).default(""), pins: ProductionJigPins.default([]), maintenance_every: z.number().int().positive().max(10_000_000).default(1000) }).strict();
 export async function saveProductionJig(db: Kysely<DigifabDB>, orgId: string, raw: unknown) {
  const input = NewProductionJig.parse(raw), writer = await platform().entities.getWriter(orgId, "assets:asset");

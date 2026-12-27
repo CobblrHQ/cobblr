@@ -42,6 +42,7 @@ export type Refused = { ok: false; code: string; message: string };
 const refuse = (code: string, message: string): Refused => ({ ok: false, code, message });
 
 const OFF = "Handing a secret over is switched off here. The workspace owner can switch it on under Configuration, Secret hand-off.";
+const ASK_FOR_IT = " You can ask them: platform:request-setting-change with settings secret-recipient, recipient (a name) and public_key (the recipient's X25519 key). They approve it from the notification.";
 const OWNER_ONLY = "Only the workspace owner can do this, signed in yourself.";
 const GONE = "That request is not here any more.";
 
@@ -79,7 +80,7 @@ async function ownerAnswer(orgId: string, userId: string, deps: HandoffDeps): Pr
   return null;
 }
 
-async function proofRefusal(userId: string, proof: Proof, now: Date): Promise<Refused | null> {
+export async function handoffProofRefusal(userId: string, proof: Proof, now: Date): Promise<Refused | null> {
   const user = await meta.selectFrom("users").select("must_reset_password").where("id", "=", userId).executeTakeFirst();
   if (!user || user.must_reset_password) return refuse("set_a_password", "Set your own password first, then try again.");
   const no = await ownProofRefusal({ id: userId, signed_in_at: proof.signedInAt }, proof.password ?? undefined, now);
@@ -98,10 +99,32 @@ async function log(orgId: string, userId: string, action: string, id: string, di
     .catch((err: Error) => console.warn(`[secret-handoff] could not log ${action}: ${err.message}`));
 }
 
+/** What an assistant's ask to add a recipient holds: the exact name and key the
+ *  owner is shown, and whether saying yes also switches the hand-off on. Only
+ *  the owner's answer adds it (assistant-setting-requests.ts). */
+export async function preparedRecipient(
+  orgId: string,
+  input: { recipient?: unknown; public_key?: unknown },
+): Promise<{ ok: true; args: { name: string; public_key: string; fingerprint: string; switch_on: boolean }; subject: string } | Refused> {
+  const name = oneLine(input.recipient, 61);
+  if (!name || name.length > 60) return refuse("name_needed", "Say who is to receive, in recipient: a name of up to 60 characters.");
+  const key = await parseRecipientKey(input.public_key);
+  if (!key.ok) return refuse("bad_key", key.message);
+  const taken = (await meta.selectFrom("secret_recipients").select(["name", "fingerprint"]).where("org_id", "=", orgId).execute()).find((r) => r.name.toLowerCase() === name.toLowerCase());
+  if (taken && taken.fingerprint !== key.fingerprint) return refuse("name_taken", "There is already a recipient with that name and another key. The owner removes it first: a key is never changed in place.");
+  return { ok: true, args: { name, public_key: key.key, fingerprint: key.fingerprint, switch_on: !(await isOn(orgId)) }, subject: `${name.toLowerCase()} ${key.fingerprint}` };
+}
+
+export async function recipientIsThere(orgId: string, args: Record<string, unknown> | null): Promise<boolean> {
+  const name = String(args?.name ?? "").toLowerCase();
+  const rows = await meta.selectFrom("secret_recipients").select(["name", "fingerprint"]).where("org_id", "=", orgId).execute();
+  return (await isOn(orgId)) && rows.some((r) => r.name.toLowerCase() === name && r.fingerprint === args?.fingerprint);
+}
+
 // ── the owner's own settings ─────────────────────────────────────────────
 
 export async function setSwitch(orgId: string, userId: string, on: boolean, proof: Proof, deps: HandoffDeps = realHandoffDeps): Promise<{ ok: true } | Refused> {
-  const no = (await ownerAnswer(orgId, userId, deps)) ?? (on ? await proofRefusal(userId, proof, deps.now()) : null);
+  const no = (await ownerAnswer(orgId, userId, deps)) ?? (on ? await handoffProofRefusal(userId, proof, deps.now()) : null);
   if (no) return no;
   if (on) {
     await meta.insertInto("secret_handoff_switch").values({ org_id: orgId, enabled_by: userId }).onConflict((oc) => oc.column("org_id").doNothing()).execute();
@@ -122,7 +145,7 @@ export async function addRecipient(
   proof: Proof,
   deps: HandoffDeps = realHandoffDeps,
 ): Promise<{ ok: true; id: string; fingerprint: string } | Refused> {
-  const no = (await ownerAnswer(orgId, userId, deps)) ?? (await proofRefusal(userId, proof, deps.now()));
+  const no = (await ownerAnswer(orgId, userId, deps)) ?? (await handoffProofRefusal(userId, proof, deps.now()));
   if (no) return no;
   if (!(await isOn(orgId))) return refuse("switched_off", OFF);
   const name = oneLine(input.name, 61);
@@ -195,7 +218,7 @@ async function askerRefusal(orgId: string, userId: string): Promise<Refused | nu
 
 export async function askForHandoff(asker: Asker, input: { recipient?: unknown; secrets?: unknown; reason?: unknown }, deps: HandoffDeps = realHandoffDeps): Promise<Asked> {
   const { orgId, userId } = asker;
-  if (!(await isOn(orgId))) return refuse("switched_off", OFF);
+  if (!(await isOn(orgId))) return refuse("switched_off", `${OFF}${ASK_FOR_IT}`);
   const no = await askerRefusal(orgId, userId);
   if (no) return no;
   const recipients = await meta.selectFrom("secret_recipients").selectAll().where("org_id", "=", orgId).orderBy("name").execute();
@@ -215,7 +238,7 @@ export async function askForHandoff(asker: Asker, input: { recipient?: unknown; 
   const wanted = oneLine(input.recipient, 60).toLowerCase();
   const to = recipients.find((r) => r.name.toLowerCase() === wanted);
   if (!to) {
-    return refuse("no_recipient", recipients.length ? `Name one of the recipients: ${recipients.map((r) => r.name).join(", ")}.` : "There is no recipient yet. Only the owner can add one, in the app under Configuration, Secret hand-off.");
+    return refuse("no_recipient", recipients.length ? `Name one of the recipients: ${recipients.map((r) => r.name).join(", ")}.` : `There is no recipient yet. The owner adds one under Configuration, Secret hand-off.${ASK_FOR_IT}`);
   }
   const reason = oneLine(input.reason, HANDOFF_REASON_MAX);
   if (!reason) return refuse("reason_needed", "Say why, in reason: the owner reads it before approving.");
@@ -336,7 +359,7 @@ export async function approveHandoff(orgId: string, userId: string, id: string, 
   const now = deps.now();
   const got = await waitingRow(orgId, id, now);
   if (!got.ok) return got;
-  const unproven = await proofRefusal(userId, proof, now);
+  const unproven = await handoffProofRefusal(userId, proof, now);
   if (unproven) return unproven;
   const row = got.row;
   const to = await meta.selectFrom("secret_recipients").selectAll().where("org_id", "=", orgId).where("id", "=", row.recipient_id).executeTakeFirst();

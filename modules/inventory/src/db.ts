@@ -232,6 +232,7 @@ export interface InventoryRecountScansTable {
 }
 
 export interface InventoryDB {
+  inventory_create_receipts: { source: string; fields: unknown; part_id: string };
   inventory_stock_operations: {
     operation_id: string;
     part_id: string;

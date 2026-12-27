@@ -48,6 +48,12 @@ export function BedStrip({ slug, connId, d, canSwitch }: { slug: string; connId:
           <button type="button" onClick={() => parts.mutate("still_there")} disabled={parts.isPending} className="flex-1 text-[11px] rounded border border-line dark:border-slate-600 hover:bg-subtle py-0.5">Part still there</button>
         </div>
       )}
+      {bed.state === "clear" && bed.person_confirmed === false && (
+        <div className="mt-1">
+          <button type="button" onClick={() => mark.mutate()} disabled={mark.isPending} className="w-full text-[11px] rounded border border-line dark:border-slate-600 hover:bg-subtle py-0.5">Mark bed clear</button>
+          <div>Nobody has confirmed this bed yet, so a slicer cannot start a print here.</div>
+        </div>
+      )}
       {bed.state === "printing" && ["idle", "complete", "error"].includes(d.klass) && (
         <div className="mt-1" data-testid="stale-print-clear">
           <button type="button" onClick={() => mark.mutate()} disabled={mark.isPending} className="w-full text-[11px] rounded bg-moss-600 hover:bg-moss-700 disabled:opacity-50 text-white py-0.5">The print has ended: mark bed clear</button>

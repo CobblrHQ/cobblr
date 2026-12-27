@@ -1,4 +1,4 @@
-import { useCloseToOrigin, useNewRecordBarcode, RecordFormModal, PresentationGate, useFaces, NewItemMenu, useStillAsking, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { useCloseToOrigin, useNewRecordBarcode, RecordFormModal, PresentationGate, useFaces, NewItemMenu, useStillAsking, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch, fieldDefaults } from "@cobblr/platform-web";
 // /records — list + detail modal for the records module, the neutral
 // generic-record substrate. Same shape as AssetsPage minus the domain
 // columns: a record carries ONLY the universal base (name, image, notes,
@@ -572,11 +572,15 @@ function NewRecordModal({
     },
   });
 
+  // What this person's role starts a new record with.
+  const kind = instance ? `${instance}:item` : "records:record";
+  const defs = useQuery({ queryKey: ["platform-field-defs", activeSlug, kind, "effective"], queryFn: () => api.listFieldDefs(activeSlug, kind, true), enabled: open });
+
   const create = useMutation({
     mutationFn: () =>
       api.createRecord(activeSlug, {
         name: name.trim(),
-        metadata: barcodeMetadata,
+        metadata: Object.assign(fieldDefaults(defs.data?.items ?? []), barcodeMetadata),
         image_path: barcodeImage || null,
         location_id: locationId,
       }, instance),

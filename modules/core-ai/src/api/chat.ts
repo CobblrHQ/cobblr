@@ -56,11 +56,11 @@ import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { checkedAdd } from "./add-thing-checked.js";
 import { chosenModel, storedModel } from "./model-follows.js";
 import {
-  WORKSPACE_TOOLS,
+  chatToolList,
+  jsonSchemaOf,
   recordCreateRefusal,
   WRITE_TOOLS,
   getTool,
-  jsonSchemaOf,
   resolveCreatePath,
   resolveUpdatePath,
   withKindsTitleField,
@@ -314,31 +314,8 @@ export function toolDefsFor(
   prefs: ChatToolPrefs,
   opts: ToolDefsOpts = {},
 ): Array<{ name: string; description: string; parameters: unknown }> {
-  // Code mode reads, so it follows the read switch; and it goes only to a
-  // model listed for it (script-models.ts).
-  const scripts = opts.scripts && prefs.read_tools ? CODE_MODE_TOOLS.map((t) => ({ name: t.name as string, description: t.description, parameters: jsonSchemaOf(t.params) })) : [];
-  return [...WORKSPACE_TOOLS.filter((t) => !t.sentWhen || !!opts[t.sentWhen])
-    // A module's tools only where the module is on. Not knowing which are on
-    // (the read failed) sends them all: a tool too many costs characters, a
-    // tool hidden costs the person the answer.
-    .filter((t) => !t.module || !opts.modules || opts.modules.has(t.module))
-    // A part's tools only where the part is on: the module list names it `<module>/<part>`.
-    .filter((t) => !t.part || !t.module || !opts.modules || opts.modules.has(`${t.module}/${t.part}`))
-    .filter((t) => (t.consentBy ? true : t.mode === "read" ? prefs.read_tools : prefs.write_mode !== "off"))
-    .map(
-    (t) => ({
-      name: t.name,
-      description:
-        t.mode === "write" && !t.consentBy
-          ? prefs.write_mode === "auto"
-            ? t.name === "invoke_action"
-              ? `${t.description} (An action whose list_actions entry says undoable: true is applied immediately, tracked and undoable. Any other action PROPOSES the change and the user confirms before it runs.)`
-              : `${t.description} (Applied immediately. Every change is tracked and undoable.)`
-            : `${t.description} (This PROPOSES the change. The user confirms before anything runs.)`
-          : t.description,
-      parameters: jsonSchemaOf(t.params),
-    }),
-  ), ...scripts];
+  const scripts = opts.scripts ? CODE_MODE_TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) })) : [];
+  return chatToolList(prefs, opts, scripts);
 }
 
 /** Whether this person's chat is given scripts: every model that could answer

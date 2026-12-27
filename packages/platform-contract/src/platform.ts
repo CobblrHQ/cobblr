@@ -22,6 +22,7 @@ import type { PlatformIntegrations } from "@cobblr/platform-contract/integration
 import type { PlatformLive, PlatformMoney, PlatformOutboundEmail, PlatformPanels, PlatformParts, PlatformResolvables, PlatformVault } from "@cobblr/platform-contract/platform-services";
 import type { PlatformNav, PlatformUnits } from "@cobblr/platform-contract/units-and-nav";
 import type { PlatformNotifications } from "@cobblr/platform-contract/notifications";
+import type { PlatformPrintForms } from "@cobblr/platform-contract/print-form";
 import type { PlatformPlacement } from "@cobblr/platform-contract/placement";
 import type { PlatformScan, PlatformShares } from "@cobblr/platform-contract/scan-and-shares";
 import type { PlatformServices } from "@cobblr/platform-contract/services";
@@ -58,6 +59,8 @@ export interface Platform {
   health: PlatformHealth;
   recurrence: PlatformRecurrence;
   calendar: PlatformCalendar;
+  /** Printed forms a shop can lay out (print-form.ts). */
+  printForms: PlatformPrintForms;
   addresses: PlatformAddresses;
   queue: PlatformQueue;
   exclusive: PlatformExclusive;

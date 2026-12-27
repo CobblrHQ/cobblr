@@ -35,6 +35,7 @@ export async function fetchTransient(
   let lastErr: unknown;
   for (let attempt = 1; attempt <= MAX; attempt++) {
     let waitMs: number | null = null;
+    const sentAt = Date.now();
     try {
       const res = await fetch(url, init);
       const busy = retryBusy && (await saysBusy(res));
@@ -45,12 +46,21 @@ export async function fetchTransient(
     } catch (e) {
       // Network-level failure (ECONNRESET/refused, fetch timeout) → retry.
       lastErr = e;
+      // Asked again and answered, the break would leave no trace, and an api that
+      // drops connections would look healthy (#10030): each one says how it broke.
+      console.warn(`[fetch-transient] ${init?.method ?? "GET"} ${url} broke on attempt ${attempt}/${MAX} after ${Date.now() - sentAt} ms: ${brokenBy(e)}`);
       if (attempt === MAX) throw e;
     }
     // Jittered backoff so 8 forks that collided don't retry in lockstep.
     await new Promise((r) => setTimeout(r, (waitMs ?? attempt * 300) + Math.floor(Math.random() * 200)));
   }
   throw lastErr instanceof Error ? lastErr : new Error("request failed after retries");
+}
+
+/** undici says "fetch failed" of every broken connection; the reason is its cause. */
+function brokenBy(e: unknown): string {
+  const cause = (e as { cause?: { code?: string; message?: string } } | null)?.cause;
+  return [e instanceof Error ? e.message : String(e), cause?.code, cause?.message].filter(Boolean).join(": ");
 }
 
 async function saysBusy(res: Response): Promise<boolean> {

@@ -2,7 +2,6 @@
 // sign-in providers, linked or not (#4492). Linking happens here, signed in,
 // because being signed in is the proof the provider account is yours: a
 // matching email address never links one on its own.
-import { useOwnProof } from "./OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { useEffect } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -22,12 +21,10 @@ export function LinkedSignInsSection() {
     params.delete("linked");
     window.history.replaceState(null, "", `${window.location.pathname}${params.size ? `?${params}` : ""}`);
   }, [toast]);
-  const proof = useOwnProof();
   const link = useMutation({
-    mutationFn: (v: { slug: string; password?: string }) => api.linkOidc(v.slug, v.password),
+    mutationFn: (v: { slug: string }) => api.linkOidc(v.slug),
     onSuccess: (r) => window.location.assign(r.url),
     onError: (e, v) => {
-      if (proof.ask(e, (password) => link.mutate({ slug: v.slug, password }))) return;
       toast.error(errorSentence(e, "Could not start linking."));
     },
   });
@@ -69,7 +66,6 @@ export function LinkedSignInsSection() {
           </li>
         ))}
       </ul>
-      {proof.prompt}
     </div>
   );
 }

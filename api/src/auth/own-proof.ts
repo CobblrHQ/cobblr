@@ -24,6 +24,10 @@ export interface ProofRefusal {
   message: string;
 }
 
+/** A refusal that asks who you are, not one about the thing asked for. */
+export const isProofCode = (code: string | undefined): code is ProofRefusal["code"] =>
+  code === "sign_in_again" || code === "password_needed" || code === "bad_current_password" || code === "too_many_tries";
+
 /** For a route: answers the refusal and returns true when the caller has not
  *  proven themselves (`current_password` in the body, or a recent sign-in). */
 export async function refusedWithoutProof(req: Request, res: Response): Promise<boolean> {

@@ -1,4 +1,5 @@
 import { trueType } from "@cobblr/platform-contract/sniff-type";
+import { opensAsMachineFile } from "@cobblr/platform-contract/machine-file";
 import { PERSONAL_READER_PLACE, readSharedDocument } from "@cobblr/platform-contract/personal-documents";
 import { uploadedFile } from "@cobblr/platform-contract/upload";
 // The one upload door (platform().http.upload, @cobblr/platform-contract/upload).
@@ -25,7 +26,7 @@ import { uploadedFile } from "@cobblr/platform-contract/upload";
 
 import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, mkdirSync } from "node:fs";
-import { open, readFile, readdir, rm, stat } from "node:fs/promises";
+import { open, readFile, readdir, rm, stat, statfs } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -177,6 +178,9 @@ function refusalFor(err: multer.MulterError, req: Req, opts: UploadOptions & { m
   }
 }
 
+/** Bytes of uploads let in and not finished: the disk's free figure does not show what has yet to arrive. */
+let arriving = 0;
+
 /** The door: one file, streamed to disk, its limit applied as it arrives,
  *  every refusal answered and logged the same way, nothing left behind. */
 export function uploadMiddleware(options: UploadOptions): UploadMiddleware {
@@ -204,12 +208,12 @@ export function uploadMiddleware(options: UploadOptions): UploadMiddleware {
     rs.once("close", () => {
       for (const p of rq[TEMP_PATHS] ?? []) void rm(p, { force: true });
     });
-    parse(rq, rs, ((err?: unknown) => {
+    const read = () => parse(rq, rs, ((err?: unknown) => {
       if (!err) {
         const parsedAt = performance.now();
         const file = uploadedFile(rq);
         const orgId = rq.tenant?.org?.id;
-        if (!file || opts.personalDocument || !orgId) return next();
+        if (!file || opts.personalDocument || opts.machineFile || !orgId) return next();
         (async () => {
           const handle = await open(file.path, "r");
           const head = Buffer.alloc(4096);
@@ -217,6 +221,7 @@ export function uploadMiddleware(options: UploadOptions): UploadMiddleware {
           try { length = (await handle.read(head, 0, head.length, 0)).bytesRead; } finally { await handle.close(); }
           const mime = trueType(head.subarray(0, length), file.mimetype);
           if (!/^(?:image\/|application\/pdf|text\/)/.test(mime)) return next();
+          if (file.size > 25 * 1024 * 1024 && mime.startsWith("text/") && opensAsMachineFile(file.originalname, head.subarray(0, length))) return next();
           if (file.size > 25 * 1024 * 1024 && mime !== "application/pdf") {
             rs.status(409).json({ error: { code: "personal_document", message: `This document is too large to check privately here. Keep your copy and use a PDF or photo under 25 MB with ${PERSONAL_READER_PLACE}.` } });
             return;
@@ -250,6 +255,22 @@ export function uploadMiddleware(options: UploadOptions): UploadMiddleware {
       }
       next(err);
     }) as NextFunction);
+    if (opts.leaveFree === undefined) return read();
+    // Asked before a byte is read. An upload that does not say its size is taken at the route's largest.
+    const coming = declaredSize(rq) || routeCap || UPLOAD_CEILING_BYTES;
+    const dir = uploadTempDir();
+    mkdirSync(dir, { recursive: true });
+    // A disk that cannot be asked refuses nothing: the write itself says when it is full.
+    statfs(dir).then((s) => {
+      // Checked and taken in one step, so two uploads cannot both be given the same room.
+      if (s.bavail * s.bsize - arriving - coming >= opts.leaveFree!) {
+        arriving += coming;
+        rs.once("close", () => { arriving -= coming; });
+        return read();
+      }
+      const message = "The server does not have room on its disk for this upload. Free some space and send it again.";
+      rs.status(507).json({ error: { code: "no_room", message } });
+    }, () => read()).catch(next);
   };
 }
 

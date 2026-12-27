@@ -6,7 +6,6 @@
 // ONCE. We render it in a "copy this and hand it off" card the
 // admin can leave open until they've shared it.
 
-import { useOwnProof } from "../components/OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,11 +48,9 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
     queryFn: () => api.listPermissionMatrix(activeSlug),
   });
 
-  const proof = useOwnProof();
   const create = useMutation({
-    mutationFn: (current_password?: string) =>
+    mutationFn: () =>
       api.adminCreateUser(activeSlug, {
-        current_password,
         ...(emailInput.trim() ? { email: emailInput.trim() } : {}),
         ...(usernameInput.trim() ? { username: usernameInput.trim() } : {}),
         display_name: nameInput.trim(),
@@ -74,13 +71,12 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       setOpen(false);
     },
     onError: (e: unknown) => {
-      if (proof.ask(e, (password) => create.mutate(password))) return;
       toast.error(errorSentence(e, "Couldn't create"));
     },
   });
 
   const regen = useMutation({
-    mutationFn: (v: { user_id: string; password?: string }) => api.adminRegenPassword(activeSlug, v.user_id, v.password),
+    mutationFn: (v: { user_id: string }) => api.adminRegenPassword(activeSlug, v.user_id),
     onSuccess: (res, { user_id }) => {
       const m = (members.data?.members ?? []).find((x) => x.id === user_id);
       setTempPassword({
@@ -92,7 +88,6 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       toast.success("Temp password generated.");
     },
     onError: (e: unknown, v) => {
-      if (proof.ask(e, (password) => regen.mutate({ user_id: v.user_id, password }))) return;
       toast.error(errorSentence(e, "Couldn't reset"));
     },
   });
@@ -275,7 +270,6 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
         </form>
       </Modal>
 
-      {proof.prompt}
 
       <Modal
         open={!!tempPassword}

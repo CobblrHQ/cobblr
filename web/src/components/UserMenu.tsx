@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import { Link, NavLink } from "react-router-dom";
 import { discordConnectable } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";
-import { ArrowRight, Bell, Cable, CalendarDays, ChevronDown, ChevronRight, Settings, LogOut, MessageSquare, Rocket, Sparkles, Moon, Server, ShieldCheck, SlidersHorizontal, Sun, UserCog, Compass, DoorOpen, Package, Lock } from "lucide-react";
+import { ArrowRight, Bell, ListChecks, Cable, CalendarDays, ChevronDown, ChevronRight, Settings, LogOut, MessageSquare, Rocket, Sparkles, Moon, Server, ShieldCheck, SlidersHorizontal, Sun, UserCog, Compass, DoorOpen, Package, Lock } from "lucide-react";
 import { startTour } from "../tour/useTour";
 import { useAuth } from "../auth/AuthContext";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
@@ -50,6 +50,20 @@ export function NotificationsMenuRow({ itemCls, onNavigate }: { itemCls: string;
           {verified ? "Discord on" : "Discord off"}
         </span>
       )}
+    </Link>
+  );
+}
+
+/** What assistants are waiting on this person for, only while something waits:
+ *  a notice missed on the phone still has a way in from every page. */
+export function ApprovalsMenuRow({ slug, itemCls, onNavigate }: { slug: string | null; itemCls: string; onNavigate: () => void }) {
+  const waiting = useQuery({ queryKey: ["assistant-approvals", slug], queryFn: () => api.listAssistantApprovals(slug!), enabled: !!slug, staleTime: 30_000 });
+  const count = waiting.data?.items.length ?? 0;
+  if (!count) return null;
+  return (
+    <Link to="/approvals" onClick={onNavigate} className={itemCls} role="menuitem">
+      <ListChecks size={14} className="text-faint dark:text-slate-400" /> Approvals
+      <span className="ml-auto text-[11px] font-medium text-accent">{count} waiting</span>
     </Link>
   );
 }
@@ -158,6 +172,44 @@ export function UserMenu({ themed, inline = false }: { themed: boolean; inline?:
   const itemCls =
     "w-full flex items-center gap-2 px-3 py-2 text-sm text-content dark:text-slate-200 hover:bg-subtle dark:hover:bg-slate-700/60 transition";
 
+  const personalActions = <>
+          {!themed && !inline && (
+            <button
+              onClick={() => {
+                toggle();
+                setOpen(false);
+              }}
+              className={itemCls}
+              role="menuitem"
+            >
+              {theme === "dark" ? (
+                <Sun size={14} className="text-faint dark:text-slate-400" />
+              ) : (
+                <Moon size={14} className="text-faint dark:text-slate-400" />
+              )}
+              {theme === "dark" ? "Light mode" : "Dark mode"}
+            </button>
+          )}
+          <button
+            onClick={() => {
+              setOpen(false);
+              void logout();
+            }}
+            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-content dark:text-slate-200 hover:bg-ember-50 hover:text-ember-600 dark:hover:bg-ember-500/10 transition"
+            role="menuitem"
+          >
+            <LogOut size={14} className="text-faint dark:text-slate-400" /> Sign out
+          </button>
+  </>;
+
+  if (activeOrg?.role === "viewer") return <div className="relative">
+    <button ref={btnRef} type="button" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(v => !v)} className={itemCls}>Your account</button>
+    {open && pos && createPortal(<PopoverLayer ref={menuRef} role="menu" style={pos} className="z-[100] rounded-lg border border-line bg-surface p-2">
+      <Link to="/me" role="menuitem" className={itemCls} onClick={() => setOpen(false)}>Your account</Link>
+      {personalActions}
+    </PopoverLayer>, document.body)}
+  </div>;
+
   // Sidebar accordion (the author's "no dropdowns in the sidebar" rule): the menu
   // body renders IN-FLOW above the account row — no portal, no clipping, no
   // off-screen math. The popover path is untouched for the top bar.
@@ -199,6 +251,7 @@ export function UserMenu({ themed, inline = false }: { themed: boolean; inline?:
             <UserCog size={14} className="text-faint dark:text-slate-400" /> Your account
           </Link>
           <NotificationsMenuRow itemCls={itemCls} onNavigate={() => setOpen(false)} />
+          <ApprovalsMenuRow slug={activeSlug} itemCls={itemCls} onNavigate={() => setOpen(false)} />
           <Link to="/me/feedback" onClick={() => setOpen(false)} className={itemCls} role="menuitem">
             <MessageSquare size={14} className="text-faint dark:text-slate-400" /> Your feedback
           </Link>
@@ -320,33 +373,7 @@ export function UserMenu({ themed, inline = false }: { themed: boolean; inline?:
           )}
 
           <div className="my-1 border-t border-line dark:border-slate-700" />
-          {!themed && !inline && (
-            <button
-              onClick={() => {
-                toggle();
-                setOpen(false);
-              }}
-              className={itemCls}
-              role="menuitem"
-            >
-              {theme === "dark" ? (
-                <Sun size={14} className="text-faint dark:text-slate-400" />
-              ) : (
-                <Moon size={14} className="text-faint dark:text-slate-400" />
-              )}
-              {theme === "dark" ? "Light mode" : "Dark mode"}
-            </button>
-          )}
-          <button
-            onClick={() => {
-              setOpen(false);
-              void logout();
-            }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-content dark:text-slate-200 hover:bg-ember-50 hover:text-ember-600 dark:hover:bg-ember-500/10 transition"
-            role="menuitem"
-          >
-            <LogOut size={14} className="text-faint dark:text-slate-400" /> Sign out
-          </button>
+          {personalActions}
           </PopoverLayer>,
           document.body,
         )}
@@ -460,6 +487,7 @@ export function UserMenu({ themed, inline = false }: { themed: boolean; inline?:
             <UserCog size={14} className="text-faint dark:text-slate-400" /> Your account
           </Link>
           <NotificationsMenuRow itemCls={itemCls} onNavigate={() => setOpen(false)} />
+          <ApprovalsMenuRow slug={activeSlug} itemCls={itemCls} onNavigate={() => setOpen(false)} />
           <Link to="/me/feedback" onClick={() => setOpen(false)} className={itemCls} role="menuitem">
             <MessageSquare size={14} className="text-faint dark:text-slate-400" /> Your feedback
           </Link>
@@ -581,33 +609,7 @@ export function UserMenu({ themed, inline = false }: { themed: boolean; inline?:
           )}
 
           <div className="my-1 border-t border-line dark:border-slate-700" />
-          {!themed && !inline && (
-            <button
-              onClick={() => {
-                toggle();
-                setOpen(false);
-              }}
-              className={itemCls}
-              role="menuitem"
-            >
-              {theme === "dark" ? (
-                <Sun size={14} className="text-faint dark:text-slate-400" />
-              ) : (
-                <Moon size={14} className="text-faint dark:text-slate-400" />
-              )}
-              {theme === "dark" ? "Light mode" : "Dark mode"}
-            </button>
-          )}
-          <button
-            onClick={() => {
-              setOpen(false);
-              void logout();
-            }}
-            className="w-full flex items-center gap-2 px-3 py-2 text-sm text-content dark:text-slate-200 hover:bg-ember-50 hover:text-ember-600 dark:hover:bg-ember-500/10 transition"
-            role="menuitem"
-          >
-            <LogOut size={14} className="text-faint dark:text-slate-400" /> Sign out
-          </button>
+          {personalActions}
         </PopoverLayer>,
         document.body,
       )}

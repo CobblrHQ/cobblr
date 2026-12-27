@@ -13,15 +13,17 @@ import { getEntityWriterFor, lookup } from "./entities.js";
 import { resolveFieldDefsForKind } from "./field-defs.js";
 
 async function usageFields(orgId: string, kind: string): Promise<EntityCounterDef[]> {
-  const defs = await resolveFieldDefsForKind(orgId, kind).catch(() => []);
+  const defs = await resolveFieldDefsForKind(orgId, kind);
   return defs
     .filter((d) => d.field_role === "usage" && d.type === "number")
     .map((d) => ({ key: d.name, label: d.display_label.toLowerCase() }));
 }
 
-/** The counters a kind keeps: the module's own first, then its usage fields. */
+/** The counters a kind keeps: the module's own first, then its usage fields. A
+ *  read that fails throws: a door that refuses an unknown counter would take an
+ *  empty answer for "it keeps none". */
 export async function countersFor(orgId: string, kind: string): Promise<EntityCounterDef[]> {
-  const w = await getEntityWriterFor(orgId, kind).catch(() => null);
+  const w = await getEntityWriterFor(orgId, kind);
   const own = [...(w?.counters?.defs ?? [])];
   const seen = new Set(own.map((d) => d.key));
   return [...own, ...(await usageFields(orgId, kind)).filter((d) => !seen.has(d.key))];
@@ -36,7 +38,7 @@ const num = (v: unknown): number | null => {
 export async function readCounters(orgId: string, kind: string, id: string): Promise<Record<string, number | null>> {
   const w = await getEntityWriterFor(orgId, kind).catch(() => null);
   const own = w?.counters ? await w.counters.read(orgId, id).catch(() => ({}) as Record<string, number | null>) : {};
-  const fields = await usageFields(orgId, kind);
+  const fields = await usageFields(orgId, kind).catch(() => []);
   if (fields.length === 0) return own;
   const rec = await lookup(orgId, kind, id).catch(() => null);
   const values = (rec?.fields ?? {}) as Record<string, unknown>;

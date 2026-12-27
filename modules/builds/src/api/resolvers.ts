@@ -6,9 +6,18 @@ import { registerRowHistoryWriter, columnSet, countOf } from "@cobblr/platform-c
 import { sql, type Kysely } from "kysely";
 import { platform, type ResolvedEntity, textSearchWhere } from "@cobblr/platform-contract";
 import type { BuildsDB } from "../db.js";
+import type { AssemblyOrder } from "./assembly-orders.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 let registered = false;
+
+/** The transfer this order's finish stands for: while it is under way, and once
+ *  it is done, so a repeat of the same transfer is answered, not refused. */
+export function finishProof(id: string, a: AssemblyOrder): Record<string, unknown> | null {
+  if (a.finish_intent) return { ...a.finish_intent };
+  if (!a.finished || !a.placement) return null;
+  return { source_id: id, input_kind: a.placement.output_kind, input_id: a.placement.output_id, output_kind: a.finished.output_kind, output_id: a.finished.output_id, accepted: a.finished.accepted };
+}
 
 export function registerBuildsResolvers(): void {
   if (registered) return;
@@ -17,7 +26,7 @@ export function registerBuildsResolvers(): void {
   platform().entities.registerResolver("builds:work-order", async (orgId, id) => {
     const db = await platform().tenants.getDb(orgId) as Kysely<BuildsDB>;
     const row = await db.selectFrom("builds_planned").selectAll().where("id", "=", id).executeTakeFirst();
-    return row?.assembly ? { kind: "builds:work-order", id: row.id, title: countOf(Number(row.qty), "board"), detailUrl: `/builds/${row.build_id}?order=${row.id}`, fields: { name: countOf(Number(row.qty), "board"), state: row.assembly.state, assembly_finish_proof: row.assembly.finish_intent ?? null, assembly_kit_proof: { reserve: row.assembly.state === "draft" ? row.assembly.kit_plan ?? null : null, release: row.assembly.state === "cancelled", consume: row.assembly.consume_intent ?? null } } } : null;
+    return row?.assembly ? { kind: "builds:work-order", id: row.id, title: countOf(Number(row.qty), "board"), detailUrl: `/builds/${row.build_id}?order=${row.id}`, fields: { name: countOf(Number(row.qty), "board"), state: row.assembly.state, assembly_finish_proof: finishProof(row.id, row.assembly), assembly_kit_proof: { reserve: row.assembly.state === "draft" && row.assembly.kit_intent === "kit" ? row.assembly.kit_plan ?? null : null, release: row.assembly.kit_intent === "cancel" || row.assembly.state === "cancelled", consume: row.assembly.consume_intent ?? null } } } : null;
   });
   platform().entities.registerResolver("builds:inspection", async (orgId, id) => {
     const db = await platform().tenants.getDb(orgId) as Kysely<BuildsDB>;

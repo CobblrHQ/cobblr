@@ -4,7 +4,7 @@
 // another does not is there on purpose or not at all: ONE_DOOR_TOOLS is the
 // purpose, said once.
 import { readFileSync } from "node:fs";
-import { hostedToolList, WORKSPACE_TOOLS } from "../../packages/workspace-tools/src/index.js";
+import { chatToolList, hostedToolList, WORKSPACE_TOOLS } from "../../packages/workspace-tools/src/index.js";
 
 export type Door = "chat" | "hosted" | "stdio";
 export const DOORS: readonly Door[] = ["chat", "hosted", "stdio"];
@@ -12,7 +12,7 @@ export const DOORS: readonly Door[] = ["chat", "hosted", "stdio"];
 const CHAT = "modules/core-ai/src/api/chat.ts";
 const HOSTED = "api/src/platform/hosted-mcp.ts";
 const STDIO = "packages/mcp-server/src/tools.ts";
-const CODE_MODE = "packages/code-mode/src/tools.ts";
+const CODE_MODE = "packages/code-mode/src/tool-words.ts";
 
 const AUTHORING = "building a bundle by hand in a coding session on the person's own machine; in the app the Build screen and Cobb's build card do this job, and the hosted endpoint is for using a workspace, not writing for it";
 const DRIVING = "moves a window the person has open, from an assistant on their own machine; Cobb is already in that window and has take_user_to, and a remote assistant is not beside the screen";
@@ -59,8 +59,8 @@ const byHand = (src: string): string[] => [...src.matchAll(/\bname:\s*["'`]([a-z
 const dropped = (src: string): string[] => [...src.matchAll(/\bname\s*!==\s*["'`]([a-z][a-z0-9_]+)["'`]/g)].map((m) => bare(m[1]!));
 
 export function codeModeNames(read: ReadFile = readFromTree): string[] {
-  const names = byHand(block(read(CODE_MODE), /^export const CODE_MODE_TOOLS\b/m, CODE_MODE));
-  if (names.length === 0) throw new Error(`${CODE_MODE}: no tool found in CODE_MODE_TOOLS`);
+  const names = byHand(block(read(CODE_MODE), /^export const CODE_MODE_TOOL_WORDS\b/m, CODE_MODE));
+  if (names.length === 0) throw new Error(`${CODE_MODE}: no tool found in CODE_MODE_TOOL_WORDS`);
   return names;
 }
 
@@ -76,7 +76,8 @@ export function toolsAt(door: Door, read: ReadFile = readFromTree): Set<string> 
   }
   if (door === "chat") {
     const list = block(read(CHAT), /^export function toolDefsFor\b/m, CHAT);
-    return new Set([...(/\bWORKSPACE_TOOLS\b/.test(list) ? registry : []), ...(/\bCODE_MODE_TOOLS\b/.test(list) ? code : []), ...byHand(list)].filter((n) => !dropped(list).includes(n)));
+    const from = /\bchatToolList\(/.test(list) ? chatToolList({ read_tools: true, write_mode: "ask" }, { services: true, "scan-stations": true, modules: null }).map((t) => t.name) : [];
+    return new Set([...from, ...(/\bCODE_MODE_TOOLS\b/.test(list) ? code : []), ...byHand(list)].filter((n) => !dropped(list).includes(n)));
   }
   const src = read(STDIO);
   const own = [...src.matchAll(/\bregisterTool\(\s*["'`](cobblr_[a-z0-9_]+)["'`]/g)].map((m) => bare(m[1]!));

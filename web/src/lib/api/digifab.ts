@@ -163,7 +163,7 @@ export interface DigifabHistory {
   currency?: string;
   /** One row per printer: its connection and that manager's device id, since names repeat across connections. */
   by_device: { name: string; connection_id?: string | null; device_id?: string | null; connection?: string | null; total: number; completed: number; failed: number; good?: number; scrapped?: number; unjudged?: number; success?: number | null; filament_g: number; cost?: number | null; unpriced?: number }[];
-  recent: { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label?: string | null; cover?: string | null; device: string; connection_id?: string | null; device_id?: string | null; status: string; outcome?: "good" | "scrap" | null; good_qty?: number | null; scrap_qty?: number | null; filament_g: number | null; cost?: number | null; cost_currency?: string | null; at: string; duration_s?: number; timelapse?: DigifabTimelapse | null }[];
+  recent: { id: string; file_ref: string; metadata?: Record<string, unknown>; sub_label?: string | null; cover?: string | null; device: string; connection_id?: string | null; device_id?: string | null; status: string; outcome?: "good" | "scrap" | null; good_qty?: number | null; scrap_qty?: number | null; filament_g: number | null; cost?: number | null; cost_currency?: string | null; at: string; duration_s?: number; timelapse?: DigifabTimelapse | null; task_id?: string; makerworld?: { design_id: string; url: string; title: string | null; cover: string | null; record_id: string | null } }[];
 }
 
 export interface DigifabLibraryItem {
@@ -178,6 +178,8 @@ export interface DigifabLibraryItem {
   /** Slicer metadata parsed at upload: est time / material / layer / ppp. */
   metadata?: {
     laser_material?: LaserMaterialTag;
+    /** Sent from a slicer (#10068): by whom and when. */
+    sent_from?: { by: string; by_name: string | null; at: string };
     laser_layout?: LaserJobLayout; cutter_plan?: boolean; mirrored?: boolean; mirror_label?: string;
     resin_ml?: number;
     layers?: number;
@@ -394,6 +396,7 @@ export interface DigifabBed {
   sub_status: string | null;
   confirmed_by: "person" | "camera" | "person_via_assistant" | null;
   confirmed_via: string | null;
+  person_confirmed?: boolean;
   pictures: string[];
   since: string | null;
   removal_enabled: boolean;
@@ -460,6 +463,15 @@ export interface DigifabDriver {
   spec: Record<string, unknown>;
   enabled: boolean;
   created_at: string;
+}
+
+/** The card "Print from your slicer" (#10068): never a key. */
+export interface SlicerSetup {
+  target: string;
+  path: string;
+  address: string | null;
+  steps: string[];
+  last_upload: { at: string; name: string; outcome: string; reason: string | null } | null;
 }
 
 /** What a slicer needs to know about a printer (Services §14.3). */
@@ -1034,6 +1046,14 @@ export const digifabApi = {
     ),
   revokeEdgeShare: (slug: string, id: string) =>
     request<{ ok: boolean }>("POST", `/orgs/${slug}/modules/digifab/edge-shares/${id}/revoke`, {}),
+  keepDigifabModel: (slug: string, body: { connection_id: string; task_id: string }) =>
+    request<{ ok: true; record_id: string; created: boolean; design_id: string; file: "kept" | "already" | "none"; why_no_file?: string }>("POST", `/orgs/${slug}/modules/digifab/models/keep`, body),
+  getDigifabModelNeeds: (slug: string, recordId: string) =>
+    request<{ has_stash: boolean; files: Array<{ file_id: string; filename: string }>; needs: Array<{ slot: number; material: string; color: string; grams: number; status: "have" | "short" | "none"; type: { id: string; name: string; grams_left: number } | null; short_by: number }> }>("GET", `/orgs/${slug}/modules/digifab/models/${encodeURIComponent(recordId)}/needs`),
+  addDigifabModelShopping: (slug: string, recordId: string) =>
+    request<{ ok: true; added: Array<{ slot: number; title: string; qty: string }>; covered: number; withdrawn: number }>("POST", `/orgs/${slug}/modules/digifab/models/${encodeURIComponent(recordId)}/shopping`, {}),
+  getDigifabModelPrints: (slug: string, recordId: string) =>
+    request<{ design_id: string | null; total_grams: number; prints: Array<{ task_id: string; at: string | null; printer: string | null; grams: number | null; status: number | null }> }>("GET", `/orgs/${slug}/modules/digifab/models/${encodeURIComponent(recordId)}/prints`),
   getDigifabHistory: (slug: string, days = 30) =>
     request<DigifabHistory>("GET", `/orgs/${slug}/modules/digifab/history?days=${days}`),
   // ── Every printer's camera, found and watched (#9891) ──────────────────────
@@ -1117,6 +1137,8 @@ export const digifabApi = {
     request<DigifabDriver>("POST", `/orgs/${slug}/modules/digifab/drivers`, manifest as object),
   deleteDigifabDriver: (slug: string, key: string) =>
     request<void>("DELETE", `/orgs/${slug}/modules/digifab/drivers/${encodeURIComponent(key)}`),
+  getSlicerSetup: (slug: string, target: string) =>
+    request<SlicerSetup>("GET", `/orgs/${slug}/modules/digifab/slicer-setup/${encodeURIComponent(target)}`),
   getPrintingProfile: (slug: string, machineId: string) =>
     request<{ machine_id: string; profile: PrintingProfile; filament_types: Array<{ id: string; name: string | null }>; updated_at: string | null }>(
       "GET",

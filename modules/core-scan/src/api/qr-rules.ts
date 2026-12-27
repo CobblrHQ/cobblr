@@ -202,12 +202,16 @@ qrRulesRouter.post(
   "/qr-rules/reorder",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin")) return;
-    const parsed = z.object({ ids: z.array(z.string().uuid()).max(500) }).safeParse(req.body);
+    const parsed = z.object({ ids: z.array(z.string().uuid()).max(500).refine((ids) => new Set(ids).size === ids.length, "A rule can only be in the order once.") }).safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
     const db = tenantDb(req);
-    await db.transaction().execute(async (tx) => {
+    const { ids } = parsed.data;
+    const stray = await db.transaction().execute(async (tx) => {
+      const here = new Set(ids.length ? (await tx.selectFrom("core_scan_qr_rules").select("id").where("id", "in", ids).forUpdate().execute()).map((r) => r.id) : []);
+      const unknown = ids.filter((id) => !here.has(id));
+      if (unknown.length > 0) return unknown;
       let pos = 0;
-      for (const id of parsed.data.ids) {
+      for (const id of ids) {
         await tx
           .updateTable("core_scan_qr_rules")
           .set({ position: pos, updated_at: sql`now()` } as never)
@@ -215,7 +219,12 @@ qrRulesRouter.post(
           .execute();
         pos += 1;
       }
+      return [];
     });
+    if (stray.length > 0) {
+      res.status(400).json({ error: { code: "unknown_rule", message: `Nothing was reordered: no rule here has the id ${stray.join(", ")}. Reload and try again.`, details: { stray } } });
+      return;
+    }
     res.json({ ok: true });
   }),
 );

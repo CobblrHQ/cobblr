@@ -156,7 +156,11 @@ export function registerListActionHandlers(): void {
     if (!id) return { ok: false, error: "say which item" };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<ListsDB>;
     const res = await platform().deletedRecords.capture(ctx.orgId, "lists:item", id, () => db.deleteFrom("lists_items").where("id", "=", id).where("checked", "=", false).executeTakeFirst());
-    return { ok: true, removed: Number(res.numDeletedRows ?? 0n) };
+    const removed = Number(res.numDeletedRows ?? 0n);
+    if (!removed && await db.selectFrom("lists_items").select("id").where("id", "=", id).executeTakeFirst()) {
+      return { ok: false, error: "A bought item stays on the list." };
+    }
+    return { ok: true, removed };
   });
 
   // A typed line that names a record is pointed at it by that record's module.

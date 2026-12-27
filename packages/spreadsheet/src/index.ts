@@ -1,6 +1,8 @@
 // The one spreadsheet library, for the two places that need it: reading a
 // workbook somebody brings (core-import) and writing a report as .xlsx
-// (core-views). Server only: nothing the browser loads imports this file.
+// (core-views). Server only: nothing the browser loads imports this file. A
+// package of its own because the library comes from a URL, not the registry: a
+// published package that names it cannot be installed (#9756).
 
 import * as XLSX from "xlsx";
 

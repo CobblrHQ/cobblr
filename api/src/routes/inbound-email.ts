@@ -18,6 +18,7 @@
 // (see inbound-archive.ts + the reprocess routes below).
 
 import { ingestOrderEmail, orderEmailToken } from "../platform/order-email.js";
+import { noteIfMailRefused } from "../platform/refused-mail.js";
 import { Router } from "express";
 import { readFile } from "node:fs/promises";
 import { uploadedFile } from "@cobblr/platform-contract/upload";
@@ -129,6 +130,7 @@ inboundEmailRouter.post("/inbound-email", async (req, res, next) => {
     // leaves the message replayable rather than gone.
     const archiveId = await archiveInboundEmail(payload);
     const result = await dispatchInbound(payload);
+    noteIfMailRefused(result);
     if (archiveId) await recordInboundOutcome(archiveId, result.record);
 
     res.status(result.status).json(archiveId ? { archive_id: archiveId, ...result.body } : result.body);

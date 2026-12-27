@@ -13,8 +13,8 @@
 // ESCORT_DESTINATIONS at load time, so a text scan would under-count it.
 //
 //   npx tsx scripts/lint-tool-descriptions.ts
-import { WORKSPACE_TOOLS, jsonSchemaOf } from "../packages/workspace-tools/src/index.js";
-import { hostedOutsideRegistry, stdioOwnToolCalls, stdioOwnTools } from "./lib/served-tools.ts";
+import { WORKSPACE_TOOLS } from "../packages/workspace-tools/src/index.js";
+import { charsOf, largestTools, overBudget, readServerSources, registryChars, servedLists, toolsNoListHolds, type Door, type DoorBudget } from "./lib/served-tools.ts";
 
 const MAX_DESCRIPTION_CHARS = 1000;
 // Raised from 17,000 to 17,300 on 2026-09-28 for things_of_person (300 chars,
@@ -47,16 +47,23 @@ const MAX_CONDITIONAL_SCHEMA_CHARS = 2_350;
 // floor's reads for a workspace with no laser, and sat 51 chars under its
 // budget, so the next module tool anywhere turned an unrelated PR red.
 const MAX_MODULE_SCHEMA_CHARS = 4_000;
-// The tools a server sends that are not in WORKSPACE_TOOLS (#9933). The hosted
-// endpoint sends cobblr_list_workspaces, cobblr_run and cobblr_types (2,109
-// characters, the two of code mode among them) on every turn of a connected
-// assistant; they escaped the budget above, so it read as the whole of what a
-// turn costs while it was part. The stdio server's own tools (authoring and
-// driving, 4,843 characters of name and description, parameters not counted)
-// are sent on every turn of a local assistant. Each set has a budget, and a
-// tool added to either server is in a count with no change here.
-const MAX_HOSTED_OUTSIDE_REGISTRY_CHARS = 2_200;
-const MAX_STDIO_OWN_CHARS = 5_000;
+// What each server sends beyond the registry's own words (#9933), so that with
+// the budgets above every character of every served list is under one. (Written
+// as jsonSchemaOf writes it: the stdio server's MCP library adds a $schema line
+// and length limits of its own to each tool, which are not counted.)
+//
+// beside includes code mode at every door, including chats whose models can
+// run scripts. Main added progress instructions after the original snapshot:
+// allow 3,000 characters for those tools (and the hosted workspace list), and
+// 14,000 for stdio's authoring, driving and script tools. CI prints the actual
+// sizes; these caps leave room for the newer progress instructions without
+// relaxing the registry's own caps or the repeated per-tool additions.
+const SERVED_BUDGETS: Record<Door, DoorBudget> = {
+  "chat on Ask": { beside: 3_000, addedToRead: 0, addedToWrite: 68 },
+  "chat on Auto": { beside: 3_000, addedToRead: 0, addedToWrite: 178 },
+  "hosted MCP": { beside: 3_000, addedToRead: 142, addedToWrite: 407 },
+  "stdio MCP": { beside: 14_000, addedToRead: 133, addedToWrite: 398 },
+};
 
 let bad = 0;
 let total = 0;
@@ -64,12 +71,12 @@ let conditional = 0;
 const perModule = new Map<string, number>();
 const everyTurn: Array<{ name: string; chars: number }> = [];
 for (const t of WORKSPACE_TOOLS) {
-  const schema = JSON.stringify({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) });
-  if (t.module) perModule.set(t.module, (perModule.get(t.module) ?? 0) + schema.length);
-  else if (t.sentWhen) conditional += schema.length;
+  const chars = registryChars(t);
+  if (t.module) perModule.set(t.module, (perModule.get(t.module) ?? 0) + chars);
+  else if (t.sentWhen) conditional += chars;
   else {
-    total += schema.length;
-    everyTurn.push({ name: t.name, chars: schema.length });
+    total += chars;
+    everyTurn.push({ name: t.name, chars });
   }
   if (t.description.length > MAX_DESCRIPTION_CHARS) {
     bad += 1;
@@ -94,30 +101,27 @@ if (conditional > MAX_CONDITIONAL_SCHEMA_CHARS) {
   bad += 1;
   console.error(`  ✗ the tool schemas sent only when they apply total ${conditional} chars (budget ${MAX_CONDITIONAL_SCHEMA_CHARS}).`);
 }
-const hostedOutside = hostedOutsideRegistry();
-const hostedOutsideChars = hostedOutside.reduce((n, t) => n + t.chars, 0);
-const stdioOwn = stdioOwnTools();
-const stdioOwnChars = stdioOwn.reduce((n, t) => n + t.chars, 0);
-if (stdioOwn.length !== stdioOwnToolCalls()) {
-  bad += 1;
-  console.error(`  ✗ the stdio server registers ${stdioOwnToolCalls()} tools of its own and this lint read ${stdioOwn.length}: its reader (scripts/lib/served-tools.ts) no longer matches how a tool is written there, so some are uncounted.`);
-}
-for (const t of [...hostedOutside, ...stdioOwn]) {
-  if (t.description.length > MAX_DESCRIPTION_CHARS) {
-    bad += 1;
-    console.error(`  ✗ ${t.name} (${t.door}): description is ${t.description.length} chars (cap ${MAX_DESCRIPTION_CHARS}). Keep the sentence a model needs to choose and call it; move the why into a comment above it.`);
+const lists = servedLists();
+for (const { door, tools } of lists) {
+  for (const t of tools) {
+    if (t.mode === null && t.description.length > MAX_DESCRIPTION_CHARS) {
+      bad += 1;
+      console.error(`  ✗ ${t.name} (${door}): description is ${t.description.length} chars (cap ${MAX_DESCRIPTION_CHARS}). Keep the sentence a model needs to choose and call it; move the why into a comment above it.`);
+    }
   }
 }
-if (hostedOutsideChars > MAX_HOSTED_OUTSIDE_REGISTRY_CHARS) {
+for (const fault of [...overBudget(lists, SERVED_BUDGETS), ...toolsNoListHolds(readServerSources())]) {
   bad += 1;
-  console.error(`  ✗ the hosted endpoint's tools outside the registry total ${hostedOutsideChars} chars (budget ${MAX_HOSTED_OUTSIDE_REGISTRY_CHARS}): ${hostedOutside.map((t) => `${t.name} ${t.chars}`).join(", ")}.`);
+  console.error(`  ✗ ${fault}`);
 }
-if (stdioOwnChars > MAX_STDIO_OWN_CHARS) {
-  bad += 1;
-  console.error(`  ✗ the stdio server's own tools total ${stdioOwnChars} chars (budget ${MAX_STDIO_OWN_CHARS}).`);
-}
+
+console.log("  What a turn sends, each list at its longest (every module on, a token with no limits):");
+for (const list of lists) console.log(`  ${String(charsOf(list)).padStart(8)} chars  ${String(list.tools.length).padStart(3)} tools  ${list.door}`);
+console.log("  The ten largest tools:");
+for (const t of largestTools(lists)) console.log(`  ${String(t.chars).padStart(8)} chars  ${t.name} (${t.door})`);
+
 if (bad) {
   console.error(`lint:tool-descriptions FAILED (${bad})`);
   process.exit(1);
 }
-console.log(`✓ tool-descriptions: ${WORKSPACE_TOOLS.length} tools, ${total} schema chars every turn + ${conditional} when they apply + ${[...perModule].map(([m, c]) => `${c} for ${m}`).join(", ")} where on, longest description ${Math.max(...WORKSPACE_TOOLS.map((t) => t.description.length))}; outside the registry: ${hostedOutsideChars} hosted, ${stdioOwnChars} stdio`);
+console.log(`✓ tool-descriptions: ${WORKSPACE_TOOLS.length} registry tools, ${total} schema chars every turn + ${conditional} when they apply + ${[...perModule].map(([m, c]) => `${c} for ${m}`).join(", ")} where on, longest description ${Math.max(...WORKSPACE_TOOLS.map((t) => t.description.length))}; every tool the ${lists.length} served lists send is counted`);

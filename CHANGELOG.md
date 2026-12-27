@@ -2,20 +2,38 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-27
+
+### Security
+- An assistant can ask you to let something receive a stored secret, and you approve it from the notification: you see the name and the key, and your yes adds exactly that. It wants your password unless you signed in within the last 10 minutes. Each secret still needs its own yes.
+
+### Features
+- When an assistant can't do something itself because it needs you, it can now ask: you get a notification with exactly what it would run, on what and with which values, and it runs once if you approve.
+
+### Fixes
+- Customer contact and address actions wrapped on phones, follow-up notes stayed readable, and customer fields and buttons gained room to tap with enlarged text. Sales report grouping buttons wrapped and long row links stayed within their cards.
+- An app page with two custom blocks starts both of them. Since 24 December one of them could say "This app could not start".
+
 ## 2026-12-26
 
 ### Security
+- Calls to a connected service follow a redirect only within that service. If a service answers from another address, Connections explains which address to correct. Uploaded documents and pictures are checked by their contents, including when their declared type is unknown.
 - Self-hosted server operators can limit which workspaces use their Claude helper. Abandoned requests now stop spending the plan, an empty pairing secret repairs itself, schema answers get JSON cleanup and one repair attempt, and the helper's temporary storage is capped at 512 MB.
 - Public report links, board sections and app blocks stop showing a saved view after its audience is narrowed to roles or made private. Workspace wires also leave restricted views out.
 - Private app blocks, pages, sources and unshared list names are removed before a viewer receives them. Viewer access to shared private lists now stops at the list or record, keeping nested previews and files closed. Material outlook respects stock ownership, physical reservation limits and purchases kept only as records. Large forecasts explain their limits, broken recipes show Unknown, and phone shop menus scroll to their last entry. Order starts and Undo batch their reads across lines. Viewer lists page through every record without counting private apps.
+- View-as reads use the viewed workspace member for workspace selection and connection settings, while private account routes refuse in words. Workspace pages open as the viewed member across modules; confirmed editing remains available, does only what the viewed person may do, and is attributed to the operator. A guest's workspace shows what the guest sees.
 - Viewer schedule and floor reads kept their operational grouping while filtering connection secrets and private fields. The closed request allowlist stayed unchanged.
 
 ### Features
 - Deleting a project that has open tasks now asks whether to delete them too or keep them in your task list, the list and record menu share a cancellable choice, one Undo brings back the saved tasks without overwriting later edits, and the task list tells you when it is cut short and can be read to its end.
+- Assistants can move a record their connection just created to the right list, with missing fields named before moving and Undo afterwards.
 - Set up a Discord channel and print updates for every printer with one approval.
 - Viewers now see shop pages they can open, with no editing controls or refused background reads.
 - Shop viewers can sign out, switch workspaces and read enabled shop pages and wall apps.
 - Sales settings gained Set aside with Undo for waiting orders. Checking again rereads corrected source orders, and a document renewal can be confirmed again after Undo finishes.
+
+### Improvements
+- Machine tests require a fresh machine answer. Existing printer records are offered by serial for a person to link, and assistant stock receipts keep their activity line and Undo.
 
 ### Fixes
 - Paste checks, reel scans, placement steps and oven completion released their database connection while checking the station and materials. Concurrent edits repeat those checks before saving.
@@ -27,6 +45,8 @@ User-facing changes, newest first. Dates are release dates.
 - Shop intake and kiln finishing release their transaction before delivery and keep progress for a retry. A paced join link saves its pause notice with the pause, then delivers it through the durable queue.
 - Pattern stash matches now count free stock across places and reservations for yarn, tools and notions. Material held for someone else or owned by a customer is no longer offered as yours to use.
 - Board kit reservation, stock creation, placement preparation, inspection finishing and oven profile sending release the workspace connection before delivery. Interrupted steps retain their request and recover the same stock identity instead of creating competing output records. Inventory keeps an atomic creation receipt for keyed stock deliveries.
+- Restores now refuse incomplete indexed backups before changing your workspace, save file details with restored records, and keep bundle fields attached to their installed bundle for later updates and removal. A file whose folder is missing comes back without a folder, with an explanation.
+- A restored backup now also brings back the records of switched-off modules, small stored pictures, custom fields' sections and dates, and each file's folder. History keeps every line, and any shared rows the target refuses are reported by table and count.
 - Health reports no longer count workspaces still being set up or missing optional device connections as failed automatic stock reads. Unfinished setup becomes eligible after ten minutes so real failures remain visible.
 
 ## 2026-12-25
@@ -42,6 +62,7 @@ User-facing changes, newest first. Dates are release dates.
 ### Features
 - Unfinished scans return to the inbox after their filing claim ages, and retrying a record creation resumes the same record. Spreadsheet entries stay in their named Records collection. Catalog imports save their rows, count and columns together.
 - "Which spool is this?" comes once, when a filament really changes, with every waiting slot in one message
+- Released jobs opened their pinned drawing revision. Drawing warnings included revisions effective that day, and production starts waited for drawing decisions. Released document history stayed intact during deletion, and interrupted recipe instruction copies could be retried before approval.
 - Open jobs now have a material outlook showing the first shortage, the job that waits, and what is already on its way. Undated jobs and deliveries stay explicitly undated. Late deliveries do not cover shortages, and missing materials or unavailable delivery information leave the other forecast rows visible. Recipe and material reads are batched across jobs. Arrival dates follow the reader's calendar, or the workspace calendar for background reads.
 - Imports showed separate added, updated and unchanged totals. Moving a record kept its linked documents and sent messages with it. Bambu sign-in notices and unlinked printers appeared at the top of collection floors too.
 - Accepted orders gained Start work for all remaining lines, with clear refusals, repeat-safe jobs and an Undo that leaves other work alone. Assignment and clock pickers now share one People roster with sign-in, clock-only and departed status.
@@ -130,6 +151,8 @@ User-facing changes, newest first. Dates are release dates.
 
 ### Features
 - Print updates carry a fresh picture of the bed, and say why when they cannot. A print-update rule with a photo takes its own picture on every event (started, progress, finished, failed), whether or not you answered the camera-watch question, and a rule that covers printers by tag or family now gets its pictures too. If a picture cannot be taken, the message ends with one line ("No picture: the camera did not answer through the bridge") and the rule shows its last picture error to you and to the assistant. Print started no longer shows the print before it (100%, no time left), and Print failed gives the printer's own reason or "cancelled at the printer". A print that starts while an old outside print is still open now gets its own record, so the bed, the history and the filament follow the right print.
+- A customer now keeps their people, places, terms, credit limit and notes with follow-ups, and Sales has the five weekly reports a shop runs (open orders, late orders, what is owed, on-time delivery and margin per order), each with a CSV.
+- A job keeps the drawing revision it was released on. When a newer one is released the next step stops until somebody allowed to decide moves the job to it, or carries on with the old one and says why.
 - A print started from Cobblr says when nobody is watching it, printers that need an access code are asked for once, a detector at home is reached through your bridge, and a loose part is caught sooner without pausing a good print
 - A printer asks which spool is on a slot once, on a phone page of spool swatches, and remembers what you said.
 
@@ -146,10 +169,13 @@ User-facing changes, newest first. Dates are release dates.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
 - Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
 - Sign-up asks home or shop and the workspace matches; Where is it? says where; a typed count is the quantity
+- A gauge whose calibration is overdue or failed says it is not to be used, and an inspection bench in that state cannot record an inspection.
 - Connect Manyfold as a library: your 3D models are found for your projects and Models, open in Manyfold, and can be copied in.
 - Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
 - Keep your 3D models in a Models table: one dropped zip is one model, named from its 3MF, and a MakerWorld print on a Bambu can be kept as a model.
+- A part can be kept under revision control: how it is made changes only through an approved change, and every job says which revision it was made to.
 - Save a model from its link: paste a model page address on Models and keep it with its name, credit, license, pictures and link.
+- Work instructions and specs can be kept under revision control: approved before anyone works to them, listed on the parts and builds they are for, and signed for by the people who have to read them.
 
 ### Improvements
 - Claude connections now offer Opus 5.6, Sonnet 5.6 and Fable 5.2, with their prices in the AI log. Haiku stays on 5.5. Sonnet 4.5 and Opus 4.5 are no longer suggested, because Anthropic is retiring them.

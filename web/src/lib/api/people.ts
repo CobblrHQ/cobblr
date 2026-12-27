@@ -1,3 +1,4 @@
+import type { WorkAccess } from "@cobblr/platform-contract/people-roster";
 import { request } from "./client";
 import type { WorkspaceInvite } from "./members";
 
@@ -11,6 +12,7 @@ export interface WorkspacePerson {
   phone: string | null;
   member: boolean;
   left: boolean;
+  work_access?: WorkAccess;
 }
 
 export const peopleApi = {

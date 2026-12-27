@@ -54,6 +54,9 @@ export interface WorkSheet {
   /** Every place path the sheet names, by pathKey, to its location id. */
   places: Record<string, string>;
   records: RecordPlan[];
+  /** Rows already as the sheet has them: counted for the report, never carried
+   *  or written. Absent on a run queued before it was counted. */
+  unchanged?: number;
   /** The sheet's own totals, checked in the dry run, kept with the import. */
   checks?: SummaryCheck[];
 }
@@ -378,6 +381,7 @@ export async function prepareRun(
       native: t.fields.filter((f) => f.native).map((f) => f.name),
       places: sheetPlaces,
       records: plan.records.filter((r) => r.action !== "unchanged"),
+      unchanged: plan.records.filter((r) => r.action === "unchanged").length,
       ...(plan.summary.length ? { checks: plan.summary } : {}),
     });
   }
@@ -518,7 +522,7 @@ export async function runImport(orgId: string, runId: string): Promise<void> {
     for (const [sheetIndex, ws] of work.sheets.entries()) {
       if (saved && sheetIndex < saved.sheet) continue;
       const fresh = !saved || sheetIndex > saved.sheet || !summaries[sheetIndex];
-      const sum: SheetSummary = fresh ? { sheet: ws.sheet, label: ws.label, kind: ws.kind, created: 0, updated: 0, unchanged: 0, failed: 0, retired: 0, ...(ws.checks ? { checks: ws.checks } : {}), problems: [], issues: [], issue_count: 0 } : summaries[sheetIndex]!;
+      const sum: SheetSummary = fresh ? { sheet: ws.sheet, label: ws.label, kind: ws.kind, created: 0, updated: 0, unchanged: ws.unchanged ?? 0, failed: 0, retired: 0, ...(ws.checks ? { checks: ws.checks } : {}), problems: [], issues: [], issue_count: 0 } : summaries[sheetIndex]!;
       if (fresh) summaries[sheetIndex] = sum;
       const writer = await platform().entities.getWriter(orgId, ws.kind);
       if (!writer) {
@@ -560,6 +564,11 @@ export async function runImport(orgId: string, runId: string): Promise<void> {
         // date, a count that is not a number) goes in as written; said here too,
         // so the result names every one, not only the plan the person closed.
         for (const p of rec.problems ?? []) note(sum, rec.row, rec.name, p);
+        if (rec.action === "unchanged") {
+          sum.unchanged++;
+          done++;
+          continue;
+        }
         let changed: "created" | "updated" | null = null;
         try {
           const { top, metadata } = recordFields(rec, ws);
@@ -657,6 +666,9 @@ export async function runImport(orgId: string, runId: string): Promise<void> {
         else if (done % PROGRESS_EVERY === 0) await db.updateTable("core_import_runs").set({ progress_done: done, heartbeat_at: new Date() }).where("id", "=", runId).execute();
       }
     }
+    // An import that found everything already there did nothing, so History has
+    // no line for it; one that made, changed or failed at anything has.
+    const didSomething = ledger.last > 0 || summaries.some((x) => x.created + x.updated + x.failed > 0);
     await platform().activity.transaction(orgId, db, async (trx, log) => {
       await trx
         .updateTable("core_import_runs")
@@ -672,12 +684,12 @@ export async function runImport(orgId: string, runId: string): Promise<void> {
         } as never)
         .where("id", "=", runId)
         .execute();
-      await log({
+      if (didSomething) await log({
         orgId,
         userId: run.created_by_user_id,
         action: "sheet_imported",
         ref: { module: "core-import", entityType: "import_run", entityId: runId },
-        diff: { title: run.filename ?? "a spreadsheet", filename: run.filename, sheets: summaries.map((x) => ({ sheet: x.sheet, label: x.label, created: x.created, updated: x.updated, failed: x.failed })) },
+        diff: { title: run.filename ?? "a spreadsheet", filename: run.filename, sheets: summaries.map((x) => ({ sheet: x.sheet, label: x.label, created: x.created, updated: x.updated, unchanged: x.unchanged, failed: x.failed })) },
       });
     });
   } catch (err) {

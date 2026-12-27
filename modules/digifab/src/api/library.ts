@@ -4,6 +4,7 @@
 // and extracts the thumbnail; "send" creates a normal job that uploads those
 // bytes to the chosen printer/pool (the existing send+poll path).
 
+import { opensAsMachineFile } from "@cobblr/platform-contract/machine-file";
 import { isLayoutFile } from "../sheet-layout.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
@@ -15,7 +16,9 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { extractThumbnail, isLibraryFile } from "../library/extract-thumbnail.js";
 import { extractPlateMetadata } from "../library/extract-metadata.js";
 import { plateView } from "../library/plate-view.js";
+import { open } from "node:fs/promises";
 import { UnpackedTooLarge } from "@cobblr/platform-contract/zip-capped";
+import { isPersonalDocumentRefused } from "@cobblr/platform-contract/personal-documents";
 import { LaserMaterialSchema } from "../laser-material.js";
 
 export const libraryRouter = Router({ mergeParams: true });
@@ -35,6 +38,70 @@ libraryRouter.get(
   }),
 );
 
+export type LibraryUpload = { path: string; size: number; sha256: string; originalname: string; mimetype: string };
+
+/** What shared Files is told a print file is. A part that names no type arrives as text, and Files refuses text past
+ *  25 MB, which it cannot read for personal details: a sliced plate or a machine program past that is not a document.
+ *  Only past that size, and only when the bytes open as one; a caller could always name the general type itself. */
+export async function storedType(file: { path: string; size: number; originalname: string; mimetype?: string }, readLimit = 25 * 1024 * 1024): Promise<string> {
+  const claimed = file.mimetype || "application/octet-stream";
+  if (file.size <= readLimit || !claimed.startsWith("text/")) return claimed;
+  const handle = await open(file.path, "r");
+  try {
+    const head = Buffer.alloc(4096);
+    const { bytesRead } = await handle.read(head, 0, head.length, 0);
+    return opensAsMachineFile(file.originalname, head.subarray(0, bytesRead)) ? "application/octet-stream" : claimed;
+  } finally {
+    await handle.close();
+  }
+}
+
+/** A file that arrived becomes a print file: stored, with its preview and what
+ *  the slicer wrote in it. The upload route and a slicer's upload both file
+ *  through here. Null when file storage is unavailable. */
+export async function fileLibraryItem(db: ReturnType<typeof tenantDb>, orgId: string, file: LibraryUpload, given: string, extra: Record<string, unknown> = {}) {
+  // What the extractors read, taken from the file on disk (never read whole).
+  const view = await plateView(file.path, file.originalname).catch((e: unknown) => {
+    if (e instanceof UnpackedTooLarge) throw e;
+    return Buffer.alloc(0);
+  });
+
+  const stored = await platform().files.write(orgId, { path: file.path, size: file.size, sha256: file.sha256 }, { filename: file.originalname, mimeType: await storedType(file) });
+  if (!stored) return null;
+
+  // Pull the slicer thumbnail; store it as its own small image (best-effort).
+  let thumbId: string | null = null;
+  let plateCount = 1;
+  try {
+    const ex = extractThumbnail(file.originalname, view);
+    plateCount = ex.plateCount;
+    if (ex.png) {
+      const t = await platform().files.write(orgId, ex.png, { filename: "thumb.png", mimeType: "image/png" });
+      thumbId = t?.fileId ?? null;
+    }
+  } catch (e) {
+    console.warn(`[digifab] thumbnail extract failed for ${file.originalname}:`, (e as Error).message);
+  }
+
+  const name = given.trim() || file.originalname;
+  const extension = file.originalname.split(".").pop()!.toLowerCase();
+  const kind = ["gco", "g"].includes(extension) ? "gcode" : extension;
+  // Slicer metadata (est time / material / layer / grams / parts-per-plate):
+  // comment headers first, the `Nx …_PLA_…_5h11m` filename convention as
+  // fallback. Best-effort — a parse failure must never block an upload.
+  let metadata: Record<string, unknown> = {};
+  try {
+    metadata = extractPlateMetadata(file.originalname, view) as Record<string, unknown>;
+  } catch (e) {
+    console.warn(`[digifab] metadata extract failed for ${file.originalname}:`, (e as Error).message);
+  }
+  return db
+    .insertInto("digifab_library")
+    .values({ name: String(name).slice(0, 300), file_id: stored.fileId, thumbnail_file_id: thumbId, kind, size_bytes: Math.min(file.size, 2_000_000_000), plate_count: plateCount, notes: null, metadata: { ...metadata, ...extra } })
+    .returning(ROW)
+    .executeTakeFirstOrThrow();
+}
+
 // POST / — upload a 3MF/gcode (multipart `file`). Stores bytes + extracts thumb.
 // AI-REACH: exempt — a multipart upload of the file's bytes; the assistant
 // holds no file (a design it makes arrives through digifab:print-this)
@@ -49,44 +116,15 @@ libraryRouter.post(
     if (!isLibraryFile(file.originalname)) {
       return void res.status(400).json({ error: { code: "bad_type", message: "Upload a .3mf, .gcode, .goo, .nc, .tap, SVG, DXF, AI, PDF, PNG, JPEG or .lbrn2 file." } });
     }
-    // What the extractors read, taken from the file on disk (never read whole).
-    const view = await plateView(file.path, file.originalname).catch((e: unknown) => (e instanceof UnpackedTooLarge ? e : Buffer.alloc(0)));
-    if (view instanceof UnpackedTooLarge) return void res.status(413).json({ error: { code: view.code, message: view.message } });
-
-  const stored = await platform().files.write(orgId, { path: file.path, size: file.size, sha256: file.sha256 }, { filename: file.originalname, mimeType: file.mimetype || "application/octet-stream" });
-    if (!stored) return void res.status(500).json({ error: { code: "store_failed", message: "File storage is unavailable." } });
-
-  // Pull the slicer thumbnail; store it as its own small image (best-effort).
-    let thumbId: string | null = null;
-    let plateCount = 1;
-    try {
-      const ex = extractThumbnail(file.originalname, view);
-      plateCount = ex.plateCount;
-      if (ex.png) {
-        const t = await platform().files.write(orgId, ex.png, { filename: "thumb.png", mimeType: "image/png" });
-        thumbId = t?.fileId ?? null;
-      }
-    } catch (e) {
-      console.warn(`[digifab] thumbnail extract failed for ${file.originalname}:`, (e as Error).message);
-    }
-
-    const name = (typeof req.body?.name === "string" && req.body.name.trim()) || file.originalname;
-    const extension = file.originalname.split(".").pop()!.toLowerCase();
-    const kind = ["gco", "g"].includes(extension) ? "gcode" : extension;
-    // Slicer metadata (est time / material / layer / grams / parts-per-plate):
-    // comment headers first, the `Nx …_PLA_…_5h11m` filename convention as
-    // fallback. Best-effort — a parse failure must never block an upload.
-    let metadata: Record<string, unknown> = {};
-    try {
-      metadata = extractPlateMetadata(file.originalname, view) as Record<string, unknown>;
-    } catch (e) {
-      console.warn(`[digifab] metadata extract failed for ${file.originalname}:`, (e as Error).message);
-    }
-    const row = await tenantDb(req)
-      .insertInto("digifab_library")
-      .values({ name: String(name).slice(0, 300), file_id: stored.fileId, thumbnail_file_id: thumbId, kind, size_bytes: Math.min(file.size, 2_000_000_000), plate_count: plateCount, notes: null, metadata })
-      .returning(ROW)
-      .executeTakeFirstOrThrow();
+    const name = typeof req.body?.name === "string" ? req.body.name : "";
+    const row = await fileLibraryItem(tenantDb(req), orgId, file, name).catch((e: unknown) => {
+      if (e instanceof UnpackedTooLarge) return e;
+      if (isPersonalDocumentRefused(e)) return e;
+      throw e;
+    });
+    if (row instanceof UnpackedTooLarge) return void res.status(413).json({ error: { code: row.code, message: `${row.message} Nothing was saved.` } });
+    if (isPersonalDocumentRefused(row)) return void res.status(422).json({ error: { code: "personal_document", message: row.message } });
+    if (!row) return void res.status(500).json({ error: { code: "store_failed", message: "File storage is unavailable." } });
     res.status(201).json(row);
   }),
 );

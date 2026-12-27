@@ -664,7 +664,7 @@ function RunView({
               {s.sheet} → {s.label}
             </div>
             <div className="text-xs text-muted dark:text-slate-400">
-              {s.created ?? 0} added · {s.updated ?? 0} updated{s.retired ? ` · ${s.retired} marked no longer yours` : ""}{s.failed ? ` · ${s.failed} could not be written` : ""}
+              {s.created ?? 0} added · {s.updated ?? 0} updated · {s.unchanged ?? 0} unchanged{s.retired ? ` · ${s.retired} marked no longer yours` : ""}{s.failed ? ` · ${s.failed} could not be written` : ""}
             </div>
             {s.checks && s.checks.length > 0 && <SummaryChecks checks={s.checks} />}
             {run.status === "done" && (s.created ?? 0) + (s.updated ?? 0) > 0 && (

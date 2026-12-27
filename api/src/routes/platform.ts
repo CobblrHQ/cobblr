@@ -66,7 +66,7 @@ import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefus
 import { UNDO_ONLY_NEEDS_ITS_UNDO, undoOnlyVerdict } from "../platform/undo-only.js";
 import { actionGateOf } from "../platform/action-gates.js";
 import { RECORD_BAR_ACTIONS } from "@cobblr/platform-contract/record-bar-actions";
-import { actionOwner, actionRecordOptional, effectiveAppliesTo, enabledActionOwners, listDormant, matchAction, getActionScope, planFor, undoFor, hasUndo } from "../platform/actions.js";
+import { actionOwner, actionRecordOptional, effectiveAppliesTo, enabledActionOwners, listDormant, matchAction, getActionScope, planFor, runsHere, undoFor, hasUndo } from "../platform/actions.js";
 import { facesForKind } from "../platform/faces.js";
 import { argChoicesFor } from "../platform/action-arg-choices.js";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
@@ -97,6 +97,7 @@ import {
   FieldChoices,
 } from "../platform/field-defs.js";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
+import { roleLayoutsFor } from "../platform/role-layouts.js";
 import { upsertNativeFieldOverride } from "../platform/native-field-overrides.js";
 import { getScannableForModule } from "../platform/scan-registry.js";
 import { FIELD_PRESETS, presetState } from "../platform/field-presets.js";
@@ -1651,6 +1652,9 @@ platformOrgRouter.get(
       if (kind) oq = oq.where("entity_kind", "=", kind);
       const overrides = await oq.execute();
       const ov = new Map(overrides.map((o) => [`${o.entity_kind} ${o.name}`, o]));
+      // ?for=me is a form's read: this person's role words the fields its own
+      // way (role-layouts.ts). Without it the answer is the workspace's.
+      const forMe = req.query.for === "me" ? await roleLayoutsFor(req.tenant!.org.id, req.session!.id, req.tenant!.role, kind ?? undefined) : null;
       const resolved = items
         .map((f) => {
           const o = ov.get(`${f.entity_kind} ${f.name}`);
@@ -1672,6 +1676,18 @@ platformOrgRouter.get(
             learns: o.overrides?.learns ?? f.learns,
             private: o.overrides?.private === true,
             _hidden: o.hidden,
+          };
+        })
+        .map((f) => {
+          const mine = forMe?.get(`${f.entity_kind} ${f.name}`);
+          if (!mine) return f;
+          return {
+            ...f,
+            display_label: mine.label ?? f.display_label,
+            position: mine.order ?? f.position,
+            required: mine.required ?? f.required,
+            ...(mine.default_value !== undefined ? { default_value: mine.default_value } : {}),
+            _hidden: mine.hidden ?? f._hidden,
           };
         })
         .filter((f) => !f._hidden)
@@ -1820,6 +1836,26 @@ platformOrgRouter.post("/:slug/field-defs/reorder", requireAuth, withTenant, asy
       const known = await meta.selectFrom("field_sections").select("id").where("org_id", "=", orgId).where("entity_kind", "=", kind).where("id", "in", headings).execute();
       if (known.length !== headings.length) {
         res.status(400).json({ error: { code: "unknown_section", message: "That heading isn't on this kind of record any more. Reload and try again." } });
+        return;
+      }
+    }
+    const ordered = [...new Set((p.data.sections ?? []).map((s) => s.id))];
+    if (ordered.length > 0) {
+      const here = new Set((await meta.selectFrom("field_sections").select("id").where("org_id", "=", orgId).where("entity_kind", "=", kind).where("id", "in", ordered).execute()).map((r) => r.id));
+      const stray = ordered.filter((id) => !here.has(id));
+      if (stray.length > 0) {
+        res.status(400).json({ error: { code: "unknown_section", message: `Nothing was saved: this kind of record has no heading with the id ${stray.join(", ")}. Reload and try again.`, details: { stray } } });
+        return;
+      }
+    }
+    // A field shared by a class of kinds is listed on this one too, so it is
+    // known here though its order is not this kind's to write.
+    const fieldNames = [...new Set((p.data.fields ?? []).map((f) => f.name))];
+    if (fieldNames.length > 0) {
+      const here = new Set((await resolveFieldDefsForKind(orgId, kind)).map((d) => d.name));
+      const stray = fieldNames.filter((n) => !here.has(n));
+      if (stray.length > 0) {
+        res.status(400).json({ error: { code: "unknown_field", message: `Nothing was saved: this kind of record has no field called ${stray.join(", ")}. Reload and try again.`, details: { stray } } });
         return;
       }
     }
@@ -2081,7 +2117,19 @@ platformOrgRouter.get(
         .orderBy("position");
       if (kind) q = q.where("entity_kind", "=", kind);
       const items = await q.execute();
-      res.json({ items });
+      if (req.query.for !== "me") return void res.json({ items });
+      const mine = await roleLayoutsFor(req.tenant!.org.id, req.session!.id, req.tenant!.role, kind ?? undefined);
+      const rows = items.map((o) => {
+        const m = mine.get(`${o.entity_kind} ${o.name}`);
+        mine.delete(`${o.entity_kind} ${o.name}`);
+        return m ? { ...o, display_label: m.label ?? o.display_label, hidden: m.hidden ?? o.hidden } : o;
+      });
+      for (const [at, m] of mine) {
+        const [entity_kind, name] = at.split(" ") as [string, string];
+        if (name.startsWith("@") || (m.label === undefined && m.hidden === undefined)) continue;
+        rows.push({ entity_kind, name, display_label: m.label ?? null, hidden: m.hidden ?? false, position: 0, overrides: {} } as unknown as (typeof rows)[number]);
+      }
+      res.json({ items: rows });
     } catch (err) {
       next(err);
     }
@@ -2534,11 +2582,11 @@ platformOrgRouter.get(
   async (req, res, next) => {
     try {
       const orgId = req.tenant!.org.id;
-      const actions = await meta
+      const actions = (await meta
         .selectFrom("entity_actions")
         .selectAll()
         .orderBy("id")
-        .execute();
+        .execute()).filter(runsHere);
       const overrideRows = await meta
         .selectFrom("entity_action_org_overrides")
         .select(["action_id", "applies_to_override", "updated_at"])
@@ -2687,11 +2735,11 @@ platformOrgRouter.get(
         res.status(404).json({ error: { code: "not_found", message: "entity kind not found" } });
         return;
       }
-      const actions = await meta
+      const actions = (await meta
         .selectFrom("entity_actions")
         .selectAll()
         .orderBy("id")
-        .execute();
+        .execute()).filter(runsHere);
       const overrideRows = await meta
         .selectFrom("entity_action_org_overrides")
         .select(["action_id", "applies_to_override"])

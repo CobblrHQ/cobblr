@@ -1,3 +1,4 @@
+import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 // /builds — CRUD for builds + their components + their operations (routing),
 // the "can I build?" query, the shortfall query, and the build action. A
 // component line is EITHER a leaf inventory part OR a sub-assembly (another
@@ -143,6 +144,12 @@ buildsRouter.get(
   "/builds",
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
+    if (tenantContext(req).role === "viewer") {
+      const page = readListPage(req.query);
+      const rows = await db.selectFrom("builds_builds").selectAll().orderBy(byName("name")).orderBy("id").select(sql<string>`count(*) over()`.as(TOTAL_COLUMN)).limit(page.limit).offset(page.offset).execute();
+      res.json(pagedAnswer(rows, page));
+      return;
+    }
     const items = await db.selectFrom("builds_builds").selectAll().orderBy(byName("name")).execute();
     res.json({ items });
   }),

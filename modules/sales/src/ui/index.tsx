@@ -1,14 +1,15 @@
+import { useRunAction, useCan } from "@cobblr/platform-web";
 // Registers its Home tile with platform-web's registerDashboardWidget seam when this UI bundle loads.
 import "./DashboardWidget";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
-import { MovedUnderNote, downloadBlob, useMoneyCurrency, RecordFormModal, CollectionHeader, ContributedDetailPanels, MoneyInput, useRecordInPath, CustomFieldsPanel, FieldPack, fieldNeed, fieldPackControlClass, Modal, headerButton, useFieldDraft, useToast, useConfirm, usePageTitle, SearchInput, NumberField, QuantityField, editOf, useRecordEdits, subscribeWaitingWrites, browserOffline, useRecordAsOpened, CreateDraftNote, useCreateDraft, useListSearch, RecordGone, isRecordGone } from "@cobblr/platform-web";
+import { MovedUnderNote, downloadBlob, useMoneyCurrency, RecordFormModal, CollectionHeader, ContributedDetailPanels, MoneyInput, useRecordInPath, CustomFieldsPanel, FieldPack, fieldNeed, fieldPackControlClass, Modal, headerButton, useFieldDraft, useToast, useConfirm, usePageTitle, SearchInput, NumberField, QuantityField, editOf, useRecordEdits, subscribeWaitingWrites, browserOffline, useRecordAsOpened, CreateDraftNote, useCreateDraft, useListSearch, RecordGone, isRecordGone, ScanBox, onlyMatch, PrintFormButton } from "@cobblr/platform-web";
 // sales UI — the host mounts <SalesUI /> at /sales. A list of sales orders; the
 // detail modal carries the customer, line items (each an inventory part + qty +
 // price), a running total, and the **Fulfill** button that decrements the sold
 // parts from stock. Customers are managed from a header button. Modals for
 // detail/create; toasts for feedback; destructive deletes confirm.
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ShoppingCart, Plus, Trash2, X, Users, PackageCheck, Truck, Copy, ExternalLink, Hammer, Settings } from "lucide-react";
 import {
@@ -24,7 +25,7 @@ import { SalesSummary } from "./summary.js";
 import { IntakeSettings } from "./intake.js";
 import { invoiceCsv, lineCannotAddUp, orderTotal } from "../invoice.js";
 import { Link } from "react-router-dom";
-import { fieldCurrency, formatStoredMoney, formatUnitPrice, linesTotalWords, parseMoneyAmount } from "@cobblr/platform-contract/money";
+import { fieldCurrency, formatStoredMoney, formatUnitPrice, linesTotalWords, notCountedWords, parseMoneyAmount } from "@cobblr/platform-contract/money";
 import { PickToLight, useUnits } from "@cobblr/platform-web";
 import type { LineAvailability } from "../availability.js";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
@@ -284,6 +285,7 @@ function OrderCard({ order, onOpen, onDelete }: { order: SalesOrder; onOpen: () 
             {order.delivered_at && <span className="text-moss-700 dark:text-moss-300">delivered {new Date(order.delivered_at).toLocaleDateString()}</span>}
             {order.order_number && order.customer_name && <span>{order.order_number}</span>}
             {order.currency && order.status !== "cancelled" && typeof order.net_total === "number" && <span data-testid="order-card-amount" className="tabular-nums text-content dark:text-mortar-100">{formatStoredMoney(order.net_total, "amount", { currency: order.currency })}</span>}
+            {order.status !== "cancelled" && (order.impossible_lines ?? 0) > 0 && <span data-testid="order-card-not-counted" className="text-ember-600 dark:text-ember-400">{notCountedWords(order.impossible_lines!)}</span>}
             {order.status !== "cancelled" && order.paid && <span className="text-moss-700 dark:text-moss-300">paid</span>}
             {order.status !== "cancelled" && !order.paid && typeof order.owed === "number" && order.owed > 0 && <span className="text-amber-700 dark:text-amber-300">owed</span>}
             {typeof order.refund_due === "number" && order.refund_due > 0 && <span data-testid="order-card-refund-due" className="font-medium text-ember-700 dark:text-ember-300">refund due</span>}
@@ -361,6 +363,7 @@ export function NewOrderModal({ api, orgSlug, onClose, onCreated, getToken }: { 
 }
 
 export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: SalesApi; orgSlug: string; orderId: string; onClose: () => void }) {
+  const canStartWork = useCan("sales:start-order-work");
   const qc = useQueryClient();
   const toast = useToast();
   const currency = useMoneyCurrency();
@@ -379,6 +382,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
   const invalidate = () => {
     void qc.invalidateQueries({ queryKey: ["sales-order", orderId] });
     void qc.invalidateQueries({ queryKey: ["sales-orders", orgSlug] });
+    void qc.invalidateQueries({ queryKey: ["sales-owed", orgSlug] });
     void qc.invalidateQueries({ queryKey: ["sales-order-history", orderId] });
   };
   const update = useMutation({
@@ -474,6 +478,21 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
       else toast.error(errorSentence(e));
     },
   });
+  // PRESS-ARGS: Start work needs only the accepted order id supplied by this sheet.
+  const runWork = useRunAction();
+  const [workSummary, setWorkSummary] = useState<string | null>(null);
+  const startWork = useMutation({
+    mutationFn: async () => {
+      const outcome = await runWork({ actionId: "sales:start-order-work", entityKind: "sales:order", entityId: orderId, args: { order_id: orderId } }, { done: "Work planned" });
+      return outcome.result as { ok: boolean; summary?: string; error?: string };
+    },
+    onSuccess: r => {
+      if (!r.ok) { toast.error(r.error || "Work could not start."); return; }
+      setWorkSummary(r.summary || "Work planned.");
+      invalidate();
+    },
+    onError: e => toast.error(errorSentence(e)),
+  });
   const d = detail.data;
   const reopen = useMutation({
     mutationFn: () => api.undoDeliveryClose(orderId),
@@ -502,6 +521,8 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
               <pre className="text-xs whitespace-pre-wrap break-words font-sans">{String((d.metadata.order_email as Record<string, unknown>).text || "")}</pre>
               {d.status === "draft" && <button type="button" disabled={update.isPending} onClick={() => update.mutate({ status: "confirmed" })} className="rounded border border-line px-3 py-1.5">Confirm order</button>}
             </section>}
+            {d.status === "confirmed" && canStartWork === true && <button type="button" disabled={startWork.isPending} onClick={() => startWork.mutate()} className="rounded border border-line px-3 py-2">Start work</button>}
+            {workSummary && <p role="status" className="text-sm">{workSummary}</p>}
             <FieldPack
               className="gap-y-3 text-xs"
               items={[
@@ -562,6 +583,10 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
             </div>}
             {d.delivered_at && d.status === "shipped" && !d.paid && <p className="text-sm text-muted">Delivered. Record the payment when it is received.</p>}
             <OrderDocuments api={api} orderId={orderId} disabled={update.isPending || addItem.isPending || updateItem.isPending || removeItem.isPending} />
+            <div className="flex flex-wrap gap-2">
+              <PrintFormButton formId="sales:packing-slip" recordId={orderId} label="Packing slip" />
+              <PrintFormButton formId="sales:certificate" recordId={orderId} label="Certificate" />
+            </div>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" className={headerButton()} disabled={exporting || update.isPending || addItem.isPending || updateItem.isPending || removeItem.isPending} onClick={() => void exportOrder()}>Export CSV</button>
               <p className="w-full text-xs text-muted">Export CSV for your accounting tool.</p>
@@ -595,11 +620,11 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
                     <span className="flex-1 min-w-0 text-content dark:text-mortar-100">
                       {it.description || (it.part_id ? "(part)" : "(item)")}
                       {cannotAddUp
-                        ? <span className="block text-xs text-ember-600 dark:text-ember-400" data-testid="line-impossible">This number can't be right, so the order can't read Paid until it's corrected.</span>
+                        ? <span className="block text-xs text-ember-600 dark:text-ember-400" data-testid="line-impossible">This number can't be right, so the line is not counted and the order can't read Paid until it's corrected.</span>
                         : parseMoneyAmount(it.unit_price) === null && <span className="block text-xs text-ember-600 dark:text-ember-400" data-testid="line-unpriced">No price yet</span>}
                       {!fulfilled && d.status !== "cancelled" && (() => {
                         const a = d.availability?.find((a) => a.line_id === it.id);
-                        return a ? <LineStock ordered={Number(it.qty)} a={a} /> : null;
+                        return a && Number.isFinite(Number(it.qty)) ? <LineStock ordered={Number(it.qty)} a={a} /> : null;
                       })()}
                     </span>
                     {fulfilled && !cannotAddUp ? (
@@ -1183,8 +1208,41 @@ export function AddLineRow({ api, currency, onAdd }: { api: SalesApi; currency: 
     }
   }
 
+  // Without the mouse: the arrows walk the matches, picking one goes to the
+  // count, and once a line is in, the cursor is back in the search box.
+  const formRef = useRef<HTMLFormElement>(null);
+  const toFocus = useRef<"search" | "qty" | null>(null);
+  useEffect(() => {
+    if (pending || !toFocus.current) return;
+    formRef.current?.querySelector<HTMLInputElement>(toFocus.current === "qty" ? 'input[aria-label="Quantity"]' : 'input[type="search"]')?.focus();
+    toFocus.current = null;
+  }, [pending, picked]);
+  function arrows(e: KeyboardEvent<HTMLElement>) {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const matches = [...(formRef.current?.querySelectorAll<HTMLButtonElement>("button[data-match]") ?? [])];
+    if (!matches.length) return;
+    e.preventDefault();
+    const at = matches.indexOf(document.activeElement as HTMLButtonElement);
+    const next = e.key === "ArrowDown" ? at + 1 : at - 1;
+    if (next < 0) formRef.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+    else matches[Math.min(next, matches.length - 1)]!.focus();
+  }
+  const confirmScan = useConfirm();
+  async function takeCode(code: string) {
+    const found = await api.searchParts(code);
+    let match = onlyMatch(found, code);
+    if (!match && found.length === 1 && await confirmScan({ title: `Add ${found[0]!.title}?`, message: "This search result has no exact identifier match.", confirmLabel: "Add item" })) match = found[0]!;
+    if (!match) {
+      return { ok: false, message: found.length ? `${code}: several items match. Search for it below and pick one.` : `${code}: nothing you keep has that. Type it below to add it as text.` };
+    }
+    await onAdd({ part_id: match.id, description: match.title, qty: 1, unit_price: null });
+    return { ok: true, message: `Added 1 × ${match.title}. Its price is not set.` };
+  }
+
   return (
-    <form aria-label="Add a line item" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
+    <div className="space-y-2">
+    <ScanBox label="Scan a code, or type a name and press Enter" onCode={takeCode} />
+    <form ref={formRef} onKeyDown={arrows} aria-label="Add a line item" onSubmit={(e) => { e.preventDefault(); toFocus.current = "search"; void submit(); }}>
       <fieldset disabled={pending} className="min-w-0 rounded-lg border border-dashed border-line dark:border-slate-700 p-3 space-y-2">
         <div className="text-xs uppercase tracking-wide text-muted">Add a line item</div>
         <div className="relative">
@@ -1204,7 +1262,7 @@ export function AddLineRow({ api, currency, onAdd }: { api: SalesApi; currency: 
               {q.length > 0 && (parts.data?.length ?? 0) > 0 && (
                 <div className="absolute z-10 mt-1 w-full rounded border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 shadow-lg max-h-48 overflow-auto">
                   {parts.data?.map((p) => (
-                    <button key={p.id} type="button" onClick={() => { setPicked(p); setQ(p.title); }} className="w-full text-left px-3 py-2 text-sm hover:bg-subtle dark:hover:bg-slate-800">
+                    <button key={p.id} type="button" data-match onClick={() => { toFocus.current = "qty"; setPicked(p); setQ(p.title); }} className="w-full text-left px-3 py-2 text-sm hover:bg-subtle dark:hover:bg-slate-800">
                       {p.title}{p.subtitle && <span className="text-xs text-muted ml-2">{p.subtitle}</span>}
                       {p.collection && <span className="block text-xs text-faint">{p.collection}</span>}
                     </button>
@@ -1229,6 +1287,7 @@ export function AddLineRow({ api, currency, onAdd }: { api: SalesApi; currency: 
         {error && <p role="alert" className="text-xs text-ember-700 dark:text-ember-300">{error}</p>}
       </fieldset>
     </form>
+    </div>
   );
 }
 

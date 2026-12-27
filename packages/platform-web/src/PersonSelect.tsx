@@ -47,12 +47,14 @@ export function PersonSelect({
   onChange,
   label,
   className,
+  purpose = "assign",
 }: {
   value: unknown;
   onChange: (v: string | null) => void;
   /** The field's name, for a screen reader and voice control (#5912). */
   label: string;
   className?: string;
+  purpose?: "assign" | "clock";
 }) {
   const { api, orgSlug } = usePlatformWeb();
   const qc = useQueryClient();
@@ -122,8 +124,9 @@ export function PersonSelect({
     );
   }
 
-  const members = items.filter((p) => p.member);
-  const others = items.filter((p) => !p.member);
+  const eligible = items.filter(p => p.id === current || (p.work_access ? (purpose === "clock" ? p.work_access.can_clock : p.work_access.can_assign) : !p.left));
+  const members = eligible.filter((p) => p.member);
+  const others = eligible.filter((p) => !p.member);
   const known = items.some((p) => p.id === current);
   return (
     <select
@@ -144,7 +147,7 @@ export function PersonSelect({
       {members.length > 0 && (
         <optgroup label="Members">
           {members.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={p.left || (p.work_access ? !(purpose === "clock" ? p.work_access.can_clock : p.work_access.can_assign) : false)}>
               {nameOf(p)}
             </option>
           ))}
@@ -153,7 +156,7 @@ export function PersonSelect({
       {others.length > 0 && (
         <optgroup label="Other people">
           {others.map((p) => (
-            <option key={p.id} value={p.id}>
+            <option key={p.id} value={p.id} disabled={p.left || (p.work_access ? !(purpose === "clock" ? p.work_access.can_clock : p.work_access.can_assign) : false)}>
               {nameOf(p)}
             </option>
           ))}
@@ -178,4 +181,10 @@ export function useMemberName(value: unknown, enabled: boolean): string | null {
   const hit = members.data?.items.find((m) => m.user_id === String(value));
   if (hit) return hit.display_name;
   return members.isSuccess ? "Former member" : null;
+}
+
+export function ClockPersonSelect(props: Omit<React.ComponentProps<typeof PersonSelect>, "purpose">) {
+  const { api } = usePlatformWeb();
+  if (!api.listPeople) return <p role="alert">The people roster is unavailable.</p>;
+  return <PersonSelect {...props} purpose="clock" />;
 }

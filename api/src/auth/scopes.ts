@@ -25,6 +25,8 @@ export interface TokenScopeDef {
    *  somewhere else that says why it is not on either form. A scope the API
    *  accepts and no screen offers is a scope nobody can get. */
   offeredIn: "personal" | "operator" | { elsewhere: string };
+  /** A key with this scope is made for one workspace and reaches no other. */
+  heldToWorkspace?: true;
 }
 
 export const TOKEN_SCOPES: TokenScopeDef[] = [
@@ -51,6 +53,19 @@ export const TOKEN_SCOPES: TokenScopeDef[] = [
       ["GET", /^\/orgs\/[^/]+\/(modules\/digifab\/)?edge\/blobs\/[0-9a-f-]{36}$/],
       ["HEAD", /^\/orgs\/[^/]+\/(modules\/digifab\/)?edge\/blobs\/[0-9a-f-]{36}$/],
       ["PUT", /^\/orgs\/[^/]+\/(modules\/digifab\/)?edge\/blobs\/[0-9a-f-]{36}$/],
+    ],
+  },
+  {
+    key: "slicer:upload",
+    label: "Print from your slicer",
+    description:
+      "Let a slicer (OrcaSlicer, PrusaSlicer, Cura) connect to this workspace as an OctoPrint server: test the " +
+      "connection and send sliced files, printing them if you have the right to start a print. No other access.",
+    offeredIn: { elsewhere: "the Print from your slicer card on a printer's page and on the farm page makes it for that workspace" },
+    heldToWorkspace: true,
+    allow: [
+      ["GET", /^\/orgs\/[^/]+\/modules\/[^/]+\/slicer-host\/[^/]+\/api\/(version|server|connection|printer|job|settings|printerprofiles|files)$/],
+      ["POST", /^\/orgs\/[^/]+\/modules\/[^/]+\/slicer-host\/[^/]+\/api\/(login|files\/local)$/],
     ],
   },
   {
@@ -344,7 +359,32 @@ export function listScopeChoices(): Array<{ key: string; label: string; descript
 /** Keep only keys we actually know about (drop typos / removed scopes). Static
  *  keys must be in BY_KEY; record scopes must match the parameterized grammar. */
 export function sanitizeScopes(scopes: string[]): string[] {
-  return [...new Set(scopes.filter((s) => BY_KEY.has(s) || isRecordScope(s)))];
+  return [...new Set(scopes.filter((s) => BY_KEY.has(s) || SLICER_KEY.test(s) || isRecordScope(s)))];
+}
+
+/** A slicer's key names the one address it works at: "slicer:upload:farm", or one printer's machine id. */
+const SLICER_KEY = /^slicer:upload:(farm|[0-9a-f-]{36})$/;
+export const isSlicerScope = (s: string): boolean => s === "slicer:upload" || s.startsWith("slicer:upload:");
+
+/** A slicer's key is made on its own: never beside another scope, and always for one address. */
+export function slicerKeyRefusal(scopes: string[]): string | null {
+  if (!scopes.some(isSlicerScope)) return null;
+  if (scopes.length !== 1) return "A slicer's key is made on its own, with nothing else on it. No token was created.";
+  return SLICER_KEY.test(scopes[0]!) ? null : "A slicer's key is made for one printer or for the farm address. Make it on the Print from your slicer card. No token was created.";
+}
+
+/** Every one of these scopes is for a key held to one workspace. */
+export function scopesHeldToWorkspace(scopes: string[]): boolean {
+  return scopes.length > 0 && scopes.every((s) => BY_KEY.get(isSlicerScope(s) ? "slicer:upload" : s)?.heldToWorkspace === true);
+}
+
+const SLICER_DOOR = /^\/api\/v1\/orgs\/[^/]+\/modules\/[^/]+\/slicer-host\/[^/]+\/api\//i;
+
+/** A slicer sends its key as X-Api-Key. It is read as a bearer key at a slicer's
+ *  door and nowhere else, and only from the header: never from the address. */
+export function slicerKeyHeader(originalUrl: string, xApiKey: unknown): string | undefined {
+  if (typeof xApiKey !== "string" || !xApiKey.startsWith("cbt_")) return undefined;
+  return SLICER_DOOR.test(originalUrl.split("?")[0] ?? "") ? `Bearer ${xApiKey.trim()}` : undefined;
 }
 
 /** /api/v1-relative path: no query, no trailing slash, prefix stripped. */
@@ -362,6 +402,13 @@ function relPath(originalUrl: string): string {
 export function tokenScopeAllows(scopes: string[], method: string, originalUrl: string): boolean {
   const rel = relPath(originalUrl);
   if (rel.includes("..")) return false;
+  // A key that carries a slicer scope beside anything else reaches nothing: it was not made by the door that makes them.
+  if (scopes.some(isSlicerScope)) {
+    const target = scopes.length === 1 ? SLICER_KEY.exec(scopes[0]!)?.[1] : undefined;
+    if (!target) return false;
+    const own = new RegExp(`^/orgs/[^/]+/modules/[^/]+/slicer-host/${target}/`);
+    return own.test(rel) && BY_KEY.get("slicer:upload")!.allow.some(([m, re]) => m === method && re.test(rel));
+  }
   for (const key of scopes) {
     if (isRecordScope(key)) {
       if (recordScopeAllows(key, method, rel)) return true;

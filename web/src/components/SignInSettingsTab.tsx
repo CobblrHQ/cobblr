@@ -8,7 +8,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import { INVITABLE_ORG_ROLES } from "@cobblr/platform-contract/org-roles";
 import { SecretInput, useConfirm, useToast } from "@cobblr/platform-web";
-import { useOwnProof } from "./OwnProof";
 import { ApiError, api, type OidcGroupRole, type OidcProvider, type OidcProviderInput } from "../lib/api";
 import { copySaying } from "@cobblr/platform-web/copy-text";
 
@@ -40,14 +39,13 @@ export function SignInSettingsTab() {
   const refresh = () => void qc.invalidateQueries({ queryKey: ["super-admin", "sign-in"] });
   const err = (e: unknown, fallback: string) => toast.error(errorSentence(e, fallback));
 
-  const proof = useOwnProof();
   const save = useMutation({
-    mutationFn: async (current_password?: string) => {
+    mutationFn: async () => {
       const { id, form } = editing!;
       // An empty secret box on an edit leaves the stored one alone.
       const body: Partial<OidcProviderInput> = { ...form };
       if (id && !form.client_secret) delete body.client_secret;
-      return id ? api.updateOidcProvider(id, { ...body, current_password }) : api.createOidcProvider({ ...form, current_password });
+      return id ? api.updateOidcProvider(id, body) : api.createOidcProvider(form);
     },
     onSuccess: () => {
       setEditing(null);
@@ -55,7 +53,7 @@ export function SignInSettingsTab() {
       toast.success("Saved.");
     },
     onError: (e) => {
-      if (!proof.ask(e, (given) => save.mutate(given))) err(e, "Could not save the provider.");
+      err(e, "Could not save the provider.");
     },
   });
   const test = useMutation({
@@ -75,13 +73,13 @@ export function SignInSettingsTab() {
     onError: (e) => err(e, "Could not remove the provider."),
   });
   const password = useMutation({
-    mutationFn: (v: { on: boolean; given?: string }) => api.setPasswordSignIn(v.on, v.given),
+    mutationFn: (v: { on: boolean }) => api.setPasswordSignIn(v.on),
     onSuccess: (r) => {
       refresh();
       toast.success(r.password_signin ? "Password sign-in is on." : "Password sign-in is off. People sign in through your provider.");
     },
     onError: (e, v) => {
-      if (!proof.ask(e, (given) => password.mutate({ on: v.on, given }))) err(e, "Could not change password sign-in.");
+      err(e, "Could not change password sign-in.");
     },
   });
 
@@ -92,7 +90,6 @@ export function SignInSettingsTab() {
 
   return (
     <div className="space-y-6" data-testid="sign-in-settings">
-      {proof.prompt}
       <section className="space-y-2">
         <h2 className="text-sm font-semibold text-content">Your sign-in provider</h2>
         <p className="text-xs text-muted">

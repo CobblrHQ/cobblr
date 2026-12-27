@@ -378,6 +378,9 @@ export interface AiProviderDef {
   /** Only for an instance its own owner runs: a hosted server neither lists it
    *  nor runs a call on it, whatever a saved connection says. */
   selfHostedOnly?: boolean;
+  /** Operator policy, checked before saving a connection and by its adapter
+   *  before use. Null workspace means a personal connection with no workspace. */
+  workspaceRefusal?: (orgId: string | null) => string | null;
   /** Its connection test shows it a known picture (AiConnectionTest.photos),
    *  because whether its backend looks at an image is in doubt (a bridge to an
    *  agent). Until that test has run, the AI page says "not checked with a

@@ -97,3 +97,14 @@ export async function resolveApiToken(
         : null,
   };
 }
+
+/** Is this key still good now: not revoked, not expired, its person still active. For work that was let in a while ago. */
+export async function apiKeyStillLive(tokenId: string): Promise<boolean> {
+  const row = await meta
+    .selectFrom("api_tokens as t")
+    .innerJoin("users as u", "u.id", "t.user_id")
+    .select(["t.revoked_at as revoked_at", "t.expires_at as expires_at", "u.active as active"])
+    .where("t.id", "=", tokenId)
+    .executeTakeFirst();
+  return !!row && row.active && !row.revoked_at && (!row.expires_at || new Date(row.expires_at) >= new Date());
+}

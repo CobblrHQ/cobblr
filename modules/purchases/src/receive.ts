@@ -223,22 +223,30 @@ export async function takeLineStockBack(db: Kysely<PurchasesDB>, orgId: string, 
  *  full again takes the receive back only when the count made it and it
  *  added no stock (no thing claimed the line yet); otherwise the receive
  *  stands and the count says what is in hand. */
-export async function setReceivedCount(db: Kysely<PurchasesDB>, orgId: string, lineId: string, received: number, receivedOn: string): Promise<{ received: number; qty: number; receivedAt: string | null } | null> {
-  const line = await db.selectFrom("purchases_order_items").select(["id", "qty", "part_id", "received_at", "metadata"]).where("id", "=", lineId).executeTakeFirst();
-  if (!line) return null;
-  const qty = Math.max(0, Number(line.qty ?? 0));
-  const count = Math.max(0, Math.min(Math.round(received), qty));
-  await db.updateTable("purchases_order_items").set({ received_qty: count, updated_at: new Date() } as never).where("id", "=", lineId).execute();
-  const byCount = (line.metadata as { received_by_count?: unknown } | null)?.received_by_count === true;
-  if (count >= qty && qty > 0) {
-    if (await receiveOrderLine(db, orgId, lineId, receivedOn, null)) {
-      await sql`update purchases_order_items set metadata = coalesce(metadata, '{}'::jsonb) || '{"received_by_count": true}'::jsonb where id = ${lineId}`.execute(db);
+export async function setReceivedCount(db: Kysely<PurchasesDB>, orgId: string, lineId: string, received: number | { operationId: string }, receivedOn: string): Promise<{ received: number; qty: number; receivedAt: string | null; was: number; completed: boolean } | null> {
+  const result = await db.transaction().execute(async trx => {
+    const line = await trx.selectFrom("purchases_order_items").selectAll().where("id", "=", lineId).forUpdate().executeTakeFirst();
+    if (!line) return null;
+    const qty = Math.max(0, Number(line.qty ?? 0));
+    const metadata = { ...(line.metadata ?? {}) } as Record<string, unknown>;
+    const operations = Array.isArray(metadata.receive_operations) ? metadata.receive_operations as string[] : [];
+    const current = line.received_at ? qty : Number(line.received_qty ?? 0);
+    const count = Math.max(0, Math.min(typeof received === "number" ? Math.round(received) : current + (operations.includes(received.operationId) ? 0 : 1), qty));
+    if (typeof received !== "number" && !operations.includes(received.operationId)) metadata.receive_operations = [...operations, received.operationId];
+    let receivedAt = line.received_at;
+    if (count >= qty && qty > 0 && !receivedAt) {
+      receivedAt = new Date(receivedOn);
+      metadata.received_by_count = true;
+      if (line.part_id) await queueReceived(trx, orgId, line.order_id, { ...line, part_id: line.part_id }, await orderAddsStock(trx, line.order_id));
+    } else if (count < qty && receivedAt && metadata.received_by_count === true && !line.part_id) {
+      receivedAt = null;
+      delete metadata.received_by_count;
     }
-  } else if (count < qty && line.received_at && byCount && !line.part_id) {
-    await sql`update purchases_order_items set received_at = null, metadata = coalesce(metadata, '{}'::jsonb) - 'received_by_count' where id = ${lineId} and part_id is null`.execute(db);
-  }
-  const after = await db.selectFrom("purchases_order_items").select(["received_at"]).where("id", "=", lineId).executeTakeFirst();
-  return { received: count, qty, receivedAt: after?.received_at ? new Date(after.received_at as unknown as string).toISOString() : null };
+    await trx.updateTable("purchases_order_items").set({ received_qty: count, received_at: receivedAt, metadata, updated_at: new Date() } as never).where("id", "=", lineId).execute();
+    return { received: count, qty, was: current, completed: !line.received_at && !!receivedAt, receivedAt: receivedAt ? new Date(receivedAt as unknown as string).toISOString() : null };
+  });
+  await flushReceipts(db, orgId, { lineId });
+  return result;
 }
 
 export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scope: { orderId?: string; lineId?: string } = {}): Promise<void> {

@@ -10,15 +10,34 @@ export const printersManifest: FamilyManifest = {
     label: "Printers",
     description: "3D printers, FDM and resin: their own controls, finding them on the network, a resin print's washing and curing, watching a print for failure, a Bambu Lab account's live readings and print updates, the spools loaded on each printer, and Print this.",
     default: "on",
-    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse", "/purge-on-change"],
+    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse", "/purge-on-change", "/slicer-host", "/slicer-setup"],
   },
   panels: [
     { part: "printers", id: "digifab:printing-profile", surface: "entity-detail-panel" as const, target: "machines:machine", title: "Printing profile", collections: ["3d-printers"], presence: true },
+    // The address and key that let a slicer send straight to this printer (#10068).
+    // No collections: only a linked printer has that address.
+    { part: "printers", id: "digifab:slicer-connect", surface: "entity-detail-panel" as const, target: "machines:machine", title: "Print from your slicer", presence: true },
     // Print this on a model file's own page (Services §14.3): the door to a
     // Make, a printer it fits, a slice, and the one yes.
     { part: "printers", id: "digifab:print-this", surface: "entity-detail-panel" as const, target: "core-files:file", title: "Print this" },
+    // A Models record: its filament against the stash, and its prints on a Bambu (#9879).
+    { part: "printers", id: "digifab:model", surface: "entity-detail-panel" as const, target: "projects:project", title: "Model", collections: ["models"] },
   ],
   actions: [
+    // ACTION-TEMPLATE: a family action; its handler sits with the routes in families/printers/api/slicer-setup.ts
+    {
+      part: "printers",
+      // UI-SCREEN: /machines, a printer's page, and /fabrication: the Print from your slicer card.
+      id: "digifab:slicer-setup",
+      changes: "records",
+      runBy: "member", label: "How to print from a slicer", scope: "workspace", group: "more", userInvokable: false,
+      description: "The address to paste into OrcaSlicer, PrusaSlicer or Cura (as an OctoPrint server) so it can send files to one linked printer, or to the farm which picks one; the steps; and when the last upload came. Gives no key: a person makes one on the Print from your slicer card and it is shown only to them. platform:end-my-slicer-keys revokes theirs. Sends nothing.",
+      invokeHandler: "digifab.slicer-setup",
+      // Reads only: nothing to put back.
+      undoable: true,
+      examples: ["how do I print from OrcaSlicer to the Voron?", "what address does my slicer need?"],
+      argsSchema: { printer: { label: "Printer (name), or farm", type: "text" } },
+    },
     {
       part: "printers",
       // UI-SCREEN: /station/machine/:connectionId/:deviceId
@@ -459,6 +478,68 @@ export const printersManifest: FamilyManifest = {
         material: { label: "Material", type: "text", required: true },
         color: { label: "Colour", type: "text" },
         bbox_mm: { label: "Part size x, y, z (mm)", type: "list" },
+      },
+    },
+    {
+      part: "printers",
+      // UI-REACH: internal, the Undo of digifab:keep-model; the card's Undo runs it, no screen offers it of its own
+      // ACTION-TEMPLATE: its handler lives in the printers family (api/keep-model-action.ts); the core may not import a family.
+      id: "digifab:take-back-kept-model",
+      group: "more",
+      changes: "records",
+      runBy: "member",
+      internal: true,
+      label: "Take back a kept model",
+      description: "Internal, the inverse of keeping a model: removes the Models record that run created (it goes to Recently deleted), or the file it attached to a record that was already there. Runs from Undo on the card; not for direct use.",
+      scope: "workspace",
+      userInvokable: false,
+      examples: ["take back the model I just kept"],
+      invokeHandler: "digifab.take-back-kept-model",
+      argsSchema: {
+        record_id: { label: "The Models record that run made", type: "text" },
+        design_id: { label: "Its MakerWorld design number", type: "text" },
+        attachment_id: { label: "The file that run attached", type: "text" },
+      },
+    },
+    {
+      part: "printers",
+      // UI-SCREEN: /digifab, Keep this model on a Bambu print in the print history.
+      id: "digifab:keep-model",
+      group: "more",
+      changes: "records",
+      runBy: "member",
+      label: "Keep this model",
+      description:
+        "Keeps the MakerWorld model of a print made on a Bambu in the Models table: one record per model (found by its MakerWorld number, never made twice) with its title, its MakerWorld link and, when the maker's link still answers, its 3MF. Needs the Models table turned on in 3D Printers. Takes the print's connection and task as the print history lists them.",
+      scope: "workspace",
+      userInvokable: true,
+      // Undo takes back only what this run made: the Models record it created (to Recently deleted, with its file), or the file it attached to a record that was already there.
+      undoable: true,
+      examples: ["keep the model from my last Bambu print", "save that MakerWorld model"],
+      invokeHandler: "digifab.keep-model",
+      argsSchema: {
+        connection_id: { label: "Connection", type: "text", required: true },
+        task_id: { label: "Print (task id)", type: "text", required: true },
+      },
+    },
+    {
+      part: "printers",
+      // UI-SCREEN: /instances/models, the Model panel on a model's page.
+      id: "digifab:model-shopping",
+      group: "more",
+      changes: "records",
+      runBy: "member",
+      label: "Add missing filament to the shopping list",
+      description:
+        "Puts the filament a model is short of on the Shopping list: each filament slot of its sliced 3MF that the stash cannot cover, named as the stash names the type (more of that) or by its material and colour, with the grams still needed and \"For <model>\". Asking again replaces the lines it made before, so the list never holds the same ask twice. Takes the Models record's id.",
+      scope: "workspace",
+      userInvokable: true,
+      // Undo takes back the lines this run put on the list, each only while still unticked.
+      undoable: true,
+      examples: ["add what the wall hook needs to my shopping list", "I am short of filament for that model, put it on the list"],
+      invokeHandler: "digifab.model-shopping",
+      argsSchema: {
+        record_id: { label: "Model (its record id in Models)", type: "text", required: true },
       },
     },
     {

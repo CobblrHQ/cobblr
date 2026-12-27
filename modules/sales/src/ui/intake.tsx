@@ -3,7 +3,7 @@ import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { FieldPack, fieldNeed, fieldPackControlClass, useToast, SearchInput, downloadBlob, useRoleAtLeast } from "@cobblr/platform-web";
+import { FieldPack, fieldNeed, fieldPackControlClass, useToast, SearchInput, downloadBlob, useRoleAtLeast, useRunIssuedUndo } from "@cobblr/platform-web";
 import { ownAddressName, ownAddressSentWords, ownAddressVCard } from "@cobblr/platform-contract/address-name";
 import type { SalesApi, IntakeView } from "./api.js";
 
@@ -35,6 +35,7 @@ function OrderAddressActions({ api, address, name }: { api: SalesApi; address: s
 function IntakeForm({ api, view }: { api: SalesApi; view: IntakeView }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const runIssuedUndo = useRunIssuedUndo();
   // DRAFT-OK: setup fields are saved together, apart from the polling status below.
   const [connection, setConnection] = useState(view.setting?.connection ?? view.connections[0]?.id ?? "");
   const [on, setOn] = useState(view.setting?.on ?? false);
@@ -46,6 +47,16 @@ function IntakeForm({ api, view }: { api: SalesApi; view: IntakeView }) {
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["sales-intake", api.workspace] }); void qc.invalidateQueries({ queryKey: ["sales-orders"] }); };
   const save = useMutation({ mutationFn: () => api.setIntake({ on, connection, mapping }), onSuccess: () => { toast.success("Order intake saved"); refresh(); }, onError: (e) => toast.error(errorSentence(e)) });
   const check = useMutation({ mutationFn: () => api.checkIntake(), onSuccess: refresh, onError: (e) => toast.error(errorSentence(e)) });
+  const setAside = useMutation({ mutationFn: (key: string) => api.setAsideIntakeOrder(key), onSuccess: (answer) => {
+    if (!answer.result.ok) { toast.error(answer.result.error ?? "The order could not be set aside."); return; }
+    refresh();
+    toast.action(answer.result.summary ?? "Order set aside.", { actionLabel: "Undo", duration: 8000, onAction: async () => {
+      const refusal = await runIssuedUndo(answer.undo);
+      if (refusal) toast.error(refusal);
+      else toast.success("The order is waiting again.");
+      refresh();
+    } });
+  }, onError: (e) => toast.error(errorSentence(e)) });
   const style = "rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm " + fieldPackControlClass;
   return <section className="space-y-3 border-t border-line pt-3" aria-label="Automatic order intake">
     <h3 className="font-medium">Automatic order intake</h3>
@@ -56,7 +67,7 @@ function IntakeForm({ api, view }: { api: SalesApi; view: IntakeView }) {
       <option value="">Choose a connection</option>{view.connections.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
     </select></label> }]} />
     <label className="flex gap-2 items-center"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} />Bring orders in automatically</label>
-    <p className="text-xs text-muted">Map each source SKU to a part. A missing mapping stops intake and tells you which SKU needs a part. Lines without a SKU stay untracked.</p>
+    <p className="text-xs text-muted">Map each source SKU to a part. An order with a missing mapping waits while later orders continue. Lines without a SKU stay untracked.</p>
     <label className="block text-xs">Search inventory<SearchInput aria-label="Search inventory" value={partSearch} onChange={setPartSearch} placeholder="Search inventory" /></label>
     <FieldPack items={[
       { need: fieldNeed("sku", { control: "text", label: "Source SKU" }), node: <label className="block text-xs">Source SKU<input aria-label="Source SKU" value={sku} onChange={(e) => setSku(e.target.value)} className={style} /></label> },
@@ -67,6 +78,10 @@ function IntakeForm({ api, view }: { api: SalesApi; view: IntakeView }) {
     <div className="flex gap-2 flex-wrap"><button type="button" onClick={() => save.mutate()} disabled={!connection || save.isPending} className="rounded border border-line px-3 py-1.5 disabled:opacity-50">Save intake settings</button>
       <button type="button" onClick={() => check.mutate()} disabled={!view.setting?.on || check.isPending || save.isPending} className="rounded border border-line px-3 py-1.5 disabled:opacity-50">Check order source now</button></div>
     {view.setting?.error && <p role="alert" className="text-xs text-amber-700 dark:text-amber-300 break-words">{view.setting.error}</p>}
+    <ul className="space-y-2">{(view.setting?.waiting ?? []).map(row => <li key={row.key} className="flex items-center justify-between gap-2 text-xs">
+      <span className="min-w-0 break-words">{row.source}: {row.ref}. {row.error}</span>
+      <button type="button" className="rounded border border-line px-3 py-1.5 disabled:opacity-50" disabled={setAside.isPending} onClick={() => setAside.mutate(row.key)}>Set aside</button>
+    </li>)}</ul>
     {view.setting && <p className="text-xs text-muted">{view.setting.imported} order{view.setting.imported === 1 ? "" : "s"} imported. {view.setting.duplicates} duplicate{view.setting.duplicates === 1 ? "" : "s"} skipped.{view.setting.job ? " Waiting for the source to answer." : ""}{view.setting.checked_at ? ` Last checked ${new Date(view.setting.checked_at).toLocaleString()}.` : ""}</p>}
   </section>;
 }

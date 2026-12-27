@@ -16,9 +16,8 @@
 import { productName } from "./product-name.js";
 import { titleVariantsOf } from "@cobblr/platform-contract/display-identity";
 import { randomUUID } from "node:crypto";
-import { sql, type Transaction } from "kysely";
-import type { MetaDB } from "../db/schema.js";
-import { platform } from "@cobblr/platform-contract";
+import { sql } from "kysely";
+import { platform, ActionRefusal } from "@cobblr/platform-contract";
 import {
   RECORD_OFFER_KEY,
   SEND_BACK_DAYS,
@@ -303,52 +302,95 @@ async function routeAs(orgId: string, userId?: string): Promise<{ userId: string
   return who ? { userId: who, orgSlug: org.slug } : null;
 }
 
+type OfferAnswer = { ok: true; landed?: { orgId: string; inboxId: string } } | { ok: false; error: string };
+
 /** A person answered an offer in their inbox (PlatformShares.decideOffer). */
 export async function decideOffer(
   orgId: string,
   inboxId: string,
   decision: OfferDecision,
   opts: { userId: string; into?: string | null },
-): Promise<{ ok: true; landed?: { orgId: string; inboxId: string } } | { ok: false; error: string }> {
+): Promise<OfferAnswer> {
   const found = await inRowFor(orgId, inboxId);
   if (!found) {
     // Taken into a workspace of the person's own, and the api stopped after
     // the commit before the share copy went: the copy still shows, and
     // touching it finishes the move rather than refusing (#9071).
-    const left = await takenFromHere(orgId, inboxId);
-    if (!left) return { ok: false, error: "That is not an offer here." };
-    await finishTakeInto(orgId, inboxId, left);
-    return { ok: true, landed: { orgId: left.org_id, inboxId: left.inbox_id } };
+    const offerId = (await intake().state(orgId, inboxId)).offer_id;
+    if (!offerId) return { ok: false, error: "That is not an offer here." };
+    return platform().exclusive.serial<OfferAnswer>(`share-answer:${offerId}`, async () => {
+      const left = await takenFromHere(orgId, inboxId);
+      if (!left) return { ok: false, error: "That is not an offer here." };
+      await finishTakeInto(orgId, inboxId, left);
+      return { ok: true, landed: { orgId: left.org_id, inboxId: left.inbox_id } };
+    });
   }
-  // One answer per offer: two tabs pressing Take together each found it open
-  // and each landed a copy (#7861). The offer's row is held for the length of
-  // the answer, and its status read again once held, so the second waits and
-  // is told it was already taken. No key update, so the rows that point at it
-  // can still be written while it is held.
-  const byName = await nameOf(opts.userId);
-  const answered = await meta.transaction().execute(async (trx) => {
-    const held = await trx.selectFrom("share_offers").select("status").where("id", "=", found.id).forNoKeyUpdate().executeTakeFirst();
-    if (!held || !open(held.status)) return { done: false as const, status: held?.status ?? found.status };
-    // SECOND-CONNECTION: KNOWN: taking an offer receives into another workspace before marking the offer; it needs a durable keyed transfer intent.
-    const r = await answerOffer(trx, orgId, inboxId, { ...found, status: held.status }, decision, opts);
-    if (r.ok) await queueShareOpIn(trx, found.link_id!, "offer.decided", { offer_id: found.peer_offer_id, decision, by_name: byName }, `offer.decided:${found.id}:${decision}:${Date.now()}`);
-    return { done: true as const, ...r };
+  return platform().exclusive.serial<OfferAnswer>(`share-answer:${found.id}`, async () => {
+  // Delivery and Send back share the dedicated lock. Row locks cover only
+  // intent and acknowledgement, leaving the server pool free for intake.
+  if (decision === "taken" && found.side === "share" && opts.into && opts.into !== orgId) {
+    const member = await meta.selectFrom("org_memberships").select("org_id").where("org_id", "=", opts.into).where("user_id", "=", opts.userId).executeTakeFirst();
+    if (!member) return { ok: false, error: "You can only take it into a workspace of yours." };
+    if (!await intake().asThing(orgId, inboxId)) return { ok: false, error: "That offer is no longer in the inbox." };
+  }
+  const intent = { decision, userId: opts.userId, into: opts.into ?? null, inboxId };
+  const prepared = await meta.transaction().execute(async trx => {
+    const held = await trx.selectFrom("share_offers").select(["status", "decision_intent"]).where("id", "=", found.id).forNoKeyUpdate().executeTakeFirst();
+    if (!held || !open(held.status)) return false;
+    if (held.decision_intent && (held.decision_intent.decision !== decision || held.decision_intent.userId !== opts.userId || held.decision_intent.into !== intent.into)) throw new ActionRefusal("This offer is finishing an earlier answer. Retry that answer first.");
+    if (!held.decision_intent) await trx.updateTable("share_offers").set({ decision_intent: intent }).where("id", "=", found.id).execute();
+    return true;
+  });
+  if (!prepared) return { ok: false, error: "That offer was already answered." };
+  return deliverOfferAnswer(found.id);
+  });
+}
+
+async function deliverOfferAnswer(offerId: string): Promise<OfferAnswer> {
+ const found = await meta.selectFrom("share_offers as o").innerJoin("share_links as l", "l.id", "o.link_id")
+  .select(["o.id", "o.link_id", "o.peer_offer_id", "o.status", "o.landed", "o.decision_intent", "l.side", "l.peer_name", "l.org_id"])
+  .where("o.id", "=", offerId).executeTakeFirst();
+ if (!found?.decision_intent) return { ok: false, error: "That offer has no pending answer." };
+ const intent = found.decision_intent, decision = intent.decision, opts = { userId: intent.userId, into: intent.into };
+ const orgId = found.org_id, inboxId = intent.inboxId ?? (found.landed as Landed | null)?.inbox_id;
+ if (!inboxId) throw new Error("This pending offer has no source inbox. Review its saved answer.");
+ if (!open(found.status)) {
+  if (found.status !== decision) throw new Error("This offer changed before delivery. Review its saved answer.");
+  const landed = found.landed as Landed | null;
+  if (landed && landed.org_id !== orgId) await finishTakeInto(orgId, inboxId, landed);
+  await meta.updateTable("share_offers").set({ decision_intent: null }).where("id", "=", found.id).execute();
+  return { ok: true, ...(landed && landed.org_id !== orgId ? { landed: { orgId: landed.org_id, inboxId: landed.inbox_id } } : {}) };
+ }
+ const byName = await nameOf(opts.userId);
+  const delivered = await answerOffer(orgId, inboxId, found, decision, opts);
+  if (!delivered.ok) {
+    await meta.updateTable("share_offers").set({ decision_intent: null }).where("id", "=", found.id).execute();
+    return delivered;
+  }
+  const answered = await meta.transaction().execute(async trx => {
+    const held = await trx.selectFrom("share_offers").select("status").where("id", "=", found.id).forNoKeyUpdate().executeTakeFirstOrThrow();
+    if (!open(held.status)) return { done: false as const, status: held.status };
+    const landed = delivered.landed ? { org_id: delivered.landed.orgId, inbox_id: delivered.landed.inboxId } : found.landed;
+    // LANDED-OVER: the committed answer acknowledges only this offer's keyed delivery.
+    await trx.updateTable("share_offers").set({ status: decision, decided_at: new Date(), ...(decision === "taken" ? { taken_at: new Date() } : {}), landed: JSON.stringify(landed) as never }).where("id", "=", found.id).execute();
+    await queueShareOpIn(trx, found.link_id!, "offer.decided", { offer_id: found.peer_offer_id, decision, by_name: byName }, `offer.decided:${found.id}:${decision}`);
+    return { done: true as const, ...delivered };
   });
   if (!answered.done) return { ok: false, error: `That offer was already ${answered.status}.` };
   if (!answered.ok) return answered;
   if (answered.landed && answered.landed.orgId !== orgId) await finishTakeInto(orgId, inboxId, { org_id: answered.landed.orgId, inbox_id: answered.landed.inboxId });
+  await meta.updateTable("share_offers").set({ decision_intent: null }).where("id", "=", found.id).execute();
   void flushShareLink(found.link_id!).catch((err) => console.error(`[share] flush of ${found.link_id} failed:`, err));
   return { ok: true, ...(answered.landed ? { landed: answered.landed } : {}) };
 }
 
 async function answerOffer(
-  trx: Transaction<MetaDB>,
   orgId: string,
   inboxId: string,
   row: NonNullable<Awaited<ReturnType<typeof inRowFor>>>,
   decision: OfferDecision,
   opts: { userId: string; into?: string | null },
-): Promise<{ ok: true; landed?: { orgId: string; inboxId: string } } | { ok: false; error: string }> {
+): Promise<OfferAnswer> {
   const it = intake();
   let landed: Landed = row.landed as Landed;
   if (decision === "taken") {
@@ -382,12 +424,6 @@ async function answerOffer(
   } else {
     await it.mark(orgId, inboxId, "maybe");
   }
-  // LANDED-OVER: this is the answer, held on the offer's row (forNoKeyUpdate); where it went is what it decided.
-  await trx
-    .updateTable("share_offers")
-    .set({ status: decision, decided_at: new Date(), ...(decision === "taken" ? { taken_at: new Date() } : {}), landed: JSON.stringify(landed) as never })
-    .where("id", "=", row.id)
-    .execute();
   return { ok: true, ...(landed.org_id !== orgId ? { landed: { orgId: landed.org_id, inboxId: landed.inbox_id } } : {}) };
 }
 
@@ -470,6 +506,14 @@ export async function withdrawOffer(orgId: string, offerId: string, userId: stri
 
 /** The receiver gives a taken thing back, within SEND_BACK_DAYS. */
 export async function sendBack(orgId: string, offerId: string, userId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  return platform().exclusive.serial<{ ok: true } | { ok: false; error: string }>(`share-answer:${offerId}`, async () => {
+  const owned = await offerRow(orgId, offerId);
+  if (!owned || owned.direction !== "in") return { ok: false, error: "That is not something you were given here." };
+  const pending = await meta.selectFrom("share_offers").select("decision_intent").where("id", "=", offerId).executeTakeFirst();
+  if (pending?.decision_intent) {
+    const delivered = await deliverOfferAnswer(offerId);
+    if (!delivered.ok) return delivered;
+  }
   const row = await offerRow(orgId, offerId);
   if (!row || row.direction !== "in") return { ok: false, error: "That is not something you were given here." };
   if (row.status !== "taken" || !row.taken_at) return { ok: false, error: "Only a thing you took can be sent back." };
@@ -490,6 +534,7 @@ export async function sendBack(orgId: string, offerId: string, userId: string): 
   });
   void flushShareLink(row.link_id!).catch((err) => console.error(`[share] flush of ${row.link_id} failed:`, err));
   return { ok: true };
+  });
 }
 
 /** The hand-over a record here came from, while it can still be sent back:
@@ -724,6 +769,15 @@ async function stillHeld(src: { org_id: string; kind: string; id: string }): Pro
 }
 
 export function registerShareOfferOps(): void {
+  platform().sweeps.register({ name: "platform.offer-answers", everyMs: 30_000,
+    candidates: async orgIds => {
+      if (!orgIds.length) return [];
+      const rows = await meta.selectFrom("share_offers as o").innerJoin("share_links as l", "l.id", "o.link_id")
+        .select("l.org_id").distinct().where("o.decision_intent", "is not", null).where("l.org_id", "in", orgIds).execute();
+      return rows.map(row => row.org_id);
+    },
+    visit: async ({ orgId }) => { await recoverOfferAnswers(orgId); },
+  });
   addShareEndingPass(callOffOpenOffers);
   platform().events.on("core-scan.scan.confirmed", "platform", (payload) => noteHandedOverFiled((payload ?? {}) as Record<string, unknown>).catch((err) => console.error("[share] noting a hand-over filed failed:", (err as Error).message)));
   // A thing offered: it lands in this side's scan inbox, as an offer.
@@ -806,14 +860,19 @@ export function registerShareOfferOps(): void {
 
   // The giver took an open offer back.
   registerShareOp("offer.withdrawn", async (link, p) => {
-    const row = await meta.selectFrom("share_offers").select(["id", "status", "landed"]).where("link_id", "=", link.id).where("peer_offer_id", "=", String(p.offer_id ?? "")).where("direction", "=", "in").executeTakeFirst();
-    if (!row || !open(row.status)) return;
-    const landed = row.landed as Landed | null;
-    if (landed) {
-      const st = await intake().state(landed.org_id, landed.inbox_id);
-      if (st.status === "waiting") await intake().remove(landed.org_id, landed.inbox_id);
-    }
-    await meta.updateTable("share_offers").set({ status: "withdrawn", decided_at: new Date() }).where("id", "=", row.id).execute();
+    const row = await meta.selectFrom("share_offers").select(["id", "status", "landed", "decision_intent"]).where("link_id", "=", link.id).where("peer_offer_id", "=", String(p.offer_id ?? "")).where("direction", "=", "in").executeTakeFirst();
+    if (!row) return;
+    await platform().exclusive.serial(`share-answer:${row.id}`, async () => {
+      const current = await meta.selectFrom("share_offers").select(["status", "landed", "decision_intent"]).where("id", "=", row.id).executeTakeFirstOrThrow();
+      if (current.decision_intent) throw new Error("An offer answer is still being delivered. Retry withdrawal after it finishes.");
+      if (!open(current.status)) return;
+      const landed = current.landed as Landed | null;
+      if (landed) {
+        const st = await intake().state(landed.org_id, landed.inbox_id);
+        if (st.status === "waiting") await intake().remove(landed.org_id, landed.inbox_id);
+      }
+      await meta.updateTable("share_offers").set({ status: "withdrawn", decided_at: new Date() }).where("id", "=", row.id).execute();
+    });
   });
 
   // The receiver sent a taken thing back: it is the giver's again.
@@ -838,3 +897,27 @@ export function registerShareOfferOps(): void {
   });
 }
 
+
+// PERMANENT RECONCILE: the offer owns its answer until the receiving copy and source cleanup acknowledge it.
+// BORN WITH: decideOffer writes decision_intent before delivering the answer.
+export async function recoverOfferAnswers(orgId: string): Promise<void> {
+ let cursor: string | null = null;
+ for (;;) {
+  let query = meta.selectFrom("share_offers as o").innerJoin("share_links as l", "l.id", "o.link_id")
+   .select("o.id").where("l.org_id", "=", orgId).where("o.decision_intent", "is not", null).orderBy("o.id").limit(100);
+  if (cursor) query = query.where("o.id", ">", cursor);
+  const rows = await query.execute();
+  for (const row of rows) {
+   try {
+    await platform().exclusive.serial(`share-answer:${row.id}`, async () => {
+     const current = await meta.selectFrom("share_offers").select("decision_intent").where("id", "=", row.id).executeTakeFirst();
+     if (!current?.decision_intent) return;
+     const result = await deliverOfferAnswer(row.id);
+     if (!result.ok) throw new Error(result.error);
+    });
+   } catch (error) { platform().health.notePassFailure("platform.offer-answers", `${orgId}:${row.id}`, error); }
+  }
+  if (rows.length < 100) return;
+  cursor = rows[rows.length - 1]!.id;
+ }
+}

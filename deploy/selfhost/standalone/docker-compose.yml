@@ -97,6 +97,7 @@ services:
       # would hand it to the api too, and this empties it.
       CLAUDE_CODE_OAUTH_TOKEN: ""
       COBBLR_CLAUDE_HELPER_DIR: /var/cobblr/claude-helper
+      COBBLR_CLAUDE_HELPER_WORKSPACES: ${COBBLR_CLAUDE_HELPER_WORKSPACES:-}
     networks: [default, claude-helper]
     depends_on:
       db:
@@ -167,7 +168,7 @@ services:
       - claude-helper-cli:/opt/claude-cli
     networks: [claude-helper]
     read_only: true
-    tmpfs: [/tmp]
+    tmpfs: ["/tmp:size=512m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     init: true

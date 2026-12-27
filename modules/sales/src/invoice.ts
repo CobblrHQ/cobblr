@@ -1,6 +1,6 @@
 import type { LineAvailability } from "./availability.js";
 import { toCsv } from "@cobblr/platform-contract/csv";
-import { fieldCurrency, formatStoredMoney, roundMoneyAmount, totalOfLines, type LinesTotal } from "@cobblr/platform-contract/money";
+import { fieldCurrency, formatStoredMoney, lineIsUnusable, notCountedWords, roundMoneyAmount, totalOfLines, type LinesTotal } from "@cobblr/platform-contract/money";
 
 interface InvoiceOrder {
   id: string;
@@ -21,31 +21,31 @@ export function orderTotal(items: ReadonlyArray<{ qty: string | number; unit_pri
   return totalOfLines(items.map((it) => ({ qty: it.qty, price: it.unit_price, currency: fieldCurrency(it.metadata, "unit_price", currency) })), currency);
 }
 
-/** Past this a line's figure is not a real amount: it is on its way to overflowing the sums it joins. */
-export const LINE_ADDS_UP_BELOW = 1e300;
-
 /** A line saved before the limits on a line, holding Infinity, NaN or a number too big to add up (#9322). */
 export function lineCannotAddUp(line: { qty: string | number; unit_price: string | number | null }): boolean {
-  return !(Math.abs(Number(line.qty) * Number(line.unit_price ?? 0)) < LINE_ADDS_UP_BELOW);
+  return lineIsUnusable({ qty: line.qty, price: line.unit_price });
 }
+
+/** The name a file or a refusal gives such a line, so a person can find it. */
+export const lineName = (line: { description?: string | null }): string => line.description?.trim() || "a line with no description";
 
 const CHECK_THE_NUMBERS = "Check the quantities and prices before exporting.";
 
-function invoice(order: InvoiceOrder, fallbackCurrency: string) {
+/** `unusable`: a document handed to a customer is refused while a line can't add up; a file names the line instead. */
+function invoice(order: InvoiceOrder, fallbackCurrency: string, unusable: "refuse" | "name" = "refuse") {
   const currency = fieldCurrency(order.metadata, "total", fallbackCurrency);
   const payment = order.paid === true ? "Paid" : "Not marked paid";
   const units = new Map(order.availability?.map((a) => [a.line_id, a.unit]));
-  const lines = order.items.map((it) => {
+  const lines = order.items.map((it, i) => {
     const ownCurrency = fieldCurrency(it.metadata, "unit_price", currency);
     if (ownCurrency !== currency) throw new Error("Use the same currency for every invoice line before exporting.");
     const qty = Number(it.qty);
     const price = it.unit_price === null ? null : Number(it.unit_price);
-    if (!Number.isFinite(qty) || (price !== null && !Number.isFinite(price))) throw new Error(CHECK_THE_NUMBERS);
+    if (unusable === "refuse" && lineCannotAddUp(it)) throw new Error(`Line ${i + 1} (${lineName(it)}) has a quantity or price that can't be right, so this can't be made yet. Check the quantities and prices, then try again.`);
     return { description: it.description || "Item", qty, unit: it.id ? units.get(it.id)?.trim() || "" : "", price, total: price === null ? null : roundMoneyAmount(qty * price, currency) };
   });
   const sum = orderTotal(order.items, currency);
-  if (sum.impossible > 0) throw new Error(CHECK_THE_NUMBERS);
-  return { unpriced: sum.unpriced, total: sum.complete ? sum.amount : null, reference: order.order_number || order.id, customer: order.customer_name || "Not recorded", date: order.order_date?.slice(0, 10) || "Not recorded", dateOrBlank: order.order_date?.slice(0, 10) || "", currency, payment, lines };
+  return { unpriced: sum.unpriced, impossible: sum.impossible, total: sum.complete ? sum.amount : null, reference: order.order_number || order.id, customer: order.customer_name || "Not recorded", date: order.order_date?.slice(0, 10) || "Not recorded", dateOrBlank: order.order_date?.slice(0, 10) || "", currency, payment, lines };
 }
 
 const escape = (value: unknown) => String(value).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -73,13 +73,17 @@ ${d.total === null ? `<p>${d.unpriced === 1 ? "1 line has" : `${d.unpriced} line
 }
 
 export function invoiceCsv(order: InvoiceOrder, fallbackCurrency: string): string {
-  const d = invoice(order, fallbackCurrency);
+  const d = invoice(order, fallbackCurrency, "name");
   // A date column holds a date or nothing: the page says "Not recorded", a file an accounting tool reads does not.
   const common = [d.reference, d.customer, d.dateOrBlank, d.payment];
   // Refunded and the net are the order's, repeated per line like its total: count them once per order (#8790).
-  const nets = [order.money?.refunded ?? 0, order.money ? order.money.net_total : d.total];
+  const left = d.impossible > 0 ? notCountedWords(d.impossible) : null;
+  const total = left ?? d.total;
+  const nets = [order.money?.refunded ?? 0, left ?? (order.money ? order.money.net_total : d.total)];
+  // A stored Infinity or NaN is never written into a file: the line says which of its numbers is wrong.
+  const stored = (n: number | null) => (n === null || Number.isFinite(n) ? n : "not usable");
   return toCsv(["Order reference", "Customer", "Order date", "Payment status", "Line", "Description", "Quantity", "Unit", "Unit price", "Line total", "Currency", "Order total", "Refunded", "Net total"],
-    d.lines.length ? d.lines.map((it, i) => [...common, i + 1, it.description, it.qty, it.unit, it.price, it.total, d.currency, d.total, ...nets]) : [[...common, null, null, null, null, null, null, d.currency, d.total, ...nets]]);
+    d.lines.length ? d.lines.map((it, i) => [...common, i + 1, it.description, stored(it.qty), it.unit, stored(it.price), lineCannotAddUp(order.items[i]!) ? "no usable price" : it.total, d.currency, total, ...nets]) : [[...common, null, null, null, null, null, null, d.currency, total, ...nets]]);
 }
 
 export interface DocumentOptions {

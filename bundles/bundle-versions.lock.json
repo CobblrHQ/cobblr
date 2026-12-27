@@ -1,7 +1,7 @@
 {
   "cobblr.community.3d-printers": {
-    "version": "0.4.0",
-    "hash": "bbc9f4d01df2446a16b5897f16f3af629ab75cd12cd08497bf8b58097c207ce0"
+    "version": "0.5.1",
+    "hash": "4030d98c37cf6104140a934317176f7eafed3d8c132a35d6cc604ae5a2e15893"
   },
   "cobblr.community.bookshelf": {
     "version": "0.3.3",
@@ -148,8 +148,8 @@
     "hash": "176a841a6daba35c6de7aacfc1ce4f0efc845bc12af5768c062344cd43953586"
   },
   "cobblr.flagship.vehicles": {
-    "version": "0.4.9",
-    "hash": "80da9416dbbfa07c2f645d0ebe64d0f0fa7b9fbf9717913829062389bebe83fd"
+    "version": "0.4.10",
+    "hash": "c1fa5fe76b0637839bf792765017b63d8ef618a60d3622926e6e73ca3f0cb51b"
   },
   "cobblr.flagship.wardrobe": {
     "version": "0.1.8",

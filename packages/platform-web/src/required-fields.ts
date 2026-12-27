@@ -20,3 +20,25 @@ const empty = (v: unknown) => ((isMaskedSecret(v) || isStoredSecret(v)) && v.has
 export function missingRequired<T extends RequiredLike>(defs: readonly T[], values: Record<string, unknown> | null | undefined, topLevel?: Record<string, unknown> | null): T[] {
   return defs.filter((d) => d.required && d.type !== "computed" && empty(values?.[d.name]) && empty(topLevel?.[d.name]));
 }
+
+/** What a new record's fields start with: the defaults this person's role was
+ *  given, as the type each field stores. A value that does not fit its field is
+ *  left out rather than written wrong. */
+export function fieldDefaults(defs: ReadonlyArray<{ name: string; type?: string; default_value?: string; choices?: readonly string[] | null }>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const d of defs) {
+    const said = d.default_value?.trim();
+    if (!said || d.type === "computed" || d.type === "secret" || d.type === "relation") continue;
+    if (d.type === "number") {
+      if (Number.isFinite(Number(said))) out[d.name] = Number(said);
+    } else if (d.type === "boolean") {
+      if (/^(true|yes|on|1)$/i.test(said)) out[d.name] = true;
+      else if (/^(false|no|off|0)$/i.test(said)) out[d.name] = false;
+    } else if (d.type === "date") {
+      if (/^\d{4}-\d{2}-\d{2}$/.test(said)) out[d.name] = said;
+    } else {
+      out[d.name] = said;
+    }
+  }
+  return out;
+}

@@ -230,6 +230,8 @@ export interface DigifabBedStateTable {
   confirmed_via: string | null;
   picture_urls: Generated<string[]>;
   last_clear_at: Date | null;
+  /** When a person last said this bed was clear, including a bed that already read clear. */
+  person_confirmed_at: Generated<Date | null>;
   state_since: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -452,6 +454,7 @@ export interface DigifabDB {
   digifab_utilisation_last: { machine_id: string; state: "run" | "idle" | "fault" | "unknown"; detail: Generated<string>; seen_at: Date };
   digifab_machine_slots: { machine_id: string; slots: Generated<number>; load_purge_g: ColumnType<string | null, string | null, string | null>; prime_line_g: ColumnType<string | null, string | null, string | null>; updated_at: Generated<Date> };
   digifab_drivers: DigifabDriversTable;
+  digifab_slicer_uploads: { id: Generated<string>; user_id: string; target: string; file_sha: string; file_name: string; library_id: string | null; job_id: string | null; key_id: string | null; bytes: Generated<number>; outcome: Generated<"filed" | "starting" | "started" | "refused" | "waiting">; reason: string | null; print_asked: Generated<boolean>; created_at: Generated<Date> };
   digifab_pools: DigifabPoolsTable;
   digifab_production_runs: DigifabProductionRunsTable;
   digifab_pool_members: DigifabPoolMembersTable;
@@ -467,6 +470,9 @@ export interface DigifabDB {
   digifab_slot_questions: DigifabSlotQuestionsTable;
   digifab_print_draws: DigifabPrintDrawsTable;
   digifab_bambu_tasks: DigifabBambuTasksTable;
+  digifab_models: { source_module: string; source_id: string; file_id: string; needs: import("kysely").ColumnType<import("./library/model-3mf.js").FilamentNeed[], string, string>; read_at: Generated<Date> };
+  digifab_model_shopping: { source_id: string; slot: number; list_item_id: string; added_at: Generated<Date> };
+  digifab_model_designs: { design_id: string; source_module: string; source_id: string; kept_at: Generated<Date> };
   digifab_library: DigifabLibraryTable;
   digifab_planned_order: { task_id: string; position: number; updated_at: Generated<Date> };
   digifab_printer_files: DigifabPrinterFilesTable;

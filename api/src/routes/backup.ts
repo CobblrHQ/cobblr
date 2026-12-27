@@ -30,7 +30,7 @@ import { advanceRestoredSequences } from "./backup-sequences.js";
 import { leaveOut } from "../platform/take-provenance.js";
 import { uploadMiddleware } from "../platform/uploads.js";
 import { UPLOAD_CEILING_BYTES, uploadedFile } from "@cobblr/platform-contract/upload";
-import { Router } from "express";
+import { Router, type Response } from "express";
 import { ZipArchive } from "archiver";
 import type { Client } from "pg";
 import { createClient } from "../db/client-error-guard.js";
@@ -66,6 +66,7 @@ import { Readable } from "node:stream";
 import * as activity from "../platform/activity.js";
 import { captureBlueprint, applyBlueprint } from "./blueprint.js";
 import { BackupTooLargeError } from "./backup-limits.js";
+import { DamagedBackupError } from "./backup-entry-bytes.js";
 import { parseBackupZip, type DataIndexFile, type DataIndexTable, type ParsedBackup } from "./backup-archive.js";
 import { pickWorkspaceSettings, WORKSPACE_SETTING_COLUMNS, WORKSPACE_SETTINGS } from "./backup-workspace-settings.js";
 import { readServerDump } from "../platform/server-dump.js";
@@ -95,6 +96,17 @@ const EXCLUDED_TABLES = new Set(["migrations", FILES_TABLE]);
 
 const UNREADABLE_BACKUP_MESSAGE =
   "This backup file could not be read. Choose the original .zip file or download a complete copy, then try again. Nothing was restored.";
+const DAMAGED_BACKUP_MESSAGE =
+  "This backup file is damaged: some of it changed or went missing after it was made. Download a complete copy or choose another backup, then try again. Nothing was restored.";
+
+/** Why an archive could not be read, to the person who chose it. */
+function refuseArchive(res: Response, err: unknown): void {
+  if (err instanceof BackupTooLargeError) {
+    res.status(413).json({ error: { code: err.code, message: err.message } });
+    return;
+  }
+  res.status(400).json({ error: { code: "bad_archive", message: err instanceof DamagedBackupError ? DAMAGED_BACKUP_MESSAGE : UNREADABLE_BACKUP_MESSAGE } });
+}
 
 const upload = uploadMiddleware({ maxBytes: UPLOAD_CEILING_BYTES, noun: "backup" });
 
@@ -601,12 +613,7 @@ backupRouter.post("/restore", requireAuth, withTenant, upload, async (req, res, 
     try {
       parsed = await parseBackupZip(file.path);
     } catch (err) {
-      if (err instanceof BackupTooLargeError) {
-        res.status(413).json({ error: { code: err.code, message: err.message } });
-        return;
-      }
-      res.status(400).json({ error: { code: "bad_archive", message: UNREADABLE_BACKUP_MESSAGE } });
-      return;
+      return refuseArchive(res, err);
     }
     const { manifest, tables, platform: sharedRows, files } = parsed;
     const platformRowCount = sharedRows ? [...sharedRows.values()].reduce((n, rows) => n + rows.length, 0) : 0;
@@ -726,12 +733,7 @@ backupRouter.post("/restore-from-link", requireAuth, withTenant, async (req, res
     try {
       parsed = await parseBackupZip(Buffer.from(await got.arrayBuffer()));
     } catch (err) {
-      if (err instanceof BackupTooLargeError) {
-        res.status(413).json({ error: { code: err.code, message: err.message } });
-        return;
-      }
-      res.status(400).json({ error: { code: "bad_archive", message: UNREADABLE_BACKUP_MESSAGE } });
-      return;
+      return refuseArchive(res, err);
     }
     if (confirm !== "replace") {
       res.status(409).json({

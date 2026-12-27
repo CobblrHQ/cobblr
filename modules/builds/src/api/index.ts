@@ -1,3 +1,5 @@
+import { outlook, registerMaterialOutlookAction } from "./material-outlook-action.js";
+import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { inspectionRouter, registerInspectionActions } from "./inspection.js";
 import { reflowRouter, registerReflowActions } from "./reflow.js";
 import { registerAssemblyPasteActions } from "./assembly-paste.js";
@@ -25,6 +27,9 @@ import { registerPlanBuildAction } from "./plan-build-action.js";
 import { registerChangePlanAction } from "./change-plan-action.js";
 import { registerRemovePlanAction } from "./remove-plan-action.js";
 
+import { TRAVELER_FORM } from "../print-forms.js";
+
+platform().printForms.register(TRAVELER_FORM);
 registerRemovePlanAction();
 
 registerChangePlanAction();
@@ -61,6 +66,12 @@ registerBuildsResolvers();
 registerBuildsActionHandlers();
 
 const router = Router({ mergeParams: true });
+registerMaterialOutlookAction();
+// AI-REACH: action builds:material-outlook
+router.get("/material-outlook", asyncHandler(async (req, res) => {
+  res.json(await outlook(tenantContext(req).org.id, sessionUser(req)?.id ?? null));
+}));
+
 router.use("/", boardRevisionsRouter);
 router.use("/", assemblyOrdersRouter);
 router.use("/", placementRouter);

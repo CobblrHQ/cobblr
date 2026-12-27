@@ -1,13 +1,23 @@
 {
   "manifest": {
     "id": "cobblr.community.3d-printers",
-    "version": "0.4.0",
+    "version": "0.5.1",
     "name": "3D Printers",
     "description": "A 3D Printers tracker: your printers with hotend, extruder, board, firmware, bed size, and local IP. It's a named view of your machines, so each printer still drives prints, fleet status, and maintenance.",
     "author": "Cobblr community",
-    "released_at": "2026-12-24",
-    "changelog": "Turn on Changes for a dated list of what changed on each printer (firmware, configuration, parts fitted and removed), newest first on the printer's page. A new version a printer reports is written there by itself.",
+    "released_at": "2026-12-25",
+    "changelog": "Models: Save from a link. Paste a model page address and keep it as a model with its name, credit, license, pictures and link; for MakerWorld, Printables, Thingiverse, Cults and Thangs it shows how to download the files by hand.",
     "releases": [
+      {
+        "version": "0.5.1",
+        "released_at": "2026-12-25",
+        "notes": "Models: Save from a link. Paste a model page address and keep it as a model with its name, credit, license, pictures and link; for MakerWorld, Printables, Thingiverse, Cults and Thangs it shows how to download the files by hand."
+      },
+      {
+        "version": "0.5.0",
+        "released_at": "2026-12-25",
+        "notes": "Keep your 3D model files and their docs in a Models table, linked to your projects: drop a downloaded model zip and it becomes one model, with its 3MF, instructions and photos, named and credited from the 3MF."
+      },
       {
         "version": "0.4.0",
         "released_at": "2026-12-24",
@@ -175,6 +185,241 @@
               "now": "{{event.to}}"
             },
             "says": "A new version a printer reports is written in its changes."
+          }
+        ]
+      },
+      {
+        "key": "models",
+        "name": "Models",
+        "question": "Want to keep your 3D model files and their docs here too?",
+        "description": "A 'Models' table (a projects instance): each model with its 3MF, STL or STEP parts, its instructions PDF and photos, its designer, source, license and link, and the filament it needs checked against your stash. Drop a downloaded model zip and it becomes one model, named and credited from its 3MF. Keep a MakerWorld model straight from a print you did on a Bambu.",
+        "default": false,
+        "requires": [
+          {
+            "module": "projects"
+          }
+        ],
+        "next_steps": [
+          {
+            "label": "Open your Models",
+            "module": "projects",
+            "path": "/instances/models",
+            "hint": "Import a downloaded model zip; it becomes one model with all its files."
+          }
+        ],
+        "provides_instances": [
+          {
+            "module": "projects",
+            "instance_name": "models",
+            "display_name": "Models",
+            "glyph": "🧊",
+            "item_noun": "model",
+            "file_intake": {
+              "accept": [
+                "model/3mf",
+                "model/stl",
+                "model/step",
+                "model/obj"
+              ],
+              "role": "model",
+              "group": "zip",
+              "companions": [
+                {
+                  "role": "instructions",
+                  "accept": [
+                    "application/pdf"
+                  ]
+                },
+                {
+                  "role": "photo",
+                  "accept": [
+                    "image/*"
+                  ]
+                }
+              ],
+              "folder": "Models",
+              "folder_field": "model_category",
+              "ask": [
+                "model_source"
+              ],
+              "label": "Import models",
+              "from_link": {
+                "label": "Save from a link",
+                "fields": {
+                  "designer": "designer",
+                  "license": "license",
+                  "url": "model_url",
+                  "site": "model_source",
+                  "description": "description"
+                },
+                "sites": [
+                  {
+                    "host": "makerworld.com",
+                    "files": "never",
+                    "reason": "MakerWorld gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                    "guide": {
+                      "title": "Getting a model out of MakerWorld",
+                      "steps": [
+                        "Open the model on MakerWorld, signed in.",
+                        "Choose Download and pick the 3MF (or the whole model zip).",
+                        "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new."
+                      ]
+                    }
+                  },
+                  {
+                    "host": "printables.com",
+                    "files": "never",
+                    "reason": "Printables gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                    "guide": {
+                      "title": "Getting a model out of Printables",
+                      "steps": [
+                        "Open the model on Printables.",
+                        "Open its Files tab and choose Download all (a zip), or pick the 3MF.",
+                        "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new."
+                      ]
+                    }
+                  },
+                  {
+                    "host": "thingiverse.com",
+                    "files": "never",
+                    "reason": "Thingiverse gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                    "guide": {
+                      "title": "Getting a model out of Thingiverse",
+                      "steps": [
+                        "Open the thing on Thingiverse.",
+                        "Open its Thing Files tab and choose Download all files (a zip).",
+                        "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new."
+                      ]
+                    }
+                  },
+                  {
+                    "host": "cults3d.com",
+                    "files": "never",
+                    "reason": "Cults gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                    "guide": {
+                      "title": "Getting a model out of Cults",
+                      "steps": [
+                        "Open the model on Cults.",
+                        "Choose Download (free models) or buy it, then download the files.",
+                        "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new."
+                      ]
+                    }
+                  },
+                  {
+                    "host": "thangs.com",
+                    "files": "never",
+                    "reason": "Thangs gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                    "guide": {
+                      "title": "Getting a model out of Thangs",
+                      "steps": [
+                        "Open the model on Thangs.",
+                        "Choose Download and pick the model's zip or 3MF.",
+                        "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new."
+                      ]
+                    }
+                  }
+                ]
+              }
+            },
+            "field_defs": [
+              {
+                "entity_kind": "projects:project",
+                "name": "model_url",
+                "display_label": "Model link",
+                "type": "url",
+                "position": 1,
+                "renderer": "url-link",
+                "help": "Where the model lives online (MakerWorld, Printables, Thingiverse). The files you import are kept on the model itself."
+              },
+              {
+                "entity_kind": "projects:project",
+                "name": "model_category",
+                "display_label": "Category",
+                "type": "text",
+                "position": 2,
+                "learns": true,
+                "choices": [
+                  "Functional",
+                  "Toys",
+                  "Home",
+                  "Tools",
+                  "Printer parts",
+                  "Art"
+                ],
+                "help": "What kind of model this is. Importing a zip, a top folder named like a category fills it in."
+              },
+              {
+                "entity_kind": "projects:project",
+                "name": "designer",
+                "display_label": "Designer",
+                "type": "text",
+                "position": 3,
+                "help": "Who made the model. Read from its 3MF when it says."
+              },
+              {
+                "entity_kind": "projects:project",
+                "name": "model_source",
+                "display_label": "Source",
+                "type": "text",
+                "position": 4,
+                "learns": true,
+                "choices": [
+                  "MakerWorld",
+                  "Printables",
+                  "Thingiverse",
+                  "Thangs",
+                  "Cults",
+                  "My own",
+                  "Other"
+                ],
+                "help": "Where you got it. Asked once when you import a batch."
+              },
+              {
+                "entity_kind": "projects:project",
+                "name": "license",
+                "display_label": "License",
+                "type": "text",
+                "position": 5,
+                "learns": true,
+                "choices": [
+                  "CC BY",
+                  "CC BY-SA",
+                  "CC BY-NC",
+                  "CC BY-NC-SA",
+                  "CC0",
+                  "Standard Digital File License",
+                  "Other"
+                ],
+                "help": "What the designer lets you do with it. Read from its 3MF when it says."
+              },
+              {
+                "entity_kind": "projects:project",
+                "name": "makerworld_id",
+                "display_label": "MakerWorld model",
+                "type": "text",
+                "position": 6,
+                "help": "The MakerWorld model number. Filled in when you keep a model from a print; it is what links every later print of the same model to this one."
+              }
+            ],
+            "saved_views": [
+              {
+                "entity_kind": "projects:project",
+                "name": "By category",
+                "view_type": "table",
+                "pinned": true,
+                "config": {
+                  "group_by": "model_category",
+                  "visible_fields": [
+                    "title",
+                    "model_category",
+                    "designer",
+                    "model_source",
+                    "license",
+                    "status"
+                  ]
+                }
+              }
+            ]
           }
         ]
       }

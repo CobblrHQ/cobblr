@@ -24,7 +24,7 @@ export const RETRY_PARAM = {
     .max(200)
     .optional()
     .describe(
-      "Optional, recommended: a fresh id of your own for this one change (a uuid will do). If the call times out or its answer is lost, send the SAME call again with the SAME request_id: it applies once, and the second answer is the first one's. A new change gets a new id.",
+      "Recommended: a fresh id (a uuid) for this one change. If the call times out or its answer is lost, send the SAME call with the SAME request_id: it applies once and you get the first answer. A new change gets a new id.",
     ),
 } satisfies z.ZodRawShape;
 

@@ -15,10 +15,10 @@ export default defineModule({
   name: "core-documents",
   aliases: ["core-library"],
   maturity: "beta",
-  version: "0.2.12",
+  version: "0.2.13",
   displayName: "Libraries",
   description:
-    "The things you keep in other apps, like receipts and manuals in Paperless-ngx or games in RomM, matched to the records they belong to and linked where you can open them.",
+    "The things you keep in other apps, like receipts and manuals in Paperless-ngx, games in RomM or 3D models in Manyfold, matched to the records they belong to and linked where you can open them.",
   icon: "file-text",
   band: "stock",
   // Ambient: the panel stays out of the way until a library is
@@ -31,6 +31,8 @@ export default defineModule({
       registerPaperless();
       const { registerRomm } = await import("./romm.js");
       registerRomm();
+      const { registerManyfold } = await import("./manyfold.js");
+      registerManyfold();
       const { registerMatchSweep, subscribeRecordSaves, subscribeDocumentAdded, registerDocumentsInbound } = await import("./matching.js");
       registerMatchSweep();
       subscribeRecordSaves();

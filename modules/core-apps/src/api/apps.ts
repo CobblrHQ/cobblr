@@ -1,3 +1,4 @@
+import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 // /apps — WorkspaceApp CRUD + access. Authoring (create/update/delete)
 // is admin/owner-only; reading is open to any member who can SEE the
 // app (visible_capability). The app DEFINITION is structured data; the
@@ -29,7 +30,7 @@ import {
   type AppRow,
   type Refusal,
 } from "./app-store.js";
-import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
+import { aRepeatRunsAgain } from "@cobblr/platform-contract/write-answers";
 
 export const appsRouter = Router({ mergeParams: true });
 
@@ -105,6 +106,14 @@ appsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
+    if (tenantContext(req).role === "viewer") {
+      const page = readListPage(req.query);
+      const rows = await db.selectFrom("core_apps_apps").select(["id", "slug", "name", "icon", "theme"])
+        .where("visible_capability", "is", null).select(sql<string>`count(*) over()`.as(TOTAL_COLUMN))
+        .orderBy(byName("name")).orderBy("id").limit(page.limit).offset(page.offset).execute();
+      res.json(pagedAnswer(rows, page));
+      return;
+    }
     const rows = (await db
       .selectFrom("core_apps_apps")
       .selectAll()
@@ -209,7 +218,9 @@ appsRouter.post(
       return;
     }
     const minted = await platform().auth.mintAppToken({ userId: user.id, appSlug: row.slug, editKinds: appEditKinds(row.pages) });
-    answerIsNotKept(res);
+    // A page with two custom blocks asks twice at the same moment, with one
+    // key: told "already done", the second block never started.
+    aRepeatRunsAgain(res);
     res.json(minted);
   }),
 );

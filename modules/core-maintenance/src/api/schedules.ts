@@ -19,6 +19,7 @@ import { INTERVAL_UNITS, describeRule, hasCalendar, hasCounter, nextRenewalExpir
 import { sql } from "kysely";
 import { pagedAnswer, readListPage, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 import { TermFields, termValues } from "../term-fields.js";
+import { schedulesNeedingAttention } from "../needs-attention.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { instantFromInput } from "@cobblr/platform-contract/day";
 
@@ -110,13 +111,14 @@ export async function presentEach(orgId: string, rows: readonly ScheduleRow[], t
       if (t.schedule_id && !latestTerms.has(t.schedule_id)) latestTerms.set(t.schedule_id, { id: t.id, term_start: t.term_start, term_end: t.term_end, cost_cents: t.cost_cents, currency: t.currency, quantity: t.quantity });
     }
   }
-  return platform().db.fanOut(orgId, rows, (s) => present(orgId, s, timeZone, { occurrence: occurrences.get(s.id), preferences, latestTerm: latestTerms.get(s.id) }));
+  const problems = await schedulesNeedingAttention(orgId, rows);
+  return platform().db.fanOut(orgId, rows, (s) => present(orgId, s, timeZone, { occurrence: occurrences.get(s.id), preferences, latestTerm: latestTerms.get(s.id), needsAttention: problems.get(s.id)?.why ?? null }));
 }
 
 type Occurrence = { id: string; last_notified_at: Date | null; nag_snoozed_until: Date | null; nag_stopped_at: Date | null };
 type LatestTerm = { id: string; term_start: Date | string | null; term_end: Date | string | null; cost_cents: number | null; currency: string | null; quantity: number | string | null };
 /** What presentEach read for the whole page; a single present reads its own. */
-type PageReads = { occurrence?: Occurrence; preferences?: Selectable<CoreMaintenanceDB["core_maintenance_preferences"]>; latestTerm?: LatestTerm };
+type PageReads = { occurrence?: Occurrence; preferences?: Selectable<CoreMaintenanceDB["core_maintenance_preferences"]>; latestTerm?: LatestTerm; needsAttention: string | null };
 
 /** A schedule as a record page shows it: the rule in words and where it stands. */
 export async function present(orgId: string, s: ScheduleRow, timeZone?: string | null, page?: PageReads) {
@@ -132,6 +134,7 @@ export async function present(orgId: string, s: ScheduleRow, timeZone?: string |
   const record = s.renewal_fields ? await platform().entities.lookup(orgId, `${s.entity_module}:${s.entity_type}`, s.entity_id) : null;
   const visible = { ...record?.fields, ...(record?.fields.metadata as Record<string, unknown> | undefined) };
   const workspaceCurrency = await platform().money.currency(orgId);
+  const needsAttention = page ? page.needsAttention : (await schedulesNeedingAttention(orgId, [s])).get(s.id)?.why ?? null;
   const firstMoney = s.renewal_fields ? readMoney(visible[s.renewal_fields.cost], "amount", workspaceCurrency) : null;
   return {
     ...s,
@@ -143,6 +146,7 @@ export async function present(orgId: string, s: ScheduleRow, timeZone?: string |
     latest_term: latestTerm ?? null,
     renewal_status: s.ended_at ? "ended" : s.anchor && state.current_expiry && state.current_expiry < new Date() ? "lapsed" : "active",
     next_reminder_at: nextReminder,
+    needs_attention: needsAttention,
     occurrence: occurrence ?? null,
     counter_every: s.counter_every == null ? null : Number(s.counter_every),
     last_done_counter: s.last_done_counter == null ? null : Number(s.last_done_counter),
@@ -174,8 +178,11 @@ function when(v: string | null | undefined): Date | null {
 export async function refuseUnknownCounter(orgId: string, kind: string, field: string | null | undefined): Promise<void> {
   if (!field) return;
   const counters = await platform().entities.countersFor(orgId, kind);
-  if (!counters.some((c) => c.key === field)) throw new MaintenanceRefusal("Choose a counter this record keeps");
+  if (counters.some((c) => c.key === field)) return;
+  throw new MaintenanceRefusal(`This record keeps no counter called "${field}". ${counters.length ? `It keeps: ${counters.map((c) => c.label).join(", ")}.` : "It keeps none; mark a number field as what it counts to add one."}`);
 }
+
+const noDateField = (field: string) => `This record has no date field called "${field}".`;
 
 /** Create one, stamping the counter reading it starts from, and make its
  *  first occurrence. Shared by the route and the action. */
@@ -185,9 +192,13 @@ export async function createSchedule(
   d: z.infer<typeof ScheduleCreate>,
 ): Promise<ScheduleRow> {
   const kind = `${d.entity_module}:${d.entity_type}`;
+  if (await platform().entities.recordIsGone(orgId, kind, d.entity_id)) {
+    throw new MaintenanceRefusal(`There is no record here with the id ${d.entity_id}, so there is nothing to service.`);
+  }
+  await refuseUnknownCounter(orgId, kind, d.counter_field);
   if (d.expiry_field) {
     const fields = await platform().entities.fieldsFor(orgId, kind);
-    if (!fields.some((f) => f.name === d.expiry_field && f.type === "date")) throw new MaintenanceRefusal("Choose a date field on this record");
+    if (!fields.some((f) => f.name === d.expiry_field && f.type === "date")) throw new MaintenanceRefusal(noDateField(d.expiry_field));
     await writeExpiry(orgId, { ...d, expiry_field: d.expiry_field }, new Date(d.current_expiry! + "T12:00:00Z"));
   }
   const reading = d.counter_field ? await readCounter(orgId, kind, d.entity_id, d.counter_field) : null;
@@ -247,6 +258,23 @@ schedulesRouter.get(
       .execute();
     const answer = pagedAnswer(rows, page);
     res.json({ ...answer, items: await presentEach(ctx.org.id, answer.items, q.data.tz ?? null) });
+  }),
+);
+
+// AI-REACH: exempt a read; the same schedules are rows of Needs you, which get_attention reads
+schedulesRouter.get(
+  "/needing-attention",
+  asyncHandler(async (req, res) => {
+    const ctx = tenantContext(req);
+    // list-cap-ok: the check has to see every live schedule to find the few that are broken, and only those are answered.
+    const rows = await tenantDb(req).selectFrom("core_maintenance_schedules").selectAll().where("ended_at", "is", null).orderBy("created_at", "asc").orderBy("id").execute();
+    const problems = await schedulesNeedingAttention(ctx.org.id, rows);
+    res.json({
+      items: rows.flatMap((s) => {
+        const p = problems.get(s.id);
+        return p ? [{ id: s.id, name: s.name, entity_module: s.entity_module, entity_type: s.entity_type, entity_id: s.entity_id, entity_title: p.entity_title, record_gone: p.record_gone, needs_attention: p.why }] : [];
+      }),
+    });
   }),
 );
 
@@ -319,8 +347,7 @@ schedulesRouter.post(
     if (!parsed.success) return badBody(res, parsed.error);
     const ctx = tenantContext(req);
     const kind = `${parsed.data.entity_module}:${parsed.data.entity_type}`;
-    if (!(await platform().entities.lookup(ctx.org.id, kind, parsed.data.entity_id))) throw new MaintenanceRefusal("This schedule's record doesn't exist");
-    await refuseUnknownCounter(ctx.org.id, kind, parsed.data.counter_field);
+    if (!(await platform().entities.lookup(ctx.org.id, kind, parsed.data.entity_id))) throw new MaintenanceRefusal(`There is no record here with the id ${parsed.data.entity_id}, so there is nothing to service.`);
     const row = await createSchedule(tenantDb(req), ctx.org.id, parsed.data);
     void platform().events.emit("core-maintenance.schedule.created", { orgId: ctx.org.id, scheduleId: row.id, entityId: row.entity_id });
     res.status(201).json(await present(ctx.org.id, row));
@@ -403,7 +430,7 @@ export async function updateSchedule(db: Kysely<CoreMaintenanceDB>, orgId: strin
     if (next.anchor && !next.expiry_field && !next.current_expiry) throw new MaintenanceRefusal("Enter the current expiry");
     if (next.expiry_field && next.expiry_field !== before.expiry_field) {
       const defs = await platform().entities.fieldsFor(orgId, `${before.entity_module}:${before.entity_type}`);
-      if (!defs.some((f) => f.name === next.expiry_field && f.type === "date")) throw new MaintenanceRefusal("Choose a date field on this record");
+      if (!defs.some((f) => f.name === next.expiry_field && f.type === "date")) throw new MaintenanceRefusal(noDateField(next.expiry_field));
       if (!d.current_expiry) throw new MaintenanceRefusal("Enter the expiry for the new date field");
     }
     if (next.expiry_field && d.current_expiry) await writeExpiry(orgId, { ...before, expiry_field: next.expiry_field }, new Date(d.current_expiry + "T12:00:00Z"));

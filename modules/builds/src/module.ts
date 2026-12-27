@@ -17,7 +17,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "builds",
-  version: "0.3.6",
+  version: "0.4.1",
   displayName: "Builds",
   description:
     "Describe what you make as a recipe of parts, see how many you could build right now and what runs out first, and take the parts from stock when you build one.",
@@ -36,6 +36,8 @@ export default defineModule({
       registerBuildLoopsCount();
       const { registerRunRecovery } = await import("./run-receipts.js");
       registerRunRecovery();
+      const { registerAssemblyRecovery } = await import("./api/assembly-recovery.js");
+      registerAssemblyRecovery();
     },
   },
 
@@ -82,6 +84,7 @@ export default defineModule({
   },
 
   exposes: {
+    appSources: [{ id: "material-outlook", label: "Material outlook", description: "Materials needed by open jobs, their first shortage and incoming deliveries.", route: "/material-outlook", method: "materialOutlook", block: { renderer: "material-outlook", label: "Material outlook", description: "Which material runs out, when, and which job waits." } }],
     events: [
       "builds.build.created",
       // Fired when a build is recorded (components consumed). Carries build_id +
@@ -112,6 +115,40 @@ export default defineModule({
       "builds.planned.completed",
     ],
     actions: [
+      // NO-PHRASING: Sales checks the accepted order before asking Builds to plan its lines.
+      // UI-REACH: Start work on the order creates these jobs.
+      {
+        id: "builds:launch-order-work", examples: ["plan jobs for these order lines"], changes: "records", runBy: "member", group: "make", label: "Plan an order's lines", description: "Plan each source line once, without reserving stock. Return reasons for lines without a recipe.", scope: "workspace", invokeHandler: "builds.launch-order-work", userInvokable: false,
+        argsSchema: {
+          source_kind: { label: "Kind of the record this work is for", type: "text", required: true },
+          source_id: { label: "Id of the record this work is for", type: "text", required: true },
+          lines: { label: "Order lines with id, part_id, description and remaining qty", type: "json", required: true },
+          due_date: { label: "Due date for these jobs, when known", type: "text" },
+        },
+      },
+      // NO-PHRASING: the issued start-work Undo is the only human door.
+      // UI-REACH: the order's Start work Undo takes back this receipt only.
+      {
+        id: "builds:undo-order-work", examples: ["take back the jobs from this start"], changes: "records", runBy: "member", group: "make", label: "Take back jobs from one start", description: "Cancel only jobs created by the launch receipt. Refuse all cancellation when work was recorded.", scope: "workspace", invokeHandler: "builds.undo-order-work", userInvokable: false, internal: true,
+        argsSchema: {
+          source_kind: { label: "Kind of the record this work is for", type: "text", required: true },
+          source_id: { label: "Id of the record this work is for", type: "text", required: true },
+          receipt: { label: "Receipt issued by the start being taken back", type: "text", required: true },
+        },
+      },
+      {
+        id: "builds:material-outlook",
+        changes: "records",
+        runBy: "member",
+        group: "make",
+        label: "Which material runs out?",
+        description: "Project open work orders and recipes against stock and dated incoming purchases. Names the first stopped job and day for each material, and lists undated work without guessing.",
+        examples: ["which material runs out this week"],
+        scope: "workspace",
+        invokeHandler: "builds.material-outlook",
+        effect: "none",
+        userInvokable: true,
+      },
       // UI-SCREEN: /builds/inspections/:id displays and edits its additional fields.
       {
         id: "builds:update-inspection-metadata",

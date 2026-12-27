@@ -75,6 +75,8 @@ export interface MaintenanceSchedule {
   next_expiry: string | null;
   reminder_at: string | null;
   next_reminder_at: string | null;
+  /** Why this schedule can no longer do what it says, or null when it can. */
+  needs_attention?: string | null;
   id: string;
   entity_module: string;
   entity_type: string;
@@ -98,7 +100,21 @@ export interface MaintenanceSchedule {
   };
 }
 
+/** A schedule whose record is gone, or whose record stopped keeping its counter. */
+export interface BrokenSchedule {
+  id: string;
+  name: string;
+  entity_module: string;
+  entity_type: string;
+  entity_id: string;
+  entity_title: string | null;
+  record_gone: boolean;
+  needs_attention: string;
+}
+
 export const maintenanceApi = {
+  schedulesNeedingAttention: (slug: string) =>
+    request<{ items: BrokenSchedule[] }>("GET", `/orgs/${slug}/modules/core-maintenance/schedules/needing-attention`),
   planRenewalDocument: (slug: string, documentType: string, fields: PersonalDocumentRead["fields"]) =>
     request<RenewalDocumentPlan>("POST", `/orgs/${slug}/modules/core-maintenance/document-renewals/plan`, { document_type: documentType, fields }),
 

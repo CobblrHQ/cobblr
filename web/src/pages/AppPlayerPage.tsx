@@ -12,6 +12,7 @@
 // than breaking the page.
 
 import { errorSentence } from "@cobblr/platform-web";
+import { viewerMayReadSource } from "@cobblr/platform-contract/viewer-reads";
 import { appInvokeRequest } from "../lib/app-invoke";
 import { useViewData } from "../lib/useViewData";
 import { ViewMore } from "../components/ViewMore";
@@ -24,7 +25,7 @@ import { MarkdownText, sendUpload } from "@cobblr/platform-web";
 import { useAuth } from "../auth/AuthContext";
 import { useRunAction, undoStepsOf, AskBeforeRun, type Asking, EntityActionsBar, EntityThumb, usePageTitle, useToast, OverlayLayer, AnchoredPopover } from "@cobblr/platform-web";
 import { NewPartDialog, InventoryProvider } from "@cobblr/inventory/ui";
-import { api, getToken, type AppBlock, type AppTheme, type WorkspaceApp } from "../lib/api";
+import { api, ApiError, getToken, type AppBlock, type AppTheme, type WorkspaceApp } from "../lib/api";
 import { frameDocUrl } from "../lib/frame-doc";
 import { CODE_WAITING_SENTENCE, VIEW_GONE_HELP, VIEW_GONE_SENTENCE, viewIsGone } from "../lib/view-gone";
 import { createCapabilityForKind } from "@cobblr/platform-contract/create-capability";
@@ -71,29 +72,34 @@ function canDo(caps: Caps | undefined, actionId: string | undefined): boolean {
 /** Per-kind create dialog. The capability behind it is the contract's answer
  *  (create-capability.ts), the same one the portal and the scan inbox read. */
 
-export function AppPlayerPage() {
-  const { slug, appSlug } = useParams<{ slug: string; appSlug: string }>();
+export function AppPlayerPage({ viewerSlug, viewerAppSlug }: { viewerSlug?: string; viewerAppSlug?: string } = {}) {
+  const params = useParams<{ slug: string; appSlug: string }>();
+  const slug = viewerSlug ?? params.slug;
+  const appSlug = viewerAppSlug ?? params.appSlug;
+  const caps = useCapabilitiesFor(slug);
+  const viewer = !!viewerSlug || caps?.role === "viewer";
   const [pageIdx, setPageIdx] = useState(0);
   const { user, logout } = useAuth();
 
+  const sources = useQuery({ queryKey: ["app-sources", slug], queryFn: () => api.listAppSources(slug!), enabled: viewer && !!slug, staleTime: 60_000, refetchInterval: viewer ? 30_000 : false });
   const app = useQuery({
     queryKey: ["app", slug, appSlug],
     queryFn: () => api.getApp(slug!, appSlug!),
     enabled: !!slug && !!appSlug,
+    refetchInterval: viewer ? 30_000 : false,
   });
-  const caps = useCapabilitiesFor(slug);
   usePageTitle(app.data?.name ?? "App");
 
   if (!slug || !appSlug) return null;
-  if (app.isLoading)
+  if (app.isLoading || (viewer && sources.isLoading))
     return <div className="text-xs text-faint italic p-6">Loading…</div>;
-  if (app.error || !app.data) {
+  if (!app.data || (app.error instanceof ApiError && [401, 403, 404].includes(app.error.status))) {
     return (
       <div className="space-y-4">
         {/* The launcher, never the portal root: a portal with one app (or a
             default one) lands straight back in it, so Back looped (#6044). */}
         <Link
-          to={`/portal/${slug}?all=1`}
+          to={viewer ? "/apps" : `/portal/${slug}?all=1`}
           className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-accent"
           data-testid="app-back"
         >
@@ -107,7 +113,8 @@ export function AppPlayerPage() {
     );
   }
 
-  const pages = app.data.pages ?? [];
+  const drawable = (block: AppBlock) => block.type === "source" && viewerMayReadSource(sources.data?.items.find(source => source.source === block.source), block.options);
+  const pages = (app.data.pages ?? []).map(page => viewer ? { ...page, blocks: page.blocks.filter(drawable) } : page);
   const page = pages[pageIdx] ?? pages[0];
   const theme = app.data.theme ?? null;
 
@@ -136,11 +143,11 @@ export function AppPlayerPage() {
       ))}
     </div>
   );
-  const noticeEl = <AppCodeNotice slug={slug} appSlug={appSlug} app={app.data} theme={theme} />;
+  const noticeEl = viewer ? null : <AppCodeNotice slug={slug} appSlug={appSlug} app={app.data} theme={theme} />;
   const blocksEl =
     !page || page.blocks.length === 0 ? (
       <div className="text-xs text-faint italic py-8 text-center" style={mutedStyle(theme)}>
-        This page has no blocks yet.
+        {viewer ? "This app cannot be drawn for a shop viewer." : "This page has no blocks yet."}
       </div>
     ) : (
       <div className="space-y-5">
@@ -181,13 +188,13 @@ export function AppPlayerPage() {
             </div>
             <div className="flex items-center gap-3 shrink-0 text-xs" style={mutedStyle(theme)}>
               {user?.display_name && <span className="hidden sm:inline">{user.display_name}</span>}
-              <AppSwitcher slug={slug} currentSlug={appSlug} theme={theme} />
+              {!viewer && <AppSwitcher slug={slug} currentSlug={appSlug} theme={theme} />}
               {isAdmin && (
                 <Link to="/" className="inline-flex items-center gap-1 hover:opacity-80 transition" aria-label="Dashboard" title="Dashboard: switch to the admin view">
                   <LayoutDashboard size={13} /> <span className="hidden sm:inline">Dashboard</span>
                 </Link>
               )}
-              <Link to={`/portal/${slug}`} className="inline-flex items-center gap-1 hover:opacity-80 transition" title="Back to the portal">
+              <Link to={viewer ? "/apps" : `/portal/${slug}`} className="inline-flex items-center gap-1 hover:opacity-80 transition" title="Back to the portal">
                 <ArrowLeft size={13} /> Exit
               </Link>
               <button type="button" onClick={logout} className="inline-flex items-center gap-1 hover:opacity-80 transition" aria-label="Log out" title="Log out">
@@ -195,6 +202,7 @@ export function AppPlayerPage() {
               </button>
             </div>
           </div>
+          {(app.error || (viewer && sources.isError)) && <p role="status">Could not refresh. Showing the last answer.</p>}
           {noticeEl}
           {blocksEl}
         </div>
@@ -207,7 +215,7 @@ export function AppPlayerPage() {
   return (
     <div className="space-y-5">
       <Link
-        to={`/portal/${slug}?all=1`}
+        to={viewer ? "/apps" : `/portal/${slug}?all=1`}
         className="inline-flex items-center gap-1.5 text-xs text-muted dark:text-slate-400 hover:text-accent"
         data-testid="app-back"
       >
@@ -222,10 +230,11 @@ export function AppPlayerPage() {
           {tabsEl}
         </div>
         <div className="text-xs text-muted dark:text-slate-400 shrink-0 pt-1">
-          <AppSwitcher slug={slug} currentSlug={appSlug} theme={null} />
+          {!viewer && <AppSwitcher slug={slug} currentSlug={appSlug} theme={null} />}
         </div>
       </div>
 
+      {(app.error || (viewer && sources.isError)) && <p role="status">Could not refresh. Showing the last answer.</p>}
       {noticeEl}
       {blocksEl}
     </div>

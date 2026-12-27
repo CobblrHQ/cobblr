@@ -15,7 +15,7 @@
 import { open } from "node:fs/promises";
 import unzipper from "unzipper";
 import { zipOnDisk } from "@cobblr/platform-contract/zip-on-disk";
-import { readZipEntryCapped } from "@cobblr/platform-contract/zip-capped";
+import { PRINT_ENTRIES_MAX, readZipEntryCapped, UnpackedTooLarge, zipEntryCount } from "@cobblr/platform-contract/zip-capped";
 import { zipSync } from "fflate";
 
 const SCAN_BYTES = 512 * 1024;
@@ -26,8 +26,11 @@ const KEPT_MAX_BYTES = 32 * 1024 * 1024;
 
 const KEEP = /(?:\.png$|(?:^|\/)metadata\/slice_info\.config$)/i;
 
-export async function plateView(path: string, filename: string, entryMax = ENTRY_MAX_BYTES): Promise<Buffer> {
-  if (/\.3mf$/i.test(filename)) return threeMfView(path, entryMax);
+export async function plateView(path: string, filename: string, entryMax = ENTRY_MAX_BYTES, entriesMax = PRINT_ENTRIES_MAX): Promise<Buffer> {
+  if (/\.3mf$/i.test(filename)) {
+    if ((await zipEntryCount(path)) > entriesMax) throw new UnpackedTooLarge();
+    return threeMfView(path, entryMax);
+  }
   if (/\.(lbrn2|goo)$/i.test(filename)) {
     const file = await open(path, "r");
     try { const head = Buffer.alloc(SCAN_BYTES); const { bytesRead } = await file.read(head, 0, head.length, 0); return head.subarray(0, bytesRead); }

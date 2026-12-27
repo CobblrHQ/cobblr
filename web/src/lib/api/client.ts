@@ -16,6 +16,7 @@ import { AI_AVAILABILITY_WRITE } from "../ai-availability-keys";
 import { awaitBlockedAction, carriesOnItself, isMutating, raiseBlockedAction, refusedRequestFor } from "../blocked-action";
 import { GUEST_NOT_SHARED, SUPPORT_READ_ONLY, refusedForGuest, refusedForSupportSession } from "../acting-role";
 import { isPageLeaving } from "../page-leaving";
+import { askForPassword } from "../confirm-password";
 import { busySentence, fetchThroughUpdating, parseRetryAfter } from "../request-wait";
 import { markSandboxEnded } from "../sandbox-session";
 import { markWorkspaceUnavailable } from "../workspace-unavailable";
@@ -321,10 +322,16 @@ export function request<T>(method: string, path: string, body?: unknown, extraHe
 /** A refusal whose switch the person holds waits for them, uncounted (it is
  *  their choice, not the network): turned on, the same request runs again and
  *  its answer, done or a second refusal, is what the caller gets (#5890). */
-async function carryingOn<T>(method: string, path: string, body: unknown, extraHeaders: Record<string, string> | undefined, applied: string | null): Promise<T> {
+async function carryingOn<T>(method: string, path: string, body: unknown, extraHeaders: Record<string, string> | undefined, applied: string | null, confirmed = false): Promise<T> {
   try {
     return await counted(() => sendRequest<T>(method, path, body, extraHeaders));
   } catch (e) {
+    // It needs their password: ask once, then send the same request again.
+    // Only the account's own session can be confirmed, never a View as.
+    if (e instanceof ApiError && e.code === "password_needed" && isMutating(method) && !confirmed && getToken() === accountToken() && !getImpersonationToken()) {
+      if (await askForPassword()) return carryingOn<T>(method, path, body, extraHeaders, applied, true);
+      throw new ApiError(e.status, "password_not_given", "Nothing was changed. It needs your password.");
+    }
     const refused = e instanceof ApiError ? carriesOnItself(e.blocked, method, path, body) : null;
     if (!refused || !(e instanceof ApiError) || !e.blocked) throw e;
     const key = approvalDedupeKey(e.blocked.remedies);
@@ -333,7 +340,7 @@ async function carryingOn<T>(method: string, path: string, body: unknown, extraH
       throw e;
     }
     if ((await awaitBlockedAction({ blocked: e.blocked, refused, subject: null })) !== "applied") throw e;
-    return carryingOn<T>(method, path, body, extraHeaders, key);
+    return carryingOn<T>(method, path, body, extraHeaders, key, confirmed);
   }
 }
 

@@ -180,6 +180,14 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "member_removed": "removed a member from",
   "member_role_changed": "changed a member\u2019s role in",
   "owner_notice_not_sent": "could not send a security notice to",
+  "secret_handoff_switched_on": "switched on the secret hand-off",
+  "secret_handoff_switched_off": "switched off the secret hand-off",
+  "secret_recipient_added": "added someone who may receive secrets",
+  "secret_recipient_removed": "removed someone who may receive secrets",
+  "secret_handoff_asked": "asked for a stored secret",
+  "secret_handoff_approved": "approved handing over a stored secret",
+  "secret_handoff_declined": "declined to hand over a stored secret",
+  "secret_handoff_collected": "collected a stored secret",
   "phone_sign_in_code_minted": "made a phone sign-in code for",
   "phone_sign_in_code_revoked": "cancelled a phone sign-in code for",
   "metric_created": "created",
@@ -189,6 +197,8 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "module_enabled": "turned on",
   "moved": "moved",
   "moved_by_upgrade": "moved into its own table by the upgrade:",
+  "intake_order_held_again": "held again",
+  "intake_order_set_aside": "set aside the waiting order",
   "order_created": "created",
   "order_deleted": "deleted",
   "order_delivered": "received",
@@ -450,6 +460,12 @@ export function activityPresentation(e: SummaryEntry, slug: string, viewerId?: s
   let hidden = false;
   if (e.action === "secret_field_revealed" || e.action === "secret_field_copied") {
     summary = `${actor} ${verb} the ${(text(d.field_label) ?? "secret").toLowerCase()}`;
+  } else if (e.action.startsWith("secret_handoff_") || e.action.startsWith("secret_recipient_")) {
+    // Never the secret's own name: only that it moved, and to whom.
+    const to = text(d.recipient);
+    title = to ?? "Secret hand-off";
+    summary = `${actor} ${verb}${to ? ` (${to})` : ""}`;
+    subject = { ...subject, kind: null, href: `/w/${encodeURIComponent(slug)}/configuration/secret-hand-off` };
   } else if (e.action === "wire_fired" || e.action === "wire_failed") {
     const said = text(d.said);
     const label = text(d.action_label) ?? "An automation";

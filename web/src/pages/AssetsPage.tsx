@@ -1,4 +1,4 @@
-import { SelectBox, useCloseToOrigin, useNewRecordBarcode, RecordFormModal, NewItemMenu, MoneyTotalNotice, useMoneyCurrency, PresentationGate, useFaces, usePlatformWeb, UsedValueInput, usedValueFieldItem, useRecordEdits, useStillAsking, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { SelectBox, useCloseToOrigin, useNewRecordBarcode, RecordFormModal, NewItemMenu, MoneyTotalNotice, useMoneyCurrency, PresentationGate, useFaces, usePlatformWeb, UsedValueInput, usedValueFieldItem, useRecordEdits, useStillAsking, CreateDraftNote, useCreateDraft, useListSearch, fieldDefaults } from "@cobblr/platform-web";
 // /assets — list + detail modal for the assets module. Same shape
 // as MachinesPage. No specialisations yet (no assets:asset Pillar-E
 // modules ship), so no lens UI here — but the column rendering is
@@ -1020,6 +1020,9 @@ function NewAssetModal({
   }, [open]);
 
   const [barcodeMetadata, setBarcodeMetadata] = useState<Record<string, unknown>>({});
+  // What this person's role starts a new record with.
+  const roleKind = instance ? `${instance}:item` : "assets:asset";
+  const roleDefs = useQuery({ queryKey: ["platform-field-defs", activeSlug, roleKind, "effective"], queryFn: () => api.listFieldDefs(activeSlug, roleKind, true), enabled: open });
   const [barcodeImage, setBarcodeImage] = useState("");
   const barcode = useNewRecordBarcode({ kind: instance ? `${instance}:item` : "assets:asset", metadata: barcodeMetadata, setMetadata: setBarcodeMetadata, natives: [
     { name: "name", label: "Name", key: "title", value: name, setValue: setName },
@@ -1051,7 +1054,7 @@ function NewAssetModal({
     mutationFn: () =>
       api.createAsset(activeSlug, {
         name: name.trim(),
-        metadata: barcodeMetadata,
+        metadata: Object.assign(fieldDefaults(roleDefs.data?.items ?? []), barcodeMetadata),
         image_path: barcodeImage || null,
         manufacturer: manufacturer.trim() || null,
         model: model.trim() || null,

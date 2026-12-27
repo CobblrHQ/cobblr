@@ -26,6 +26,7 @@ import { assetNumberSearch, exactNumberFirst, applyPartFilters, applyPartSearch,
 import { suggestKindsFromPhoto } from "./suggest-kinds.js";
 import { instanceOf, instanceQtyUnit, partKindOf, sessionUser, tenantContext, tenantDb, type InventoryDB } from "../db.js";
 import { asyncHandler, badBody, requireCapability, requireRole } from "./util.js";
+import { whileFiling } from "../type-turn.js";
 import { routeUnknownToMetadata, refuseUnknownFields, coerceMetadata, FIT_PATTERNS } from "@cobblr/platform-contract/entity-metadata";
 import { applyJsonbMerge } from "@cobblr/platform-contract/jsonb-merge";
 import { castFieldValues } from "@cobblr/platform-contract/field-values";
@@ -1230,7 +1231,9 @@ function partWriteNames(req: unknown): ReadonlySet<string> {
 // AI-REACH: crud
 partsRouter.post(
   "/",
-  asyncHandler(async (req, res) => {
+  // Marked as being filed until its type is found, so a page read meanwhile
+  // does not take it for a thing with none (type-turn.ts).
+  asyncHandler((req, res) => whileFiling(tenantContext(req).org.id, instanceOf(req), async () => {
     if (!(await requireCapability(req, res, "inventory:create-part"))) return;
     await refuseUnknownFields(req, req.body, partWriteNames(req), "inventory:part");
     const routed = routeUnknownToMetadata(req.body, NATIVE_PART_KEYS);
@@ -1391,7 +1394,7 @@ partsRouter.post(
     // `under_type`: the type the item was filed under by the lift, for the
     // door that made it to say so. Absent when there is no parent type.
     res.status(201).json(underType ? { ...inserted, under_type: underType } : inserted);
-  }),
+  })),
 );
 
 // Change SOME custom fields, leaving the rest of the bag alone.

@@ -85,7 +85,8 @@ export function WorkspacePlatformWeb({ orgSlug, role, appMode, children }: { org
             raiseBlockedAction({ blocked, refused: null, subject: `Turn on ${label}` });
           },
           listFaces: (slug, kind) => api.listFaces(slug, kind),
-          listNativeFieldOverrides: (slug, kind) => api.listNativeFieldOverrides(slug, kind),
+          printFormPage: api.printFormPage,
+          listNativeFieldOverrides: (slug, kind) => api.listNativeFieldOverrides(slug, kind, true),
           identityFields: (slug, kind) => api.identityFields(slug, kind),
           identityDependents: (slug, p) => api.identityDependents(slug, p),
           identityProblems: (slug, kind, id) => api.identityProblems(slug, kind, id),
@@ -116,11 +117,11 @@ export function WorkspacePlatformWeb({ orgSlug, role, appMode, children }: { org
             })),
           }),
           listPeople: async (slug) => ({
-            items: (await api.listPeople(slug)).items.map((p) => ({ id: p.id, name: p.name, member: p.member, left: p.left })),
+            items: (await api.listPeople(slug)).items.map((p) => ({ id: p.id, name: p.name, member: p.member, left: p.left, work_access: p.work_access })),
           }),
           addPerson: async (slug, name) => {
             const p = await api.addPerson(slug, { name });
-            return { id: p.id, name: p.name, member: p.member, left: p.left };
+            return { id: p.id, name: p.name, member: p.member, left: p.left, work_access: p.work_access };
           },
           // The resolved read: a record shows its fields as the workspace
           // arranged them (relabelled, hidden, filed under sections).

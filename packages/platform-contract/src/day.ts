@@ -254,13 +254,18 @@ export function instantOnDay(day: Day, timeZone?: string | null, at: DayMoment =
 /**
  * An instant a request sent, which a date input sends as a bare day. A full
  * timestamp is that instant; a bare day is `instantOnDay` in the sender's
- * zone; anything else is null, never an Invalid Date stored as a value.
+ * zone; anything else is null, a day the calendar lacks and a year past 9999
+ * included, never an Invalid Date stored as a value.
  */
 export function instantFromInput(value: unknown, timeZone?: string | null, at: DayMoment = "noon"): Date | null {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
   if (typeof value !== "string" || !value.trim()) return null;
   const s = value.trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return instantOnDay(s, timeZone, at);
+  // Date.parse rolls "2026-02-31T12:00:00Z" over into March: the day a
+  // timestamp is written on has to exist too.
+  const written = /^(\d{4}-\d{2}-\d{2})(?!\d)/.exec(s)?.[1];
+  if (written && !isRealDay(written)) return null;
   const t = Date.parse(s);
   if (Number.isNaN(t)) return null;
   const year = new Date(t).getUTCFullYear();

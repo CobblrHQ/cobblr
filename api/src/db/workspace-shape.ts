@@ -56,6 +56,7 @@ const META_LEDGERS: Record<string, string> = {
   feedback: "what people reported",
   scan_inbox_items: "what people scanned",
   sandbox_sessions: "the booth's sessions",
+  heal_pass_settled: "which repair rounds already found it clean, a note the scheduler writes when it gets there; what a repair changes is in every other table",
 };
 
 /** Columns that are the workspace's own identity or clock, in any table. */

@@ -37,6 +37,15 @@ export function hasHandler(handlerKey: string): boolean {
   return handlers.has(handlerKey);
 }
 
+/** Can this server run the action? Its row lives in a database a newer copy of
+ *  the server may share (a canary beside the release), which writes the row
+ *  before this one has the code. Listed anyway, it crashed on every call
+ *  (#10227), so nothing offers a row this answers false for. An action with
+ *  no handler key runs through its own route and is not judged here. */
+export function runsHere(action: { invoke_handler: string | null }): boolean {
+  return !action.invoke_handler || handlers.has(action.invoke_handler);
+}
+
 /** What an action WILL touch, said before it runs.
  *
  *  A confirm card has one job: let a person check the change before it
@@ -349,13 +358,13 @@ type ActionScene = {
   alsoOn?: readonly string[];
 };
 
-const readActionRows = (only?: string) =>
-  meta
+const readActionRows = async (only?: string) =>
+  (await meta
     .selectFrom("entity_actions")
     .selectAll()
     .$if(only !== undefined, (q) => q.where("id", "=", only!))
     .orderBy("id")
-    .execute();
+    .execute()).filter(runsHere);
 
 /** The workspace's part of which actions apply: the same for every kind. */
 async function actionScene(orgId: string | undefined, opts: { alsoOn?: readonly string[]; only?: string }): Promise<ActionScene> {
@@ -577,9 +586,10 @@ export async function invoke(
   }
   const handler = handlers.get(row.invoke_handler);
   if (!handler) {
-    throw new Error(
-      `Action ${actionId} declared handler "${row.invoke_handler}" but it was never registered`,
-    );
+    // Loud for whoever reads the log: a first-party action listed without its
+    // handler is held by an-action-a-module-declares-has-its-handler…test.ts.
+    console.error(`[actions] ${actionId} declared handler "${row.invoke_handler}" but it was never registered`);
+    return { ok: false, code: "not_on_this_server", error: `This server can't do "${row.label}" yet. It arrives with a server update.` };
   }
   // The door refuses a call it cannot serve, in the same shape a handler
   // refuses with, before the handler runs: a module this workspace has not

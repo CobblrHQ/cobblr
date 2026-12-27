@@ -92,6 +92,8 @@ export interface PlatformFieldDef {
   display_label: string;
   type: FieldDefType;
   required: boolean;
+  /** What a new record starts with, for this person's role (form reads only). */
+  default_value?: string;
   position: number;
   bundle_id: string | null;
   source_module: string | null;
@@ -133,10 +135,12 @@ export const fieldsApi = {
 
   // Pillar A — entities + kinds
   listBulkFieldOptions: (slug: string, kinds: string[]) => request<{ items: import("@cobblr/platform-web").BulkFieldOption[] }>("GET", `/orgs/${slug}/bulk-field-options?kinds=${encodeURIComponent(kinds.join(","))}`),
-  listFieldDefs: (slug: string, kind?: string, effective?: boolean) => {
+  listFieldDefs: (slug: string, kind?: string, effective?: boolean | "workspace") => {
     const params = new URLSearchParams();
     if (kind) params.set("kind", kind);
     if (effective) params.set("effective", "1");
+    // A form reads the fields the way this person's role words them.
+    if (effective === true) params.set("for", "me");
     const qs = params.toString() ? `?${params.toString()}` : "";
     return request<{ items: PlatformFieldDef[]; sections?: FieldSection[]; scopes?: FieldScope[] }>(
       "GET",
@@ -205,8 +209,9 @@ export const fieldsApi = {
   ) => request<{ ok: boolean }>("POST", `/orgs/${slug}/field-defs/reorder`, body),
   // Native-field presentation overrides (relabel / show-hide of a module's
   // own fields). Read by the entity forms; written by Configuration → Presentation.
-  listNativeFieldOverrides: (slug: string, kind?: string) => {
-    const qs = kind ? `?kind=${encodeURIComponent(kind)}` : "";
+  listNativeFieldOverrides: (slug: string, kind?: string, forMe?: boolean) => {
+    const params = new URLSearchParams({ ...(kind ? { kind } : {}), ...(forMe ? { for: "me" } : {}) });
+    const qs = params.toString() ? `?${params.toString()}` : "";
     return request<{ items: NativeFieldOverride[] }>("GET", `/orgs/${slug}/native-field-overrides${qs}`);
   },
   identityFields: (slug: string, kind: string) =>
@@ -226,6 +231,7 @@ export const fieldsApi = {
     return request<FieldValuesUsedBody>("GET", `/orgs/${slug}/field-values?${q.toString()}`);
   },
   // H2 admin-configurable field read-scope (per-workspace gated fields).
+  viewerVisibility: (slug: string) => request<{ money: boolean; personal: boolean }>("GET", `/orgs/${slug}/viewer-visibility`),
   listFieldScopes: (slug: string) =>
     request<{ items: { kind: string; field: string; capability: string }[] }>(
       "GET",

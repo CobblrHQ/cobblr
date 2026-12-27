@@ -111,8 +111,11 @@ export interface PlatformVault {
   file(
     orgId: string,
     userId: string,
-    doc: { name: string; mimeType?: string | null; bytes: Uint8Array; folder?: string | null; record?: { kind: string; id: string } | null },
+    doc: { deliveryKey?: string; name: string; mimeType?: string | null; bytes: Uint8Array; folder?: string | null; record?: { kind: string; id: string } | null },
   ): Promise<{ fileId: string; folderId: string; folderName: string }>;
+  /** Recover only this filing user's keyed delivery identity; never document contents.
+   * A removed original retains its id with no folder. */
+  delivery(orgId: string, userId: string, deliveryKey: string): Promise<{ fileId: string; folderId: string | null; folderName: string | null } | null>;
   /** Say which record a document filed for this person belongs to, once it
    *  is known (null unlinks). Only a document in a folder the person owns;
    *  the record then lists it for the people who may open it. */

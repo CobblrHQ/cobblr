@@ -50,11 +50,12 @@ import { fileURLToPath } from "node:url";
 // were OOM-killed; the same job peaks at 4.6-6.0 GiB with 8 workers on a 6656 cap (the A6's memory sampler, 11-02 to
 // 11-11), so a worker and its share of the job's own is over 500.
 // SMALL CAP, 2026-12-23: run 69079's unit shard ran 6 workers under 4608 MiB and two were OOM-killed (the shards peak at
-// 6248 and 7122 MiB with 8). Under SMALL_CAP_MIB a worker is counted at SMALL_CAP_UNIT_MIB, so that lane runs 4.
+// 6248 and 7122 MiB with 8). Under SMALL_CAP_MIB a worker is counted at SMALL_CAP_UNIT_MIB.
+// 1000 since 2026-12-27: the 4 workers that 750 gave were OOM-killed too (runs 70707 and 70748, peak 4608), so that lane runs 3.
 export const UNIT_MIB = { tsc: 900, tsgo: 3584, vitest: 350, unit: 550, lint: 150 };
 export const SHARE = 0.5;
 export const SMALL_CAP_MIB = 5000;
-export const SMALL_CAP_UNIT_MIB = 750;
+export const SMALL_CAP_UNIT_MIB = 1000;
 // The heap a node process of a kind needs, MiB: measured, not estimated. node
 // sets its default heap to HALF the cgroup's limit (920 MiB under 1792m, 1048
 // under 2048m), and web's `tsc -b` aborts with "heap out of memory" at a 1024

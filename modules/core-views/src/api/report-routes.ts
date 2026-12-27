@@ -4,7 +4,7 @@ import { Router, type Request, type Response } from "express";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
-import { toXlsx, XLSX_MIME } from "@cobblr/platform-contract/spreadsheet";
+import { toXlsx, XLSX_MIME } from "@cobblr/spreadsheet";
 import { sessionUser, tenantContext, tenantDb, type CoreViewsDB } from "../db.js";
 import { curatesViews, visibleTo } from "../visibility.js";
 import { reportSheet } from "../report-file.js";

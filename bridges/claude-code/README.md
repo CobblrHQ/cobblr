@@ -152,3 +152,12 @@ answer in the shape the caller asked for, as one chunk.
 A failure AFTER the first delta cannot become a status code, since the headers
 are already out. It is written into the stream and the stream is ended, so a
 caller never waits on a socket that will not speak again.
+
+Requests whose response closes before completion leave the queue immediately,
+or stop their running CLI and its children. JSON mode accepts both
+`format: "json"` and an object schema; both clean fenced replies and retry
+invalid JSON once. The schema is included in the prompt, and distinct schemas have distinct
+cache entries. Cobblr validates the returned shape separately.
+
+For the compose helper's operator workspace allow-list and 512 MB temporary
+storage limit, see [the operator guide](../../docs/operations/claude-subscription-helper.md#choose-which-workspaces-may-use-your-plan).

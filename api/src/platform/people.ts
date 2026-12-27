@@ -1,3 +1,4 @@
+import { workAccess, type WorkAccess } from "@cobblr/platform-contract/people-roster";
 // The people a workspace's records can belong to (#3787).
 //
 // One list per workspace. A member is on it, tied to their account, and their
@@ -37,6 +38,7 @@ export interface WorkspacePerson {
   member: boolean;
   /** A member who has left: still named, marked so. */
   left: boolean;
+  work_access?: WorkAccess;
 }
 
 const TTL_MS = 5_000;
@@ -71,6 +73,8 @@ export async function listPeople(orgId: string, opts: { includeArchived?: boolea
       "p.user_id",
       "p.email",
       "p.phone",
+      "p.archived_at",
+      "u.active as account_active",
       "u.display_name as account_name",
       "u.email as account_email",
       "m.user_id as member_user",
@@ -88,7 +92,8 @@ export async function listPeople(orgId: string, opts: { includeArchived?: boolea
       email: r.user_id ? (r.account_email ?? r.email) : r.email,
       phone: r.phone,
       member,
-      left: !!r.user_id && !member,
+      left: !!r.archived_at || (!!r.user_id && !member),
+      work_access: workAccess({ member, user_id: r.user_id, active: r.account_active, archived: !!r.archived_at }),
     };
   });
   return people.sort((a, b) => Number(b.member) - Number(a.member) || a.name.localeCompare(b.name));

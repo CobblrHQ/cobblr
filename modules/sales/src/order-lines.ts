@@ -23,10 +23,13 @@ export interface LineValues {
   metadata?: Record<string, unknown>;
 }
 
+/** A stored Infinity or NaN as its own word: JSON turns the number into null, and the log would lose what the line said. */
+const asStored = (n: unknown) => (Number.isFinite(Number(n)) ? Number(n) : String(n));
+
 const said = (l: { description: string | null; qty: unknown; unit_price: unknown; part_id: string | null }) => ({
   description: l.description,
-  qty: Number(l.qty),
-  unit_price: l.unit_price === null ? null : Number(l.unit_price),
+  qty: asStored(l.qty),
+  unit_price: l.unit_price === null ? null : asStored(l.unit_price),
   part_id: l.part_id,
 });
 
@@ -90,7 +93,8 @@ export async function changeLine(db: Db, orgId: string, userId: string | null, o
   return withOrderLock(db, orgId, userId, orderId, async () => {
     const before = await db.selectFrom("sales_order_items").selectAll().where("id", "=", lineId).where("order_id", "=", orderId).executeTakeFirst();
     if (!before) return null;
-    if (patch.qty !== undefined && patch.qty > Number(before.qty)) {
+    // Putting a number in place of a stored -Infinity is a correction, not an increase (#9322).
+    if (patch.qty !== undefined && Number.isFinite(Number(before.qty)) && patch.qty > Number(before.qty)) {
       const order = await db.selectFrom("sales_orders").select("status").where("id", "=", orderId).executeTakeFirst();
       if (order && (order.status === "fulfilled" || order.status === "shipped" || order.status === "closed")) {
         throw new ActionRefusal(`This order is already ${order.status}. Cancel the order to return stock before increasing its line quantity.`);

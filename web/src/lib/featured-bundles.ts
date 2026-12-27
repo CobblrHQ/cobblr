@@ -2949,7 +2949,7 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
       "Track your 3D printers: hotend, extruder, board, firmware, bed size, local IP. Its own tab; still part of your machines (prints, fleet, maintenance).",
     manifest: {
       id: "cobblr.community.3d-printers",
-      version: "0.4.0",
+      version: "0.5.1",
       name: "3D Printers",
       description:
         "A 3D Printers tracker: your printers with hotend, extruder, board, firmware, bed size, and local IP. It's a named view of your machines, so each printer still drives prints, fleet status, and maintenance.",
@@ -2957,7 +2957,9 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
       // 0.3.5: a printer added by its name alone names this list (#5065).
       // 0.3.6: bed size is a model fact, the fitted parts are the unit's (#6013).
       // 0.4.0: the optional Changes list (#10141).
-      ...withRelease(withRelease(
+      // 0.5.0: a Models table beside the printers (#9879).
+      // 0.5.1: Models can save a page from its link (#9880).
+      ...withRelease(withRelease(withRelease(withRelease(
         withRelease(machineBundleRelease("0.3.4", "3d-printers", "3D Printers", "hotend, extruder, mainboard, firmware, bed size, local IP"), {
           version: "0.3.5",
           released_at: "2026-10-06",
@@ -2965,8 +2967,138 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
         }),
         { version: "0.3.6", released_at: "2026-10-12", notes: "A printer's bed size is a fact about its model: once one printer of a model has it, every printer of that model waiting in your inbox gets it too. What was fitted to one printer (its hotend, extruder, mainboard, firmware) stays with that printer." },
       ), { version: "0.4.0", released_at: "2026-12-24", notes: "Turn on Changes for a dated list of what changed on each printer (firmware, configuration, parts fitted and removed), newest first on the printer's page. A new version a printer reports is written there by itself." }),
+        { version: "0.5.0", released_at: "2026-12-25", notes: "Keep your 3D model files and their docs in a Models table, linked to your projects: drop a downloaded model zip and it becomes one model, with its 3MF, instructions and photos, named and credited from the 3MF." }),
+        { version: "0.5.1", released_at: "2026-12-25", notes: "Models: Save from a link. Paste a model page address and keep it as a model with its name, credit, license, pictures and link; for MakerWorld, Printables, Thingiverse, Cults and Thangs it shows how to download the files by hand." }),
       requires: [{ module: "machines" }],
-      features: [connectMachinesFeature("3d-printers"), PRINTER_CHANGES],
+      features: [
+        connectMachinesFeature("3d-printers"),
+        PRINTER_CHANGES,
+        {
+          key: "models",
+          name: "Models",
+          question: "Want to keep your 3D model files and their docs here too?",
+          description:
+            "A 'Models' table (a projects instance): each model with its 3MF, STL or STEP parts, its instructions PDF and photos, its designer, source, license and link, and the filament it needs checked against your stash. Drop a downloaded model zip and it becomes one model, named and credited from its 3MF. Keep a MakerWorld model straight from a print you did on a Bambu.",
+          default: false,
+          requires: [{ module: "projects" }],
+          next_steps: [
+            { label: "Open your Models", module: "projects", path: "/instances/models", hint: "Import a downloaded model zip; it becomes one model with all its files." },
+          ],
+          provides_instances: [
+            {
+              module: "projects",
+              instance_name: "models",
+              display_name: "Models",
+              glyph: "🧊",
+              item_noun: "model",
+              // One dropped zip is one model; its 3D files are the model, its
+              // PDF the instructions, its pictures the photos
+              // (platform/instance-file-intake.ts, group "zip").
+              file_intake: {
+                accept: ["model/3mf", "model/stl", "model/step", "model/obj"],
+                role: "model",
+                group: "zip",
+                companions: [
+                  { role: "instructions", accept: ["application/pdf"] },
+                  { role: "photo", accept: ["image/*"] },
+                ],
+                folder: "Models",
+                folder_field: "model_category",
+                ask: ["model_source"],
+                label: "Import models",
+                // Save from a link: paste a page address; a plain request
+                // reads its name, designer, license and pictures, and the
+                // files the page itself links to. A site that answers an automated reader
+                // with a refusal (and whose terms nobody here has read) is
+                // never fetched for files: `never`, with
+                // the guide for downloading by hand and dropping the zip.
+                from_link: {
+                  label: "Save from a link",
+                  fields: { designer: "designer", license: "license", url: "model_url", site: "model_source", description: "description" },
+                  sites: [
+                    {
+                      host: "makerworld.com",
+                      files: "never",
+                      reason: "MakerWorld gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                      guide: {
+                        title: "Getting a model out of MakerWorld",
+                        steps: [
+                          "Open the model on MakerWorld, signed in.",
+                          "Choose Download and pick the 3MF (or the whole model zip).",
+                          "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new.",
+                        ],
+                      },
+                    },
+                    {
+                      host: "printables.com",
+                      files: "never",
+                      reason: "Printables gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                      guide: {
+                        title: "Getting a model out of Printables",
+                        steps: [
+                          "Open the model on Printables.",
+                          "Open its Files tab and choose Download all (a zip), or pick the 3MF.",
+                          "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new.",
+                        ],
+                      },
+                    },
+                    {
+                      host: "thingiverse.com",
+                      files: "never",
+                      reason: "Thingiverse gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                      guide: {
+                        title: "Getting a model out of Thingiverse",
+                        steps: [
+                          "Open the thing on Thingiverse.",
+                          "Open its Thing Files tab and choose Download all files (a zip).",
+                          "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new.",
+                        ],
+                      },
+                    },
+                    {
+                      host: "cults3d.com",
+                      files: "never",
+                      reason: "Cults gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                      guide: {
+                        title: "Getting a model out of Cults",
+                        steps: [
+                          "Open the model on Cults.",
+                          "Choose Download (free models) or buy it, then download the files.",
+                          "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new.",
+                        ],
+                      },
+                    },
+                    {
+                      host: "thangs.com",
+                      files: "never",
+                      reason: "Thangs gives its files to people in a browser, so Cobblr saves the name, pictures and link and leaves the files to you.",
+                      guide: {
+                        title: "Getting a model out of Thangs",
+                        steps: [
+                          "Open the model on Thangs.",
+                          "Choose Download and pick the model's zip or 3MF.",
+                          "Drop the downloaded zip on Import models here. It joins this model's record when its files match, or makes the model if it is new.",
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+              field_defs: [
+                { entity_kind: "projects:project", name: "model_url", display_label: "Model link", type: "url", position: 1, renderer: "url-link", help: "Where the model lives online (MakerWorld, Printables, Thingiverse). The files you import are kept on the model itself." },
+                { entity_kind: "projects:project", name: "model_category", display_label: "Category", type: "text", position: 2, learns: true, choices: ["Functional", "Toys", "Home", "Tools", "Printer parts", "Art"], help: "What kind of model this is. Importing a zip, a top folder named like a category fills it in." },
+                { entity_kind: "projects:project", name: "designer", display_label: "Designer", type: "text", position: 3, help: "Who made the model. Read from its 3MF when it says." },
+                { entity_kind: "projects:project", name: "model_source", display_label: "Source", type: "text", position: 4, learns: true, choices: ["MakerWorld", "Printables", "Thingiverse", "Thangs", "Cults", "My own", "Other"], help: "Where you got it. Asked once when you import a batch." },
+                { entity_kind: "projects:project", name: "license", display_label: "License", type: "text", position: 5, learns: true, choices: ["CC BY", "CC BY-SA", "CC BY-NC", "CC BY-NC-SA", "CC0", "Standard Digital File License", "Other"], help: "What the designer lets you do with it. Read from its 3MF when it says." },
+                { entity_kind: "projects:project", name: "makerworld_id", display_label: "MakerWorld model", type: "text", position: 6, help: "The MakerWorld model number. Filled in when you keep a model from a print; it is what links every later print of the same model to this one." },
+              ],
+              saved_views: [
+                { entity_kind: "projects:project", name: "By category", view_type: "table", pinned: true, config: { group_by: "model_category", visible_fields: ["title", "model_category", "designer", "model_source", "license", "status"] } },
+              ],
+            },
+          ],
+        },
+      ],
       provides_instances: [
         {
           module: "machines",
@@ -5060,12 +5192,13 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
     manifest: {
       "id": "cobblr.flagship.vehicles",
       "name": "Vehicles",
-      "version": "0.4.9",
+      "version": "0.4.10",
       "description": "Your vehicles as their own table - make/model/year, VIN, mileage, plate - with service logs (oil, tires, brakes) and next-due dates on your calendar. Replaces a glovebox folder of receipts and a sticky note on the windshield.",
       "author": "Cobblr",
-      "released_at": "2026-07-13",
+      "released_at": "2026-12-21",
       "changelog": "Mileage counts as the vehicle's use, so a bill of sale's odometer reading fills it when it is empty, and a service schedule can fall due every so many miles. Earlier changes below.: The licence plate is a vehicle's identity, like its VIN: two scans with different plates are never taken for one car, and a typed plate finds the car you already have. Earlier changes below.: Renamed to Vehicles and given its OWN table (an assets instance), not generic Assets with extra columns - its own nav entry, a “New vehicle” button, and only the fields a vehicle needs (VIN, make, model, year, trim, mileage, fuel, color). Service logs come from core-maintenance; scan a VIN and it fills the whole record.",
       "releases": [
+        { "version": "0.4.10", "released_at": "2026-12-21", "notes": "The word model no longer sends a scan to Vehicles: 3D Printers keeps it for the 3D models you save." },
         { "version": "0.4.9", "released_at": "2026-10-07", "notes": "A group's summary adds up only what adds up: a length or a weight per item is totalled as length or weight times how many you have, and a year, a size or a temperature is no longer summed." },
         { "version": "0.4.8", "released_at": "2026-10-05", "notes": "Track registration and inspection expiry dates, renew without losing time, and choose when reminders arrive." },
         { "version": "0.4.5", "released_at": "2026-10-02", "notes": "A vehicle fills its empty Model, Year and Trim from its VIN and its name (\"Yamaha YZF-R3, Blue\" says the model), never over what you typed, with an Undo. Bought from is who sold it, so the place you found it and the person you bought it from are kept as two things." },
@@ -5125,7 +5258,6 @@ export const FEATURED_BUNDLES: FeaturedBundle[] = [
             "mileage",
             "license plate",
             "make",
-            "model",
             "engine"
           ],
           "field_defs": [

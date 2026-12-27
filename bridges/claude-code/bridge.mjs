@@ -321,8 +321,9 @@ function failure(message, classified) {
   return err;
 }
 
-function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta }) {
+function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta, signal }) {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     if (HELPER && !hasSignIn()) {
       return reject(failure("no token", { code: "token_missing", status: 503 }));
     }
@@ -377,6 +378,9 @@ function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta 
       iso?.cleanup();
       return reject(failure("spawn failed", classifyFailure({ spawnError: e })));
     }
+    const cancel = () => killGroup(child);
+    signal?.addEventListener("abort", cancel, { once: true });
+    if (signal?.aborted) cancel();
     running.add(child);
     let out = "";
     let errText = "";
@@ -414,6 +418,7 @@ function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta 
     });
     child.stderr.on("data", (d) => (errText += d));
     const done = () => {
+      signal?.removeEventListener("abort", cancel);
       clearTimeout(timer);
       running.delete(child);
       killGroup(child);
@@ -428,6 +433,7 @@ function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta 
     child.on("exit", () => killGroup(child));
     child.on("close", (code) => {
       done();
+      if (signal?.aborted) return reject(signal.reason);
       if (timedOut) return reject(failure(`claude timed out after ${TIMEOUT_MS}ms`, TIMEOUT));
       const envelope = streaming ? streamEnvelope : envelopeOf(out);
       // A refused sign-in or a spent limit can arrive as a RESULT, on a zero
@@ -449,7 +455,7 @@ function runClaudeRaw(prompt, { model, images = [], mcp, mcpConfigPath, onDelta 
     });
   });
 }
-const runClaude = (prompt, opts) => queue.run(() => runClaudeRaw(prompt, opts));
+const runClaude = (prompt, opts) => queue.run(() => runClaudeRaw(prompt, opts), { signal: opts.signal });
 
 function extForB64(b64) {
   if (b64.startsWith("/9j/")) return "jpg";
@@ -458,9 +464,9 @@ function extForB64(b64) {
   return "png";
 }
 
-async function handleChat(body, onDelta) {
+async function handleChat(body, onDelta, signal) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
-  const jsonMode = body.format === "json" || body.format === "JSON";
+  const jsonMode = body.format === "json" || body.format === "JSON" || (body.format !== null && typeof body.format === "object");
   const model = claudeModelFor(body.model, CLAUDE_MODEL);
 
   const images = [];
@@ -478,7 +484,7 @@ async function handleChat(body, onDelta) {
   if (relayBase) {
     const url = `${relayBase}?workspace=${encodeURIComponent(relay.workspace)}`;
     const mcp = { mcpServers: { cobblr: { type: "http", url, headers: { Authorization: `Bearer ${relay.token}` } } } };
-    const { text, usage } = await runClaude(buildPrompt(messages, { jsonMode: false }), { model, mcp });
+    const { text, usage } = await runClaude(buildPrompt(messages, { jsonMode: false }), { model, mcp, signal });
     return { message: { role: "assistant", content: text }, ...usageFields(usage) };
   }
 
@@ -500,13 +506,13 @@ async function handleChat(body, onDelta) {
     }
     const last = turns[turns.length - 1];
     if (last) parts.push(`USER: ${typeof last.content === "string" ? last.content : ""}`);
-    const { text, usage } = await runClaude(parts.join("\n\n"), { model, mcpConfigPath: MCP_CONFIG_PATH });
+    const { text, usage } = await runClaude(parts.join("\n\n"), { model, mcpConfigPath: MCP_CONFIG_PATH, signal });
     return { message: { role: "assistant", content: text }, ...usageFields(usage) };
   }
 
   // Plain text / JSON / vision — cacheable (key on request content, not the
   // built prompt: vision prompts embed random temp paths).
-  const key = cacheKey({ model, jsonMode, messages });
+  const key = cacheKey({ model, jsonMode, messages, format: body.format });
   const cached = body.no_cache === true ? undefined : cache.get(key);
   if (cached !== undefined) {
     // A cache hit really did spend nothing, so zero here is measured, not a
@@ -514,13 +520,15 @@ async function handleChat(body, onDelta) {
     return { message: { role: "assistant", content: cached }, prompt_eval_count: 0, eval_count: 0, cached: true };
   }
 
-  const prompt = buildPrompt(messages, { jsonMode });
+  const prompt = buildPrompt(messages, { jsonMode }) +
+    (jsonMode && typeof body.format === "object" ? `\n\nJSON schema for the answer:\n${JSON.stringify(body.format)}` : "");
   // Deltas only on the plain-text path. A JSON-mode reply is parsed whole
   // and may be repaired by a second call, so streaming half of a value that
   // is about to be thrown away would be worse than not streaming at all.
   let { text: raw, usage } = await runClaude(prompt, {
     model,
     images,
+    signal,
     ...(onDelta && !jsonMode ? { onDelta } : {}),
   });
   let content = jsonMode ? extractJson(raw) : raw;
@@ -533,7 +541,7 @@ async function handleChat(body, onDelta) {
       const retry = await runClaude(
         `${prompt}\n\nYour previous reply was not valid JSON. It began: ${raw.slice(0, 200)}\n` +
           `Reply again with ONLY the valid JSON value.`,
-        { model, images },
+        { model, images, signal },
       );
       raw = retry.text;
       // The repair cost tokens too; bill the caller for both attempts.
@@ -555,6 +563,7 @@ async function handleChat(body, onDelta) {
       }
     }
   }
+  signal?.throwIfAborted();
   cache.set(key, content);
   return { message: { role: "assistant", content }, ...usageFields(usage) };
 }
@@ -587,6 +596,7 @@ function openAiToInternal(body) {
     model: body.model,
     messages,
     ...(body.response_format?.type === "json_object" ? { format: "json" } : {}),
+    ...(body.response_format?.type === "json_schema" ? { format: body.response_format.json_schema?.schema } : {}),
     ...(Array.isArray(body.tools) && body.tools.length ? { tools: body.tools } : {}),
     ...(body.mcp && typeof body.mcp === "object" ? { mcp: body.mcp } : {}),
   };
@@ -673,12 +683,17 @@ const server = createServer((req, res) => {
   const isOllama = req.method === "POST" && req.url === "/api/chat";
   if (!isOpenAi && !isOllama) return send(404, { error: "not found" });
 
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableFinished) controller.abort();
+  });
   let raw = "";
   req.on("data", (c) => {
     raw += c;
     if (raw.length > MAX_BODY) req.destroy();
   });
   req.on("end", async () => {
+    if (controller.signal.aborted) return;
     let body;
     try {
       body = JSON.parse(raw);
@@ -732,7 +747,8 @@ const server = createServer((req, res) => {
       : undefined;
     try {
       const internal = isOpenAi ? openAiToInternal(body) : body;
-      const result = await handleChat(internal, onDelta);
+      const result = await handleChat(internal, onDelta, controller.signal);
+      if (controller.signal.aborted) return;
       noteResult(null);
       console.log(`${new Date().toISOString()} ${req.url} ok ${Date.now() - t0}ms${result.cached ? " (cache)" : ""}`);
       if (isOpenAi) {
@@ -753,6 +769,7 @@ const server = createServer((req, res) => {
       }
       return send(200, result);
     } catch (e) {
+      if (controller.signal.aborted) return;
       noteResult(e?.classified ?? { code: "upstream_error" });
       const { status, body: eb } = errorBody(e, isOpenAi ? "openai" : "ollama");
       const retry = e?.classified?.retry_after_s;

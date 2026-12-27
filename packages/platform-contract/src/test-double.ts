@@ -12,6 +12,7 @@ import type { Platform } from "./platform.js";
 const FAN_OUT_SHARE = 3;
 
 const DEFAULTS = {
+  printForms: { layout: async () => null },
   exclusive: { serial: <T>(_name: string, work: () => Promise<T>) => work() },
   deletedRecords: { exclusive: <T>(_orgId: string, _kind: string, _id: string, work: () => Promise<T>) => work() },
   fields: { hiddenNative: async () => [] as string[] },
@@ -46,6 +47,7 @@ export const PLATFORM_NAMESPACES = [
   "health",
   "recurrence",
   "calendar",
+  "printForms",
   "addresses",
   "queue",
   "exclusive",

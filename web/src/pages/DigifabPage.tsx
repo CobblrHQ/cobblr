@@ -1,5 +1,5 @@
 import { withArticle } from "@cobblr/platform-contract/plural";
-import { productName, useSentWords, editOf, QueryError, NumberInput } from "@cobblr/platform-web";
+import { productName, useSentWords, editOf, QueryError, NumberInput, MutationError } from "@cobblr/platform-web";
 import { jobDisplayName } from "../features/digifab/jobDisplayName";
 import { useEnabledModules } from "../lib/useEnabledModules";
 import { bridgeDisplayName } from "../lib/bridge-choice";
@@ -28,6 +28,7 @@ import { BambuSignInAgainButton, BambuSignInAgainModal } from "../components/Bam
 import { bambuSignInExpired } from "../lib/bambu-sign-in";
 import { TimelapsePanel, TIMELAPSE_QUERY } from "../features/digifab/TimelapsePanel";
 import { PurgePanel } from "../features/digifab/PurgePanel";
+import { SlicerConnect } from "../features/digifab/slicerConnect";
 import { CreateConnectionModal, FleetView, PrintDetailModal, LIBRARY_DRAG_MIME, fetchAllMachines } from "../features/digifab/fleet";
 import { useReprint } from "../features/digifab/useReprint";
 import { AtAnotherAddress, ConnectPrinterModal, NotOnTheFloor, type ConnectPreset } from "../features/digifab/NotOnTheFloor";
@@ -87,7 +88,7 @@ export function DigifabPage({
     ? { kind: params.get("connect") || null, name: params.get("name") ?? "", host: params.get("host") ?? "", machineId: params.get("machine") || null, bridge: params.get("bridge") }
     : null);
   const [tab, setTab] = useState<"floor" | "setup">(() =>
-    setupOnly ? "setup" : !params.get("job") && localStorage.getItem("cobblr.digifab.tab") === "setup" ? "setup" : "floor");
+    setupOnly ? "setup" : !params.get("job") && !params.get("print") && localStorage.getItem("cobblr.digifab.tab") === "setup" ? "setup" : "floor");
   const pickTab = (t: "floor" | "setup") => {
     localStorage.setItem("cobblr.digifab.tab", t);
     setTab(t);
@@ -320,7 +321,7 @@ export function DigifabPage({
           const isOpen = expanded.has(c.id);
           return (
           <li key={c.id} className="px-3 py-2.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 aria-label={isOpen ? "Hide printers" : "Show printers"}
                 onClick={() => toggleExpanded(c.id)}
@@ -330,9 +331,9 @@ export function DigifabPage({
                 <ChevronRight size={15} className={"transition-transform " + (isOpen ? "rotate-90" : "")} />
               </button>
               <Printer size={16} className="text-faint shrink-0" />
-              <div className="flex-1 min-w-0 cursor-pointer" onClick={() => toggleExpanded(c.id)}>
+              <div className="flex-1 min-w-0 basis-16 cursor-pointer" onClick={() => toggleExpanded(c.id)}>
                 <div className="text-sm font-medium text-content dark:text-mortar-100 truncate flex items-center gap-2">
-                  {c.label}
+                  <span>{c.label}</span>
                   <span className="text-[10px] uppercase tracking-wider text-faint">{c.type === "edge_adapter" ? "Your bridge" : c.type === "bambu" ? "Bambu" : c.type}</span>
                   {c.capabilities?.routing && (
                     <span className="text-[10px] font-mono text-moss-600 dark:text-moss-400">routing</span>
@@ -367,6 +368,8 @@ export function DigifabPage({
                   <div><BambuSignInAgainButton connectionId={c.id} label={c.label} className="min-h-11 inline-flex items-center rounded border border-line px-3 text-sm text-accent hover:bg-subtle dark:border-slate-600" /></div>
                 )}
               </div>
+              {/* Together, so larger text moves all three under the name, never one of them. */}
+              <div className="ml-auto flex shrink-0 items-center gap-2">
               {canTest && <button
                 aria-label="Test connection"
                 onClick={() => test.mutate(c.id)}
@@ -402,6 +405,7 @@ export function DigifabPage({
                 <Trash2 size={15} />
               </button>
               </>}
+              </div>
             </div>
             {isOpen && (
               <div className="mt-2 ml-7 border-l-2 border-line dark:border-slate-700 pl-3">
@@ -807,8 +811,8 @@ function ReassignControl({ job, slug, onDone }: { job: DigifabJob; slug: string;
   }
   const opts = (devices.data?.items ?? []).map((d) => ({ value: d.id, label: d.name, hint: d.state ?? undefined }));
   return (
-    <div className="flex items-center gap-1">
-      <div className="w-44">
+    <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
+      <div className="w-44 max-w-full">
         <Combobox value={deviceId} onChange={setDeviceId} options={opts} placeholder={devices.isLoading ? "Loading…" : "Pick a printer"} />
       </div>
       <button
@@ -938,6 +942,7 @@ function SetupPanels({ slug }: { slug: string }) {
     <FailureDetectionPanel slug={slug} />
     <TimelapsePanel slug={slug} />
     <PurgePanel slug={slug} />
+    <SlicerConnect slug={slug} target="farm" />
   </>;
 }
 
@@ -1190,7 +1195,7 @@ function DetectorCard({ slug, det, cat, onChanged }: { slug: string; det: Digifa
         <span className="font-medium text-content dark:text-mortar-100">{det.label}</span>
         <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-mortar-100 dark:bg-slate-800 text-faint">{det.key}</span>
         {!det.enabled && <span className="text-[9px] text-faint">(disabled)</span>}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" onClick={() => test.mutate()} disabled={test.isPending} className="text-cobble-600 dark:text-cobble-400 hover:underline">Test</button>
           <button type="button" onClick={() => setEditing((v) => !v)} className="text-faint hover:underline">{editing ? "Close" : "Edit"}</button>
           <button disabled={del.isPending} type="button" onClick={async () => { if (await confirm({ title: `Remove "${det.label}"?`, message: "The failure watch will stop using it.", confirmLabel: "Remove", destructive: true })) del.mutate(); }} className="text-ember-600 dark:text-ember-500 hover:underline">Remove</button>
@@ -1731,7 +1736,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
       </div>
 
       {sel.size > 0 && (
-        <div className="flex items-center gap-2 rounded bg-subtle dark:bg-slate-800 px-2.5 py-1.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 rounded bg-subtle dark:bg-slate-800 px-2.5 py-1.5 text-xs">
           <span className="text-content dark:text-mortar-200 font-medium">{sel.size} selected</span>
           <div className="flex-1" />
           {may.send && bulkSendable.length > 0 && (
@@ -1785,7 +1790,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
                     ? "→ linked machine"
                     : "file routing";
           return (
-            <li key={jb.id} className="px-2.5 py-2.5 flex items-center gap-3 text-sm">
+            <li key={jb.id} className="px-2.5 py-2.5 flex flex-wrap items-center gap-3 text-sm">
               <input
                 type="checkbox"
                 checked={sel.has(jb.id)}
@@ -1795,7 +1800,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
               />
               {/* The row body is a button → opens the full job detail (error, timeline,
                   build/material/priority) instead of squeezing it into the row. */}
-              <button type="button" onClick={() => setDetailId(jb.id)} className="flex-1 min-w-0 text-left group">
+              <button type="button" onClick={() => setDetailId(jb.id)} className="flex-1 basis-20 min-w-0 text-left group">
                 <div className="flex items-center gap-2">
                   <span className="font-mono text-[13px] text-content dark:text-mortar-100 truncate group-hover:text-accent transition">{jobDisplayName(jb)}</span>
                   <span className={"text-[10px] px-1.5 py-0.5 rounded font-medium " + (JOB_STATUS_STYLE[jb.status] ?? "text-muted bg-subtle")}>
@@ -1856,7 +1861,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
               )}
               {may.operate && canAssign(jb) && <ReassignControl job={jb} slug={activeSlug} onDone={invalidate} />}
               {may.answerStart && jb.start_unknown && (
-                <span className="inline-flex items-center gap-1.5 rounded border border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-xs text-amber-700 dark:text-amber-300" title={`${productName()} sent this print and heard nothing back. Look at the printer.`}>
+                <span className="inline-flex flex-wrap items-center gap-1.5 rounded border border-amber-400 bg-amber-50 dark:bg-amber-950/40 px-2 py-1 text-xs text-amber-700 dark:text-amber-300" title={`${productName()} sent this print and heard nothing back. Look at the printer.`}>
                   Check the printer
                   <button onClick={() => answerStart.mutate({ id: jb.id, answer: "printing" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It is printing</button>
                   <button onClick={() => answerStart.mutate({ id: jb.id, answer: "not_started" })} disabled={answerStart.isPending} className="underline underline-offset-2 hover:text-accent disabled:opacity-50">It did not start</button>
@@ -1969,7 +1974,7 @@ function JobDetailModal({
 
   const row = (label: string, value: ReactNode) => (
     <div className="flex gap-3 py-1.5 border-b border-line/60 dark:border-slate-800 last:border-0">
-      <span className="w-32 shrink-0 text-[11px] uppercase tracking-wider text-faint pt-0.5">{label}</span>
+      <span className="w-[min(8rem,40%)] shrink-0 text-[11px] uppercase tracking-wider text-faint pt-0.5">{label}</span>
       <span className="flex-1 min-w-0 text-sm text-content dark:text-mortar-100 break-words">{value}</span>
     </div>
   );
@@ -2026,7 +2031,7 @@ function JobDetailModal({
           {/* The job's own fields, as a bundle or a person defines them. */}
           <CustomFieldsPanel entityKind="digifab:job" entityId={j.id} values={j.metadata ?? {}} readOnly={!may.edit} onCommit={(name, value) => setField.mutate({ [name]: value })} />
           <ContributedDetailPanels target="digifab:job" ctx={{ slug: activeSlug, entityId: j.id, entityTitle: jobDisplayName(j) }} />
-          <div className="flex justify-end gap-2 pt-1">
+          <div className="flex flex-wrap justify-end gap-2 pt-1">
             {j.embroidery_run && <Link to="/digifab/embroidery" className="inline-flex min-h-11 items-center rounded border border-line px-4 py-2">Open embroidery run</Link>}
             {may.send && canSend(j) && (
               <button onClick={() => void startReview.beforeStart(jobId, async () => {
@@ -2194,7 +2199,7 @@ function QueueTimeline({ slug, jobs, onOpenJob }: { slug: string; jobs: DigifabJ
         const done = doneClock(job?.eta_sec);
         return (
           <div key={`${d.connId}:${d.id}`} className="flex items-center gap-3 px-2.5 py-2">
-            <div className="w-40 shrink-0 min-w-0">
+            <div className="w-[min(10rem,50%)] shrink-0 min-w-0">
               <div className="text-xs font-medium text-content dark:text-mortar-100 truncate">{d.name}</div>
               {d.pool_name && <div className="text-[10px] text-faint truncate">{d.pool_name}</div>}
             </div>
@@ -2233,7 +2238,7 @@ function QueueTimeline({ slug, jobs, onOpenJob }: { slug: string; jobs: DigifabJ
       })}
       {unassignedPoolJobs.length > 0 && (
         <div className="flex items-center gap-3 px-2.5 py-2">
-          <div className="w-40 shrink-0 text-xs text-faint italic">pool (no free printer)</div>
+          <div className="w-[min(10rem,50%)] shrink-0 text-xs text-faint italic">pool (no free printer)</div>
           <div className="flex-1 flex items-center gap-1.5 overflow-x-auto">
             {unassignedPoolJobs.map((j) => (
               <button key={j.id} type="button" onClick={() => onOpenJob(j.id)} className="shrink-0 max-w-44 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-2 py-1 text-left" title={jobDisplayName(j)}>
@@ -2246,7 +2251,7 @@ function QueueTimeline({ slug, jobs, onOpenJob }: { slug: string; jobs: DigifabJ
       )}
       {awaiting.length > 0 && (
         <div className="flex items-center gap-3 px-2.5 py-2">
-          <div className="w-40 shrink-0 text-xs text-amber-600">needs a printer pick</div>
+          <div className="w-[min(10rem,50%)] shrink-0 text-xs text-amber-600 dark:text-amber-400">needs a printer pick</div>
           <div className="flex-1 flex items-center gap-1.5 overflow-x-auto">
             {awaiting.map((j) => (
               <button key={j.id} type="button" onClick={() => onOpenJob(j.id)} className="shrink-0 max-w-44 rounded border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 px-2 py-1 text-left" title={jobDisplayName(j)}>
@@ -2721,7 +2726,7 @@ function ConnectionPrinters({ connection }: { connection: DigifabConnection }) {
           return (
             <li key={p.id} className="py-2.5 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-sm">
               <Printer size={14} className="text-faint shrink-0" />
-              <div className="flex-1 min-w-0 basis-40">
+              <div className="flex-1 min-w-0 basis-24">
                 <div data-testid="farm-printer-name" className="text-content dark:text-mortar-100 truncate">{p.name}</div>
                 <div className="flex flex-wrap items-center gap-x-2">
                   {p.state && <span className="text-[11px] text-faint">{p.state}</span>}
@@ -2786,12 +2791,34 @@ function LibrarySection({ slug }: { slug: string }) {
     onError: (e) => toast.error(errorSentence(e, "Upload failed")),
   });
   const itemsL = lib.data?.items ?? [];
+  const confirm = useConfirm();
+  const mayRemove = useCan("digifab:delete-print-file");
+  const sent = (lib.data?.items ?? []).filter((it) => it.metadata?.sent_from);
+  const clearSent = useMutation({
+    // One delete each, so a file a saved plan still needs is kept and said.
+    mutationFn: async () => {
+      const results = await Promise.allSettled(sent.map((it) => api.deleteDigifabLibrary(slug, it.id)));
+      return results.filter((r) => r.status === "rejected").length;
+    },
+    onSuccess: (kept) => { if (kept) toast.error(`${kept} could not be deleted and ${kept === 1 ? "was" : "were"} kept.`); },
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }),
+  });
   return (
     <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-sm font-semibold text-content dark:text-mortar-100">Library</h2>
         <span className="text-xs text-faint">{itemsL.length} file{itemsL.length === 1 ? "" : "s"}</span>
         <div className="flex-1" />
+        {mayRemove && sent.length > 0 && (
+          <button
+            disabled={clearSent.isPending}
+            onClick={async () => { if (await confirm({ title: `Delete the ${sent.length} file${sent.length === 1 ? "" : "s"} sent from a slicer?`, message: "Removes them from the library. Prints already made from them are not touched.", confirmLabel: "Delete", destructive: true })) clearSent.mutate(); }}
+            className="min-h-11 rounded border border-line px-2.5 py-1 text-xs disabled:opacity-50"
+          >
+            {clearSent.isPending ? "Deleting…" : `Delete files from slicers (${sent.length})`}
+          </button>
+        )}
+        <MutationError mutation={clearSent} />
         <input ref={fileRef} type="file" accept=".3mf,.gcode,.gco,.g,.goo,.nc,.tap,.svg,.dxf,.ai,.pdf,.lbrn2" className="hidden" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload.mutate(f); e.target.value = ""; }} />
         <button onClick={() => fileRef.current?.click()} disabled={upload.isPending} className="inline-flex items-center gap-1.5 rounded bg-cobble-600 hover:bg-cobble-700 text-white px-2.5 py-1 text-xs disabled:opacity-50">
           <Plus size={13} /> {upload.isPending ? "Uploading…" : "Upload file"}
@@ -2813,7 +2840,13 @@ export function LibraryCard({ item, slug }: { item: DigifabLibraryItem; slug: st
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const [sendOpen, setSendOpen] = useState(false);
+  // ?print=<id>: a notice about a file a slicer sent opens this file's Send (#10068).
+  const [linked, setLinked] = useSearchParams();
+  const [sendOpen, setSendOpen] = useState(() => linked.get("print") === item.id);
+  const closeSend = () => {
+    setSendOpen(false);
+    if (linked.has("print")) setLinked((p) => { const next = new URLSearchParams(p); next.delete("print"); return next; }, { replace: true });
+  };
   const [layoutOpen, setLayoutOpen] = useState(false);
   const [materialOpen, setMaterialOpen] = useState(false);
   const may = { send: useCan("digifab:operate"), remove: useCan("digifab:delete-print-file"), rename: useCan("digifab:rename-print-file") };
@@ -2844,6 +2877,7 @@ export function LibraryCard({ item, slug }: { item: DigifabLibraryItem; slug: st
           {item.plate_count > 1 && <span>· {item.plate_count} plates</span>}
           <span>· {size}</span>
           {item.metadata?.material && <span>· {item.metadata.material}</span>}
+          {item.metadata?.sent_from && <span>· from a slicer{item.metadata.sent_from.by_name ? `, ${item.metadata.sent_from.by_name}` : ""}</span>}
           {item.metadata?.estimated_sec && (
             <span>· ~{Math.floor(item.metadata.estimated_sec / 3600)}h{Math.round((item.metadata.estimated_sec % 3600) / 60)}m</span>
           )}
@@ -2866,7 +2900,7 @@ export function LibraryCard({ item, slug }: { item: DigifabLibraryItem; slug: st
         {may.rename && item.kind === "lbrn2" && !(item.metadata?.laser_layout || item.metadata?.cutter_plan) && <button className="min-h-11 text-xs underline" onClick={() => setMaterialOpen(true)}>{item.metadata?.laser_material ? `${item.metadata.laser_material.thickness_mm} mm ${item.metadata.laser_material.material} · Edit material` : "Set file material"}</button>}
       </div>
       {layoutOpen && <LaserLayoutPlanner slug={slug} item={item} onClose={() => setLayoutOpen(false)} />}
-      {sendOpen && <LibrarySendModal item={item} slug={slug} onClose={() => setSendOpen(false)} />}
+      {sendOpen && may.send && <LibrarySendModal item={item} slug={slug} onClose={closeSend} />}
       {materialOpen && <Modal open title="File material" onClose={() => setMaterialOpen(false)}><LaserMaterialForm initial={item.metadata?.laser_material} onSave={async tag => { try { await api.renameDigifabLibrary(slug, item.id, { laser_material: tag }); setMaterialOpen(false); void qc.invalidateQueries({ queryKey: ["digifab-library", slug] }); } catch (e) { toast.error(errorSentence(e, "Material could not be saved")); } }} /></Modal>}
     </div>
   );
@@ -3696,7 +3730,7 @@ function RunRow({
       <div className="mt-1.5 h-1.5 rounded bg-subtle dark:bg-slate-800 overflow-hidden">
         <div className="h-full bg-cobble-600 transition-all" style={{ width: `${pct}%` }} />
       </div>
-      <div className="mt-1.5 flex items-center gap-3 text-[11px] text-faint dark:text-slate-500">
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-faint dark:text-slate-500">
         <span>{run.jobs_printing} {run.laser_plan_id ? "running" : "printing"}</span>
         <span>{run.jobs_queued} queued</span>
         {run.jobs_awaiting_verdict > 0 && <span className="text-amber-600 dark:text-amber-400">{run.jobs_awaiting_verdict} awaiting verdict</span>}

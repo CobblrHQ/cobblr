@@ -33,6 +33,7 @@ import { templatesApi } from "./api/templates";
 import { unitsApi } from "./api/units";
 import { vaultApi } from "./api/vault";
 import { viewsApi } from "./api/views";
+import { workWaysApi } from "./api/work-ways";
 import type { NotAsync } from "./lazy-api";
 
 /** Loaded as one chunk apart from the first load (lib/lazy-api.ts). */
@@ -72,6 +73,7 @@ export const lazyAreas = {
   ...unitsApi,
   ...vaultApi,
   ...viewsApi,
+  ...workWaysApi,
 };
 
 /** Compile-time: an area here that has a method returning something other than a promise fails this line. */

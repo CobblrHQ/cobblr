@@ -3,7 +3,6 @@
 // invites with copy-link/revoke. A small form at the bottom mints
 // a new invite link.
 
-import { useOwnProof } from "./OwnProof";
 import { errorSentence } from "@cobblr/platform-web";
 import { productName, NumberInput } from "@cobblr/platform-web";
 import { useEffect, useRef, useState, type FormEvent } from "react";
@@ -127,7 +126,6 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
 
   // A paused join link: turn it back on, or give it a new code so the old QR
   // (the one that got out) stops working, then print the new one.
-  const proof = useOwnProof();
   // A secret once given is kept, so the next press copies or prints at once.
   const [revealed, setRevealed] = useState<Record<string, string>>({});
   // The list leaves out an owner or admin invite's secret; asking for it may ask for the password.
@@ -141,21 +139,21 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
         then({ ...inv, token: r.token });
       })
       .catch((e: unknown) => {
-        if (!proof.ask(e, (given) => withToken(inv, then, given))) toast.error(errorSentence(e, "Couldn't get the link."));
+        toast.error(errorSentence(e, "Couldn't get the link."));
       });
   };
   const resumeLink = useMutation({
-    mutationFn: (v: { id: string; password?: string }) => api.resumeJoinLink(slug, v.id, v.password),
+    mutationFn: (v: { id: string }) => api.resumeJoinLink(slug, v.id),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       toast.success("Join link on again.");
     },
     onError: (e: unknown, v) => {
-      if (!proof.ask(e, (password) => resumeLink.mutate({ id: v.id, password }))) toast.error(errorSentence(e, "Couldn't resume it."));
+      toast.error(errorSentence(e, "Couldn't resume it."));
     },
   });
   const rotateLink = useMutation({
-    mutationFn: (v: { id: string; password?: string }) => api.rotateJoinLink(slug, v.id, v.password),
+    mutationFn: (v: { id: string }) => api.rotateJoinLink(slug, v.id),
     onSuccess: async (inv) => {
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       const ok = await printJoinSheet(sheetFor(inv));
@@ -166,15 +164,15 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown, v) => {
-      if (!proof.ask(e, (password) => rotateLink.mutate({ id: v.id, password }))) toast.error(errorSentence(e, "Couldn't make a new code."));
+      toast.error(errorSentence(e, "Couldn't make a new code."));
     },
   });
 
   const createInvite = useMutation({
-    mutationFn: (current_password?: string) =>
+    mutationFn: () =>
       api.createInvite(
         slug,
-        { current_password, ...(joinLink
+        { ...(joinLink
           ? {
               role: inviteRole,
               reusable: true,
@@ -211,7 +209,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown) => {
-      if (!proof.ask(e, (password) => createInvite.mutate(password))) toast.error(errorSentence(e, "Couldn't create invite."));
+      toast.error(errorSentence(e, "Couldn't create invite."));
     },
   });
 
@@ -248,25 +246,25 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
   });
 
   const updateRole = useMutation({
-    mutationFn: (m: { userId: string; role: OrgMembership["role"]; password?: string }) =>
-      api.updateMemberRole(slug, m.userId, m.role, m.password),
+    mutationFn: (m: { userId: string; role: OrgMembership["role"] }) =>
+      api.updateMemberRole(slug, m.userId, m.role),
     onSuccess: () => {
       toast.success("Role updated.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
     onError: (e: unknown, m) => {
-      if (!proof.ask(e, (password) => updateRole.mutate({ ...m, password }))) toast.error(errorSentence(e, "Couldn't change role."));
+      toast.error(errorSentence(e, "Couldn't change role."));
     },
   });
 
   const removeMember = useMutation({
-    mutationFn: (v: { userId: string; password?: string }) => api.removeMember(slug, v.userId, undefined, v.password),
+    mutationFn: (v: { userId: string }) => api.removeMember(slug, v.userId),
     onSuccess: () => {
       toast.success("Member removed.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
     onError: (e: unknown, v) => {
-      if (!proof.ask(e, (password) => removeMember.mutate({ ...v, password }))) toast.error(errorSentence(e, "Couldn't remove."));
+      toast.error(errorSentence(e, "Couldn't remove."));
     },
   });
 
@@ -280,7 +278,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
   const [leaving, setLeaving] = useState<{ member: WorkspaceMember; count: number; others: WorkspacePerson[] } | null>(null);
   const [handTo, setHandTo] = useState("");
   const removeWithHandOff = useMutation({
-    mutationFn: (v: { userId: string; handTo: string | null; password?: string }) => api.removeMember(slug, v.userId, v.handTo ?? undefined, v.password),
+    mutationFn: (v: { userId: string; handTo: string | null }) => api.removeMember(slug, v.userId, v.handTo ?? undefined),
     onSuccess: (r, v) => {
       setLeaving(null);
       setHandTo("");
@@ -294,7 +292,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       );
     },
     onError: (e: unknown, v) => {
-      if (!proof.ask(e, (password) => removeWithHandOff.mutate({ ...v, password }))) toast.error(errorSentence(e, "Couldn't remove."));
+      toast.error(errorSentence(e, "Couldn't remove."));
     },
   });
 
@@ -685,7 +683,6 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           </p>
         )}
 
-        {proof.prompt}
         {leaving && (
           <Modal open onClose={() => setLeaving(null)} title={`Remove ${leaving.member.display_name}?`}>
             <div className="space-y-3 text-sm" data-testid="remove-hand-off">

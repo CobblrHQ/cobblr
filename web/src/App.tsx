@@ -209,6 +209,7 @@ const CatalogsPage = lazy(() => import("./pages/CatalogsPage").then((m) => ({ de
 const CatalogDetailPage = lazy(() => import("./pages/CatalogDetailPage").then((m) => ({ default: m.CatalogDetailPage })));
 const CatalogMatchPage = lazy(() => import("./pages/CatalogMatchPage").then((m) => ({ default: m.CatalogMatchPage })));
 const RecordActionsPage = lazy(() => import("./pages/RecordActionsPage").then((m) => ({ default: m.RecordActionsPage })));
+const WaysOfWorkingPage = lazy(() => import("./pages/WaysOfWorkingPage").then((m) => ({ default: m.WaysOfWorkingPage })));
 const PresentationPage = lazy(() => import("./pages/PresentationPage").then((m) => ({ default: m.PresentationPage })));
 const IntegrationsPage = lazy(() => import("./pages/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
 const AiPage = lazy(() => import("./pages/AiPage").then((m) => ({ default: m.AiPage })));
@@ -233,6 +234,7 @@ import { WorkspaceStateBar } from "./components/WorkspaceStateBar";
 import { WorkspaceDeletionBar } from "./components/WorkspaceDeletionBar";
 import { PersonalDocumentSheet } from "./components/PersonalDocumentSheet";
 import { BlockedActionHost } from "./components/BlockedActionHost";
+import { ConfirmPasswordHost } from "./components/ConfirmPasswordHost";
 import { ImpersonationBanner } from "./components/ImpersonationBanner";
 import { ShareViewBanner } from "./components/ShareViewBanner";
 const AdminLayout = lazy(() => import("./components/AdminLayout").then((m) => ({ default: m.AdminLayout })));
@@ -336,6 +338,7 @@ export function App() {
             <DeletedRecordUndo />
             <SavedEditUndo />
             <WaitingWritesSender />
+            <ConfirmPasswordHost />
             <Shell />
           </ConfirmProvider>
         </ToastProvider>
@@ -657,6 +660,12 @@ function WorkspaceAppRedirect() {
 
 function ActiveOrgScopedRoutes() {
   const { activeSlug, activeOrg } = useActiveOrg();
+  if (activeOrg?.role === "viewer") return <AppLayout activeSlug={activeSlug} />;
+  return <MemberOrgScopedRoutes />;
+}
+
+function MemberOrgScopedRoutes() {
+  const { activeSlug, activeOrg } = useActiveOrg();
   const location = useLocation();
   // A workspace whose database was never made says so, with the button to
   // finish it, instead of drawing an empty dashboard (#5146).
@@ -698,7 +707,7 @@ function ActiveOrgScopedRoutes() {
     enabled: !!activeSlug,
     staleTime: 30_000,
   });
-  const labelsEnabled = (orgModulesQ.data?.items ?? []).some(
+  const labelsEnabled = role !== "viewer" && (orgModulesQ.data?.items ?? []).some(
     (m) => m.name === "labels" && m.enabled,
   );
   const shouldRedirectToPortal = activeSlug && role && shellForRole(role) === "portal" && !onPortal;
@@ -940,6 +949,7 @@ function ActiveOrgScopedRoutes() {
             <Route path="/configuration/templates" element={<TemplatesPage />} />
             <Route path="/configuration/record-actions" element={<RecordActionsPage />} />
             <Route path="/configuration/presentation" element={<PresentationPage />} />
+            <Route path="/configuration/ways-of-working" element={<WaysOfWorkingPage />} />
             <Route path="/configuration/integrations" element={<IntegrationsPage />} />
             <Route path="/configuration/ai" element={<AiPage />} />
             <Route path="/configuration/connect-assistant" element={<ConnectAssistantPage />} />

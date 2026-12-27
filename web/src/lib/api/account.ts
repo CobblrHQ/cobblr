@@ -236,6 +236,11 @@ export const accountApi = {
     if (res?.token) setToken(res.token);
     return res;
   },
+  /** Prove it's them for the next ten minutes (ConfirmPasswordHost). */
+  confirmPassword: async (current_password: string) => {
+    const res = await request<{ token: string }>("POST", "/me/confirm-password", { current_password });
+    setToken(res.token);
+  },
   /** End every API token of this person's that still works. */
   endMyApiTokens: () => request<{ ended: number; names: string[]; message: string }>("POST", "/me/api-tokens/end-all"),
   // Sign out of every other device without changing the password. Revokes all

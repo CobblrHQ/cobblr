@@ -1,5 +1,5 @@
 import { lineFigures, lineAmount } from "./purchase-line-figures";
-import { useRecordAsOpened, SelectBox, OnceQuiet, entityInitial, useCloseToOrigin, RecordFormModal, NewItemMenu, CurrencyPicker, MoneyTotalNotice, useMoneyCurrency, BulkActionBar, BulkSetField, useTickedRows, ChoiceCombobox, CustomFieldsPanel, EditSelect, EntityActionsBar, EntityThumb, FieldPack, LabeledField, Modal, editFieldItem, moneyFieldItem, fieldNeed, useToast, useConfirm, usePageTitle, usePageWidth, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PhoneRecordList, usePhoneLayout, useRecordEdits, editOf, undoStepsOf, useRunIssuedUndo, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { useRecordAsOpened, SelectBox, OnceQuiet, entityInitial, useCloseToOrigin, RecordFormModal, NewItemMenu, CurrencyPicker, MoneyTotalNotice, useMoneyCurrency, BulkActionBar, BulkSetField, useTickedRows, ChoiceCombobox, CustomFieldsPanel, EditSelect, EntityActionsBar, EntityThumb, FieldPack, LabeledField, Modal, editFieldItem, moneyFieldItem, fieldNeed, useToast, useConfirm, usePageTitle, usePageWidth, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PhoneRecordList, usePhoneLayout, useRecordEdits, editOf, undoStepsOf, useRunIssuedUndo, CreateDraftNote, useCreateDraft, useListSearch, PrintFormButton } from "@cobblr/platform-web";
 import { formatUnitPrice } from "@cobblr/platform-contract/money";
 // /purchases — list of orders with a detail modal that shows the
 // order's line items. Same overall shape as MachinesPage /
@@ -30,7 +30,7 @@ import { ReceiptAddressChip } from "../components/ReceiptAddressChip";
 import { UnconfirmedReceiptsBanner } from "./UnconfirmedReceipts";
 import { OrderReturns } from "./OrderReturns";
 import { ImportOrdersModal } from "./ImportOrdersModal";
-import { AddOrderLine, AddToStockChoice, AddTrackingSheet, OrderLineControls } from "./OrderLines";
+import { AddOrderLine, AddToStockChoice, AddTrackingSheet, OrderLineControls, ScanToReceive } from "./OrderLines";
 import { OrderPageStatus } from "../features/purchases/orderPageStatus";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { RECORD_NOTES_MAX } from "@cobblr/platform-contract/record-limits";
@@ -920,6 +920,8 @@ function OrderDetailModal({ orderId, onClose }: { orderId: string | null; onClos
               )}
             </div>
             {addingTracking && <AddTrackingSheet slug={activeSlug} order={o} items={items} onClose={() => setAddingTracking(false)} />}
+            <div className="mb-2"><ScanToReceive key={o.id} slug={activeSlug} order={o} items={items} /></div>
+            <div className="mb-2"><PrintFormButton formId="purchases:order" recordId={o.id} label="Print purchase order" /></div>
             {items.length === 0 ? (
               <div className="text-xs text-faint italic">No items on this order.</div>
             ) : (

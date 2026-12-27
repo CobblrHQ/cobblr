@@ -1,3 +1,4 @@
+import { guardViewer } from "./viewer.js";
 // Auth middleware. Reads Bearer <jwt>, verifies, looks up the user,
 // and attaches a typed `req.session` to the request.
 //
@@ -16,8 +17,8 @@ import { TokenRefused, verifySession } from "./jwt.js";
 import { errors as joseErrors } from "jose";
 import { resolveApiToken } from "./api-tokens.js";
 import { tokenAccessAllows, type TokenAccess } from "./token-access.js";
+import { isStationQrScope, isStationScope, slicerKeyHeader, tokenScopeAllows } from "./scopes.js";
 import { ACCOUNT_ACTION_REFUSAL, isAccountAction, isOwnSignIn } from "./person-only.js";
-import { isStationQrScope, isStationScope, tokenScopeAllows } from "./scopes.js";
 import { isStationCrewScope, stationAddressOfScope } from "@cobblr/platform-contract/station-screen";
 import { stationHasCrew } from "../platform/station-crews.js";
 import { perRequest, runWithActor, runVia, type Via } from "../lib/request-context.js";
@@ -286,6 +287,9 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   /^\/services\/jobs\/[A-Za-z0-9-]+(\/trigger)?$/,
   // service history, cross-kind search, label codes
   "/modules/core-maintenance/entries",
+  // the services that can no longer come due: /attention reads it as its caller,
+  // and a refused read there is a row missing without a word
+  "/modules/core-maintenance/schedules/needing-attention",
   "/modules/core-search/search",
   "/modules/labels/codes/groups",
   // the user's own chat consent — the hosted MCP endpoint reads it to decide
@@ -389,13 +393,19 @@ declare module "express-serve-static-core" {
 /** What a person is told when their sign-in has ended or never verified. */
 const SIGNED_OUT = "You were signed out. Sign in again.";
 
+/** A workspace name in an address that is not valid text names no workspace. */
+function slugOf(raw: string): string {
+  try { return decodeURIComponent(raw); } catch { return ""; }
+}
+
 export async function requireAuth(
   req: Request,
   res: Response,
   next: NextFunction,
 ): Promise<void> {
-  const header = req.headers.authorization;
-  if (!header || !header.startsWith("Bearer ")) {
+  const sent = req.headers.authorization;
+  const header = sent?.startsWith("Bearer ") ? sent : slicerKeyHeader(req.originalUrl, req.headers["x-api-key"]);
+  if (!header) {
     res.status(401).json({ error: { code: "unauthenticated", message: "Missing bearer token" } });
     return;
   }
@@ -468,10 +478,14 @@ export async function requireAuth(
       return;
     }
     // Once per page: a read the page is made of asks again (#9024).
-    const user = await perRequest(`auth:user:${userId}`, () => meta
+    const workspace = /^\/api\/v1\/orgs\/([^/?]+)(?:\/|\?|$)/.exec(req.originalUrl);
+    const viewerSlug = workspace ? slugOf(workspace[1]!) : "";
+    const user = await perRequest(`auth:user:${userId}:${viewerSlug}`, () => meta
       .selectFrom("users")
-      .select(["id", "email", "display_name", "active", "tokens_valid_from", "must_reset_password", "title_pref"])
-      .where("id", "=", userId)
+      .leftJoin("orgs as viewer_org", join => join.on("viewer_org.slug", "=", viewerSlug))
+      .leftJoin("org_memberships as viewer_member", join => join.onRef("viewer_member.org_id", "=", "viewer_org.id").onRef("viewer_member.user_id", "=", "users.id"))
+      .select(["users.id", "users.email", "users.display_name", "users.active", "users.tokens_valid_from", "users.must_reset_password", "users.title_pref", "viewer_member.role as viewer_role", "viewer_org.viewer_money", "viewer_org.viewer_personal"])
+      .where("users.id", "=", userId)
       .executeTakeFirst());
     if (!user || !user.active) {
       res.status(401).json({
@@ -595,6 +609,7 @@ export async function requireAuth(
         return;
       }
     }
+    if (user.viewer_role === "viewer" && !guardViewer(req, res, { viewer_money: user.viewer_money === true, viewer_personal: user.viewer_personal === true })) return;
     req.session = {
       id: user.id,
       email: user.email,

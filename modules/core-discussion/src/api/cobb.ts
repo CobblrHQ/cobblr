@@ -26,6 +26,7 @@
 import { aiFailureSaid } from "@cobblr/platform-contract/ai-failure-sentence";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
+import { conversationOfComment } from "./comment-conversation.js";
 import { fanOutComment } from "./after-comment.js";
 import type { CoreDiscussionDB } from "../db.js";
 import { mentionsAssistant, splitMentions } from "../mentions.js";
@@ -165,14 +166,11 @@ export function registerCobbWorker(): void {
     };
 
     try {
-      const conv = await db
-        .selectFrom("core_discussion_conversations")
-        .selectAll()
-        .where("id", "=", p.conversation_id)
-        .executeTakeFirst();
+      // A heal can merge the queued conversation; the comment's identity survives it.
+      const conv = await conversationOfComment(db, p.comment_id);
       if (!conv) return void (await fail("That conversation is gone."));
 
-      const transcript = await transcriptFor(db, p.conversation_id, (id) =>
+      const transcript = await transcriptFor(db, conv.id, (id) =>
         id === p.requested_by ? "They" : "Someone",
       );
 
@@ -232,7 +230,7 @@ export function registerCobbWorker(): void {
       // exclusion rule honest, and the name is the one they addressed.
       await fanOutComment(db, {
         orgId: job.orgId,
-        conversationId: p.conversation_id,
+        conversationId: conv.id,
         commentId: p.comment_id,
         body: text,
         authorUserId: null,

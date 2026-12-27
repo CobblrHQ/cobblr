@@ -65,6 +65,8 @@ export interface CoreMaintenanceSchedulesTable {
 }
 
 export interface CoreMaintenanceDB {
+  core_maintenance_document_intents: { key: string; signature: string; user_id: string; state: "renewing" | "done" | "undoing" | "undone"; file_id: Generated<string | null>; filing: Generated<{ fileId: string; folderId: string; folderName: string } | null>; payload: { lock_key: string; record_kind: string; record_id: string; expiry_field: string; original_expiry: unknown; new_expiry: string; schedule_id: string; entry_id: string; old_schedule: import("./schedules-store.js").ScheduleRow | null; occurrences: import("kysely").Selectable<CoreMaintenanceEntriesTable>[] } };
+
   core_maintenance_preferences: { id: boolean; overdue_every: import("./schedule.js").OverdueCadence };
   core_maintenance_entries: CoreMaintenanceEntriesTable;
   core_maintenance_schedules: CoreMaintenanceSchedulesTable;

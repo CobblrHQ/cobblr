@@ -342,6 +342,10 @@ export interface PlatformEntities {
    *  instance in the org (shape copied from the module's PRIMARY kind;
    *  endpoints relative to /instances/<name>, marked by instance_name). */
   listKindsForOrg(orgId: string): Promise<EntityKindRecord[]>;
+  /** Whether this names a kind of record at all: a registered one, on or off
+   *  in this workspace, or one of its named collections. Ask before saving
+   *  something ABOUT a kind, or it saves fine and then shows nothing. */
+  kindIsHere(orgId: string, kind: string): Promise<boolean>;
   /** Get a single kind's full declaration. */
   getKind(kind: string): Promise<EntityKindRecord | null>;
   /**

@@ -172,6 +172,29 @@ export interface FileIntakeGuide {
   steps: string[];
 }
 
+/** One site a table's Save from a link knows by name. `files: "never"` is a
+ *  site that signs you in to give files, or whose terms forbid fetching them
+ *  by program: its page is read for the name, credit and pictures, its files
+ *  are never fetched, and `guide` is what is shown instead. A host not listed
+ *  is read like any page (`links`): only the files the page itself links to. */
+export interface FileLinkSite {
+  host: string;
+  files: "links" | "never";
+  /** Said in words when the files are not fetched. */
+  reason?: string;
+  guide?: { title: string; steps: string[] };
+}
+
+/** Save from a link: a page address pasted on a table that has a file intake
+ *  becomes a record, read by a plain request (no browser). `fields` says which
+ *  of the table's fields hold what the page told (designer, license, the link
+ *  itself, the site, the description; `description` alone is the record's own). */
+export interface FileLinkDecl {
+  label?: string;
+  fields?: { designer?: string; license?: string; url?: string; site?: string; description?: string };
+  sites?: FileLinkSite[];
+}
+
 export interface FileIntakeDecl {
   accept: string[];
   role: string;
@@ -180,4 +203,19 @@ export interface FileIntakeDecl {
   ask?: string[];
   label?: string;
   guides?: FileIntakeGuide[];
+  /** "zip": the files of one dropped zip are ONE record (a downloaded model is
+   *  a folder of parts, a PDF and photos), named after the zip. Files dropped
+   *  loose stay one record each. Absent: one record per file. */
+  group?: "zip";
+  /** With `group`, the other files a record keeps, by role: every file of the
+   *  zip whose type matches (`application/pdf`, or a family such as `image/*`)
+   *  is attached to the zip's record with that role, never made a record. */
+  companions?: FileIntakeCompanion[];
+  /** Offer Save from a link on this table (FileLinkDecl). */
+  from_link?: FileLinkDecl;
+}
+
+export interface FileIntakeCompanion {
+  role: string;
+  accept: string[];
 }

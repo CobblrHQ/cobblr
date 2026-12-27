@@ -544,6 +544,9 @@ export interface EntityWriter {
   loanDueField?: string;
   /** Create an entity; returns the new entity's id. */
   create(orgId: string, fields: Record<string, unknown>): Promise<string>;
+  /** Atomically create or adopt a source identity. Replays return the original id;
+   * changed fields for that identity are refused, including after deletion. */
+  createKeyed?(orgId: string, key: { field: string; metadata: boolean }, value: string, fields: Record<string, unknown>): Promise<string>;
   update(orgId: string, id: string, fields: Record<string, unknown>): Promise<void>;
   /** Optional, with `updateIf`: the record's version now (`rowVersionOf`),
    *  null when there is no such record. */

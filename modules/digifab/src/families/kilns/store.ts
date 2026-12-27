@@ -71,13 +71,16 @@ export async function createFiring(db: Kysely<DigifabDB>, orgId: string, value: 
  return row;
 }
 type StoredFiring = Selectable<DigifabDB["digifab_firings"]>;
+function completedFinish(firing: StoredFiring, finish: Finish): StoredFiring {
+ if (firing.status !== finish.outcome || firing.duration_hours !== finish.duration_hours || firing.peak_c !== finish.peak_c) throw new KilnRefusal("This firing already has a different recorded result. Keep its original log.");
+ return firing;
+}
 function requireSameFinish(firing: StoredFiring, finish: Finish) {
  const saved = firing.finish_intent;
  if (saved && (saved.outcome !== finish.outcome || saved.duration_hours !== finish.duration_hours || saved.peak_c !== finish.peak_c)) throw new KilnRefusal("Glaze use has started with a recorded result. Retry with the same result after fixing the stock problem.");
 }
 async function checkFinish(db: Kysely<DigifabDB>, orgId: string, firing: StoredFiring, finish: Finish) {
- if (firing.status === "starting") throw new KilnRefusal("Wait for the kiln's Start to finish before recording its result.");
- if (firing.duration_hours && finish.duration_hours < firing.duration_hours || firing.peak_c !== null && finish.peak_c < firing.peak_c) throw new KilnRefusal("The log cannot discard recorded firing time or peak temperature.");
+ checkRecordedTime(firing, finish);
  if (firing.connection_id && firing.device_id) {
   const driver = await buildDriverById(db, orgId, firing.connection_id);
   const device = (await driver?.listDevices())?.find(d => d.id === firing.device_id);
@@ -86,42 +89,59 @@ async function checkFinish(db: Kysely<DigifabDB>, orgId: string, firing: StoredF
  }
  await checkGlazes(orgId, firing.recipe);
 }
+function checkRecordedTime(firing: StoredFiring, finish: Finish) {
+ if (firing.status === "starting") throw new KilnRefusal("Wait for the kiln's Start to finish before recording its result.");
+ if (firing.duration_hours && finish.duration_hours < firing.duration_hours || firing.peak_c !== null && finish.peak_c < firing.peak_c) throw new KilnRefusal("The log cannot discard recorded firing time or peak temperature.");
+}
+function finishVersion(firing: StoredFiring) {
+ return JSON.stringify([firing.status, firing.duration_hours, firing.peak_c, firing.connection_id, firing.device_id, firing.recipe]);
+}
 export async function finishFiring(db: Kysely<DigifabDB>, orgId: string, userId: string | null, id: string, value: unknown) {
  const finish = FinishSchema.parse(value);
- // Stock draws commit in Inventory's transactions. Keep their shared result
- // before the first one so a refused later draw cannot change it on retry.
- await db.transaction().execute(async trx => {
-  const firing = await trx.selectFrom("digifab_firings").selectAll().where("id", "=", id).forUpdate().executeTakeFirst();
-  if (!firing) throw new KilnRefusal("No such firing.");
-  if (firing.ended_at) return;
-  requireSameFinish(firing, finish);
-  if (firing.finish_intent || !firing.recipe.glazes.length) return;
-  await checkFinish(trx, orgId, firing, finish);
-  await trx.updateTable("digifab_firings").set({ finish_intent: JSON.stringify(finish) }).where("id", "=", id).execute();
- });
- const row = await db.transaction().execute(async trx => {
-  const firing = await trx.selectFrom("digifab_firings").selectAll().where("id", "=", id).forUpdate().executeTakeFirst();
-  if (!firing) throw new KilnRefusal("No such firing.");
-  if (firing.ended_at) return firing;
-  requireSameFinish(firing, finish);
-  await checkFinish(trx, orgId, firing, finish);
-  // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
-  await platform().pairings.createMany(firingLinks(orgId, id, firing.recipe.pieces));
-  for (const glaze of firing.recipe.glazes) {
-   // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
-   const stock = await readGlaze(orgId, glaze);
-   try {
-    // SECOND-CONNECTION: KNOWN: glaze consumption has source keys but finishing needs a durable per-glaze acknowledgement and versioned telemetry preflight.
-    const result = normaliseActionResult(await platform().actions.invoke("inventory:consume-stock", { orgId, userId, entity: { kind: glaze.kind ?? "inventory:part", id: glaze.part_id }, args: { fields: { revision: stock.revision, source: `kiln:${id}:glaze:${glaze.part_id}`, verdict: finish.outcome === "completed" ? "good" : "scrap", amount: glaze.ml, unit: "ml" } }, event: { name: "digifab.firing.completed", payload: { firingId: id }, actor: { user_id: userId, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "event" } }), "inventory.consume-stock");
-    if (!result.ok) throw new KilnRefusal(typeof result.error === "string" ? result.error : "The glaze use could not be recorded. Check the liquid stock and finish this log again.");
-   } catch (e) {
-    if (e instanceof ActionRefusal) throw new KilnRefusal(e.message);
-    throw e;
-   }
+ let firing: StoredFiring | undefined;
+ for (let tries = 0; tries < 20; tries++) {
+  const snapshot = await db.selectFrom("digifab_firings").selectAll().where("id", "=", id).executeTakeFirst();
+  if (!snapshot) throw new KilnRefusal("No such firing.");
+  if (snapshot.ended_at) return completedFinish(snapshot, finish);
+  requireSameFinish(snapshot, finish);
+  await checkFinish(db, orgId, snapshot, finish);
+  const committed = await db.transaction().execute(async trx => {
+   const current = await trx.selectFrom("digifab_firings").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+   if (current.ended_at) return completedFinish(current, finish);
+   requireSameFinish(current, finish);
+   if (finishVersion(current) !== finishVersion(snapshot)) return null;
+   checkRecordedTime(current, finish);
+   if (current.finish_intent) return current;
+   return trx.updateTable("digifab_firings").set({ finish_intent: JSON.stringify(finish) }).where("id", "=", id).returningAll().executeTakeFirstOrThrow();
+  });
+  if (committed) { firing = committed; break; }
+ }
+ if (!firing) throw new KilnRefusal("This firing kept changing while its result was checked. Try again.");
+ if (firing.ended_at) return completedFinish(firing, finish);
+ await platform().pairings.createMany(firingLinks(orgId, id, firing.recipe.pieces));
+ for (const glaze of firing.recipe.glazes) {
+  if (firing.finish_receipts?.includes(glaze.part_id)) continue;
+  const stock = await readGlaze(orgId, glaze);
+  try {
+   const result = normaliseActionResult(await platform().actions.invoke("inventory:consume-stock", { orgId, userId, entity: { kind: glaze.kind ?? "inventory:part", id: glaze.part_id }, args: { fields: { revision: stock.revision, source: `kiln:${id}:glaze:${glaze.part_id}`, verdict: finish.outcome === "completed" ? "good" : "scrap", amount: glaze.ml, unit: "ml" } }, event: { name: "digifab.firing.completed", payload: { firingId: id }, actor: { user_id: userId, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "event" } }), "inventory.consume-stock");
+   if (!result.ok) throw new KilnRefusal(typeof result.error === "string" ? result.error : "The glaze use could not be recorded. Check the liquid stock and finish this log again.");
+   await db.transaction().execute(async trx => {
+    const current = await trx.selectFrom("digifab_firings").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+    const receipts = current.finish_receipts ?? [];
+    if (!receipts.includes(glaze.part_id)) await trx.updateTable("digifab_firings").set({ finish_receipts: JSON.stringify([...receipts, glaze.part_id]) }).where("id", "=", id).execute();
+   });
+  } catch (e) {
+   if (e instanceof ActionRefusal) throw new KilnRefusal(e.message);
+   throw e;
   }
-  return trx.updateTable("digifab_firings").set({ status: finish.outcome, duration_hours: finish.duration_hours, peak_c: finish.peak_c, ended_at: new Date() }).where("id", "=", id).returningAll().executeTakeFirstOrThrow();
+ }
+ return db.transaction().execute(async trx => {
+  const current = await trx.selectFrom("digifab_firings").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+  if (current.ended_at) return completedFinish(current, finish);
+  requireSameFinish(current, finish);
+  checkRecordedTime(current, finish);
+  return trx.updateTable("digifab_firings").set({ finish_intent: null, status: finish.outcome, duration_hours: finish.duration_hours, peak_c: finish.peak_c, ended_at: new Date() }).where("id", "=", id).returningAll().executeTakeFirstOrThrow();
  });
- return row;
 }
 export async function readKiln(db: Kysely<DigifabDB>, orgId: string, machineId: string) {
  const profile = await db.selectFrom("digifab_kiln_profiles").selectAll().where("machine_id", "=", machineId).executeTakeFirst();

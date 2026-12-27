@@ -1,3 +1,6 @@
+import { canonicalLink } from "@cobblr/platform-contract/link-key";
+import { findSavedLink, reuseSavedLink } from "./saved-link.js";
+import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 // /projects — CRUD + a task list endpoint scoped to a project.
 
 import { Router } from "express";
@@ -24,6 +27,7 @@ import { listNeeds, readNeedsFromText, readPastedMaterials, readPatternNeedsStat
 import { matchNeeds, settlePattern, syncShoppingLine, useYarn } from "./pattern-yarn.js";
 import { patternTextMatches, snippetsFor } from "./pattern-text.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { webLink } from "@cobblr/platform-contract/web-link";
 
 export const projectsRouter = Router({ mergeParams: true });
 
@@ -41,6 +45,8 @@ projectsRouter.use((req, res, next) => {
 const Day = z.string().nullable().optional().refine((v) => !v || fieldDay(v) !== null, { message: "Give a day (YYYY-MM-DD)." });
 
 const ProjectCreate = z.object({
+  intake_link: optionalField(webLink().max(4096)),
+  intake_link_field: optionalField(z.string().min(1).max(160)),
   name: z.string().trim().min(1).max(160).refine(hasSomethingToRead, "A project's name needs something to read."),
   description: z.string().max(8_000).nullable().optional(),
   status: z
@@ -55,7 +61,7 @@ const ProjectCreate = z.object({
 });
 
 const PROJECT_NATIVE_KEYS = new Set(Object.keys(ProjectCreate.shape));
-const ProjectUpdate = ProjectCreate.partial();
+const ProjectUpdate = ProjectCreate.omit({ intake_link: true, intake_link_field: true }).partial();
 
 // AI-REACH: exempt — dashboard-only counts; Cobb reads projects.
 projectsRouter.get("/dashboard", asyncHandler(async (req, res) => {
@@ -69,6 +75,19 @@ projectsRouter.get(
   "/",
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
+    if (typeof req.query.intake_link === "string") {
+      const parsed = webLink().max(4096).safeParse(req.query.intake_link);
+      if (!parsed.success) return badBody(res, parsed.error);
+      const row = await findSavedLink(db, instanceOf(req), parsed.data, typeof req.query.intake_link_field === "string" ? req.query.intake_link_field : "model_url");
+      res.json({ items: row ? [row] : [] });
+      return;
+    }
+    if (tenantContext(req).role === "viewer") {
+      const page = readListPage(req.query);
+      const rows = await db.selectFrom("projects_projects").selectAll().where("instance", "=", instanceOf(req)).orderBy("created_at", "desc").orderBy("id").select(sql<string>`count(*) over()`.as(TOTAL_COLUMN)).limit(page.limit).offset(page.offset).execute();
+      res.json(pagedAnswer(rows, page));
+      return;
+    }
     // `q`: the table's own search box. The same match as every other search
     // (name, notes, custom fields and the pattern's own words), each row that
     // matched inside its words carrying the line it matched on.
@@ -124,7 +143,15 @@ projectsRouter.post(
     const ctx = tenantContext(req);
     const session = sessionUser(req);
 
+    let reused = false;
     const inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+      if (parsed.data.intake_link) {
+        const known = await reuseSavedLink(trx, instanceOf(req), parsed.data.intake_link, parsed.data.intake_link_field ?? "model_url", ctx.org.id);
+        if (known) {
+          reused = true;
+          return known;
+        }
+      }
       const inserted = await trx
         .insertInto("projects_projects")
         .values({
@@ -137,7 +164,7 @@ projectsRouter.post(
           target_date: fieldDay(parsed.data.target_date),
           completion_date: fieldDay(parsed.data.completion_date),
           color: parsed.data.color ?? null,
-          metadata: parsed.data.metadata ?? {},
+          metadata: { ...(parsed.data.metadata ?? {}), ...(parsed.data.intake_link ? { [parsed.data.intake_link_field ?? "model_url"]: parsed.data.intake_link } : {}) },
         } as never)
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -151,6 +178,8 @@ projectsRouter.post(
       });
       return inserted;
     });
+
+    if (reused) { res.status(200).json(inserted); return; }
 
     platform().events.emit("projects.project.created", {
       orgId: ctx.org.id,

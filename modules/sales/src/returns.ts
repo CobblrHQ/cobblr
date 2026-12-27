@@ -24,9 +24,10 @@ import type { SalesDB } from "./db.js";
 import { withOrderLock } from "./order-lock.js";
 import { orderHappened } from "./history.js";
 import { moveWithReceipt } from "./stock-draw.js";
-import { orderTotal } from "./invoice.js";
+import { lineCannotAddUp, lineName, orderTotal } from "./invoice.js";
 
 export interface MoneyLine {
+  description?: string | null;
   qty: string | number;
   unit_price: string | number | null;
   qty_returned?: string | number;
@@ -63,6 +64,8 @@ export interface OrderMoney {
   state: "paid" | "part" | "unpaid";
   /** Lines holding a number nothing can add up; the figures above leave them out. */
   impossible_lines: number;
+  /** Those lines by name, so a file can say which. */
+  not_counted: string[];
 }
 
 const sum = (xs: readonly number[], currency: string) => roundMoneyAmount(xs.reduce((n, x) => addMoney(n, x, currency), 0), currency);
@@ -82,7 +85,8 @@ export function orderMoney(order: { status: string; paid: boolean; metadata?: Re
     lines.map((l) => {
       const price = l.unit_price === null ? null : Number(l.unit_price);
       const back = Number(l.qty_returned ?? 0);
-      return price === null || !Number.isFinite(price) || !(back > 0) ? 0 : roundMoneyAmount(back * price, currency);
+      // A line the subtotal leaves out takes nothing off it when it comes back, or other lines would pay for it.
+      return price === null || lineCannotAddUp(l) || !(back > 0) ? 0 : roundMoneyAmount(back * price, currency);
     }),
     currency,
   );
@@ -98,13 +102,13 @@ export function orderMoney(order: { status: string; paid: boolean; metadata?: Re
   const owed = cancelled ? 0 : roundMoneyAmount(Math.max(0, net_total - kept), currency);
   const adds = total.impossible === 0;
   const state = paid_amount > 0 ? (owed > 0 || !adds ? "part" : "paid") : adds && order.paid && !cancelled && net_total === 0 ? "paid" : "unpaid";
-  return { currency, subtotal, tax_rate: rate, tax, gross, returned_value, refunded, paid_amount, tax_taken_as_paid, kept, refund_due, net_total, owed, state, impossible_lines: total.impossible };
+  return { currency, subtotal, tax_rate: rate, tax, gross, returned_value, refunded, paid_amount, tax_taken_as_paid, kept, refund_due, net_total, owed, state, impossible_lines: total.impossible, not_counted: lines.filter(lineCannotAddUp).map(lineName) };
 }
 
 export type ReturnInput = { line_id?: string | null; qty?: number | null; refund_amount?: number | null; reason?: string | null };
 
 export type ReturnResult =
-  | { ok: true; return_id: string; restocked: number; refunded: number; refund_due: number }
+  | { ok: true; return_id: string; restocked: number; refunded: number; refund_due: number; impossible_lines: number }
   | { ok: false; code: "not_found" | "nothing_to_record" | "no_such_line" | "too_many" | "nothing_paid" | "too_much_refund"; message: string };
 
 export type UndoReturnResult = { ok: true } | { ok: false; code: "not_found" | "not_on_shelf"; message: string };
@@ -183,7 +187,7 @@ export async function recordReturn(db: Kysely<SalesDB>, orgId: string, userId: s
     const after = await read(db, orderId);
     const money = orderMoney(got.order, after!.lines, after!.returns.map((r) => Number(r.refund_amount ?? 0)), shopCurrency, after!.payments, after!.taxRate, after!.paidBeforeTax);
     await orderHappened(db, orgId, orderId, { kind: "return", detail: { return_id: row.id, line_id: line?.id ?? null, qty: qty ?? null, restocked, refund: refund ?? null, reason: input.reason?.trim() || null }, by_user: userId });
-    return { ok: true, return_id: row.id, restocked, refunded: money.refunded, refund_due: money.refund_due };
+    return { ok: true, return_id: row.id, restocked, refunded: money.refunded, refund_due: money.refund_due, impossible_lines: money.impossible_lines };
   });
 }
 
@@ -220,7 +224,7 @@ export async function moneyOfOrders(
   const out = new Map<string, OrderMoney>();
   if (!orders.length) return out;
   const ids = orders.map((o) => o.id);
-  const lines = await db.selectFrom("sales_order_items").select(["order_id", "qty", "unit_price", "qty_returned", "metadata"]).where("order_id", "in", ids).execute();
+  const lines = await db.selectFrom("sales_order_items").select(["order_id", "description", "qty", "unit_price", "qty_returned", "metadata"]).where("order_id", "in", ids).execute();
   const refunds = await db.selectFrom("sales_returns").select(["order_id", "refund_amount"]).where("order_id", "in", ids).where("refund_amount", "is not", null).execute();
   const payments = await db.selectFrom("sales_payments").select(["order_id", "amount", "tax_counted"]).where("order_id", "in", ids).execute();
   const rates = await invoiceTaxRates(db, ids);

@@ -5,7 +5,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Send, Bell, X, Copy } from "lucide-react";
-import { useRunAction, Modal, useToast, NumberField, SecretInput, NumberInput } from "@cobblr/platform-web";
+import { useRunAction, Modal, useToast, NumberField, SecretInput, NumberInput, SectionHead } from "@cobblr/platform-web";
 import { api, type DigifabChannel, type DigifabRule, type DigifabCadence, type DigifabStep } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
 
@@ -48,9 +48,10 @@ export function PrintUpdatesPanel({ slug }: { slug: string }) {
 
       {/* Rules */}
       <div>
-        <div className="flex items-center justify-between mb-1.5">
-          <div className={lbl}>Rules <span className="normal-case text-faint/70"> - which printer posts what, where, how often</span></div>
-          <button
+        <SectionHead
+          className="mb-1.5"
+          title={<div className={lbl}>Rules <span className="normal-case text-faint/70"> - which printer posts what, where, how often</span></div>}
+          actions={<button
             type="button"
             onClick={() => setEditRule("new")}
             disabled={chans.length === 0}
@@ -58,8 +59,8 @@ export function PrintUpdatesPanel({ slug }: { slug: string }) {
             className="flex items-center gap-1 text-xs text-accent hover:underline disabled:opacity-40 disabled:no-underline"
           >
             <Plus size={12} /> Add rule
-          </button>
-        </div>
+          </button>}
+        />
         {rules.data && rules.data.items.length === 0 ? (
           <div className="text-xs text-muted dark:text-slate-400 italic border border-line dark:border-slate-700 rounded p-3">
             No rules yet. {chans.length === 0 ? "Add a Discord channel above, then" : "Click"} “Add rule” to post updates - e.g. every 10% or every 30 min, whichever comes first.
@@ -154,21 +155,22 @@ function ChannelsSection({ slug, channels }: { slug: string; channels: DigifabCh
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 mb-1.5">
-        <div className={lbl}>Discord channels <span className="normal-case text-faint/70"> - defined once, used by any rule</span></div>
-        {!adding && !template && (
-          <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+      <SectionHead
+        className="mb-1.5"
+        title={<div className={lbl}>Discord channels <span className="normal-case text-faint/70"> - defined once, used by any rule</span></div>}
+        actions={!adding && !template && (
+          <>
             <button type="button" onClick={() => { setEditing(null); setLabel(""); setUrl(""); setEnabled(true); setAdding(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Add channel</button>
             <button type="button" onClick={() => { setLabel("A channel per printer"); setServerId(""); setCategoryId(""); setPattern("{{printer}}"); setOneChannel(false); setTargetId(""); setTemplate(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Add a channel per printer</button>
             <button type="button" onClick={() => { setLabel("A Discord server channel"); setServerId(""); setCategoryId(""); setOneChannel(true); setTargetId(""); setTemplate(true); }} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> Use a channel in a linked server</button>
-          </span>
+          </>
         )}
-      </div>
+      />
       {channels.length > 0 && (
         <ul className="divide-y divide-line dark:divide-slate-800 border border-line dark:border-slate-700 rounded mb-2">
           {channels.map((c) => (
             <li key={c.id} id={`print-updates-${c.id}`} className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-sm">
-              <span className="text-content dark:text-mortar-100 flex-1 truncate">{c.label}{c.kind === "discord_template" && <span className="text-faint"> · in a linked Discord server</span>}</span>
+              <span className="text-content dark:text-mortar-100 min-w-0 flex-1 basis-32 truncate">{c.label}{c.kind === "discord_template" && <span className="text-faint"> · in a linked Discord server</span>}</span>
               <button type="button" aria-label={`Edit ${c.label}`} onClick={() => { setEditing(c); setLabel(c.label); setUrl(""); setEnabled(c.enabled); setAdding(true); }} className="text-accent hover:underline">Edit</button>
               {c.kind === "discord_template" && c.enabled && <button type="button" className="text-accent hover:underline" onClick={() => { void run( { actionId: "digifab:pause-discord-printer-channels", args: { destination: c.id } }).then(() => { inval(); void qc.invalidateQueries({ queryKey: ["digifab-rules", slug] }); }).catch((error: unknown) => toast.error(errorSentence(error))); }}>Switch updates off (keep channels)</button>}
               {!c.enabled && <span className="text-muted">Paused</span>}
@@ -355,7 +357,7 @@ function RuleEditor({
             <span className={lbl + " block mb-1"}>While printing, every <span className="normal-case text-faint/70"> - whichever comes first</span></span>
             <div className="space-y-1.5">
               {cadence.map((c, i) => (
-                <div key={i} className="flex items-center gap-1.5">
+                <div key={i} className="flex flex-wrap items-center gap-1.5">
                   <NumberField label="Every" min={1} integer value={c.every} onChange={(n) => setCad(i, { every: n })} className={field + " !w-20"} />
                   <select aria-label="Unit" value={c.type} onChange={(e) => setCad(i, { type: e.target.value as DigifabCadence["type"] })} className={field + " !w-32"}>
                     {CADENCE_TYPES.map((t) => <option key={t} value={t}>{t === "minutes" ? "minutes" : t}</option>)}
@@ -364,7 +366,7 @@ function RuleEditor({
                   <button type="button" onClick={() => setCadence((x) => x.filter((_, j) => j !== i))} aria-label="Remove this condition" title="Remove this condition" className="text-faint hover:text-ember-500"><X size={13} /></button>
                 </div>
               ))}
-              <button type="button" onClick={() => setCadence((x) => [...x, { type: "minutes", every: 30 }])} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> add a condition</button>
+              <button type="button" onClick={() => setCadence((x) => [...x, { type: "minutes", every: 30 }])} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> add a condition</button>
             </div>
           </div>
 
@@ -414,7 +416,7 @@ function RuleEditor({
         </div>
       </div>
 
-      <div className="flex items-center gap-2 mt-4 pt-3 border-t border-line dark:border-slate-700">
+      <div className="flex flex-wrap items-center gap-2 mt-4 pt-3 border-t border-line dark:border-slate-700">
         <button type="button" onClick={() => save.mutate()} disabled={save.isPending || !channelId} className="px-3 py-1.5 text-sm rounded bg-cobble-600 hover:bg-cobble-700 text-white disabled:opacity-50">{save.isPending ? "Saving…" : "Save rule"}</button>
         <button type="button" onClick={() => testFire.mutate()} disabled={testFire.isPending || !channelId} title="Send a real update right now from this printer's live telemetry" className="px-3 py-1.5 text-sm rounded border border-accent text-accent hover:bg-accent/10 disabled:opacity-50">{testFire.isPending ? "Firing…" : "Test fire now"}</button>
         <button type="button" onClick={onClose} className="text-sm text-faint hover:text-content">Cancel</button>
@@ -444,7 +446,7 @@ function StepEditor({ steps, onChange }: { steps: DigifabStep[]; onChange: (s: D
       {steps.map((s, i) => {
         const kind = stepKind(s);
         return (
-          <div key={i} className="flex items-center gap-1.5">
+          <div key={i} className="flex flex-wrap items-center gap-1.5">
             <select aria-label="Step"
               value={kind}
               onChange={(e) => set(i, makeStep(e.target.value as StepKind, "wait_ms" in s ? s.wait_ms / 1000 : 6))}
@@ -471,7 +473,7 @@ function StepEditor({ steps, onChange }: { steps: DigifabStep[]; onChange: (s: D
           </div>
         );
       })}
-      <button type="button" onClick={() => onChange([...steps, makeStep("light_on")])} className="flex items-center gap-1 text-xs text-accent hover:underline"><Plus size={12} /> add a step</button>
+      <button type="button" onClick={() => onChange([...steps, makeStep("light_on")])} className="flex max-w-full items-center gap-1 text-left text-xs text-accent hover:underline"><Plus size={12} /> add a step</button>
     </div>
   );
 }

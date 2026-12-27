@@ -79,6 +79,7 @@ export interface BedRowView {
   confirmed_via: string | null;
   picture_urls: string[];
   last_clear_at: Date | null;
+  person_confirmed_at: Date | null;
   state_since: Date;
 }
 
@@ -255,6 +256,10 @@ export async function confirmBedClear(db: Db, key: BedKey, c: ClearConfirmation)
     }
     const d = decideBed(cur, { kind: "mark_clear" });
     if (!d.applied && cur.state === "printing") return { ok: false as const, code: "bed_printing" as const, message: "A print is on this bed.", state: cur.state };
+    // A person's word counts even where the bed already read clear: a printer never recorded reads so without anyone looking.
+    if (c.by !== "camera") {
+      await trx.updateTable("digifab_bed_state").set({ person_confirmed_at: nowOf() }).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
+    }
     if (d.applied) {
       const at = nowOf();
       await trx.updateTable("digifab_bed_state")
@@ -280,7 +285,7 @@ export function bedReportOf(row: Partial<BedRowView> | undefined, attentionReaso
     confirmed_by: state === "clear" ? row?.confirmed_by ?? null : null,
     confirmed_by_user: state === "clear" ? row?.confirmed_by_user ?? null : null,
     confirmed_via: state === "clear" ? row?.confirmed_via ?? null : null,
-    picture_urls: row?.picture_urls ?? [], last_clear_at: row?.last_clear_at ?? null, state_since: row?.state_since ?? new Date(0),
+    picture_urls: row?.picture_urls ?? [], last_clear_at: row?.last_clear_at ?? null, person_confirmed_at: row?.person_confirmed_at ?? null, state_since: row?.state_since ?? new Date(0),
     removal_enabled: removalEnabled,
   };
 }

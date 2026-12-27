@@ -36,7 +36,7 @@ export type PressOutcome =
   | { ok: false; reason: "refused" | "failed" }
   /** The person was allowed to press, and the action answered no in its own
    *  words ("This was already declined."). Said, never shown as done. */
-  | { ok: false; reason: "declined"; message: string };
+  | { ok: false; reason: "declined"; message: string; code?: string };
 
 /**
  * Run one action off one notification, as one user.
@@ -134,7 +134,8 @@ export async function pressNotificationAction(args: {
   // approved, and the person was told it had.
   if (!actionActed(result)) {
     const read = normaliseActionResult(result, resolved.action);
-    return { ok: false, reason: "declined", message: read.ok ? "That could not be done." : read.error };
+    const code = read.ok ? undefined : (read.data as { code?: unknown } | undefined)?.code;
+    return { ok: false, reason: "declined", message: read.ok ? "That could not be done." : read.error, ...(typeof code === "string" ? { code } : {}) };
   }
   // The way back, issued to this person the way the action door issues it, so
   // the Undo they are offered is theirs to run (issued-undos.ts).

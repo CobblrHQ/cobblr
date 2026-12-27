@@ -4,6 +4,7 @@
     "api",
     "packages/platform-contract",
     "packages/platform-net",
+    "packages/spreadsheet",
     "packages/workspace-tools",
     "packages/code-mode",
     "packages/thermal-print",

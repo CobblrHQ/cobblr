@@ -18,8 +18,8 @@ import { withWorkspaceLock } from "./workspace-lock.js";
 import { markSwept, sweepVersion } from "./boot-sweep-marks.js";
 
 const PASS = "kernel.bundle-apps";
-const HAS_APPS = sql<boolean>`coalesce(manifest->'provides_apps', '[]'::jsonb) <> '[]'::jsonb
-  or jsonb_path_exists(manifest, '$.features[*].provides_apps[*]')`;
+const HAS_APPS = sql<boolean>`(coalesce(manifest->'provides_apps', '[]'::jsonb) <> '[]'::jsonb
+  or jsonb_path_exists(manifest, '$.features[*].provides_apps[*]'))`;
 type AppDb = BundleAppsDB & { core_views_views: { id: string; name: string; entity_kind: string; bundle_id: string | null } };
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 const markOf = (orgId: string) => `${PASS}/${orgId}`;

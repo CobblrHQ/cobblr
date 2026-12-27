@@ -11,6 +11,8 @@ export interface PlatformOrgInfo {
   time_zone?: string | null;
   id: string;
   slug: string;
+  /** What the workspace is called, as a printed form heads itself. */
+  name?: string;
   accent?: string | null;
   /** The managed app this workspace is locked into, or null for a platform
    *  workspace. Mirrors `orgs.app_mode`. */

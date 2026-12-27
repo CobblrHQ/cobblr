@@ -455,6 +455,24 @@ export function registerPatternNeedsSubscriber(): void {
   });
 }
 
+/** A model's instructions PDF landed on a record (a Models table, #9879): keep
+ *  its words for search so a word inside the instructions finds the model.
+ *  Search only: no materials are read and the record is never renamed. */
+export function registerInstructionsTextSubscriber(): void {
+  platform().events.on("core-files.attachment.created", "projects.instructions-text.keep", async (raw: unknown) => {
+    const p = raw as { orgId?: string; fileId?: string; source_module?: string; source_type?: string; source_id?: string; role?: string | null };
+    if (p.source_module !== "projects" || p.source_type !== "project") return;
+    if (p.role !== "instructions" || !p.orgId || !p.fileId || !p.source_id) return;
+    const { orgId, source_id: projectId, fileId } = p;
+    setImmediate(() => {
+      (async () => {
+        const got = await patternText(orgId, fileId);
+        await storePatternText(await tenant(orgId), projectId, fileId, "error" in got ? null : got.text);
+      })().catch((err: unknown) => console.error("[projects] instructions text not kept:", (err as Error)?.message ?? err));
+    });
+  });
+}
+
 /** A pattern made from text (an answer saved from Ask Cobb, a pattern typed
  *  in) lists what it needs the moment it is made, from its own words and with
  *  no AI. Only text that names a yarn or a hook or needle counts: notions on

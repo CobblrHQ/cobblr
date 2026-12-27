@@ -10,7 +10,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "sales",
-  version: "0.5.6",
+  version: "0.6.2",
   displayName: "Sales",
   description:
     "Customers and the orders they place; fulfilling an order takes what you sold out of stock.",
@@ -136,6 +136,35 @@ export default defineModule({
       { eventType: "sales.order.due", label: "Orders due", description: "An open order due tomorrow, or late, once for each due date." },
     ],
     actions: [
+      {
+        id: "sales:start-order-work",
+        changes: "records",
+        runBy: "member",
+        group: "make",
+        label: "Start work",
+        description: "Create the jobs for every remaining line of an accepted order once. Explain lines that cannot start. Does not reserve stock.",
+        examples: ["start work on this order"],
+        appliesTo: { kinds: ["sales:order"] },
+        invokeHandler: "sales.start-order-work",
+        undoable: true,
+        userInvokable: true,
+        argsSchema: { order_id: { label: "Accepted order", type: "text" } },
+      },
+      // NO-PHRASING: the issued Start work Undo names its own receipt.
+      {
+        id: "sales:undo-start-order-work",
+        examples: ["undo starting work on this order"],
+        changes: "records",
+        runBy: "member",
+        group: "make",
+        label: "Undo Start work",
+        description: "Take back exactly this start's jobs, refusing when work was recorded. Does not touch reused jobs or stock.",
+        appliesTo: { kinds: ["sales:order"] },
+        invokeHandler: "sales.undo-start-order-work",
+        userInvokable: true,
+        internal: true,
+        argsSchema: { order_id: { label: "Order", type: "text" }, receipt: { label: "Start receipt", type: "text", required: true } },
+      },
       {
         // NO-PHRASING: offered by the notification and order sheet after an automatic close
         group: "more",
@@ -504,6 +533,43 @@ export default defineModule({
           carrier: { label: "The carrier, if the number does not say", type: "text" },
           lines: { label: "The lines in this parcel, each { line_id, qty }; left out, all stock taken out and not yet in a parcel", type: "json" },
           parcel_id: { label: "To give an existing parcel its tracking number, which parcel", type: "text" },
+        },
+      },
+      {
+        group: "buy",
+        // UI-SCREEN: /sales (Settings lists waiting orders with a Set aside button)
+        id: "sales:set-aside-intake-order",
+        changes: "workspace",
+        // ADMIN-ONLY: changes intake state, with the same rights as configuring its source.
+        runBy: "admin",
+        examples: ["Set aside the waiting shop order"],
+        label: "Set aside a waiting order",
+        description: "Skip a refused source order until you undo setting it aside.",
+        scope: "workspace",
+        invokeHandler: "sales.set-aside-intake-order",
+        userInvokable: true,
+        undoable: true,
+        argsSchema: {
+          instance: { label: "Sales collection", type: "text" },
+          key: { label: "Waiting order key from intake settings", type: "text", required: true },
+        },
+      },
+      {
+        group: "buy",
+        id: "sales:restore-intake-order",
+        changes: "workspace",
+        // ADMIN-ONLY: restores intake state, with the same rights as configuring its source.
+        runBy: "admin",
+        examples: ["Hold that set-aside order again"],
+        label: "Hold a set-aside order again",
+        description: "Restore the waiting order kept by this set-aside action.",
+        scope: "workspace",
+        invokeHandler: "sales.restore-intake-order",
+        userInvokable: false,
+        internal: true,
+        argsSchema: {
+          instance: { label: "Sales collection", type: "text" },
+          token: { label: "The set-aside token issued by Undo", type: "text", required: true },
         },
       },
     ],

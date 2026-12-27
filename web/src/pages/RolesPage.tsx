@@ -211,8 +211,8 @@ export function RolesPage({ embedded = false }: { embedded?: boolean } = {}) {
                     </td>
                     {roles.map((r) => (
                       <td key={r.id} className="text-center px-3 py-2">
-                        {m.role === "guest" && !m.custom_role_ids.includes(r.id) ? (
-                          <span title="Guests are read-only. Change their role before assigning capabilities." className="text-xs text-muted">Read-only</span>
+                        {(m.role === "guest" || m.role === "viewer") && !m.custom_role_ids.includes(r.id) ? (
+                          <span title="Guests and viewers are read-only. Change their role before assigning capabilities." className="text-xs text-muted">Read-only</span>
                         ) : <AssignToggle
                           assigned={m.custom_role_ids.includes(r.id)}
                           roleId={r.id}

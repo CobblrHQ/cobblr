@@ -199,7 +199,7 @@ function AddRule({ kinds, slug, onAdd }: { kinds: Array<{ id: string; display_na
   const [kind, setKind] = useState("");
   const [field, setField] = useState("");
   const [equals, setEquals] = useState("");
-  const defs = useQuery({ queryKey: ["platform-field-defs", slug, kind, "effective"], queryFn: () => api.listFieldDefs(slug, kind, true), enabled: !!kind });
+  const defs = useQuery({ queryKey: ["platform-field-defs", slug, kind, "workspace"], queryFn: () => api.listFieldDefs(slug, kind, "workspace"), enabled: !!kind });
   const box = "rounded-lg border border-line bg-surface px-2 py-1.5 text-base sm:text-sm text-content dark:border-slate-600";
   return (
     <div className="flex flex-wrap items-center gap-2">

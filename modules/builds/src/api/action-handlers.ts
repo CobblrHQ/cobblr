@@ -1,3 +1,5 @@
+import { registerUndoOrderWorkAction } from "./undo-order-work-action.js";
+import { registerLaunchOrderWorkAction } from "./launch-order-work-action.js";
 // builds action handlers. `builds.build-one` is the userInvokable + wire target
 // that records building N of a build: decrement each component from inventory
 // stock (via inventory:adjust-stock), log a run, and — if the build has an
@@ -6,7 +8,7 @@
 // with the route). Reads inventory ONLY through the platform — no joins.
 
 import { randomUUID } from "node:crypto";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "../db.js";
 import { explodeLeafComponents, planBuild, planLines, withoutParts } from "../build-engine.js";
@@ -28,6 +30,8 @@ export function registerBuildsActionHandlers(): void {
   registerUndos();
   if (registered) return;
   registered = true;
+  registerLaunchOrderWorkAction();
+  registerUndoOrderWorkAction();
 
   platform().actions.registerHandler("builds.build-one", async (ctx) => {
     const args = (ctx.args as BuildOneArgs | null) ?? {};
@@ -207,30 +211,40 @@ export function registerBuildsActionHandlers(): void {
     if ((build.metadata as { assembly?: unknown } | null)?.assembly) return { ok: false, error: "Create this board revision through the assembly work order workflow." };
     const sourceKind = a.source_kind?.trim() || null;
     const sourceId = a.source_id?.trim() || null;
-    const open = sourceKind && sourceId
-      ? await db
-          .selectFrom("builds_planned")
-          .select(["id"])
-          .where("build_id", "=", build.id)
-          .where("source_kind", "=", sourceKind)
-          .where("source_id", "=", sourceId)
-          .where("status", "=", "planned")
-          .executeTakeFirst()
-      : undefined;
-    let plannedId: string;
-    if (open) {
-      await db.updateTable("builds_planned").set({ qty: String(qty), updated_at: new Date() }).where("id", "=", open.id).execute();
-      plannedId = open.id;
-    } else {
-      // check-then-insert: ordinary planned builds have no unique source key; board revisions refuse this path and use locked assembly request keys.
-      const row = await db
-        .insertInto("builds_planned")
-        .values({ build_id: build.id, qty: String(qty), due_date: a.due_date ?? null, source_kind: sourceKind, source_id: sourceId })
-        .returning(["id"])
-        .executeTakeFirstOrThrow();
-      plannedId = row.id;
-      void platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId, buildId: build.id, sourceKind, sourceId });
-    }
+    const planned = await db.transaction().execute(async trx => {
+      await sql`select pg_advisory_xact_lock(hashtextextended(${build.id}, 0))`.execute(trx);
+      await trx.selectFrom("builds_builds").select("id").where("id", "=", build.id).forNoKeyUpdate().executeTakeFirstOrThrow();
+      if (sourceKind && sourceId) {
+        const keyed = await trx.selectFrom("builds_planned").select("id").where("build_id", "=", build.id).where("source_kind", "=", sourceKind).where("source_id", "=", sourceId).where("launch_key", "is not", null).where("status", "!=", "cancelled").executeTakeFirst();
+        if (keyed) return { error: "This order already has separate jobs for its lines. Adjust those jobs instead of replacing their combined total." };
+      }
+      const open = sourceKind && sourceId
+        ? await trx
+            .selectFrom("builds_planned")
+            .select(["id"])
+            .where("build_id", "=", build.id)
+            .where("source_kind", "=", sourceKind)
+            .where("source_id", "=", sourceId)
+            .where("status", "=", "planned")
+            .executeTakeFirst()
+        : undefined;
+      let plannedId: string;
+      if (open) {
+        await trx.updateTable("builds_planned").set({ qty: String(qty), updated_at: new Date() }).where("id", "=", open.id).execute();
+        plannedId = open.id;
+      } else {
+        const row = await trx
+          .insertInto("builds_planned")
+          .values({ build_id: build.id, qty: String(qty), due_date: a.due_date ?? null, source_kind: sourceKind, source_id: sourceId })
+          .returning(["id"])
+          .executeTakeFirstOrThrow();
+        plannedId = row.id;
+      }
+      return { open, plannedId };
+    });
+    if ("error" in planned) return { ok: false, code: "source_has_line_jobs", error: planned.error };
+    const { open, plannedId } = planned;
+    if (!open) void platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId, buildId: build.id, sourceKind, sourceId });
     // Parts already counted may cover it: a work order for 3 when 5 spare were
     // made is done the moment it exists.
     await closeFilledWorkOrders(db, ctx.orgId, build.id);

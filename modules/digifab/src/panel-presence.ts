@@ -7,6 +7,7 @@
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
+import { known3dPrinterIds } from "./farm-records.js";
 
 const MACHINE = "machines:machine";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -45,6 +46,9 @@ export function registerPanelPresence(): void {
   );
   panels.registerPresence("digifab:loaded", (ctx) =>
     onMachine(ctx, (db, id) => exists(db.selectFrom("digifab_machine_slots").select("machine_id").where("machine_id", "=", id))),
+  );
+  panels.registerPresence("digifab:slicer-connect", (ctx) =>
+    onMachine(ctx, async (db, id) => await exists(db.selectFrom("digifab_device_links").select("machine_id").where("machine_id", "=", id).limit(1)) && (await known3dPrinterIds(ctx.orgId)).has(id)),
   );
   panels.registerPresence("digifab:printing-profile", (ctx) =>
     onMachine(ctx, (db, id) => exists(db.selectFrom("digifab_printing_profiles").select("machine_id").where("machine_id", "=", id))),

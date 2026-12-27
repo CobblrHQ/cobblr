@@ -250,19 +250,22 @@ export function Lightbox({ items, index, onIndex = () => {}, onClose, searchSlot
         onClick={stop}
       >
         {searchSlot}
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           {current.caption ? (
             current.href ? (
-              <a href={safeHref(current.href)} target="_blank" rel="noreferrer" className="text-[11px] text-white/60 hover:text-white truncate">
-                {current.caption}
-              </a>
+              // The box takes the room; the link stays as wide as its words, so a click beside them opens nothing.
+              <span className="flex min-w-0 flex-1 basis-24">
+                <a href={safeHref(current.href)} target="_blank" rel="noreferrer" className="min-w-0 text-[11px] text-white/60 hover:text-white truncate">
+                  {current.caption}
+                </a>
+              </span>
             ) : (
-              <span className="text-[11px] text-white/60 truncate">{current.caption}</span>
+              <span className="min-w-0 flex-1 basis-24 text-[11px] text-white/60 truncate">{current.caption}</span>
             )
           ) : (
             <span />
           )}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
             {where && (
               <span className="text-[11px] text-white/60 tabular-nums" aria-live="polite" data-testid="lightbox-position">
                 {where}

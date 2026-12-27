@@ -476,6 +476,27 @@ export const GENERATED_SURFACE: Capability[] = [
     "module": "core-units"
   },
   {
+    "feature": "Ways of working",
+    "does": "What each role calls a field or a screen, what their forms ask for and start with, and how your quotes, purchase orders, packing slips and travelers print.",
+    "where": "/configuration/ways-of-working",
+    "also": [
+      "role",
+      "rename",
+      "required",
+      "default",
+      "print",
+      "layout",
+      "traveler",
+      "quote",
+      "invoice",
+      "purchase order",
+      "packing slip",
+      "certificate",
+      "form",
+      "logo"
+    ]
+  },
+  {
     "feature": "Fields & forms",
     "does": "Define your custom fields (text, number, date, url, dropdown, or computed), then drag them into order and group them under section headings. The layout shows on every create/edit form.",
     "where": "/fields",

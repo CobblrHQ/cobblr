@@ -26,17 +26,20 @@ export function readZipEntry(buf: Buffer, match: (name: string) => boolean): Buf
     if (buf.readUInt32LE(p) !== CDH_SIG) break;
     const method = buf.readUInt16LE(p + 10);
     const compSize = buf.readUInt32LE(p + 20);
+    const expandedSize = buf.readUInt32LE(p + 24);
     const nameLen = buf.readUInt16LE(p + 28);
     const extraLen = buf.readUInt16LE(p + 30);
     const commentLen = buf.readUInt16LE(p + 32);
     const localOff = buf.readUInt32LE(p + 42);
     const name = buf.toString("utf8", p + 46, p + 46 + nameLen);
     if (match(name)) {
+      if (expandedSize > 8 * 1024 * 1024 || localOff + 30 > buf.length) return null;
       // The local header's name/extra lengths can differ from the central one,
       // so re-read them to find where the data actually starts.
       const lhNameLen = buf.readUInt16LE(localOff + 26);
       const lhExtraLen = buf.readUInt16LE(localOff + 28);
       const start = localOff + 30 + lhNameLen + lhExtraLen;
+      if (start + compSize > buf.length || (method === 0 && compSize > 8 * 1024 * 1024)) return null;
       const data = buf.subarray(start, start + compSize);
       if (method === 0) return Buffer.from(data); // stored
       if (method === 8) { try { return inflateRawSync(data, { maxOutputLength: 8 * 1024 * 1024 }); } catch { return null; } } // deflate

@@ -9,7 +9,7 @@ import { columnLabel } from "@cobblr/platform-contract/record-columns";
 import { aggregateOf } from "@cobblr/platform-contract/field-aggregate";
 import { moneyStorageOf } from "@cobblr/platform-contract/money";
 import { ViewInputsSchema, resolveViewInputs } from "@cobblr/platform-contract/view-inputs";
-import type { SheetCell } from "@cobblr/platform-contract/spreadsheet";
+import type { SheetCell } from "@cobblr/spreadsheet";
 
 export interface ReportView {
   name: string;

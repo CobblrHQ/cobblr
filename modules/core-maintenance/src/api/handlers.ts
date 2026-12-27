@@ -53,6 +53,16 @@ function argValue(k: string, v: unknown): unknown {
   return v instanceof Date ? v.toISOString().slice(0, 10) : (k === "counter_every" || k === "quantity" || k === "cost_cents") && v != null ? Number(v) : v ?? null;
 }
 
+/** A refusal is an answer the person reads, not a failed action. */
+async function refusedInWords<T extends { ok: true }>(run: () => Promise<T>): Promise<T | { ok: false; error: string }> {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof MaintenanceRefusal) return { ok: false, error: error.message };
+    throw error;
+  }
+}
+
 export function registerMaintenanceHandlers(): void {
   registerUndos();
   registerNeedsRepairAction();
@@ -101,10 +111,12 @@ export function registerMaintenanceHandlers(): void {
     if (!parsed.success) return { ok: false, error: parsed.error.issues[0]?.message ?? "Give the usage threshold." };
     const [entity_module, entity_type] = ctx.entity.kind.split(":");
     if (!entity_module || !entity_type) return { ok: false, error: "Choose a record kind." };
-    const defs = await platform().entities.countersFor(ctx.orgId, ctx.entity.kind);
-    if (!defs.some(d => d.key === parsed.data.counter_field)) return { ok: false, error: "Choose a counter this record keeps." };
-    const db = await platform().tenants.getDb(ctx.orgId) as Kysely<CoreMaintenanceDB>;
-    return { ok: true, data: await ensureUsageSchedule(db, ctx.orgId, { ...parsed.data, entity_module, entity_type, entity_id: ctx.entity.id }) };
+    const entity = ctx.entity;
+    return refusedInWords(async () => {
+      await refuseUnknownCounter(ctx.orgId, entity.kind, parsed.data.counter_field);
+      const db = await platform().tenants.getDb(ctx.orgId) as Kysely<CoreMaintenanceDB>;
+      return { ok: true, data: await ensureUsageSchedule(db, ctx.orgId, { ...parsed.data, entity_module, entity_type, entity_id: entity.id }) };
+    });
   });
   platform().actions.registerHandler("core-maintenance.renewal", async (ctx) => {
     if (!ctx.entity) return { ok: false, error: "Choose the record that expires." };
@@ -114,8 +126,10 @@ export function registerMaintenanceHandlers(): void {
       anchor: args.anchor ?? (typeof args.current_expiry === "string" ? args.current_expiry.slice(5) : null), every_n: args.every_n ?? 1, every_unit: args.every_unit ?? "year" });
     if (!parsed.success) return { ok: false, error: parsed.error.message };
     const db = await platform().tenants.getDb(ctx.orgId) as Kysely<CoreMaintenanceDB>;
-    const row = await createSchedule(db, ctx.orgId, parsed.data);
-    return { ok: true, result: { schedule_id: row.id, name: row.name } };
+    return refusedInWords(async () => {
+      const row = await createSchedule(db, ctx.orgId, parsed.data);
+      return { ok: true, result: { schedule_id: row.id, name: row.name } };
+    });
   });
   platform().actions.registerUndo("core-maintenance.renewal", (value) => {
     const r = value as { ok?: boolean; result?: { schedule_id?: string } };
@@ -165,8 +179,10 @@ export function registerMaintenanceHandlers(): void {
     const refused = await platform().http.staleSaveRefusal(ctx.orgId, before.id, args[EDITED_FROM_ARG], was, parsed.data as Record<string, unknown>, ctx.fromPage);
     if (refused) return { ok: false, error: refused, data: { code: staleRefusalCode(refused) } };
     const undo = await scheduleUndoArgs(ctx.orgId, before, parsed.data, was);
-    const result = await updateSchedule(db, ctx.orgId, ctx.userId, before, parsed.data);
-    return { ok: true, result, ...(undo ? { before: undo } : {}) };
+    return refusedInWords(async () => {
+      const result = await updateSchedule(db, ctx.orgId, ctx.userId, before, parsed.data);
+      return { ok: true, result, ...(undo ? { before: undo } : {}) };
+    });
   });
   platform().actions.registerHandler("core-maintenance.renew", async (ctx) => {
     const args = (ctx.args ?? {}) as Record<string, unknown>;
@@ -275,14 +291,10 @@ export function registerMaintenanceHandlers(): void {
       };
     }
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreMaintenanceDB>;
-    try {
-      await refuseUnknownCounter(ctx.orgId, `${parsed.data.entity_module}:${parsed.data.entity_type}`, parsed.data.counter_field);
-    } catch (error) {
-      if (error instanceof MaintenanceRefusal) return { ok: false, error: error.message };
-      throw error;
-    }
-    const row = await createSchedule(db, ctx.orgId, parsed.data);
-    return { ok: true, result: { schedule_id: row.id, name: row.name } };
+    return refusedInWords(async () => {
+      const row = await createSchedule(db, ctx.orgId, parsed.data);
+      return { ok: true, result: { schedule_id: row.id, name: row.name } };
+    });
   });
   platform().actions.registerHandler("core-maintenance.remove-schedule", async (ctx) => {
     const id = String((ctx.args as { schedule_id?: unknown } | null)?.schedule_id ?? "").trim();

@@ -116,6 +116,9 @@ export interface RunInputsTable {
 }
 
 export interface PlannedTable {
+  launch_key: Generated<string | null>;
+  launch_baseline: Generated<{ quantity: number; time: number; runs: number } | null>;
+  launch_receipt: Generated<string | null>;
   assembly: Generated<import("./api/assembly-orders.js").AssemblyOrder | null>;
   id: Generated<string>;
   build_id: string;

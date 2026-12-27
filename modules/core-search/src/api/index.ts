@@ -60,168 +60,173 @@ router.get("/search", (req, res, next) => {
       return;
     }
     const orgId = (req as unknown as TenantReq).tenant.org.id;
-    // The reader, so a field they may not read is neither shown nor matched.
-    const tr = req as unknown as TenantReq;
-    const viewer = { userId: tr.session?.id, role: tr.tenant.role };
-    const { q, per_kind, tag, offset } = parsed.data;
-    const kindsParam = parsed.data.kinds
-      ?.split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    // A kind on its own is a browse of that kind ("pick a kind", the page
-    // says); with no kind, no words and no tag there is nothing to ask.
-    if (!q && !tag && !kindsParam?.length) {
-      res.status(400).json({
-        error: { code: "empty_query", message: "Supply at least one of ?q, ?tag or ?kinds" },
-      });
-      return;
-    }
+    // One share of the workspace's pool for the whole search: its fan-out was
+    // in one, and what it reads around it (the kinds, the places, the paths)
+    // was bounded by nothing, however many queries each starts (#9918).
+    await platform().db.share(orgId, async () => {
+      // The reader, so a field they may not read is neither shown nor matched.
+      const tr = req as unknown as TenantReq;
+      const viewer = { userId: tr.session?.id, role: tr.tenant.role };
+      const { q, per_kind, tag, offset } = parsed.data;
+      const kindsParam = parsed.data.kinds
+        ?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      // A kind on its own is a browse of that kind ("pick a kind", the page
+      // says); with no kind, no words and no tag there is nothing to ask.
+      if (!q && !tag && !kindsParam?.length) {
+        res.status(400).json({
+          error: { code: "empty_query", message: "Supply at least one of ?q, ?tag or ?kinds" },
+        });
+        return;
+      }
 
-    // Discover the candidate kinds, for THIS workspace. listKinds() is the
-    // process registry: base kinds only, every module whether or not this
-    // workspace enabled it. A record in a named collection (a Bookshelf, a
-    // Groceries list) lives under its own `<instance>:item` kind, which only
-    // listKindsForOrg synthesizes, so searching the registry could never find
-    // a book or a grocery while the page's own kind chips (org-aware) showed
-    // both. list() returns { items: [] } for kinds without a list resolver,
-    // so those fall out of kinds_searched naturally.
-    // Only reads from here to the answer, so the workspace's kinds, instances
-    // and field scopes are asked once for the search, not once per kind (#8898).
-    const { candidateIds, perKindResults, near } = await platform().entities.readingOnly(async () => {
-      const allKinds = await platform().entities.listKindsForOrg(orgId);
-      const candidateIds = kindsParam
-        ? allKinds.filter((k) => kindsParam.includes(k.id)).map((k) => k.id)
-        : allKinds.map((k) => k.id);
+      // Discover the candidate kinds, for THIS workspace. listKinds() is the
+      // process registry: base kinds only, every module whether or not this
+      // workspace enabled it. A record in a named collection (a Bookshelf, a
+      // Groceries list) lives under its own `<instance>:item` kind, which only
+      // listKindsForOrg synthesizes, so searching the registry could never find
+      // a book or a grocery while the page's own kind chips (org-aware) showed
+      // both. list() returns { items: [] } for kinds without a list resolver,
+      // so those fall out of kinds_searched naturally.
+      // Only reads from here to the answer, so the workspace's kinds, instances
+      // and field scopes are asked once for the search, not once per kind (#8898).
+      const { candidateIds, perKindResults, near } = await platform().entities.readingOnly(async () => {
+        const allKinds = await platform().entities.listKindsForOrg(orgId);
+        const candidateIds = kindsParam
+          ? allKinds.filter((k) => kindsParam.includes(k.id)).map((k) => k.id)
+          : allKinds.map((k) => k.id);
 
-      // Fan out within the workspace's pool, less two connections. Each kind's
-      // list resolver is independent, but they share the workspace's pool (3
-      // to 5 connections): every kind at once queued dozens behind it, and on
-      // a busy server the ones at the back waited out the pool's own timeout
-      // and came back failed, twelve kinds "couldn't be searched" in one
-      // search (#7682). Three kinds at a time still held all five, and the
-      // workspace's next request waited behind the search (#8966).
-      // A resolver that throws comes back `failed`, and is NAMED in
-      // `kinds_failed` rather than counted as "no matches": a search that could
-      // not ask two kinds looked exactly like one that asked and found nothing,
-      // for three weeks (#3824).
-      const ask = (near: boolean, wanted: () => boolean = () => true) => platform().db.fanOut(orgId, candidateIds, async (kind) => {
-          // The near pass is asked for only inside its budget: past it no further kind is started (PERF-03).
-          if (!wanted()) return { items: [], failed: false, total: undefined };
-          // Search finds what was retired too: "where is my old drill" is a
-          // question about something archived, and a search that cannot find
-          // it lies by omission. Lists and views leave retired records out
-          // unless asked; search asks, and ranks them below the live ones.
-          const result = await platform().entities.list(orgId, kind, {
-            q,
-            limit: per_kind,
-            offset,
-            filter: tag ? { _tag: tag } : undefined,
-            include_retired: true,
-            ...(near ? { near: true } : {}),
-          }, viewer);
-          if (tag && result.unapplied?.some((p) => p.col === "_tag")) return { items: [], failed: false, total: undefined };
-          return { items: result.items.map((item) => ({ ...item, kind })), failed: result.failed === true, total: result.total };
+        // Fan out within the workspace's pool, less two connections. Each kind's
+        // list resolver is independent, but they share the workspace's pool (3
+        // to 5 connections): every kind at once queued dozens behind it, and on
+        // a busy server the ones at the back waited out the pool's own timeout
+        // and came back failed, twelve kinds "couldn't be searched" in one
+        // search (#7682). Three kinds at a time still held all five, and the
+        // workspace's next request waited behind the search (#8966).
+        // A resolver that throws comes back `failed`, and is NAMED in
+        // `kinds_failed` rather than counted as "no matches": a search that could
+        // not ask two kinds looked exactly like one that asked and found nothing,
+        // for three weeks (#3824).
+        const ask = (near: boolean, wanted: () => boolean = () => true) => platform().db.fanOut(orgId, candidateIds, async (kind) => {
+            // The near pass is asked for only inside its budget: past it no further kind is started (PERF-03).
+            if (!wanted()) return { items: [], failed: false, total: undefined };
+            // Search finds what was retired too: "where is my old drill" is a
+            // question about something archived, and a search that cannot find
+            // it lies by omission. Lists and views leave retired records out
+            // unless asked; search asks, and ranks them below the live ones.
+            const result = await platform().entities.list(orgId, kind, {
+              q,
+              limit: per_kind,
+              offset,
+              filter: tag ? { _tag: tag } : undefined,
+              include_retired: true,
+              ...(near ? { near: true } : {}),
+            }, viewer);
+            if (tag && result.unapplied?.some((p) => p.col === "_tag")) return { items: [], failed: false, total: undefined };
+            return { items: result.items.map((item) => ({ ...item, kind })), failed: result.failed === true, total: result.total };
+        });
+        let perKindResults = await ask(false);
+        // Nothing found by the words as typed: ask once more with each long
+        // word widened to any spelling one edit away ("hex blot" finds "Hex
+        // bolt", #9624), inside a time budget so a typo never holds the
+        // workspace. Only for a first page with words, and only when every kind
+        // answered: a kind that failed is not "found nothing".
+        let near = false;
+        if (q && offset === 0 && perKindResults.every((r) => !r.failed && r.items.length === 0)) {
+          const widened = await nearWithinBudget((wanted) => ask(true, wanted), NEAR_BUDGET_MS);
+          if (widened && widened.some((r) => r.items.length > 0)) {
+            perKindResults = widened;
+            near = true;
+          }
+        }
+        return { candidateIds, perKindResults, near };
       });
-      let perKindResults = await ask(false);
-      // Nothing found by the words as typed: ask once more with each long
-      // word widened to any spelling one edit away ("hex blot" finds "Hex
-      // bolt", #9624), inside a time budget so a typo never holds the
-      // workspace. Only for a first page with words, and only when every kind
-      // answered: a kind that failed is not "found nothing".
-      let near = false;
-      if (q && offset === 0 && perKindResults.every((r) => !r.failed && r.items.length === 0)) {
-        const widened = await nearWithinBudget((wanted) => ask(true, wanted), NEAR_BUDGET_MS);
-        if (widened && widened.some((r) => r.items.length > 0)) {
-          perKindResults = widened;
-          near = true;
+      const kindsFailed = candidateIds.filter((_, i) => perKindResults[i]!.failed);
+      const perKind = perKindResults.map((r) => r.items);
+
+      // Interleave so callers don't see "all parts first, then all
+      // tasks" — they see a fair mix. Round-robin across kinds.
+      const merged: typeof perKind[number] = [];
+      let idx = 0;
+      while (true) {
+        let pulled = 0;
+        for (const list of perKind) {
+          if (idx < list.length) {
+            merged.push(list[idx]!);
+            pulled++;
+          }
+        }
+        if (pulled === 0) break;
+        idx++;
+      }
+
+      // Live ones first, whatever kind; retired ones after, still found.
+      const found = [...merged.filter((i) => i.retired !== true), ...merged.filter((i) => i.retired === true)];
+
+      // A place that matched brings what is kept directly in it, right after
+      // it: "garage shelf" found the shelf and not the tent pegs on it, so
+      // "what's on the garage shelf" took a second search (#9624). One level,
+      // the first few places, each read as this person may read it.
+      const ordered: typeof found = [];
+      const seen = new Set(found.map((i) => `${i.kind}:${i.id}`));
+      let places = 0;
+      for (const hit of found) {
+        ordered.push(hit);
+        if (!q || offset !== 0 || places >= KEPT_PLACES_MAX) continue;
+        const inside = await platform().placement.contents({ orgId, container: { kind: hit.kind, id: hit.id } }).catch(() => []);
+        if (!inside.length) continue;
+        places++;
+        for (const ref of inside.slice(0, per_kind)) {
+          const key = `${ref.kind}:${ref.id}`;
+          if (seen.has(key)) continue;
+          const rec = await platform().entities.lookup(orgId, ref.kind, ref.id, viewer).catch(() => null);
+          if (!rec) continue;
+          seen.add(key);
+          ordered.push({ ...(rec as unknown as typeof hit), kind: ref.kind, id: ref.id, kept_in: { kind: hit.kind, id: hit.id } } as typeof hit);
         }
       }
-      return { candidateIds, perKindResults, near };
-    });
-    const kindsFailed = candidateIds.filter((_, i) => perKindResults[i]!.failed);
-    const perKind = perKindResults.map((r) => r.items);
 
-    // Interleave so callers don't see "all parts first, then all
-    // tasks" — they see a fair mix. Round-robin across kinds.
-    const merged: typeof perKind[number] = [];
-    let idx = 0;
-    while (true) {
-      let pulled = 0;
-      for (const list of perKind) {
-        if (idx < list.length) {
-          merged.push(list[idx]!);
-          pulled++;
-        }
-      }
-      if (pulled === 0) break;
-      idx++;
-    }
+      // Where each one is, every step up ("Backpack, in Desk drawer"), read
+      // from placement for every kind alike, so a thing inside another thing
+      // answers "where is it" the same as one on a shelf.
+      const paths = ordered.length
+        ? await platform()
+            .placement.pathsOf({ orgId, containees: ordered.map((i) => ({ kind: i.kind, id: i.id })) })
+            .catch(() => new Map<string, never[]>())
+        : new Map<string, never[]>();
+      const ranked = ordered.map((i) => {
+        const line = placeLine(paths.get(`${i.kind}:${i.id}`) ?? []);
+        return line ? { ...i, where: line } : i;
+      });
 
-    // Live ones first, whatever kind; retired ones after, still found.
-    const found = [...merged.filter((i) => i.retired !== true), ...merged.filter((i) => i.retired === true)];
-
-    // A place that matched brings what is kept directly in it, right after
-    // it: "garage shelf" found the shelf and not the tent pegs on it, so
-    // "what's on the garage shelf" took a second search (#9624). One level,
-    // the first few places, each read as this person may read it.
-    const ordered: typeof found = [];
-    const seen = new Set(found.map((i) => `${i.kind}:${i.id}`));
-    let places = 0;
-    for (const hit of found) {
-      ordered.push(hit);
-      if (!q || offset !== 0 || places >= KEPT_PLACES_MAX) continue;
-      const inside = await platform().placement.contents({ orgId, container: { kind: hit.kind, id: hit.id } }).catch(() => []);
-      if (!inside.length) continue;
-      places++;
-      for (const ref of inside.slice(0, per_kind)) {
-        const key = `${ref.kind}:${ref.id}`;
-        if (seen.has(key)) continue;
-        const rec = await platform().entities.lookup(orgId, ref.kind, ref.id, viewer).catch(() => null);
-        if (!rec) continue;
-        seen.add(key);
-        ordered.push({ ...(rec as unknown as typeof hit), kind: ref.kind, id: ref.id, kept_in: { kind: hit.kind, id: hit.id } } as typeof hit);
-      }
-    }
-
-    // Where each one is, every step up ("Backpack, in Desk drawer"), read
-    // from placement for every kind alike, so a thing inside another thing
-    // answers "where is it" the same as one on a shelf.
-    const paths = ordered.length
-      ? await platform()
-          .placement.pathsOf({ orgId, containees: ordered.map((i) => ({ kind: i.kind, id: i.id })) })
-          .catch(() => new Map<string, never[]>())
-      : new Map<string, never[]>();
-    const ranked = ordered.map((i) => {
-      const line = placeLine(paths.get(`${i.kind}:${i.id}`) ?? []);
-      return line ? { ...i, where: line } : i;
-    });
-
-    res.json({
-      q,
-      // Found by near words, not the words as typed: the page says so
-      // ("Showing near matches for …") so a person knows why these.
-      ...(near ? { near: true } : {}),
-      kinds_searched: candidateIds.filter((_, i) => perKind[i]!.length > 0),
-      // Every kind actually asked, found or not. kinds_searched names only the
-      // kinds that answered with something, so on a miss it was [] and an
-      // assistant could not tell "looked everywhere, nothing" from "looked
-      // nowhere" (the assistant audit, #6686).
-      kinds_asked: candidateIds.filter((id) => !kindsFailed.includes(id)),
-      kinds_failed: kindsFailed,
-      items: ranked,
-      // A kind that filled its share may have more: ask again with
-      // offset + per_kind. more_kinds names which, so a page can offer
-      // "show more" on exactly the groups that have it.
-      has_more: perKind.some((list) => list.length === per_kind),
-      more_kinds: candidateIds.filter((_, i) => perKind[i]!.length === per_kind),
-      // How many each kind holds in all, where its list could count them:
-      // 2,033 resistors read "20 results, and more below" (#8657).
-      totals: Object.fromEntries(
-        candidateIds.flatMap((id, i) => {
-          const t = perKindResults[i]!.total;
-          return typeof t === "number" && Number.isFinite(t) ? [[id, t]] : [];
-        }),
-      ),
+      res.json({
+        q,
+        // Found by near words, not the words as typed: the page says so
+        // ("Showing near matches for …") so a person knows why these.
+        ...(near ? { near: true } : {}),
+        kinds_searched: candidateIds.filter((_, i) => perKind[i]!.length > 0),
+        // Every kind actually asked, found or not. kinds_searched names only the
+        // kinds that answered with something, so on a miss it was [] and an
+        // assistant could not tell "looked everywhere, nothing" from "looked
+        // nowhere" (the assistant audit, #6686).
+        kinds_asked: candidateIds.filter((id) => !kindsFailed.includes(id)),
+        kinds_failed: kindsFailed,
+        items: ranked,
+        // A kind that filled its share may have more: ask again with
+        // offset + per_kind. more_kinds names which, so a page can offer
+        // "show more" on exactly the groups that have it.
+        has_more: perKind.some((list) => list.length === per_kind),
+        more_kinds: candidateIds.filter((_, i) => perKind[i]!.length === per_kind),
+        // How many each kind holds in all, where its list could count them:
+        // 2,033 resistors read "20 results, and more below" (#8657).
+        totals: Object.fromEntries(
+          candidateIds.flatMap((id, i) => {
+            const t = perKindResults[i]!.total;
+            return typeof t === "number" && Number.isFinite(t) ? [[id, t]] : [];
+          }),
+        ),
+      });
     });
   })().catch(next);
 });

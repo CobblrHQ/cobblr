@@ -92,6 +92,7 @@ export function askedByAnAssistant(asker: InvokeAsker): boolean {
 
 /** The door's half: what this connection may never run, whoever is on it. */
 export async function doorRefusal(asker: InvokeAsker, actionId: string, target: InvokeTarget, opts: { ownUndo?: boolean } = {}): Promise<InvokeRefusal | null> {
+  if (asker.role === "viewer") return refuse(403, { code: "viewer_read_only", message: "A viewer sees the shop and cannot run actions, including an old Undo." });
   const args = (target.args ?? null) as Record<string, unknown> | null;
   // A Tier-B app-scoped token may fire capability-gated MODULE actions but
   // never a kernel workspace-config one, and a kernel record verb only on a
@@ -191,6 +192,7 @@ export async function permissionRefusal(
   target: InvokeTarget,
   opts: { ownUndo?: boolean; listing?: boolean } = {},
 ): Promise<InvokeRefusal | null> {
+  if (asker.role === "viewer") return refuse(403, { code: "viewer_read_only", message: "A viewer cannot change the shop." });
   const gate = actionGateOf(actionId);
   // An undo the platform handed this person is theirs to run (#5193); what a
   // person started is theirs to answer (#5192). A list cannot tell who started

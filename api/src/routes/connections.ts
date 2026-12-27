@@ -359,6 +359,12 @@ connectionsRouter.post("/me/connections", requireAuth, replayAccountWrite, async
       return;
     }
     const routedOrgs = routedOrgIds(parsed.data);
+    const workspaces = routedOrgs.length ? routedOrgs : [await testingWorkspace(req)];
+    const refusal = workspaces.map((id) => connectionProviders.workspaceRefusal(parsed.data.provider_id, id)).find(Boolean);
+    if (refusal) {
+      res.status(403).json({ error: { code: "workspace_not_allowed", message: refusal } });
+      return;
+    }
     if (routedOrgs.length) {
       const mine = await memberOrgIds(req.session!.id);
       const bad = routedOrgs.filter((id) => !mine.has(id));

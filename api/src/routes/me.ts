@@ -1,7 +1,7 @@
 // /api/v1/me — current session profile + org memberships. Mirrors
 // the shape /auth/login returns so the web can reuse the same hook.
 
-import { checkCurrentPassword } from "../auth/own-proof.js";
+import { checkCurrentPassword, isProofCode } from "../auth/own-proof.js";
 import { isUndeliverableAddress, normalizeUsername, usernameProblem } from "../platform/usernames.js";
 import { productName } from "../platform/product-name.js";
 import { childTerms } from "../auth/token-lineage.js";
@@ -27,7 +27,7 @@ import { deliveryTick } from "../platform/delivery-sweeper.js";
 import { requireAuth } from "../auth/middleware.js";
 import { mintTokenString } from "../auth/api-tokens.js";
 import { TOKEN_ACCESS, isTokenAccess, type TokenAccess } from "../auth/token-access.js";
-import { listScopeChoices, sanitizeScopes } from "../auth/scopes.js";
+import { listScopeChoices, sanitizeScopes, scopesHeldToWorkspace, slicerKeyRefusal } from "../auth/scopes.js";
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { hashPassword } from "../auth/password.js";
 import { pendingEmailChange, requestEmailChange } from "../platform/email-change.js";
@@ -480,6 +480,32 @@ meRouter.post("/me/email", requireAuth, async (req, res, next) => {
       return;
     }
     res.status(202).json({ pending: out.pending, expires_at: out.expires_at, emailed: out.emailed, ...(out.devToken ? { dev_token: out.devToken } : {}) });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// "It's you" for the next ten minutes: the right password re-mints this session
+// with now as its signed-in time, so several things that ask for proof ask once.
+// AI-REACH: exempt: the person's own proof of who they are; an assistant that could give it would be proving itself.
+// REPLAY: moves this session's signed-in time to now; a repeat moves it again
+meRouter.post("/me/confirm-password", requireAuth, async (req, res, next) => {
+  try {
+    const parsed = z.object({ current_password: z.string().min(1).max(1000) }).safeParse(req.body);
+    if (!parsed.success) {
+      // The body holds a password: it is never echoed back.
+      res.status(400).json({ error: { code: "invalid_body", message: "Give your password." } });
+      return;
+    }
+    const user = await meta.selectFrom("users").select("password_hash").where("id", "=", req.session!.id).executeTakeFirstOrThrow();
+    const refused = user.password_hash
+      ? await checkCurrentPassword(req.session!.id, user.password_hash, parsed.data.current_password, req.ip)
+      : { status: 403, code: "sign_in_again", message: "Sign out, sign in again, then do this within 10 minutes." };
+    if (refused) {
+      res.status(refused.status).json({ error: { code: refused.code, message: refused.message } });
+      return;
+    }
+    res.json({ token: await signSignInSession(req.session!.id) });
   } catch (err) {
     next(err);
   }
@@ -1054,7 +1080,9 @@ meRouter.post("/me/notifications/:id/actions/:actionId", requireAuth, replayAcco
     if (!outcome.ok && outcome.reason === "declined") {
       // The person was allowed to press; the thing they pressed answered no,
       // in words meant for them ("This was already declined.").
-      res.status(409).json({ error: { code: "declined", message: outcome.message } });
+      // Wanting their password is not a no: the code lets the app ask and press again.
+      const proof = outcome.code !== undefined && isProofCode(outcome.code) ? outcome.code : null;
+      res.status(proof ? 403 : 409).json({ error: { code: proof ?? "declined", message: outcome.message } });
       return;
     }
     if (!outcome.ok) {
@@ -1760,6 +1788,11 @@ meRouter.post("/me/api-tokens", requireAuth, async (req, res, next) => {
     //
     // The realistic way in is not a typo. It is a deploy lag: the scope exists
     // in `main`, the instance runs an older build, and the mint "succeeds".
+    const mixed = slicerKeyRefusal(parsed.data.scopes ?? []);
+    if (mixed) {
+      res.status(400).json({ error: { code: "slicer_key", message: mixed } });
+      return;
+    }
     // A token held to a workspace names one its owner belongs to, read fresh:
     // naming a workspace you left must not mint a key to it.
     let orgId: string | null = null;
@@ -1780,11 +1813,17 @@ meRouter.post("/me/api-tokens", requireAuth, async (req, res, next) => {
     }
     // Capability scopes and an access level are two different kinds of token;
     // one that claimed both would be read by whichever check ran first.
-    if ((parsed.data.scopes?.length ?? 0) > 0 && (parsed.data.access || orgId)) {
+    // A slicer's key is the one kind that has both: its scope says what, its workspace says where.
+    const held = scopesHeldToWorkspace(parsed.data.scopes ?? []);
+    if (held && !orgId) {
+      res.status(400).json({ error: { code: "workspace_needed", message: "This kind of key is made for one workspace. Name it. No token was created." } });
+      return;
+    }
+    if ((parsed.data.scopes?.length ?? 0) > 0 && (parsed.data.access || (orgId && !held))) {
       res.status(400).json({ error: { code: "scopes_and_access", message: "A token has capability scopes or a workspace and access level, not both." } });
       return;
     }
-    const access = parsed.data.access ?? (orgId ? "change" : null);
+    const access = parsed.data.access ?? (orgId && !held ? "change" : null);
     const requested = parsed.data.scopes ?? [];
     const unknown = requested.filter((r) => !cleanScopes.includes(r));
     if (unknown.length > 0) {

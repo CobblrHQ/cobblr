@@ -3,12 +3,18 @@ import { z } from "zod";
 import { sql, type Kysely } from "kysely";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
+import { assemblyPreflight } from "./assembly-preflight.js";
 import { checkBoardStock } from "../board-revision.js";
 import { tenantDb, tenantContext, sessionUser, type BuildsDB } from "../db.js";
 import { readBoardStock, revision } from "./board-revisions.js";
 import { asyncHandler } from "./util.js";
 export interface AssemblyKitLine { part_id: string; kind: string; qty: number; placements: number; role: "component" | "blank"; lot_code?: string | null; allocation_id?: string }
 export interface AssemblyOrder {
+  kit_by?: string | null;
+  consume_side?: "top" | "bottom";
+  kit_intent?: "kit" | "release" | "cancel";
+  placement_intent?: { placement: Omit<NonNullable<AssemblyOrder["placement"]>, "output_id">; fields: Record<string, unknown>; source: string };
+  finish_stock_intent?: { by?: string | null; kind: string; fields: Record<string, unknown>; source: string };
   consume_intent?: { kind: string; part_id: string; qty: number };
   finish_intent?: { run_id: string; source_id: string; input_kind: string; input_id: string; output_kind: string; output_id: string; accepted: number; rejected: number; by: string | null };
   inspection_machine?: { kind: string; id: string };
@@ -83,62 +89,44 @@ export function registerAssemblyOrderActions() {
     return { ok: true, changed: saved.created, data: { order_id: saved.row.id } };
   });
   platform().actions.registerHandler("builds.assembly-order", async ctx => ({ ok: true, data: await assemblyOrderView(ctx, z.object({ order_id: z.string().uuid() }).parse(ctx.args).order_id) }));
-  platform().actions.registerHandler("builds.change-assembly-order", async ctx => {
+  platform().actions.registerHandler("builds.change-assembly-order", async ctx => platform().exclusive.serial(`builds:kit:${ctx.orgId}:${String(ctx.args?.order_id)}`, async () => {
     const p = Change.parse(ctx.args);
     const db = await platform().tenants.getDb(ctx.orgId) as Kysely<BuildsDB>;
     if (p.operation === "cancel") {
-      // The order says cancelled first: that is what lets inventory release its
-      // kit. A release that fails leaves a cancelled order, and pressing Cancel
-      // again finishes it.
       await db.transaction().execute(async trx => {
         const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
         if (!row?.assembly) throw new ActionRefusal("Choose an assembly work order.");
         const a = row.assembly;
-        if (a.state === "cancelled") return;
-        if (!["draft", "kitted", "released"].includes(a.state)) throw new ActionRefusal("This order has already used material and cannot be cancelled.");
-        await trx.updateTable("builds_planned").set({ status: "cancelled", assembly: { ...a, state: "cancelled" }, updated_at: new Date() }).where("id", "=", row.id).execute();
+        if (a.state === "cancelled" && !a.kit_intent) return;
+        if (a.paste_intent || a.placement_intent || a.consume_intent) throw new ActionRefusal("Finish the pending material operation before cancelling this order.");
+        if (!["draft", "kitted", "released", "cancelled"].includes(a.state)) throw new ActionRefusal("This order has already used material and cannot be cancelled.");
+        await trx.updateTable("builds_planned").set({ assembly: { ...a, kit_intent: "cancel", kit_by: ctx.userId }, updated_at: new Date() }).where("id", "=", row.id).execute();
       });
-      const kit = await inventoryKit(ctx, { target_id: p.order_id, operation: "check" });
-      if (kit.lines.length) await inventoryKit(ctx, { target_id: p.order_id, operation: "release" });
+      await deliverAssemblyKit(ctx, db, p.order_id);
       return { ok: true, changed: true, data: { order_id: p.order_id } };
     }
-    if (p.operation === "kit") await db.transaction().execute(async trx => {
-      const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
-      if (!row?.assembly) throw new ActionRefusal("Choose an assembly work order.");
-      if (row.assembly.state !== "draft") return;
-      // A plan with nothing reserved yet is only an old answer: a kit that failed
-      // once (its blanks had not come) goes by what is on the shelf now. A reservation
-      // that exists is kept, for the retry of a reply lost after it was made.
-      // SECOND-CONNECTION: KNOWN: kit reservation and release need a persisted operation and inventory acknowledgement before changing the locked order state.
-      if (row.assembly.kit_plan && (await inventoryKit(ctx, { target_id: row.id, operation: "check" })).lines.length) return;
-      const { spec } = await revision(trx, row.build_id);
+    await assemblyPreflight(db, p.order_id, async (row, { spec }) => {
+      const a = row.assembly;
+      if (p.operation === "release") {
+        if (a.state !== "kitted" && a.state !== "released") throw new ActionRefusal("Kit this order before release.");
+        await requireKitReady(ctx, row.id, a.kit_plan);
+        return a.kit_plan;
+      }
+      if (a.state === "kitted") return a.kit_plan;
+      if (a.state !== "draft") throw new ActionRefusal("Only a draft order can be kitted.");
+      if (a.kit_plan && (await inventoryKit(ctx, { target_id: row.id, operation: "check" })).lines.length) return a.kit_plan;
       if (!spec.blank_part_id) throw new ActionRefusal("Track and receive this revision's blank boards first.");
       const checked = checkBoardStock(spec.bom, Number(row.qty), await readBoardStock(ctx, spec));
       if (!checked.ready) throw new ActionRefusal("The component stock is short or unusable. Check stock before kitting.");
       const lines: AssemblyKitLine[] = checked.lines.flatMap(l => l.picks.map(pick => ({ part_id: pick.part_id, kind: spec.package_kind, qty: pick.consume, placements: pick.placements, role: "component" as const })));
       lines.push({ part_id: spec.blank_part_id, kind: spec.blank_kind, qty: Number(row.qty), placements: 0, role: "blank" });
-      await trx.updateTable("builds_planned").set({ assembly: { ...row.assembly, kit_plan: lines }, updated_at: new Date() }).where("id", "=", row.id).execute();
-    });
-    await db.transaction().execute(async trx => {
-      const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
-      if (!row?.assembly) throw new ActionRefusal("Choose an assembly work order.");
-      const a = row.assembly;
-      if (p.operation === "kit") {
-        if (a.state === "kitted") return;
-        if (a.state !== "draft" || !a.kit_plan) throw new ActionRefusal("Only a draft order can be kitted.");
-        // SECOND-CONNECTION: KNOWN: kit reservation and release need a persisted operation and inventory acknowledgement before changing the locked order state.
-        const reserved = await inventoryKit(ctx, { target_id: row.id, operation: "reserve", lines: a.kit_plan });
-        const kit_plan = a.kit_plan.map(line => ({ ...line, lot_code: reserved.lines.find(p => p.part_id === line.part_id)?.context.lot_code ?? null, allocation_id: reserved.lines.find(p => p.part_id === line.part_id)?.id }));
-        await trx.updateTable("builds_planned").set({ assembly: { ...a, kit_plan, state: "kitted" }, updated_at: new Date() }).where("id", "=", row.id).execute();
-        return;
-      }
-      if (a.state !== "kitted" && a.state !== "released") throw new ActionRefusal("Kit this order before release.");
-      await requireKitReady(ctx, row.id, a.kit_plan);
-      if (a.state === "released") return;
-      await trx.updateTable("builds_planned").set({ assembly: { ...a, state: "released", released_by: ctx.userId, released_at: new Date().toISOString() }, updated_at: new Date() }).where("id", "=", row.id).execute();
-    });
+      return lines;
+    }, async (trx, row, _board, lines) => {
+      await trx.updateTable("builds_planned").set({ assembly: { ...row.assembly, kit_plan: lines, kit_intent: p.operation, kit_by: ctx.userId }, updated_at: new Date() }).where("id", "=", row.id).execute();
+    }, "Choose an assembly work order.");
+    await deliverAssemblyKit(ctx, db, p.order_id);
     return { ok: true, changed: true, data: { order_id: p.order_id } };
-  });
+  }));
 }
 export const assemblyOrdersRouter = Router({ mergeParams: true });
 // AI-REACH: builds:assembly-order reads the same order and kit readiness.
@@ -152,3 +140,38 @@ assemblyOrdersRouter.get("/assembly-orders", asyncHandler(async (req, res) => {
 }));
 
 export type AssemblyOrderView = Awaited<ReturnType<typeof assemblyOrderView>>;
+
+export async function deliverAssemblyKit(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: string): Promise<void> {
+  const before = await assemblyOrder(db, id);
+  const operation = before.assembly.kit_intent;
+  if (!operation) return;
+  ctx = { ...ctx, userId: before.assembly.kit_by ?? ctx.userId };
+  if (operation === "cancel") {
+    const kit = await inventoryKit(ctx, { target_id: id, operation: "check" });
+    if (kit.lines.length) await inventoryKit(ctx, { target_id: id, operation: "release" });
+    await db.transaction().execute(async trx => {
+      const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+      await trx.updateTable("builds_planned").set({ status: "cancelled", assembly: { ...row.assembly!, kit_intent: undefined, kit_by: undefined, state: "cancelled" }, updated_at: new Date() }).where("id", "=", id).execute();
+    });
+    return;
+  }
+    const reserved = operation === "kit" && before.assembly.state === "draft"
+      ? await inventoryKit(ctx, { target_id: before.id, operation: "reserve", lines: before.assembly.kit_plan }) : null;
+    await db.transaction().execute(async trx => {
+      const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+      const a = row.assembly!;
+      if (a.kit_intent !== operation) throw new ActionRefusal("The kit operation changed. Reload this order.");
+      if (operation === "kit") {
+        if (a.state === "kitted") {
+          const { kit_intent: _pending, kit_by: _by, ...settled } = a;
+          await trx.updateTable("builds_planned").set({ assembly: settled }).where("id", "=", row.id).execute();
+          return;
+        }
+        if (a.state !== "draft" || !reserved) throw new ActionRefusal("Only a draft order can be kitted.");
+        const kit_plan = a.kit_plan!.map(line => ({ ...line, lot_code: reserved.lines.find(p => p.part_id === line.part_id)?.context.lot_code ?? null, allocation_id: reserved.lines.find(p => p.part_id === line.part_id)?.id }));
+        await trx.updateTable("builds_planned").set({ assembly: { ...a, kit_intent: undefined, kit_by: undefined, kit_plan, state: "kitted" }, updated_at: new Date() }).where("id", "=", row.id).execute();
+      } else if (a.state === "kitted" || a.state === "released") {
+        await trx.updateTable("builds_planned").set({ assembly: { ...a, kit_intent: undefined, kit_by: undefined, state: "released", released_by: a.released_by ?? ctx.userId, released_at: a.released_at ?? new Date().toISOString() }, updated_at: new Date() }).where("id", "=", row.id).execute();
+      }
+    });
+}

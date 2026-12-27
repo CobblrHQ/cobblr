@@ -45,8 +45,8 @@ export function PresentationPage() {
   >(null);
 
   const overrides = useQuery({
-    queryKey: ["entity-kind-overrides", activeSlug],
-    queryFn: () => api.listOverrides(activeSlug),
+    queryKey: ["entity-kind-overrides", activeSlug, "workspace"],
+    queryFn: () => api.listWorkspaceOverrides(activeSlug),
     enabled: !!activeSlug,
   });
   const instances = useQuery({

@@ -1,3 +1,4 @@
+import { setViewerVisibility } from "./viewer-visibility.js";
 import { productName } from "./product-name.js";
 import { clearOfReservedKey } from "@cobblr/platform-contract/field-key";
 import { exportSendFile } from "./record-send-file.js";
@@ -8,6 +9,7 @@ import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
 import { BindingCreate, BindingPatch, createWire, deleteWire, readWire, updateWire } from "./wire-ops.js";
 import { isOwnerOrAdmin } from "./people-ops.js";
 import { registerNotificationDefaultAction } from "./notification-defaults-action.js";
+import { registerSaveFromLinkAction } from "./save-from-link-action.js";
 import { DASHBOARD_SECTION_IDS, DASHBOARD_SECTION_TITLE } from "@cobblr/platform-contract/dashboard-sections";
 import { DashboardLayoutShape, readDashboardLayout, saveDashboardLayout } from "./dashboard-layout.js";
 import { sendOutboundTest } from "./outbound-email.js";
@@ -93,6 +95,7 @@ import { kindsWithHeading, groupFields, ungroupFields } from "./field-sections.j
 import { demoteInstance, promoteCategory } from "./instance-promote.js";
 import { listInstances } from "./instances.js";
 import { registerSetListPresentationAction } from "./set-list-presentation-action.js";
+import { registerWorkWaysActions } from "./work-ways-actions.js";
 import { countInstanceItems, getInstance, provisionInstance, setScanFallback, tearDownInstance } from "./instances.js";
 import { setWireEnabled } from "./wires.js";
 import { decideApprovalRequest } from "./approvals.js";
@@ -101,7 +104,7 @@ import { declineStartRequest, startRequestRequester, startStartRequest } from ".
 import { connectionName, connectionOfToken } from "./assistant-start.js";
 import { approveHandoff, askForHandoff, collectHandoff, declineHandoff, pressedOnItsNotice } from "./secret-handoff.js";
 import { answerOnce } from "./request-replays.js";
-import { approveSettingRequest, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
+import { approveSettingPress, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
 import { currentActor } from "../lib/request-context.js";
 import { confirmServiceJob, mayConfirm } from "./service-confirm.js";
 import { cancelRun } from "./service-supervisor.js";
@@ -386,6 +389,7 @@ async function resolvePanelArrangement(ctx: ActionInvokeContext) {
 }
 
 export function registerPlatformActionHandlers(): void {
+  registerHandler("platform.set-viewer-visibility", ctx => setViewerVisibility(ctx.orgId, ctx.userId, ctx.args));
   registerPlanner("platform.arrange-record-panels", async (ctx) => {
     const resolved = await resolvePanelArrangement(ctx);
     if (!resolved.ok) return { error: resolved.error };
@@ -1851,6 +1855,7 @@ export function registerPlatformActionHandlers(): void {
   };
 
   registerSetListPresentationAction((orgId, said) => findThing(orgId, said, true));
+  registerWorkWaysActions((orgId, said) => findThing(orgId, said, true));
 
   // The rename, before the card: which thing, and what it is called now.
   registerPlanner("platform.rename-thing", async (ctx: ActionInvokeContext) => {
@@ -2731,6 +2736,7 @@ export function registerPlatformActionHandlers(): void {
   // things are a person's own steps (human-only.ts), not actions.
   const notAdmin = "Only a workspace owner or admin can do that.";
   registerNotificationDefaultAction();
+  registerSaveFromLinkAction();
 
   registerHandler("platform.test-outbound-email", async (ctx: ActionInvokeContext) => {
     if (!(await isOwnerOrAdmin(ctx.orgId, ctx.userId))) return { ok: false, error: notAdmin };
@@ -3413,7 +3419,7 @@ export function registerPlatformActionHandlers(): void {
     const actor = currentActor();
     const raised = await raiseSettingRequests(
       { orgId: ctx.orgId, userId: ctx.userId, assistant: actor?.assistant ?? (ctx.byAssistant ? "assistant" : null), apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null },
-      { settings: a.settings, words: a.words, request_id: a.request_id, args: a.settings instanceof Array && a.settings.length === 1 && a.settings[0] === "registered-change" ? a.proposal : { kind: a.kind, channels: a.channels } },
+      { settings: a.settings, words: a.words, request_id: a.request_id, args: a.settings instanceof Array && a.settings.length === 1 && a.settings[0] === "registered-change" ? a.proposal : { kind: a.kind, channels: a.channels, recipient: a.recipient, public_key: a.public_key } },
     );
     return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items, plan: raised.plan } } : { ok: false, error: raised.message };
   });
@@ -3426,8 +3432,8 @@ export function registerPlatformActionHandlers(): void {
     const id = str((ctx.args ?? {}).request_id);
     if (!id) return { ok: false, error: "request_id is required" };
     if (!ctx.userId) return { ok: false, error: "a person has to press this" };
-    const r = await approveSettingRequest(id, ctx.orgId, ctx.userId);
-    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+    const r = await approveSettingPress(id, ctx.orgId, ctx.userId);
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message, ...(r.code ? { data: { code: r.code } } : {}) };
   });
   registerHandler("platform.decline-setting-request", async (ctx: ActionInvokeContext) => {
     const id = str((ctx.args ?? {}).request_id);
@@ -3470,7 +3476,7 @@ export function registerPlatformActionHandlers(): void {
     const r = approve
       ? await approveHandoff(ctx.orgId, ctx.userId, id, { signedInAt: currentActor()?.signedInAt ?? null })
       : await declineHandoff(ctx.orgId, ctx.userId, id);
-    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message };
+    return r.ok ? { ok: true, summary: r.message } : { ok: false, error: r.message, data: { code: r.code } };
   };
   registerHandler("platform.approve-secret-handoff", handoffAnswer(true));
   registerHandler("platform.decline-secret-handoff", handoffAnswer(false));

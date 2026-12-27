@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-26
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-27
 ---
 Set up a Discord channel and print updates for every printer with one approval.
 

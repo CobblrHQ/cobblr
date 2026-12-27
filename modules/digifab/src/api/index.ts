@@ -26,6 +26,7 @@ import { bulkRouter } from "./bulk.js";
 import { edgeRelayRouter } from "./edge-relay.js";
 import { edgeSharesRouter } from "./edge-shares.js";
 import { historyRouter } from "./history.js";
+import { modelsRouter } from "./models.js";
 import { libraryRouter } from "./library.js";
 import { registerMachineStationVerifier } from "./machine-stations.js";
 import { stationsRouter } from "./stations.js";
@@ -174,6 +175,7 @@ router.use("/bulk", bulkRouter);
 router.use("/edge", edgeRelayRouter); // cloud↔on-site bridge tunnel (register/poll/respond)
 router.use("/edge-shares", edgeSharesRouter); // owner-side: grant machines to another workspace
 router.use("/history", historyRouter); // print history + at-a-glance stats
+router.use("/models", modelsRouter); // a Models record: its filament against the stash, its Bambu prints, keep a MakerWorld model
 router.use("/library", libraryRouter); // stored 3MF/gcode files + send-to-machine
 
 // GET /files/:fileId/slicer-meta — read a stored file's bytes and pull the

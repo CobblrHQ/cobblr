@@ -79,6 +79,8 @@ export interface UsersTable {
 }
 
 export interface OrgsTable {
+  viewer_money: Generated<boolean>;
+  viewer_personal: Generated<boolean>;
   time_zone: Generated<string | null>;
   main_currency: Generated<string>;
   low_stock_alerts: Generated<boolean>;
@@ -1521,6 +1523,25 @@ export interface FieldSectionsTable {
  *  instance. field_defs ADD custom fields; these RELABEL + SHOW/HIDE the ones
  *  the module already declares. Seeded by a bundle (bundle_id) or edited in
  *  Configuration → Presentation. */
+export interface RoleFieldLayoutsTable {
+  org_id: string;
+  role_key: string;
+  entity_kind: string;
+  name: string;
+  /** Writes as a JSON string (node-pg would render an object's arrays wrong). */
+  layout: ColumnType<import("@cobblr/platform-contract/role-layout").RoleLayout, string, string>;
+  updated_by: string | null;
+  updated_at: Generated<Date>;
+}
+
+export interface PrintFormLayoutsTable {
+  org_id: string;
+  form_id: string;
+  layout: ColumnType<import("@cobblr/platform-contract/print-form").PrintLayout, string, string>;
+  updated_by: string | null;
+  updated_at: Generated<Date>;
+}
+
 export interface NativeFieldOverridesTable {
   id: Generated<string>;
   org_id: string;
@@ -2145,6 +2166,7 @@ export interface ShareNoncesTable {
 }
 
 export interface ShareOffersTable {
+  decision_intent: Generated<{ decision: import("@cobblr/platform-contract/share-offer").OfferDecision; userId: string; into: string | null; inboxId?: string } | null>;
   id: Generated<string>;
   link_id: string | null;
   target_org_id: string | null;
@@ -2199,6 +2221,8 @@ export interface VaultFolderMembersTable {
   added_at: Generated<Date>;
 }
 export interface VaultFilesTable {
+  delivery_key: Generated<string | null>;
+  delivery_hash: Generated<string | null>;
   id: Generated<string>;
   org_id: string;
   folder_id: string;
@@ -2240,6 +2264,7 @@ export interface MetaDB {
   vault_folders: VaultFoldersTable;
   vault_folder_members: VaultFolderMembersTable;
   vault_files: VaultFilesTable;
+  vault_delivery_receipts: { org_id: string; user_id: string; delivery_key: string; file_id: string };
   vault_events: VaultEventsTable;
   csp_violations: CspViolationsTable;
   record_action_layouts: RecordActionLayoutsTable;
@@ -2411,6 +2436,8 @@ export interface MetaDB {
   workspace_roles: WorkspaceRolesTable;
   workspace_role_capabilities: WorkspaceRoleCapabilitiesTable;
   workspace_role_assignments: WorkspaceRoleAssignmentsTable;
+  role_field_layouts: RoleFieldLayoutsTable;
+  print_form_layouts: PrintFormLayoutsTable;
   installed_modules: InstalledModulesTable;
   inbound_emails: InboundEmailsTable;
   mail_source_state: MailSourceStateTable;

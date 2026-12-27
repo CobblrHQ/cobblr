@@ -44,16 +44,18 @@ export async function madeByWorkOrder(db: Kysely<BuildsDB>, buildIds: string[]):
     .execute();
   const byBuild = new Map<string, typeof plans>();
   for (const p of plans) (byBuild.get(p.build_id) ?? byBuild.set(p.build_id, []).get(p.build_id)!).push(p);
+  const earliest = plans.reduce<Date | null>((min, p) => !min || p.created_at < min ? p.created_at : min, null);
+  const goodRows = earliest ? await db.selectFrom("builds_op_qty")
+    .select(["build_id", "quantity", "logged_at"])
+    .where("build_id", "in", buildIds).where("kind", "=", "good")
+    .where("logged_at", ">=", earliest).execute() : [];
+  const pools = new Map<string, number>();
+  for (const row of goodRows) {
+    const since = byBuild.get(row.build_id)?.[0]?.created_at;
+    if (since && row.logged_at >= since) pools.set(row.build_id, (pools.get(row.build_id) ?? 0) + (Number(row.quantity) || 0));
+  }
   for (const [buildId, list] of byBuild) {
-    const since = list[0]!.created_at;
-    const goodRows = await db
-      .selectFrom("builds_op_qty")
-      .select(["quantity"])
-      .where("build_id", "=", buildId)
-      .where("kind", "=", "good")
-      .where("logged_at", ">=", since)
-      .execute();
-    let pool = goodRows.reduce((a, r) => a + (Number(r.quantity) || 0), 0);
+    let pool = pools.get(buildId) ?? 0;
     for (const p of list) {
       const qty = Number(p.qty) || 0;
       const made = Math.min(qty, pool);

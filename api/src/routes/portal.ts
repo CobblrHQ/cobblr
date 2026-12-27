@@ -1,3 +1,5 @@
+import { requireCapability } from "@cobblr/platform-contract/action-gate";
+import { setViewerVisibility, ViewerVisibilityInput } from "../platform/viewer-visibility.js";
 // /orgs/:slug/portal-config + /orgs/:slug/permissions
 //
 // Backs the member portal feature (a slimmed-down front-end shell)
@@ -19,6 +21,26 @@ import * as activity from "../platform/activity.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
 export const portalRouter = Router({ mergeParams: true });
+// AI-REACH: read-state (the owner's viewer privacy flags; platform:set-viewer-visibility changes them)
+portalRouter.get("/:slug/viewer-visibility", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (req.tenant!.role !== "owner") { res.status(403).json({ error: { code: "forbidden", message: "Only the owner chooses viewer privacy." } }); return; }
+    const row = await meta.selectFrom("orgs").select(["viewer_money", "viewer_personal"]).where("id", "=", req.tenant!.org.id).executeTakeFirstOrThrow();
+    res.json({ money: row.viewer_money, personal: row.viewer_personal });
+  } catch (error) { next(error); }
+});
+// AI-REACH: action platform:set-viewer-visibility
+// UI-SCREEN: /configuration/permissions invokes platform:set-viewer-visibility, the same owner-checked write.
+portalRouter.put("/:slug/viewer-visibility", requireAuth, withTenant, async (req, res, next) => {
+  try {
+    if (!(await requireCapability(req, res, "platform:set-viewer-visibility"))) return;
+    const body = ViewerVisibilityInput.safeParse(req.body);
+    if (!body.success) { res.status(400).json({ error: { code: "invalid_body", message: "Choose money and personal visibility." } }); return; }
+    const result = await setViewerVisibility(req.tenant!.org.id, req.session!.id, body.data);
+    res.status(result.ok ? 200 : 403).json(result);
+  } catch (error) { next(error); }
+});
+
 
 // Portal launcher override theme — the SAME token shape as a core-apps
 // app theme (mirrored here; the module can't be imported from core). When
@@ -410,8 +432,11 @@ portalRouter.get(
         req.session!.id,
         role,
       );
+      const visibility = await meta.selectFrom("orgs").select(["viewer_money", "viewer_personal"]).where("id", "=", req.tenant!.org.id).executeTakeFirstOrThrow();
       res.json({
         role,
+        viewer_money: visibility.viewer_money,
+        viewer_personal: visibility.viewer_personal,
         // The admin tier's implicit pass, decided here so no surface has to
         // keep its own list of which roles that is.
         all: ec.all,

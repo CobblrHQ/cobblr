@@ -1,9 +1,12 @@
 import { Router } from "express";
 import { platform } from "@cobblr/platform-contract";
+import { isActionRefusal } from "@cobblr/platform-contract/action-refusal";
+import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { ORDER_INTAKE } from "@cobblr/platform-contract/order-intake";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { IntakeConfig, configureIntake, intakeRound, readIntake } from "../intake.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
+import { SetAsideIntakeOrder } from "./set-aside-intake-order-action.js";
 
 export const intakeRouter = Router({ mergeParams: true });
 intakeRouter.get("/", asyncHandler(async (req, res) => {
@@ -26,4 +29,24 @@ intakeRouter.put("/", asyncHandler(async (req, res) => {
 intakeRouter.post("/check", asyncHandler(async (req, res) => {
   if (!requireRole(req, res, "owner", "admin")) return;
   res.json(await intakeRound(tenantDb(req), tenantContext(req).org.id, instanceOf(req), true));
+}));
+
+// AI-ACTION: sales:set-aside-intake-order
+intakeRouter.post("/held/set-aside", asyncHandler(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:set-aside-intake-order"))) return;
+  const parsed = SetAsideIntakeOrder.safeParse({ ...req.body, instance: instanceOf(req) });
+  if (!parsed.success) return badBody(res, parsed.error);
+  const user = sessionUser(req);
+  if (!user) { res.status(401).json({ error: { code: "session_required", message: "Sign in to set an order aside." } }); return; }
+  const orgId = tenantContext(req).org.id;
+  try {
+    const result = await platform().actions.invoke("sales:set-aside-intake-order", { orgId, userId: user.id, scope: "workspace", args: parsed.data,
+      event: { name: null, payload: {}, timestamp: new Date().toISOString(), trigger_type: "user-invoked", actor: { user_id: user.id, display_name: null, auth_method: "session" } } });
+    const steps = await platform().actions.undoFor("sales:set-aside-intake-order", result, { orgId });
+    const undo = steps?.length ? await platform().actions.issueUndos(orgId, user.id, steps) : [];
+    res.json({ result, undo });
+  } catch (error) {
+    if (!isActionRefusal(error)) throw error;
+    res.status(409).json({ error: { code: "intake_order_changed", message: error.message } });
+  }
 }));

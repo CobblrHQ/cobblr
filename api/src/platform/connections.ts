@@ -101,6 +101,10 @@ export function providerFor(providerId: string, kind: string | null | undefined)
   );
 }
 
+export function workspaceRefusal(providerId: string, orgId: string | null): string | null {
+  return aiImpl.getProvider(providerId)?.workspaceRefusal?.(orgId) ?? null;
+}
+
 /** Run a connection's own probe. AI keeps its catalogue's probe (models and
  *  the photo check ride on it); every other kind uses its definition's. */
 export async function testConnection(
@@ -109,7 +113,7 @@ export async function testConnection(
   credentials: Record<string, unknown>,
   ctx: ConnectionTestContext,
 ): Promise<AiConnectionTest> {
-  const withOwner = { ...credentials, __connection_user_id: ctx.userId };
+  const withOwner = { ...credentials, __connection_user_id: ctx.userId, __org_id: ctx.orgId };
   const ai = !kind || kind === AI_KIND ? aiImpl.getProvider(providerId) : null;
   if (ai) return ai.testConnection ? await ai.testConnection(withOwner) : { ok: true, note: "provider has no test implementation; assumed ok" };
   const def = providerFor(providerId, kind);

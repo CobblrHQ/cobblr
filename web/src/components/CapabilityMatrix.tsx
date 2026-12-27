@@ -367,7 +367,7 @@ export function CapabilityMatrix({
                               role="checkbox"
                               aria-checked={granted}
                               aria-label={`${a.label} for ${c.label} directly`}
-                              disabled={grant.isPending}
+                              disabled={grant.isPending || c.member.role === "viewer" || c.member.role === "guest"}
                               onClick={() =>
                                 grant.mutate({ user_id: c.member.id, action_id: a.action_id, on: !granted })
                               }

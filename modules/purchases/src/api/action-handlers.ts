@@ -1,3 +1,4 @@
+import { registerIncomingMaterialsAction } from "./incoming-materials-action.js";
 // purchases action handlers. `purchases:draft-po` is the wire target that
 // makes "stock that reorders itself" real: when a part runs low (or a user
 // taps the button), a DRAFT purchase order lands for the part's USUAL vendor
@@ -47,6 +48,7 @@ export function registerPurchasesActionHandlers(): void {
   registerTakeBackVendor();
   if (registered) return;
   registered = true;
+  registerIncomingMaterialsAction();
 
   platform().actions.registerHandler("purchases.draft-po", async (ctx) => {
     const args = (ctx.args as DraftPoArgs | null) ?? {};

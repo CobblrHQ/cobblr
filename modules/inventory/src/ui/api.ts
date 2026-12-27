@@ -609,7 +609,7 @@ export class InventoryApi {
   // + lists pass it; Settings (config) reads the raw defs to manage them.
   listFieldDefs = (kind: string, effective = false) => this.requestAbs<{ items: InvFieldDef[]; sections?: Array<{ id: string; name: string; position: number }> }>(
     "GET",
-    `/api/v1/orgs/${this.slug}/field-defs?kind=${encodeURIComponent(kind)}${effective ? "&effective=1" : ""}`,
+    `/api/v1/orgs/${this.slug}/field-defs?kind=${encodeURIComponent(kind)}${effective ? "&effective=1&for=me" : ""}`,
   );
   /** Patch a field def — used to add a new option to a `choices` dropdown on
    *  the fly (e.g. a vendor not yet in the list). */

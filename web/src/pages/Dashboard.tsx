@@ -78,6 +78,7 @@ import { BundleDetailModal } from "../components/BundleDetailModalLazy";
 // Loaded with the dashboard only when it is drawn (#4945).
 import { PendingAiShareCallout } from "../components/PendingAiShareCallout";
 import { useNavModules, topDoor } from "../components/useNavModules";
+const SourceBlock = lazy(() => import("../components/AppSourceBlocks").then((m) => ({ default: m.SourceBlock })));
 const HeatmapRenderer = lazy(() => import("./ViewsPage").then((m) => ({ default: m.HeatmapRenderer })));
 import { useLiveNextStepLabel } from "../lib/useFeaturedBundles";
 import {
@@ -169,6 +170,8 @@ export function Dashboard() {
   const { user } = useAuth();
   const { activeOrg, activeSlug } = useActiveOrg();
   if (!activeOrg || !activeSlug) return null;
+  if (activeOrg.role === "viewer") return <section className="space-y-4"><h1 className="text-xl font-semibold">Shop overview</h1><p className="text-sm text-muted">You can look around the shop. This account cannot change records or run actions.</p><Suspense fallback={<div className="min-h-[6rem]" aria-busy="true" />}><SourceBlock slug={activeSlug} source="builds:material-outlook" title="Material outlook" /></Suspense></section>;
+
   // One request for the whole page, drawn at once from this device's last
   // copy (dashboard/snapshot.tsx). Keyed by workspace: switching starts over.
   return (
@@ -522,9 +525,10 @@ function AttentionFeed({ slug }: { slug: string }) {
     // A date nothing can read: amber, because a reminder that will never
     // fire is a deadline problem, not a note.
     unreadable_date: "border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20",
+    broken_schedule: "border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20",
     suggested_edits: "border-cobble-300 dark:border-cobble-700 bg-cobble-50/60 dark:bg-cobble-900/20",
   };
-  const glyph: Record<string, string> = { overdue: "⏰", due_today: "📆", low_stock: "📉", pending_scans: "📷", photo_wanted: "📷", upcoming: "📅", unreadable_date: "❓", suggested_edits: "✏️" };
+  const glyph: Record<string, string> = { overdue: "⏰", due_today: "📆", low_stock: "📉", pending_scans: "📷", photo_wanted: "📷", upcoming: "📅", unreadable_date: "❓", broken_schedule: "🔧", suggested_edits: "✏️" };
   const cards = composeAttention(items);
   return (
     <section className="space-y-1.5">

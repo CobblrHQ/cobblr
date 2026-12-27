@@ -4,6 +4,7 @@ import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
+import { mintProductionUnit } from "./production-records.js";
 import { stageProductionAttempt, syncProductionAttempt } from "./production-actions.js";
 export async function reconcileProductionTests(db: Kysely<DigifabDB>, orgId: string) {
  const pending = await db.selectFrom("digifab_test_delivery").selectAll().where("acknowledged", "=", false).orderBy("updated_at", "asc").limit(20).execute();
@@ -30,10 +31,30 @@ export async function reconcileProductionTests(db: Kysely<DigifabDB>, orgId: str
 let registered = false;
 export function registerProductionReconcile() {
  if (registered) return; registered = true;
+ platform().sweeps.register(narrowSweep({ name: "digifab.unit-allocation", module: "digifab", everyMs: 30_000,
+  visit: async ({ orgId, db }) => { await recoverUnitAllocations(db as Kysely<DigifabDB>, orgId); },
+ }, async ({ db }) => !!await (db as Kysely<DigifabDB>).selectFrom("digifab_test_unit_intents").select("request_key").where("delivered", "=", false).limit(1).executeTakeFirst()));
  platform().sweeps.register(narrowSweep({ name: "digifab.production-test-sync", module: "digifab", everyMs: 30_000, firstAfterMs: 30_000, visit: async ({ orgId, db }) => { await reconcileProductionTests(db as Kysely<DigifabDB>, orgId); } }, hasProductionWork));
 }
 
 export async function hasProductionWork({ db }: { db: unknown }): Promise<boolean> {
   return !!await (db as Kysely<DigifabDB>).selectFrom("digifab_test_delivery").select("run_id")
     .where("acknowledged", "=", false).limit(1).executeTakeFirst();
+}
+
+// PERMANENT RECONCILE: allocation commits before stock creation and pairing.
+// BORN WITH: mintProductionUnit records the allocation and acknowledges its delivery.
+export async function recoverUnitAllocations(db: Kysely<DigifabDB>, orgId: string): Promise<void> {
+ let cursor: string | null = null;
+ for (;;) {
+  let query = db.selectFrom("digifab_test_unit_intents").selectAll().where("delivered", "=", false).orderBy("request_key").limit(100);
+  if (cursor !== null) query = query.where("request_key", ">", cursor);
+  const rows = await query.execute();
+  for (const row of rows) {
+   try { await mintProductionUnit(db, orgId, row.user_id, row.input); }
+   catch (error) { platform().health.notePassFailure("digifab.unit-allocation", `${orgId}:${row.request_key}`, error); }
+  }
+  if (rows.length < 100) return;
+  cursor = rows[rows.length - 1]!.request_key;
+ }
 }

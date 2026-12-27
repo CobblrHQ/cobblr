@@ -40,6 +40,15 @@ export async function deleteOneRecordOnWords(ctx: ActionInvokeContext): Promise<
     return { ok: false, error: "This deletes a record only on the owner's own words, given to an assistant they switched it on for. Nothing else can run it." };
   }
 
+  return deleteRecordByKind(ctx, kindId, id);
+}
+
+/** The delete itself, shared with the Undo of a save from a link: the kind's own
+ *  declared DELETE route, run as the person behind the call, so every check that
+ *  route has runs unchanged and the record lands in Recently deleted. The caller
+ *  has decided this delete is allowed; this is the refusal list that never moves. */
+export async function deleteRecordByKind(ctx: ActionInvokeContext, kindId: string, id: string): Promise<unknown> {
+  if (!ctx.userId) return { ok: false, error: "a person has to be behind this" };
   const kinds = (await platform().entities.listKindsForOrg(ctx.orgId)) as Array<{ id: string; module_name: string; instance_name?: string | null; display_name?: string | null; endpoints?: { delete?: string } | null }>;
   const kind = kinds.find((k) => k.id === kindId);
   const template = kind?.endpoints?.delete;

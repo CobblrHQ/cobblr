@@ -1,5 +1,6 @@
 // A new password ends a person's sessions, not their API tokens: a bridge or an automation dying with no warning is
 // its own harm. So the confirmation names the tokens that still work and offers to end them; nothing ends unasked.
+import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { log as activityLog } from "./activity.js";
 
@@ -36,8 +37,8 @@ export async function apiTokensStillWorkingAfterChange(userId: string): Promise<
   }
 }
 
-/** Ends every token of this person's that still works, and says which. */
-export async function endApiTokens(userId: string): Promise<{ ended: number; names: string[] }> {
+/** Ends every token of this person's that still works, or only those that `only` names, and says which. */
+export async function endApiTokens(userId: string, only?: { scope: string; orgId: string }): Promise<{ ended: number; names: string[] }> {
   const now = new Date();
   const rows = await meta
     .updateTable("api_tokens")
@@ -45,14 +46,15 @@ export async function endApiTokens(userId: string): Promise<{ ended: number; nam
     .where("user_id", "=", userId)
     .where("revoked_at", "is", null)
     .where((eb) => eb.or([eb("expires_at", "is", null), eb("expires_at", ">", now)]))
+    .$if(!!only, (q) => q.where(sql<boolean>`exists (select 1 from unnest(scopes) as s where s = ${only!.scope} or starts_with(s, ${`${only!.scope}:`}))`).where("org_id", "=", only!.orgId))
     .returning("name")
     .execute();
   return { ended: rows.length, names: rows.map((r) => r.name) };
 }
 
 /** The one way they end: through the page, the API and the action alike, on the person's record. */
-export async function endApiTokensAndLog(userId: string, reason?: string | null): Promise<{ ended: number; names: string[] }> {
-  const ended = await endApiTokens(userId);
+export async function endApiTokensAndLog(userId: string, reason?: string | null, only?: { scope: string; orgId: string }): Promise<{ ended: number; names: string[] }> {
+  const ended = await endApiTokens(userId, only);
   const firstOrg = await meta.selectFrom("org_memberships").select("org_id").where("user_id", "=", userId).limit(1).executeTakeFirst();
   if (firstOrg && ended.ended > 0) {
     await activityLog({ orgId: firstOrg.org_id, userId, action: "api_tokens_ended", ref: { module: null, entityType: "user", entityId: userId }, diff: { names: ended.names, ...(reason ? { reason } : {}) } })

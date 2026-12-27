@@ -534,7 +534,7 @@ export const integrationsApi = {
     request<{ items: AssistantApproval[] }>("GET", `/orgs/${slug}/assistant-approvals`), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
   /** Approve or decline several at once (or all), each as the person, each result reported. */
-  answerAssistantApprovals: (slug: string, body: { decision: "approve" | "decline"; all?: boolean; items?: Array<{ kind: "setting" | "start"; id: string }> }) =>
+  answerAssistantApprovals: (slug: string, body: { decision: "approve" | "decline"; all?: boolean; items?: Array<{ kind: "setting" | "start"; id: string }>; current_password?: string }) =>
     request<{ results: Array<{ kind: "setting" | "start"; id: string; ok: boolean; message: string }> }>("POST", `/orgs/${slug}/assistant-approvals/answer`, body), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
   /** One delete an assistant asked for: what it asked, and what became of it (ai-held-changes.ts). */
@@ -893,6 +893,8 @@ export const integrationsApi = {
 export interface AssistantApproval {
   kind: "setting" | "start";
   id: string;
+  /** Approving it wants the owner's password, or a sign-in in the last ten minutes. */
+  needs_proof?: boolean;
   group_id: string | null;
   assistant: string;
   title: string;

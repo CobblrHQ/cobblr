@@ -15,7 +15,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-discussion",
-  version: "0.7.12",
+  version: "0.7.14",
   maturity: "beta",
   displayName: "Discussion",
   description:
@@ -42,6 +42,13 @@ export default defineModule({
   },
 
   api: () => import("./api/index.js"),
+
+  lifecycle: {
+    onBoot: async () => {
+      const { registerMovedConversationsHeal } = await import("./heal-moved-conversations.js");
+      registerMovedConversationsHeal();
+    },
+  },
 
   dependencies: [],
 

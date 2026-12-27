@@ -3,6 +3,7 @@ type: feature
 scope: projects
 date: 2026-12-26
 docs_target: docs/user-guide/projects.md#3.3 Projects
+docs_published: 2026-12-27
 ---
 
 Deleting a project that has open tasks now asks whether to delete them too or keep them in your task list, the list and record menu share a cancellable choice, one Undo brings back the saved tasks without overwriting later edits, and the task list tells you when it is cut short and can be read to its end.

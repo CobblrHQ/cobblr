@@ -456,6 +456,14 @@ const CsvImportBody = z.object({
   schema: SchemaConfig.optional(),
 });
 
+/** What an import did with the file's rows: `unchanged` ones were already as
+ *  the file has them and were not written. */
+interface RowCounts {
+  created: number;
+  updated: number;
+  unchanged: number;
+}
+
 /** Shared CSV → catalog upsert (the built-in v0.1 puller's core). Used by the
  *  manual import-csv route AND the source-URL pull route. Returns an error shape
  *  instead of throwing so each caller maps it to its own HTTP status. */
@@ -466,7 +474,7 @@ export async function importCsvIntoCatalog(
   csvText: string,
   schemaOverride?: z.infer<typeof SchemaConfig>,
 ): Promise<
-  | { ok: true; imported: number; total: number; skipped: number; repeated: number; schema_used: z.infer<typeof SchemaConfig> }
+  | ({ ok: true; imported: number; total: number; skipped: number; repeated: number; schema_used: z.infer<typeof SchemaConfig> } & RowCounts)
   | { ok: false; code: string; message: string }
 > {
   const { headers, rows } = parseCsv(csvText);
@@ -492,11 +500,12 @@ export async function importCsvIntoCatalog(
     // half written with a stale entry count. Batched so a 50k-row import does
     // not ship one monstrous statement.
     const BATCH = 500;
-    let upserted = 0;
+    let created = 0;
+    let updated = 0;
 
     for (let start = 0; start < parsedRows.length; start += BATCH) {
       const batch = parsedRows.slice(start, start + BATCH);
-      await tx
+      const written = await tx
         .insertInto("core_catalogs_entries")
         .values(
           batch.map((r) => ({
@@ -506,13 +515,19 @@ export async function importCsvIntoCatalog(
           })),
         )
         .onConflict((oc) =>
-          oc.columns(["catalog_id", "external_id"]).doUpdateSet({
-            payload: sql`excluded.payload` as never,
-            updated_at: new Date(),
-          }),
+          oc
+            .columns(["catalog_id", "external_id"])
+            .doUpdateSet({ payload: sql`excluded.payload` as never, updated_at: new Date() })
+            // An entry already as the file has it is not written, and so not
+            // returned: importing the same file again touches nothing.
+            .where(sql<boolean>`core_catalogs_entries.payload is distinct from excluded.payload`),
         )
+        // A row this statement inserted has no older version (xmax 0).
+        .returning(sql<boolean>`(xmax = 0)`.as("made"))
         .execute();
-      upserted += batch.length;
+      const made = written.filter((w) => w.made).length;
+      created += made;
+      updated += written.length - made;
     }
 
     const { count } = (await tx
@@ -532,7 +547,7 @@ export async function importCsvIntoCatalog(
       .where("id", "=", catalog.id)
       .execute();
 
-    return { ok: true as const, imported: upserted, total: Number(count), skipped, repeated, schema_used: schemaConfig };
+    return { ok: true as const, imported: parsedRows.length, created, updated, unchanged: parsedRows.length - created - updated, total: Number(count), skipped, repeated, schema_used: schemaConfig };
   };
   const result = db.isTransaction ? await writeAll(db) : await db.transaction().execute((tx) => writeAll(tx as unknown as typeof db));
 
@@ -577,7 +592,7 @@ catalogsRouter.post(
       res.status(400).json({ error: { code: result.code, message: result.message } });
       return;
     }
-    res.json({ imported: result.imported, total: result.total, skipped: result.skipped, repeated: result.repeated, schema_used: result.schema_used });
+    res.json({ imported: result.imported, created: result.created, updated: result.updated, unchanged: result.unchanged, total: result.total, skipped: result.skipped, repeated: result.repeated, schema_used: result.schema_used });
   }),
 );
 
@@ -605,7 +620,7 @@ export async function pullCatalogFromSource(
   catalog: { id: string; name?: string | null } & Record<string, unknown>,
   url: string,
 ): Promise<
-  | { ok: true; imported: number; total: number }
+  | ({ ok: true; imported: number; total: number } & RowCounts)
   | { ok: false; status: number; code: string; message: string }
 > {
   let csvText: string;
@@ -648,7 +663,7 @@ export async function pullCatalogFromSource(
   }
   const result = await importCsvIntoCatalog(db, orgId, catalog as never, csvText);
   if (!result.ok) return { ok: false, status: 400, code: result.code, message: result.message };
-  return { ok: true, imported: result.imported, total: result.total };
+  return { ok: true, imported: result.imported, created: result.created, updated: result.updated, unchanged: result.unchanged, total: result.total };
 }
 
 // AI-ACTION: core-catalogs:refresh
@@ -688,7 +703,7 @@ catalogsRouter.post(
       res.status(outcome.status).json({ error: { code: outcome.code, message: outcome.message } });
       return;
     }
-    res.json({ imported: outcome.imported, total: outcome.total, source_url: url });
+    res.json({ imported: outcome.imported, created: outcome.created, updated: outcome.updated, unchanged: outcome.unchanged, total: outcome.total, source_url: url });
   }),
 );
 

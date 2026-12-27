@@ -14,7 +14,7 @@ import { registerTaskLoopsHeal } from "./heal-task-loops.js";
 import { registerProjectsNotificationMappers } from "./notification-mapper.js";
 import { registerProjectsCalendarSource, registerProjectsOverdueSource } from "./calendar-source.js";
 import { registerPatternPhotoSubscriber } from "./pattern-photo.js";
-import { registerPatternNeedsSubscriber } from "./pattern-needs.js";
+import { registerInstructionsTextSubscriber, registerPatternNeedsSubscriber } from "./pattern-needs.js";
 
 registerUnreadableNamesHeal();
 registerTaskLoopsHeal();
@@ -27,6 +27,7 @@ registerProjectsNotificationMappers();
 registerPatternPhotoSubscriber();
 // ...and its text is read for the yarn and hooks it needs.
 registerPatternNeedsSubscriber();
+registerInstructionsTextSubscriber();
 // Date custom-fields on projects:project (deadlines/milestones, …) land on the
 // workspace calendar via the generic kernel source. (Audit 2026-06-26 follow-up.)
 platform().calendar.registerDateFieldSource({

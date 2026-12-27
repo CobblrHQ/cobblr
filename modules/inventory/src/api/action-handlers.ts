@@ -64,6 +64,7 @@ import { stateWrite, type StateFieldDef } from "../state-write.js";
 import { EDITED_FROM_ARG, staleRefusalCode } from "@cobblr/platform-contract/edited-from";
 import { STOCK_MOVES } from "../stock-moves.js";
 import { isLineType, lineTypeName } from "../lift-line.js";
+import { inTypeTurn } from "../type-turn.js";
 
 /** The day it is for the person doing this: the zone their client sent, else
  *  what the platform knows of them (accounts.dayFor: the zone they told us,
@@ -1971,11 +1972,12 @@ export function registerInventoryActionHandlers(): void {
     const typeByKey = new Map<string, string>();
     const lineTypeByKey = new Map<string, string>();
     const typeName = new Map<string, string>();
-    for (const t of existingTypes) {
+    const learn = (t: (typeof existingTypes)[number]) => {
       typeByKey.set(keyOf(t as Record<string, unknown>), t.id);
       if (isLineType(fieldVal, t as Record<string, unknown>, keyFields, lineKeyFields)) lineTypeByKey.set(lineKeyOf(t as Record<string, unknown>), t.id);
       typeName.set(t.id, t.name);
-    }
+    };
+    existingTypes.forEach(learn);
     // Per source item, the type it sits under now and whether this run made
     // it, so the door that created the item can say so ("added a spool of
     // Royal Blue PLA, a new filament type").
@@ -2011,25 +2013,41 @@ export function registerInventoryActionHandlers(): void {
           // (and would be ugly for filament, whose colour is a hex).
           const nameParts = [s.manufacturer, meta.color, meta.material].filter((x) => x && String(x).trim());
           const name = ((asLine && lineTypeName(s.manufacturer, meta)) || (s.name && s.name.trim()) || nameParts.join(" ") || "Untitled type").slice(0, 200);
-          // check-then-insert: the only key is the spoolman link, which this insert never sets
-          const created = await db
-            .insertInto("inventory_parts")
-            .values({
-              name,
-              instance: typeInstance as never,
-              manufacturer: s.manufacturer ?? null,
-              metadata: sql`${JSON.stringify(typeMeta)}::jsonb` as never,
-            })
-            .returning(["id"])
-            .executeTakeFirst();
-          if (!created) continue;
-          typeId = created.id;
-          if (asLine) lineTypeByKey.set(lk, typeId);
-          else typeByKey.set(k, typeId);
-          typeName.set(typeId, name);
-          madeNow.add(typeId);
-          typesCreated++;
-          toppedUpTypes.add(typeId); // a fresh type already carries the copy_fields
+          // Made in its turn, after a look at the types that came since the list above
+          // was read: another spool of this line, added at the same moment, may have
+          // made it (type-turn.ts).
+          const found = await inTypeTurn(ctx.orgId, typeInstance, async () => {
+            const since = await db
+              .selectFrom("inventory_parts").selectAll()
+              .where("instance", "=", typeInstance as never)
+              .where(sql<boolean>`not (id = any(${[...typeName.keys()]}::uuid[]))`)
+              .execute();
+            since.forEach(learn);
+            const there = typeByKey.get(k) ?? (asLine ? lineTypeByKey.get(lk) : undefined);
+            if (there) return { id: there, made: false };
+            // check-then-insert: looked for in the same turn; one maker at a time
+            const row = await db
+              .insertInto("inventory_parts")
+              .values({
+                name,
+                instance: typeInstance as never,
+                manufacturer: s.manufacturer ?? null,
+                metadata: sql`${JSON.stringify(typeMeta)}::jsonb` as never,
+              })
+              .returning(["id"])
+              .executeTakeFirst();
+            return row ? { id: row.id, made: true } : null;
+          });
+          if (!found) continue;
+          typeId = found.id;
+          if (found.made) {
+            if (asLine) lineTypeByKey.set(lk, typeId);
+            else typeByKey.set(k, typeId);
+            typeName.set(typeId, name);
+            madeNow.add(typeId);
+            typesCreated++;
+            toppedUpTypes.add(typeId); // a fresh type already carries the copy_fields
+          }
         }
         await platform().pairings.create({
           orgId: ctx.orgId, sourceKind: "inventory:part", sourceId: s.id,

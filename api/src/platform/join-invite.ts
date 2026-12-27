@@ -7,12 +7,14 @@
 // cap exactly once, and let a member who scans the wall QR again straight in
 // without counting them. Two copies of that drift, and the half that drifts is
 // the one nobody walks, so all three import it from here.
-import type { Selectable } from "kysely";
+import type { Selectable, Transaction } from "kysely";
 import { meta } from "../db/meta.js";
-import type { OrgRole, WorkspaceInvitesTable } from "../db/schema.js";
+import type { MetaDB, OrgRole, WorkspaceInvitesTable } from "../db/schema.js";
 import * as activity from "./activity.js";
 import * as notifications from "./notifications.js";
 import { sql } from "kysely";
+import { registerWorker } from "./queue.js";
+import { insertLine } from "./activity-trace.js";
 import { linkPersonToUser } from "./people.js";
 import { roleNow } from "./membership-ended.js";
 import { canActOnRole } from "../auth/capability.js";
@@ -78,7 +80,8 @@ const PERIOD_WORD: Record<string, string> = { day: "a day", week: "a week", mont
  *  cap and its pace. "full" when the cap was reached between the read and
  *  now; "paused" when this join would go past the pace, which also pauses the
  *  link and tells the workspace's admins, once. */
-export async function claimJoinUse(inviteId: string, db: Pick<typeof meta, "updateTable"> = meta): Promise<{ ok: true } | { ok: false; why: "full" | "paused" }> {
+export async function claimJoinUse(inviteId: string, db: Transaction<MetaDB>, joiningUserId: string | null = null): Promise<{ ok: true } | { ok: false; why: "full" | "paused" }> {
+  await db.selectFrom("workspace_invites").select("id").where("id", "=", inviteId).forUpdate().executeTakeFirst();
   const row = await db
     .updateTable("workspace_invites")
     .set((eb) => ({ use_count: eb("use_count", "+", 1) }))
@@ -102,60 +105,50 @@ export async function claimJoinUse(inviteId: string, db: Pick<typeof meta, "upda
     .returning("id")
     .executeTakeFirst();
   if (row) return { ok: true };
-  const inv = await meta
+  const inv = await db
     .selectFrom("workspace_invites")
     .select(["id", "org_id", "max_uses", "use_count", "pace_limit", "pace_period", "paused_at", "revoked_at"])
     .where("id", "=", inviteId)
     .executeTakeFirst();
   if (!inv || inv.revoked_at) return { ok: false, why: "full" };
   if (inv.max_uses !== null && inv.use_count >= inv.max_uses) return { ok: false, why: "full" };
-  if (!inv.paused_at && inv.pace_limit !== null && inv.pace_period) await pauseJoinLink(inv.org_id, inv.id, inv.pace_limit, inv.pace_period);
+  if (!inv.paused_at && inv.pace_limit !== null && inv.pace_period) await pauseJoinLink(db, inv.org_id, inv.id, inv.pace_limit, inv.pace_period, joiningUserId);
   return { ok: false, why: "paused" };
 }
 
 /** Pause a join link that went past its pace, and tell every owner and admin.
  *  Once: a second refusal while it is paused says nothing new. */
-async function pauseJoinLink(orgId: string, inviteId: string, limit: number, period: string): Promise<void> {
-  const paused = await meta
-    .updateTable("workspace_invites")
-    .set({ paused_at: new Date() })
-    .where("id", "=", inviteId)
-    .where("paused_at", "is", null)
-    .returning("id")
-    .executeTakeFirst();
+async function pauseJoinLink(db: Transaction<MetaDB>, orgId: string, inviteId: string, limit: number, period: string, joiningUserId: string | null): Promise<void> {
+  const paused = await db.updateTable("workspace_invites").set({ paused_at: new Date() })
+    .where("id", "=", inviteId).where("paused_at", "is", null).returning("id").executeTakeFirst();
   if (!paused) return;
-  await activity
-    .log({
-      orgId,
-      userId: null,
-      action: "join_link_paused",
-      ref: { module: null, entityType: "invite", entityId: inviteId },
-      diff: { pace_limit: limit, pace_period: period },
-    })
-    .catch(() => {});
-  const members = await meta
-    .selectFrom("org_memberships")
-    .select(["user_id", "role"])
-    .where("org_id", "=", orgId)
-    .execute();
-  // role-gate: exact — resuming or re-coding a join link is governance, the
-  // members page's bar; telling someone who cannot act on it is only noise.
-  const admins = members.filter((m) => m.role === "owner" || m.role === "admin");
-  for (const a of admins) {
-    await notifications
-      .dispatch({
-        orgId,
-        userId: a.user_id,
+  const { line } = await activity.lineOf({ orgId, userId: null, action: "join_link_paused",
+    ref: { module: null, entityType: "invite", entityId: inviteId }, diff: { pace_limit: limit, pace_period: period },
+  }, { ownDiffOnly: true });
+  await insertLine(line, db);
+  const members = await db.selectFrom("org_memberships").select(["user_id", "role"]).where("org_id", "=", orgId).execute();
+  // role-gate: exact — resuming a join link is governance, for owners and admins.
+  const recipients = members.filter(m => m.user_id !== joiningUserId && (m.role === "owner" || m.role === "admin")).map(m => m.user_id);
+  await db.insertInto("core_queue_jobs").values({ org_id: orgId, queue: "platform.join-link-paused",
+    payload: { inviteId, limit, period, recipients }, max_attempts: 20,
+  }).execute();
+}
+
+export function registerJoinInviteWorker(): void {
+  registerWorker("platform.join-link-paused", async job => {
+    const { inviteId, limit, period, recipients } = job.payload as { inviteId: string; limit: number; period: string; recipients: string[] };
+    for (const userId of recipients) {
+      await notifications.dispatch({
+        orgId: job.orgId,
+        userId,
         eventType: "workspace.join_link_paused",
+        idempotencyKey: `join-link-paused:${job.id}`,
         message: `Your join link paused itself: more than ${limit} people joined in ${PERIOD_WORD[period] ?? "the period"}. Resume it, or give it a new code if the QR got out.`,
-        // The link's own row on the members page, where Resume and New code are.
         // OUTSIDE-RECORD-ADDRESS: an invite is a settings workflow, not a registered record kind.
-        link_url: `/configuration/members#invite-${inviteId}`,
-        entityType: "invite",
-        entityId: inviteId,
-      })
-      .catch((err) => console.error("[join-link] pause notice failed:", (err as Error).message));
-  }
+        link_url: `/configuration/members#invite-${inviteId}`, entityType: "invite", entityId: inviteId,
+      });
+    }
+  });
 }
 
 export type JoinOutcome =
@@ -203,8 +196,7 @@ export async function joinThroughInvite(
       // commit and finds them in, so it never counts a second use of a capped link.
       const joined = await trx.insertInto("org_memberships").values({ user_id: userId, org_id: invite.org_id, role: invite.role }).onConflict((oc) => oc.columns(["user_id", "org_id"]).doNothing()).returning("user_id").executeTakeFirst();
       if (!joined) return null;
-      // SECOND-CONNECTION: KNOWN: the pace refusal pauses and notifies through the server pool; it needs a committed pause intent before notification.
-      const claimed = await claimJoinUse(invite.id, trx);
+      const claimed = await claimJoinUse(invite.id, trx, userId);
       if (!claimed.ok) {
         await trx.deleteFrom("org_memberships").where("user_id", "=", userId).where("org_id", "=", invite.org_id).execute();
         return { code: claimed.why };

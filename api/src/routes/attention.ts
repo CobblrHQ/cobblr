@@ -95,7 +95,7 @@ interface AttentionCollection {
 
 interface AttentionRow {
   suggestion?: { id: string; candidate: TidyCandidate };
-  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "suggested_edits" | "members_borrow" | "read_first" | "start_requests";
+  kind: "tidy" | "low_stock" | "overdue" | "due_today" | "upcoming" | "pending_scans" | "photo_wanted" | "unreadable_date" | "broken_schedule" | "suggested_edits" | "members_borrow" | "read_first" | "start_requests";
   label: string;
   count: number;
   /** Up to 3 item names, for the row's detail line. */
@@ -152,6 +152,9 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
       maint: j<{
         items: Array<{ id: string; name: string; entity_module: string; entity_type: string; entity_id: string; entity_title?: string | null; scheduled_at: string | null; schedule_id?: string | null }>;
       }>(`/orgs/${slug}/modules/core-maintenance/entries?kind=scheduled&due_within_days=${WINDOW_DAYS}&limit=${ITEM_CAP}`, token, "maintenance"),
+      brokenSchedules: j<{
+        items: Array<{ id: string; name: string; entity_module: string; entity_type: string; entity_id: string; entity_title: string | null; record_gone: boolean; needs_attention: string }>;
+      }>(`/orgs/${slug}/modules/core-maintenance/schedules/needing-attention`, token, "maintenance"),
       fleet: j<{ connections: Array<{ connection_id: string; devices: Array<{ id: string; name: string; needs_attention: { reason: string } | null }> }> }>(
         `/orgs/${slug}/modules/digifab/fleet`,
         token,
@@ -611,6 +614,26 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
       push("upcoming", `maintenance coming up`, byState.upcoming);
     }
 
+    // A schedule whose record is gone, or whose counter its record stopped
+    // keeping, never comes due, so it is in no list above: said here or nowhere.
+    const broken = (await sources.brokenSchedules)?.items ?? [];
+    if (broken.length > 0)
+      rows.push({
+        kind: "broken_schedule",
+        label: broken.length === 1 ? "service schedule needs attention" : "service schedules need attention",
+        count: broken.length,
+        sample: broken.slice(0, 3).map((s) => (s.entity_title ? `${s.name} on ${s.entity_title}` : s.name)),
+        route: "/maintenance",
+        entries: broken.slice(0, 8).map((s) => {
+          const kind = `${s.entity_module}:${s.entity_type}`;
+          return {
+            id: s.id,
+            title: `${s.name}${s.entity_title ? ` on ${s.entity_title}` : ""}: ${s.needs_attention}`,
+            ...(s.record_gone ? {} : { action: { record: s.entity_id, kind }, record: { kind, id: s.entity_id, name: s.entity_title ?? s.name } }),
+          };
+        }),
+      });
+
     // Digifab (prototype, the author sign-off pending): printers holding a finished
     // plate for the bed-clear verdict + recent failed prints. Both read
     // digifab's own endpoints (fleet serves its SWR snapshot — instant); 404
@@ -641,10 +664,10 @@ attentionRouter.get("/", requireAuth, withTenant, async (req, res, next) => {
         });
     }
 
-    // Severity order: overdue → low stock → a date nothing can read (a
-    // reminder that will never fire) → someone waiting on your answer →
+    // Severity order: overdue → low stock → a date nothing can read or a
+    // schedule that can't come due (a reminder that will never fire) → someone waiting on your answer →
     // pending scans → upcoming.
-    const rank = { start_requests: -1, tidy: 5, members_borrow: 4, read_first: 3, overdue: 0, due_today: 1, low_stock: 2, unreadable_date: 3, suggested_edits: 4, photo_wanted: 5, pending_scans: 6, upcoming: 7 } as const;
+    const rank = { start_requests: -1, tidy: 5, members_borrow: 4, read_first: 3, overdue: 0, due_today: 1, low_stock: 2, unreadable_date: 3, broken_schedule: 3, suggested_edits: 4, photo_wanted: 5, pending_scans: 6, upcoming: 7 } as const;
     rows.sort((a, b) => rank[a.kind] - rank[b.kind] || b.count - a.count);
     res.json({ items: rows, unavailable: [...unavailable], partial: [...partial] });
   } catch (err) {

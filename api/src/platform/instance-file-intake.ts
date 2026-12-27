@@ -24,6 +24,9 @@ import { signSession } from "../auth/jwt.js";
 import { listKindsForOrg } from "./entities.js";
 import { platform, type EntityKindRecord, type FileIntakeDecl } from "@cobblr/platform-contract";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
+import { lineMime, mimeMatches } from "./intake-mime.js";
+
+export { lineMime, mimeMatches };
 
 export type { FileIntakeDecl };
 
@@ -34,14 +37,17 @@ export interface IntakeLineIn {
   path?: string;
   file_id?: string;
   mime_type?: string;
+  /** The zip the file came out of; set by the intake door for a zip's files. */
+  zip?: string;
 }
 
 export interface IntakeOutcome {
   filename: string;
   path: string;
   /** created: a new record owns the file. existing: a record already did.
-   *  skipped: not a file for this table (or not stored). failed: see reason. */
-  outcome: "created" | "existing" | "skipped" | "failed";
+   *  attached: another file of a zip, kept on that zip's record. skipped: not a
+   *  file for this table (or not stored). failed: see reason. */
+  outcome: "created" | "existing" | "attached" | "skipped" | "failed";
   record_id?: string;
   title?: string;
   reason?: string;
@@ -67,7 +73,19 @@ export function choiceFromPath(path: string | undefined, choices: readonly strin
   return choices.find((c) => c.trim().toLowerCase() === top) ?? null;
 }
 
-function kindForInstance(kinds: EntityKindRecord[], instance: string): EntityKindRecord | null {
+/** The lines of a batch, each zip's together: one entry per zip, in the order
+ *  the zips first appear, and the loose lines (no zip) apart. */
+export function splitByZip(lines: readonly IntakeLineIn[]): { zips: Array<{ zip: string; lines: IntakeLineIn[] }>; loose: IntakeLineIn[] } {
+  const zips = new Map<string, IntakeLineIn[]>();
+  const loose: IntakeLineIn[] = [];
+  for (const l of lines) {
+    if (!l.zip) loose.push(l);
+    else zips.set(l.zip, [...(zips.get(l.zip) ?? []), l]);
+  }
+  return { zips: [...zips].map(([zip, ls]) => ({ zip, lines: ls })), loose };
+}
+
+export function kindForInstance(kinds: EntityKindRecord[], instance: string): EntityKindRecord | null {
   return kinds.find((k) => k.instance_name === instance && (k.endpoints?.create ?? null) !== null) ?? null;
 }
 
@@ -82,6 +100,12 @@ export async function intakeFiles(opts: {
   lines: IntakeLineIn[];
   /** Answers to `ask`, for the whole batch. Only asked fields are taken. */
   values?: Record<string, string>;
+  /** A record described by a page (Save from a link), not by a file's name:
+   *  its own title, what the page told, and the record this link already made
+   *  (so a second save changes nothing). With it, a batch of one zip that
+   *  holds no file of the table's own kind (a page offering only pictures)
+   *  still makes the record, keeping those pictures. */
+  record?: { title: string; description?: string; metadata?: Record<string, string>; existingId?: string | null; link?: string; linkField?: string };
 }): Promise<IntakeOutcome[]> {
   const { orgId, slug, instance, decl } = opts;
   const k = kindForInstance(await listKindsForOrg(orgId), instance);
@@ -89,6 +113,14 @@ export async function intakeFiles(opts: {
   // An instance kind ("designs:item") attaches under its module's primary type
   // (projects/project), the way the record's own files panel reads them.
   const sourceType = k.instance_name ? await baseTypeOf(orgId, k) : (k.id.split(":")[1] ?? "item");
+  const destinationOwner = async (owners: Array<{ role: string | null; source_module: string; source_type: string; source_id: string }>) => {
+    for (const owner of owners) {
+      if (owner.role !== decl.role || owner.source_module !== k.module_name || owner.source_type !== sourceType) continue;
+      const record = await platform().entities.lookup(orgId, k.id, owner.source_id);
+      if (record) return owner;
+    }
+    return null;
+  };
   const titleField = (k.fields ?? []).find((f) => f.role === "title")?.name ?? "name";
 
   // The folder field's choices, from the table's own field definition.
@@ -115,14 +147,86 @@ export async function intakeFiles(opts: {
   // answer as the one file, and must not make two records.
   const madeFor = new Map<string, string>();
 
-  for (const line of opts.lines) {
+  const grouped = decl.group === "zip" ? splitByZip(opts.lines) : { zips: [], loose: opts.lines as IntakeLineIn[] };
+  // A page saved with nothing to keep from it (no picture came through) is
+  // still a record: its name, its link and its credit.
+  if (opts.record && !grouped.zips.length) grouped.zips.push({ zip: opts.record.title, lines: [] });
+
+  /** Make this table's record, as the person; the id, or why not. */
+  const makeRecord = async (title: string, metadata: Record<string, string>, description?: string): Promise<{ id: string; existing: boolean } | { error: string }> => {
+    const res = await apiFetch(`${base}${k.endpoints!.create}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ...(opts.record?.link ? { intake_link: opts.record.link, intake_link_field: opts.record.linkField } : {}), [titleField]: title, ...(description ? { description } : {}), ...(Object.keys(metadata).length ? { metadata } : {}) }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
+      return { error: err?.error?.message ?? `could not make it (HTTP ${res.status})` };
+    }
+    const made = (await res.json()) as { id?: string; item?: { id?: string } };
+    const id = made.id ?? made.item?.id;
+    return id ? { id, existing: res.status === 200 } : { error: "made, but the table did not say which record" };
+  };
+
+  // One zip, one record: every file of the zip is kept on it, the ones that
+  // are this table's own kind of file as its `role`, the rest by companion.
+  for (const { zip, lines } of grouped.zips) {
+    const said = (line: IntakeLineIn, o: Omit<IntakeOutcome, "filename" | "path">): void => void out.push({ filename: line.filename, path: line.path || line.filename, ...o });
+    const stored = lines.filter((l) => (l.status === "stored" || l.status === "duplicate") && l.file_id);
+    for (const l of lines) if (!stored.includes(l)) said(l, { outcome: "skipped", reason: l.status === "too_big" ? "too big to store" : `not stored (${l.status})` });
+    const roleOf = (l: IntakeLineIn): string | null =>
+      mimeMatches(lineMime(l), decl.accept) ? decl.role : ((decl.companions ?? []).find((c) => mimeMatches(lineMime(l), c.accept))?.role ?? null);
+    const kept = stored.filter((l) => roleOf(l));
+    for (const l of stored) if (!kept.includes(l)) said(l, { outcome: "skipped", reason: "kept in Files, but not a file this table keeps" });
+    const primaries = kept.filter((l) => roleOf(l) === decl.role);
+    if (!primaries.length && !opts.record) {
+      for (const l of kept) said(l, { outcome: "skipped", reason: "kept in Files: nothing in this zip makes a record here" });
+      continue;
+    }
+    try {
+      let owner: string | null = opts.record?.existingId ?? null;
+      for (const p of owner || opts.record?.link ? [] : primaries) {
+        const owners = (await platform().files.attachmentsOfFile(orgId, p.file_id!)) ?? [];
+        owner = (await destinationOwner(owners))?.source_id ?? null;
+        if (owner) break;
+      }
+      const title = opts.record?.title ?? titleFromFilename(zip);
+      let recordId = owner;
+      let fresh = false;
+      if (!recordId) {
+        const metadata: Record<string, string> = { ...values, ...(opts.record?.metadata ?? {}) };
+        const fromFolder = decl.folder_field && primaries[0] ? choiceFromPath(primaries[0].path, folderChoices) : null;
+        if (decl.folder_field && fromFolder) metadata[decl.folder_field] = fromFolder;
+        const made = await makeRecord(title, metadata, opts.record?.description);
+        if ("error" in made) {
+          for (const l of kept) said(l, { outcome: "failed", reason: made.error });
+          continue;
+        }
+        recordId = made.id;
+        fresh = !made.existing;
+      }
+      let led = false;
+      if (!kept.length) out.push({ filename: title, path: title, outcome: fresh ? "created" : "existing", record_id: recordId, title });
+      for (const l of kept) {
+        const role = roleOf(l)!;
+        const r = await platform().files.attach(orgId, { fileId: l.file_id!, source_module: k.module_name, source_type: sourceType, source_id: recordId, role });
+        const first = fresh && !led;
+        if (first) led = true;
+        said(l, first ? { outcome: "created", record_id: recordId, title } : r?.existed ? { outcome: "existing", record_id: recordId } : { outcome: "attached", record_id: recordId });
+      }
+    } catch (err) {
+      for (const l of kept) said(l, { outcome: "failed", reason: (err as Error).message });
+    }
+  }
+
+  for (const line of grouped.loose) {
     const path = line.path || line.filename;
     const said = (o: Omit<IntakeOutcome, "filename" | "path">): void => void out.push({ filename: line.filename, path, ...o });
     if ((line.status !== "stored" && line.status !== "duplicate") || !line.file_id) {
       said({ outcome: "skipped", reason: line.status === "too_big" ? "too big to store" : `not stored (${line.status})` });
       continue;
     }
-    if (!decl.accept.includes((line.mime_type ?? "").toLowerCase())) {
+    if (!mimeMatches(lineMime(line), decl.accept)) {
       said({ outcome: "skipped", reason: "kept in Files, but not a file this table makes records from" });
       continue;
     }
@@ -133,7 +237,7 @@ export async function intakeFiles(opts: {
         continue;
       }
       const owners = (await platform().files.attachmentsOfFile(orgId, line.file_id)) ?? [];
-      const owner = owners.find((a) => a.role === decl.role && a.source_module === k.module_name && a.source_type === sourceType);
+      const owner = await destinationOwner(owners);
       if (owner) {
         madeFor.set(line.file_id, owner.source_id);
         said({ outcome: "existing", record_id: owner.source_id });
@@ -143,22 +247,12 @@ export async function intakeFiles(opts: {
       const metadata: Record<string, string> = { ...values };
       const fromFolder = decl.folder_field ? choiceFromPath(line.path, folderChoices) : null;
       if (decl.folder_field && fromFolder) metadata[decl.folder_field] = fromFolder;
-      const res = await apiFetch(`${base}${k.endpoints!.create}`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${session}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ [titleField]: title, ...(Object.keys(metadata).length ? { metadata } : {}) }),
-      });
-      if (!res.ok) {
-        const err = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
-        said({ outcome: "failed", reason: err?.error?.message ?? `could not make it (HTTP ${res.status})` });
+      const made = await makeRecord(title, metadata);
+      if ("error" in made) {
+        said({ outcome: "failed", reason: made.error });
         continue;
       }
-      const made = (await res.json()) as { id?: string; item?: { id?: string } };
-      const id = made.id ?? made.item?.id;
-      if (!id) {
-        said({ outcome: "failed", reason: "made, but the table did not say which record" });
-        continue;
-      }
+      const id = made.id;
       await platform().files.attach(orgId, { fileId: line.file_id, source_module: k.module_name, source_type: sourceType, source_id: id, role: decl.role });
       madeFor.set(line.file_id, id);
       said({ outcome: "created", record_id: id, title });

@@ -8,6 +8,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, FileUp } from "lucide-react";
 import { Modal, useToast } from "@cobblr/platform-web";
 import { api, type LocationImportResponse } from "../lib/api";
+import { importCounts } from "../lib/import-counts";
 
 // Pull the column names from the CSV's header row so the "match on" picker
 // offers the actual columns (no guessing/typo'ing the id column name). Headers
@@ -45,7 +46,7 @@ export function ImportLocationsDialog({ slug, onClose }: { slug: string; onClose
     mutationFn: () => api.importLocations(slug, { csv, match_on: matchOn, dry_run: false }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["core-locations", slug] });
-      toast.success(`Imported: ${r.created ?? 0} created, ${r.updated ?? 0} updated`);
+      toast.success(`Imported: ${importCounts(r)}.`);
       onClose();
     },
     onError: (e) => setError(errorSentence(e, "Import failed")),

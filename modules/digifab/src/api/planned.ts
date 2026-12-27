@@ -3,6 +3,7 @@
 // writes are the assistant's digifab:order-planned-prints and digifab:queue-planned-print.
 import { Router } from "express";
 import { z } from "zod";
+import { platform } from "@cobblr/platform-contract";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { tenantDb, tenantContext, sessionUser } from "../db.js";
 import { asyncHandler, badBody } from "./util.js";
@@ -14,9 +15,10 @@ const viewerOf = (req: Parameters<typeof tenantContext>[0]) => ({ userId: sessio
 
 plannedRouter.get(
   "/",
-  asyncHandler(async (req, res) => {
+  // Up to five reads at once, asked beside every floor refresh: one share of the workspace's pool, as the floor has.
+  asyncHandler((req, res) => platform().db.share(tenantContext(req).org.id, async () => {
     res.json({ planned: (await plannedPrints(tenantDb(req), tenantContext(req).org.id, viewerOf(req))).items });
-  }),
+  })),
 );
 
 const Order = z.object({ task_ids: z.array(z.string().min(1).max(200)).min(1).max(500) });

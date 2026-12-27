@@ -128,7 +128,7 @@ export const catalogsApi = {
     id: string,
     body: { csv: string; schema?: CatalogSchema },
   ) =>
-    request<{ imported: number; total: number; schema_used: CatalogSchema }>(
+    request<{ imported: number; created: number; updated: number; unchanged: number; total: number; schema_used: CatalogSchema }>(
       "POST",
       `/orgs/${slug}/modules/core-catalogs/catalogs/${id}/import-csv`,
       body,
@@ -137,7 +137,7 @@ export const catalogsApi = {
    *  gunzips the CSV). One-tap import for a bundle-shipped catalog shell (e.g.
    *  Rebrickable), replacing the hand-run seeder. */
   pullCatalog: (slug: string, id: string) =>
-    request<{ imported: number; total: number; source_url: string }>(
+    request<{ imported: number; created: number; updated: number; unchanged: number; total: number; source_url: string }>(
       "POST",
       `/orgs/${slug}/modules/core-catalogs/catalogs/${id}/pull`,
       {},

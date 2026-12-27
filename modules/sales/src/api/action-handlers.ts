@@ -1,3 +1,5 @@
+import { registerUndoStartOrderWorkAction } from "./undo-start-order-work-action.js";
+import { registerStartOrderWorkAction } from "./start-order-work-action.js";
 import { readOrderEmail } from "../order-email.js";
 import { mapIntakeOrder, readIntake } from "../intake.js";
 // sales action handlers. `sales.fulfill-order` is the userInvokable + wire
@@ -27,6 +29,9 @@ interface FulfillArgs {
 export function registerSalesActionHandlers(): void {
   if (registered) return;
   registered = true;
+  registerStartOrderWorkAction();
+  registerUndoStartOrderWorkAction();
+
   platform().actions.registerHandler("sales.undo-delivery-close", async (ctx) => {
     const orderId = ctx.entity?.kind === "sales:order" ? ctx.entity.id : String(ctx.args?.order_id ?? "");
     if (!orderId) return { ok: false, error: "Choose an order to reopen" };

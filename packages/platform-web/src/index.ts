@@ -235,7 +235,7 @@ export { ConfirmProvider, useConfirm } from "./ConfirmContext";
 export { usePhotoPick, usePhotoCaptureHost, requestCapturedPhoto, photoFile, type PhotoRequest } from "./photo-capture";
 export { UnitInput } from "./UnitInput";
 export { InboxWaitingStrip } from "./InboxWaitingStrip";
-export { PersonSelect, usePersonName, useMemberName } from "./PersonSelect";
+export { ClockPersonSelect, PersonSelect, usePersonName, useMemberName } from "./PersonSelect";
 export { useUnits, type UseUnits } from "./useUnits";
 export { formatQuantity, formatUnit, resolveUnit, convertQuantity, unitLens, usedInUnit, isMeasuredUnit } from "./units";
 export { QuantityField, MEASURED_MIN, type QuantityFieldProps } from "./QuantityField";
@@ -376,7 +376,7 @@ export { useEscapeToClose } from "./useEscapeToClose";
 export { menuChoices, useMenuFocus } from "./useMenuFocus";
 export { installFocusRescue } from "./focus-rescue";
 export { QueryError } from "./QueryError";
-export { missingRequired, type RequiredLike } from "./required-fields";
+export { missingRequired, fieldDefaults, type RequiredLike } from "./required-fields";
 export type { PlatformWire, PlatformWireInput } from "./types";
 export type { AddressSuggestionsBody, FieldValuesUsedBody, UsedValueBody } from "./types";
 export { noteWorkspaceWrite, withoutDeletionToasts, subscribeWorkspaceWrite, subscribeDeletedRecord, refreshStockViews, refreshContainerCounts, carriesAContainerCount, refreshStockThresholds, carriesAStockThreshold, RECORD_HISTORY_KEY, STOCK_VIEW_KEYS, STOCK_LIST_KEYS, type WorkspaceWriteListener } from "./workspace-writes";
@@ -421,6 +421,7 @@ export { PRIMED_FOR_MS, clearPrimedReads, holdPrimedReads, primeReads, primeTick
 export { resetSharedReads, sharedRead } from "./shared-reads";
 export { ASKS_NOW_HEADER, IDEMPOTENCY_KEY, asAPersonsWrite, browserOffline, forgetWaitingWrites, keepWaitingWrite, keptByThisPage, keptWaitingWrites, keptEditedFrom, landedWrite, madeByAMutation, madeByAPerson, sendWaitingWrites, sendingFailed, sendingWaits, subscribeWaitingWrites, waitingCreates, waitingWriteCount, waitingWritesToSend, withWaitingWrites, type SendOutcome, type WaitingWrite } from "./waiting-writes";
 export { StatusRow, type StatusRowProps } from "./StatusRow";
+export { SectionHead, type SectionHeadProps } from "./SectionHead";
 export { configureProductName, productName } from "./product-name";
 export { beginWrite, isAWrite, outcomeOf, resetWriteIdentities, type WriteOutcome } from "./write-identity";
 export { isKeptOffline, KEPT_OFFLINE, KEPT_SENTENCE, networkFailureMessage, OFFLINE_SENTENCE, KEPT_SIGNED_OUT_SENTENCE } from "./network-failure";
@@ -430,5 +431,6 @@ export { forgetPhoto, keepPhoto, keptDoor, keptPhotos, lostConnection, type Kept
 export { deviceKeeper, keeperKey, keeperOwner, type KeeperOwner, OWN_ACCOUNT } from "./device-keeper";
 export { KeptPhotoNote, keptPhotoDoor, newKeptPhotoKey, useKeptPhotos, type KeptPhotoState } from "./useKeptPhoto";
 export { NearSpellings, nearSpellings } from "./NearSpellings";
-
+export { PrintFormButton, printHtmlPage } from "./PrintFormButton";
+export { ScanBox, onlyMatch, type ScanAnswer } from "./ScanBox";
 export { RecordActionItem } from "./RecordActionContributions";

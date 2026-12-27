@@ -13,6 +13,7 @@
 // token — so all the parse/tier/fan-out logic stays in core-scan, uncoupled.
 
 import { addressRefusal } from "../platform/inbound-address-refusal.js";
+import { noteIfMailRefused } from "../platform/refused-mail.js";
 import { productName } from "../platform/product-name.js";
 import { Router } from "express";
 import { sql } from "kysely";
@@ -697,6 +698,7 @@ receiptInboundRouter.post("/receipt-ingest/email", async (req, res, next) => {
       return;
     }
     const out = await ingestReceiptEmail(parsed.data);
+    noteIfMailRefused(out);
     res.status(out.status).json(out.body);
   } catch (err) {
     next(err);

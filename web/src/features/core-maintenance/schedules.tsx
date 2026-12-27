@@ -224,6 +224,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
                   {lastDone(s) ? ` · ${lastDone(s)}` : ""}
                 </div>
                 <div className={`text-xs ${STATE_STYLE[s.due.state]}`}>{s.due.reason}</div>
+                {s.needs_attention && <div className="text-xs font-medium text-ember-700 dark:text-ember-300">Needs attention: {s.needs_attention}</div>}
                 {s.occurrence && s.due.state === "overdue" && <ReminderControls occurrence={s.occurrence} refresh={refresh} />}
               </div>
               <button

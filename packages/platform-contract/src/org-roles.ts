@@ -34,7 +34,7 @@
  * super-admin could not create one), and the user manual listed four roles while
  * the app offered five. Adding a role meant finding all 49; nobody did, twice.
  */
-export const ORG_ROLES = ["owner", "admin", "editor", "operator", "member", "guest"] as const;
+export const ORG_ROLES = ["owner", "admin", "editor", "operator", "member", "viewer", "guest"] as const;
 
 /** The roles a person can hold in a workspace. Derived, never retyped. */
 export type OrgRoleName = (typeof ORG_ROLES)[number];
@@ -45,7 +45,7 @@ export type OrgRoleName = (typeof ORG_ROLES)[number];
  * Owner is missing on purpose: ownership is transferred to an existing member,
  * not handed to a stranger through a link.
  */
-export const INVITABLE_ORG_ROLES = ["admin", "editor", "operator", "member", "guest"] as const;
+export const INVITABLE_ORG_ROLES = ["admin", "editor", "operator", "member", "viewer", "guest"] as const;
 export type InvitableOrgRole = (typeof INVITABLE_ORG_ROLES)[number];
 
 /**
@@ -64,6 +64,7 @@ export const ORG_ROLE_BLURB: Record<OrgRoleName, string> = {
     "Runs the machines. Everything a member does, plus starting, sending, pausing, resuming, stopping and framing jobs, confirming stock at a station and recording how a job came out; cannot set up machines, connections or stations.",
   member:
     "Does the day-to-day work. Sees the whole workspace, scans and files, and adds records where its modules allow; no say over people or settings, and cannot install or configure.",
+  viewer: "Sees the shop and changes nothing. Money and personal details are hidden unless the owner opens them.",
   guest: "Along for the ride. Reads what the workspace shares.",
 };
 
@@ -79,6 +80,7 @@ export const ORG_ROLE_BLURB: Record<OrgRoleName, string> = {
  */
 export const ORG_ROLE_RANK: Record<OrgRoleName, number> = {
   guest: 0,
+  viewer: 0,
   member: 1,
   // A member who runs the machines: the same rank, so every member gate is
   // theirs and no admin gate is; what they add is the capabilities modules

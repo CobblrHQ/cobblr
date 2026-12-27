@@ -8,7 +8,7 @@
 
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { XLSX } from "@cobblr/platform-contract/spreadsheet";
+import { XLSX } from "@cobblr/spreadsheet";
 
 type Row = Array<string | number | boolean | Date | null>;
 

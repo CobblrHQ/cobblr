@@ -15,7 +15,7 @@
 
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { roundMoneyAmount } from "@cobblr/platform-contract/money";
+import { notCountedWords, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { SalesDB } from "./db.js";
 import { withOrderLock } from "./order-lock.js";
 import { orderHappened } from "./history.js";
@@ -62,7 +62,11 @@ export async function recordPayment(db: Kysely<SalesDB>, orgId: string, userId: 
     if (order.status === "cancelled") return { ok: false, code: "cancelled", message: "This order is cancelled, so nothing can be paid on it." };
     const amount = Number(input.amount);
     if (!Number.isFinite(amount) || !(roundMoneyAmount(amount, before.currency) > 0)) return { ok: false, code: "not_an_amount", message: "Say how much was paid." };
-    if (amount > before.owed + 1e-9) return { ok: false, code: "too_much", message: before.owed > 0 ? `That is more than is owed: ${before.owed} is still to pay.` : "Nothing is owed on this order." };
+    if (amount > before.owed + 1e-9) {
+      const said = before.owed > 0 ? `That is more than is owed: ${before.owed} is still to pay.` : "Nothing is owed on this order.";
+      const left = before.impossible_lines > 0 ? ` ${notCountedWords(before.impossible_lines)}. Correct ${before.impossible_lines === 1 ? "it" : "them"} first.` : "";
+      return { ok: false, code: "too_much", message: said + left };
+    }
     const paid_on = input.paid_on?.trim() || today;
     if (!isSaleDay(paid_on)) return { ok: false, code: "not_a_day", message: "That is not a day on the calendar." };
     if (paid_on > dayAfter(today)) return { ok: false, code: "not_a_day", message: "That day has not come yet, and this records what was received." };

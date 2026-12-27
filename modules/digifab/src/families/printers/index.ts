@@ -20,7 +20,12 @@ import { registerSlotQuestionActions } from "./slot-question-actions.js";
 import { noteFirmwareExtrusion } from "./firmware-extrusion.js";
 import { registerMakeRecovery } from "./make-recovery.js";
 import { registerPrintThis } from "./print-this.js";
+import { registerModelReader } from "../../library/model-reader.js";
+import { registerKeepModel } from "../../api/keep-model-action.js";
+import { registerModelShopping } from "../../api/model-shopping-action.js";
 import { printing } from "./printing.js";
+import { slicerHostRouter } from "./api/slicer-host.js";
+import { registerSlicerSetupAction, slicerSetupRouter } from "./api/slicer-setup.js";
 import { bambuLanCameras, readBambuLanAccess, removeBambuLanAccess, writeBambuLanAccess, writeCameraAccess } from "./api/bambu-lan-access.js";
 import { bambuLanDriverFor } from "./bambu/bambu-lan.js";
 import { failureRouter } from "./api/failure.js";
@@ -84,6 +89,9 @@ export const printersFamily: DigifabFamily = {
     { path: "/printing-profiles", router: printingProfilesRouter },
     // spools loaded on a printer, by slot
     { path: "/loaded", router: loadedRouter },
+    // a slicer sends files here as to an OctoPrint server (#10068), and the card that says how
+    { path: "/slicer-host", router: slicerHostRouter },
+    { path: "/slicer-setup", router: slicerSetupRouter },
     // a printer's latest kept picture, for a program
     { path: "/fleet", router: printerPicturesRouter },
   ],
@@ -118,7 +126,11 @@ export const printersFamily: DigifabFamily = {
     registerDetectorServices(); // the in-process print checks as inspect.print built-ins
     registerDetectorAdapters(); // PrintGuard, Obico, a LAN box: adapters on a person's connection
     registerPickPrinter(); // digifab:pick-printer (Services §14.3)
+    registerSlicerSetupAction(); // digifab:slicer-setup
     registerPrintThis(); // digifab:print-this, and the slice's completion into the one yes
+    registerModelReader(); // a 3MF that lands on a model record credits it, covers it and keeps what it needs
+    registerKeepModel(); // digifab:keep-model
+    registerModelShopping(); // digifab:model-shopping
   },
   onBoot() {
     // One-shot heal: detectors onto adapter connections (see

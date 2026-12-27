@@ -12,6 +12,7 @@ import { listEntries } from "../modules/registry.js";
 
 /** What the kernel itself lets an app read: the workspace's activity and what needs its owner. */
 export const KERNEL_APP_SOURCES: readonly AppSourceDecl[] = [
+  { id: "people", label: "People roster", description: "The same stable people ids for assigning work and clocking in: account sign-in, clock-only, departed and disabled status with eligibility. No second worker list.", route: "/people", method: "people" },
   {
     id: "activity",
     label: "Activity feed",

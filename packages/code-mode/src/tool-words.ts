@@ -22,3 +22,16 @@ export const RUN_DESCRIPTION =
 export const TYPES_DESCRIPTION =
   "TypeScript declarations, with doc comments, for what a cobblr_run script can call: one module's tools, or one record kind's fields. With no argument, the index of modules and kinds. Ask for one part.";
 
+export interface CodeModeToolWords {
+  name: "cobblr_run" | "cobblr_types";
+  title: string;
+  description: string;
+  params: z.ZodRawShape;
+}
+
+/** Code mode's tools, as both servers offer them. What each one does is in
+ *  tools.ts, which cannot leave one of these out or add one of its own. */
+export const CODE_MODE_TOOL_WORDS: readonly CodeModeToolWords[] = [
+  { name: "cobblr_run", title: "Run a read-only script", description: RUN_DESCRIPTION, params: RUN_PARAMS },
+  { name: "cobblr_types", title: "Describe what a script can call", description: TYPES_DESCRIPTION, params: TYPES_PARAMS },
+];

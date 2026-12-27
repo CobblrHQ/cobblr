@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/api",
-  "version": "0.0.3",
+  "version": "0.0.7",
   "private": true,
   "type": "module",
   "main": "dist/index.js",
@@ -46,6 +46,7 @@
     "zod": "^3.24.1"
   },
   "devDependencies": {
+    "@cobblr/spreadsheet": "workspace:*",
     "@types/archiver": "^8.0.0",
     "@types/bcrypt": "^5.0.2",
     "@types/compression": "^1.7.5",

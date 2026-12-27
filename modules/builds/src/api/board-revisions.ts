@@ -11,6 +11,7 @@ import { asyncHandler } from "./util.js";
 export interface BoardRevision extends BoardFiles {
   project_id: string; project_kind: string; revision: string; package_kind: string; blank_kind: string; stencil_kind: string;
   placed_kind?: string; tested_kind?: string;
+  stock_intents?: Partial<Record<"blank" | "stencil", { targetKind: string; fields: Record<string, unknown>; source: string; style?: "framed" | "frameless"; partId?: string }>>;
   fingerprint: string; blank_part_id?: string; stencil_id?: string; stencil_style?: "framed" | "frameless";
 }
 const Project = z.object({ project_id: z.string().uuid(), project_kind: z.string().min(3).max(120) });
@@ -57,36 +58,36 @@ async function check(ctx: ActionInvokeContext, args: z.infer<typeof Check>) {
   return checkBoardStock(spec.bom, args.boards, await readBoardStock(ctx, spec));
 }
 async function stockRecord(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: string, kind: "blank" | "stencil", style?: "framed" | "frameless", partId?: string) {
-  return db.transaction().execute(async trx => {
-    const build = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
-    const spec = specOf(build.metadata);
-    if (!spec) throw new ActionRefusal("Choose a board revision.");
+  return platform().exclusive.serial(`builds:revision-stock:${ctx.orgId}:${id}:${kind}`, async () => {
+    const { build, spec } = await revision(db, id);
     const field = kind === "blank" ? "blank_part_id" : "stencil_id";
     const targetKind = kind === "blank" ? spec.blank_kind : spec.stencil_kind;
-    // A record deleted since it was linked is no link: holding on to its id answered
-    // Linked for ever, and paste went on asking for a stencil to be linked.
-    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
-    if (spec[field] && await platform().entities.lookup(ctx.orgId, targetKind, spec[field]!, { userId: ctx.userId ?? undefined })) {
+    if (spec[field]) {
       if (partId && spec[field] !== partId || style && spec.stencil_style !== style) throw new ActionRefusal("This revision already has a different stencil. Make a new revision for the change.");
-      return spec[field]!;
+      if (await platform().entities.lookup(ctx.orgId, targetKind, spec[field]!, { userId: ctx.userId ?? undefined })) return spec[field]!;
     }
     const stockKind = await platform().entities.resolveKind(ctx.orgId, targetKind);
     if (!stockKind.instance) throw new ActionRefusal("Choose a named stock collection for this board revision.");
     const writer = await platform().entities.getWriter(ctx.orgId, targetKind);
-    if (!writer) throw new ActionRefusal("Install the board stock collection first.");
-    const sourceKey = `${id}:${kind}`;
-    let stockId = partId;
-    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
-    if (stockId && !await platform().entities.lookup(ctx.orgId, targetKind, stockId, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Choose stock from this revision's stencil collection.");
-    stockId ??= await writer.findByKey?.(ctx.orgId, { field: "board_revision_source", metadata: true }, sourceKey) ?? undefined;
-    // SECOND-CONNECTION: KNOWN: stock creation needs a durable source-key intent and writer deduplication before linking the locked revision.
-    if (stockId && !await platform().entities.lookup(ctx.orgId, targetKind, stockId, { userId: ctx.userId ?? undefined })) stockId = undefined;
-    stockId ??= await writer.create(ctx.orgId, { instance: stockKind.instance, name: `${build.name}, ${kind === "blank" ? "blank" : `${style} stencil`}`, qty: 0, unit: "each", metadata: { board_revision_source: sourceKey, board_revision_id: id, stage: kind, ...(style ? { stencil_style: style } : {}) } });
-    const next = { ...spec, [field]: stockId, ...(style ? { stencil_style: style } : {}) };
-    await trx.updateTable("builds_builds").set({ metadata: platform().db.mergeJsonb("metadata", { assembly: next }), updated_at: new Date() } as never).where("id", "=", id).execute();
-    return stockId;
+    if (!writer?.createKeyed) throw new ActionRefusal("This stock collection cannot recover board preparation safely.");
+    if (partId && !await platform().entities.lookup(ctx.orgId, targetKind, partId, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Choose stock from this revision's stencil collection.");
+    const source = spec[field] ? `${id}:${kind}:replace:${spec[field]}` : `${id}:${kind}`;
+    const intended = { targetKind, source, ...(partId ? { partId } : {}), ...(style ? { style } : {}), fields: { instance: stockKind.instance, name: `${build.name}, ${kind === "blank" ? "blank" : `${style} stencil`}`, qty: 0, unit: "each", metadata: { board_revision_source: source, board_revision_id: id, stage: kind, ...(style ? { stencil_style: style } : {}) } } };
+    await db.transaction().execute(async trx => {
+      const locked = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+      const current = specOf(locked.metadata)!;
+      const old = current.stock_intents?.[kind];
+      if (old && old.source === source) {
+        if (old.partId !== partId || old.style !== style || old.targetKind !== targetKind) throw new ActionRefusal("Recover this revision's original stock preparation first.");
+        return old;
+      }
+      await trx.updateTable("builds_builds").set({ metadata: platform().db.mergeJsonb("metadata", { assembly: { ...current, stock_intents: { ...current.stock_intents, [kind]: intended } } }), updated_at: new Date() } as never).where("id", "=", id).execute();
+      return intended;
+    });
+    return (await deliverBoardStock(ctx, db, id, kind))!;
   });
 }
+
 async function boardProject(ctx: Pick<ActionInvokeContext, "orgId" | "userId">, args: z.infer<typeof Project>) {
     const { config } = await projectView(ctx, args);
     if (!config) return { enabled: false, revisions: [] };
@@ -167,3 +168,23 @@ boardRevisionsRouter.get("/board-revisions/:id", asyncHandler(async (req, res) =
 boardRevisionsRouter.get("/board-project", asyncHandler(async (req, res) => {
   res.json(await boardProject({ orgId: tenantContext(req).org.id, userId: sessionUser(req)?.id ?? null }, Project.parse(req.query)));
 }));
+
+export async function deliverBoardStock(ctx: Pick<ActionInvokeContext, "orgId" | "userId">, db: Kysely<BuildsDB>, id: string, kind: "blank" | "stencil"): Promise<string | undefined> {
+  const { spec } = await revision(db, id);
+  const intent = spec.stock_intents?.[kind];
+  if (!intent) return spec[kind === "blank" ? "blank_part_id" : "stencil_id"];
+  const field = kind === "blank" ? "blank_part_id" : "stencil_id";
+  const writer = await platform().entities.getWriter(ctx.orgId, intent.targetKind);
+  if (!writer?.createKeyed) throw new ActionRefusal("This stock collection cannot recover board preparation safely.");
+  if (intent.partId && !await platform().entities.lookup(ctx.orgId, intent.targetKind, intent.partId)) throw new ActionRefusal("The chosen stencil was deleted. Restore it before retrying.");
+    const stockId = intent.partId ?? await writer.createKeyed(ctx.orgId, { field: "board_revision_source", metadata: true }, intent.source, intent.fields);
+    await db.transaction().execute(async trx => {
+      const locked = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+      const current = specOf(locked.metadata)!;
+      const stock_intents = { ...current.stock_intents };
+      delete stock_intents[kind];
+      const next = { ...current, stock_intents, [field]: stockId, ...(intent.style ? { stencil_style: intent.style } : {}) };
+      await trx.updateTable("builds_builds").set({ metadata: platform().db.mergeJsonb("metadata", { assembly: next }), updated_at: new Date() } as never).where("id", "=", id).execute();
+    });
+    return stockId;
+}

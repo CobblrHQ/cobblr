@@ -36,6 +36,8 @@ export interface IntakeLine {
    *  ([] at the top level), from the server, which knows a folder a zip
    *  made a moment ago when the page's own folder list does not. */
   existing_folder?: string[];
+  /** The zip this file came out of, so a table can keep one zip as one record. */
+  zip?: string;
 }
 
 export interface FileIntakeOptions {
@@ -154,7 +156,7 @@ export function useFileIntake(opts: FileIntakeOptions) {
             lines.push({ path: z.name, filename: z.name, status: "failed", reason: (await uploadErrorOf(res, z)).message });
             continue;
           }
-          lines.push(...((await res.json()) as { lines: IntakeLine[] }).lines);
+          lines.push(...((await res.json()) as { lines: IntakeLine[] }).lines.map((l) => ({ ...l, zip: z.name })));
         } catch (err) {
           lines.push({ path: z.name, filename: z.name, status: "failed", reason: errorSentence(err) });
         }

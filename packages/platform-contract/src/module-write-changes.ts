@@ -603,6 +603,8 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /makes/:x/print/start",
       "POST /makes/:x/steps/:x",
       "POST /makes/print-this",
+      "POST /models/:x/shopping",
+      "POST /models/keep",
       "POST /planned/queue",
       "POST /pools",
       "POST /pools/:x/members",
@@ -625,6 +627,8 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "PUT /stations/sheets/material",
     ],
     workspace: [
+      "POST /slicer-host/:x/api/files/local",
+      "POST /slicer-host/:x/api/login",
       "DELETE /connections/:x",
       "DELETE /drivers/:x",
       "DELETE /embroidery/machines/:x/stations/:x",
@@ -864,12 +868,15 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /orders/:x/reinstate",
       "POST /orders/:x/returns",
       "POST /orders/:x/ship",
+      "POST /orders/:x/start-work",
       "POST /orders/:x/undo-delivery-close",
+      "POST /orders/:x/undo-start-work",
     ],
     workspace: [
       "PUT /follow-parcels",
       "PUT /follow-parcels/close-delivered",
       "PUT /intake",
+      "POST /intake/held/set-aside",
     ],
   },
   "tracking": {

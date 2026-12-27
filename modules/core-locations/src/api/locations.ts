@@ -24,15 +24,19 @@ export const locationsRouter = Router({ mergeParams: true });
 /** The ids of one parent's children, in the order they should appear.
  *  Shared with the core-locations:reorder ACTION so a person dragging in the
  *  tree and the assistant reordering by name mean exactly the same thing. */
-export const ReorderIds = z.array(z.string().uuid()).min(1).max(2000);
+export const ReorderIds = z.array(z.string().uuid()).min(1).max(2000).refine((ids) => new Set(ids).size === ids.length, "A place can only be in the order once.");
 
 /** Write a sibling group's display order: each id's `position` becomes its
- *  index. Only touches the rows named. */
+ *  index. Only touches the rows named. Returns the ids that are no place here, if
+ *  any, and writes nothing then. */
 export async function applyOrder(
   db: ReturnType<typeof tenantDb>,
   ids: string[],
-): Promise<void> {
-  await db.transaction().execute(async (trx) => {
+): Promise<string[]> {
+  return db.transaction().execute(async (trx) => {
+    const here = new Set((await trx.selectFrom("core_locations_locations").select("id").where("id", "in", ids).forUpdate().execute()).map((r) => r.id));
+    const stray = ids.filter((id) => !here.has(id));
+    if (stray.length > 0) return stray;
     for (let i = 0; i < ids.length; i++) {
       await trx
         .updateTable("core_locations_locations")
@@ -40,6 +44,7 @@ export async function applyOrder(
         .where("id", "=", ids[i]!)
         .execute();
     }
+    return [];
   });
 }
 
@@ -117,7 +122,11 @@ locationsRouter.post(
     if (!(await requireCapability(req, res, "core-locations:reorder"))) return;
     const parsed = z.object({ ids: ReorderIds }).safeParse(req.body);
     if (!parsed.success) return void badBody(res, parsed.error);
-    await applyOrder(tenantDb(req), parsed.data.ids);
+    const stray = await applyOrder(tenantDb(req), parsed.data.ids);
+    if (stray.length > 0) {
+      res.status(400).json({ error: { code: "unknown_location", message: `Nothing was reordered: no place here has the id ${stray.join(", ")}. Reload and try again.`, details: { stray } } });
+      return;
+    }
     res.json({ ok: true });
   }),
 );

@@ -149,7 +149,7 @@ stationsRouter.get("/:connectionId/:deviceId", asyncHandler(async (req, res) => 
   const stockModule = stockKind.split(":")[0];
   const inventories = (await platform().instances.list(orgId)).filter(i => i.module_name === stockModule);
   const kinds = [...new Set(["inventory:part", ...inventories.map(i => i.is_default ? "inventory:part" : `${i.instance_name}:item`)])];
-  const lists = await Promise.all(kinds.map(kind => platform().entities.list(orgId, kind, { q: typeof req.query.q === "string" ? req.query.q : undefined, limit: 100 })));
+  const lists = await platform().db.fanOut(orgId, kinds, (kind) => platform().entities.list(orgId, kind, { q: typeof req.query.q === "string" ? req.query.q : undefined, limit: 100 }));
   const sheets = { items: lists.flatMap(l => l.items) };
   res.json({ kind, screen_kind, job, library: library ?? null, attention: attention ?? null, sheets: sheets.items.filter(s => !s.retired && Number(s.fields.qty ?? 0) > 0).map(s => ({ id: s.id, name: s.title, material: materialFromFields(s.fields) })) });
 }));

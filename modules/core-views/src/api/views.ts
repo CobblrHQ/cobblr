@@ -90,6 +90,14 @@ export function readerOf(req: Request) {
   return { userId: sessionUser(req)?.id ?? null, role: tenantContext(req).role };
 }
 
+/** A view of a kind that isn't here saves fine and then shows nothing, found
+ *  only when somebody opens it. Answers for the caller when it is refused. */
+async function refusedUnknownKind(res: Response, orgId: string, kind: string): Promise<boolean> {
+  if (await platform().entities.kindIsHere(orgId, kind)) return false;
+  res.status(400).json({ error: { code: "unknown_kind", message: `There is no kind of record called "${kind}" here to build a view of.` } });
+  return true;
+}
+
 function notFound(res: Response): void {
   res.status(404).json({ error: { code: "not_found", message: "view not found" } });
 }
@@ -104,6 +112,7 @@ viewsRouter.post(
     const db = tenantDb(req);
     const ctx = tenantContext(req);
     const session = sessionUser(req);
+    if (await refusedUnknownKind(res, ctx.org.id, parsed.data.entity_kind)) return;
 
     const row = await db
       .insertInto("core_views_views")
@@ -186,7 +195,7 @@ viewsRouter.patch(
     const userId = sessionUser(req)?.id ?? null;
     const current = await db
       .selectFrom("core_views_views")
-      .select(["id", "owner_user_id"])
+      .select(["id", "owner_user_id", "entity_kind"])
       .where("id", "=", id)
       .where(visibleTo(readerOf(req)))
       .executeTakeFirst();
@@ -199,6 +208,11 @@ viewsRouter.patch(
       });
       return;
     }
+
+    // Only a change of kind is asked about: a stored view of a kind that has
+    // since gone can still be renamed or unpinned.
+    const kind = parsed.data.entity_kind;
+    if (kind !== undefined && kind !== current.entity_kind && (await refusedUnknownKind(res, ctx.org.id, kind))) return;
 
     const patch: Record<string, unknown> = { updated_at: new Date() };
     if (parsed.data.entity_kind !== undefined) patch.entity_kind = parsed.data.entity_kind;

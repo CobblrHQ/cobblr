@@ -1,3 +1,4 @@
+import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 import { withProjectTasks, withTaskDeletion } from "./delete-project.js";
 // /tasks — full CRUD + the dependency sub-collection + a
 // "what's next" picker. Status transitions go through PATCH so
@@ -106,6 +107,14 @@ tasksRouter.get("/dashboard", asyncHandler(async (req, res) => {
 tasksRouter.get(
   "/",
   asyncHandler(async (req, res) => {
+    if (tenantContext(req).role === "viewer") {
+      const page = readListPage(req.query);
+      const rows = await tenantDb(req).selectFrom("projects_tasks").select(["id", "title", "status", "priority", "due_date"])
+        .select(sql<string>`count(*) over()`.as(TOTAL_COLUMN)).orderBy("order_within").orderBy("created_at", "desc").orderBy("id")
+        .limit(page.limit).offset(page.offset).execute();
+      res.json(pagedAnswer(rows, page));
+      return;
+    }
     // An unknown name (`offset`, a typo) is refused with its name, never
     // dropped: page 2 asked by a parameter nobody reads is page 1 again.
     const parsed = ListQuery.safeParse(req.query);
@@ -189,7 +198,7 @@ tasksRouter.post(
     const db = tenantDb(req);
     const stray = await writeTaskOrder(db, parsed.data.project_id, parsed.data.ids);
     if (stray.length > 0) {
-      res.status(400).json({ error: { code: "not_in_project", message: "Every task in the order must belong to that project.", details: { stray } } });
+      res.status(400).json({ error: { code: "not_in_project", message: `Nothing was reordered: that project has no task with the id ${stray.join(", ")}. Every task in the order must belong to it.`, details: { stray } } });
       return;
     }
     res.json({ ok: true });

@@ -10,8 +10,9 @@
 // count is where that correction belongs, and the server refuses it too
 // (line-edit.ts).
 
-import { errorSentence } from "@cobblr/platform-web";
-import { useState, type FormEvent } from "react";
+import { randomId } from "@cobblr/platform-contract/random-id";
+import { errorSentence, ScanBox, onlyMatch } from "@cobblr/platform-web";
+import { useState, type FormEvent, useRef } from "react";
 import { parcelWords } from "../features/purchases/parcelWords";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Trash2, ArrowUpRight } from "lucide-react";
@@ -46,6 +47,7 @@ export function lineCountSettled(order: Pick<Order, "add_to_stock">, item: Pick<
 export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
   const qc = useQueryClient();
   const toast = useToast();
+  const confirmScan = useConfirm();
   const [open, setOpen] = useState(false);
   const [partId, setPartId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
@@ -55,6 +57,18 @@ export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
   const [unitCost, setUnitCost] = useState<number | null>(null);
   const [addToStock, setAddToStock] = useState(order.add_to_stock !== false);
   const arrived = order.status === "arrived";
+
+  const formRef = useRef<HTMLFormElement>(null);
+  async function takeCode(code: string) {
+    const found = (await api.listEntities(slug, "inventory:part", code)).items;
+    let match = onlyMatch(found, code);
+    if (!match && found.length === 1 && await confirmScan({ title: `Add ${found[0]!.title}?`, message: "This search result has no exact identifier match.", confirmLabel: "Add item" })) match = found[0]!;
+    if (!match) return { ok: false, message: found.length ? `${code}: several items match. Pick one below.` : `${code}: nothing you keep has that. Type it below to add it as text.` };
+    await api.addOrderItem(slug, order.id, { part_id: match.id, description: match.title, qty: 1, unit_cost: null, metadata: { currency }, ...(arrived ? { add_to_stock: addToStock } : {}) });
+    void qc.invalidateQueries({ queryKey: orderKey(slug, order.id) });
+    void qc.invalidateQueries({ queryKey: ["orders", slug] });
+    return { ok: true, message: `Added 1 × ${match.title}. Its cost is not set.` };
+  }
 
   const add = useMutation({
     mutationFn: () =>
@@ -73,7 +87,9 @@ export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
       setDescription("");
       setQty("1");
       setUnitCost(null);
-      setOpen(false);
+      // Still open, with the cursor back at the top: the next line is typed
+      // without reaching for the mouse. Escape closes it.
+      formRef.current?.querySelector<HTMLInputElement>("[data-first] input, input[data-first]")?.focus();
       toast.success(arrived && addToStock && partId ? "Line added, and its stock with it." : "Line added.");
     },
     onError: (e: unknown) => toast.error(errorSentence(e, "Couldn't add the line.")),
@@ -94,14 +110,16 @@ export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
     );
   }
   return (
-    <form onSubmit={submit} className="mt-2 rounded-lg border border-line dark:border-slate-700 p-3 space-y-2" aria-label="Add a line">
+    <div className="space-y-2">
+    <div className="mt-2"><ScanBox autoFocus label="Scan a code, or type a name and press Enter" onCode={takeCode} /></div>
+    <form ref={formRef} onSubmit={submit} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.stopPropagation(); e.preventDefault(); setOpen(false); } }} className="mt-2 rounded-lg border border-line dark:border-slate-700 p-3 space-y-2" aria-label="Add a line">
       <label className="block">
         <span className="block text-xs text-muted mb-1">Item you keep (optional)</span>
         <RelationSelect refKind="inventory:part" label="Part" value={partId} onChange={setPartId} className="w-full" />
       </label>
       <label className="block">
         <span className="block text-xs text-muted mb-1">What it is</span>
-        <input value={description} onChange={(e) => setDescription(e.target.value)} className="input" placeholder="Wood screws, 4 x 40 mm" />
+        <input data-first value={description} onChange={(e) => setDescription(e.target.value)} className="input" placeholder="Wood screws, 4 x 40 mm" />
       </label>
       <div className="grid grid-cols-2 gap-2">
         <label className="block">
@@ -124,6 +142,7 @@ export function AddOrderLine({ slug, order }: { slug: string; order: Order }) {
         </button>
       </div>
     </form>
+    </div>
   );
 }
 
@@ -440,4 +459,46 @@ export function OrderLineControls({ slug, order, item, onStartReturn }: { slug: 
       </div>
     </form>
   );
+}
+
+/** Receiving without the mouse: each code read counts one unit of the line it
+ *  belongs to. A line counted in full is received. */
+export function ScanToReceive({ slug, order, items }: { slug: string; order: Order; items: OrderItem[] }) {
+  const qc = useQueryClient();
+  // What this box has counted since the order was last read: two scans can
+  // arrive before the page has the first one's answer.
+  const counted = useRef(new Map<string, number>());
+  const inHand = (i: OrderItem) => Math.max(counted.current.get(i.id) ?? 0, i.received_at ? Number(i.qty) : Number(i.received_qty ?? 0));
+
+  async function takeCode(code: string) {
+    const wanted = code.trim().toLowerCase();
+    const open = items.filter((i) => inHand(i) < Number(i.qty));
+    const matches: OrderItem[] = [];
+    for (const item of open) {
+      if (item.part_id) {
+        // A part deleted since it was ordered matches nothing; the other
+        // lines still can.
+        const part = await api.lookupEntity(slug, "inventory:part", item.part_id).catch((e: unknown) => {
+          // 404-is: a-state: the part was deleted after it was ordered
+          if ((e as { status?: number }).status === 404) return null;
+          throw e;
+        });
+        if (!part) continue;
+        const fields = (part.fields ?? {}) as Record<string, unknown>;
+        const values = [part.id, fields.record_number, fields.barcode, fields.sku];
+        if (values.some((v) => typeof v === "string" && v.trim().toLowerCase() === wanted)) matches.push(item);
+      }
+    }
+    if (matches.length > 1) return { ok: false, message: `${code}: several lines match. Choose the line on the order.` };
+    const line = matches[0];
+    if (!line) return { ok: false, message: `${code}: no line still to come on this order has that.` };
+    const answer = await api.receiveLineUnits(slug, order.id, line.id, randomId());
+    counted.current.set(line.id, answer.received);
+    void qc.invalidateQueries({ queryKey: orderKey(slug, order.id) });
+    void qc.invalidateQueries({ queryKey: ["orders", slug] });
+    return { ok: true, message: `${line.description ?? code}: ${answer.received} of ${answer.qty} in hand.` };
+  }
+
+  if (order.status === "cancelled" || !items.some((i) => !i.received_at)) return null;
+  return <ScanBox label="Scan to receive" onCode={takeCode} />;
 }

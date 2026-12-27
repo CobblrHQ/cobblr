@@ -8,7 +8,11 @@
 
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { relativeTime } from "@cobblr/platform-web";
+import { BUILTIN_UNITS } from "@cobblr/platform-contract/unit-figure";
+import { dayLabel } from "@cobblr/platform-contract/day";
+import { relativeTime, formatQuantity } from "@cobblr/platform-web";
+import { viewerMayReadSource } from "@cobblr/platform-contract/viewer-reads";
+import { useCapabilitiesFor } from "../lib/can";
 import { bindAppSource } from "@cobblr/platform-contract/app-sources";
 import { api, ApiError, getToken, type AppTheme } from "../lib/api";
 import { cardStyle, mutedStyle, textStyle, accentStyle } from "../lib/appTheme";
@@ -24,28 +28,33 @@ type Options = Record<string, string | number | boolean> | undefined;
 
 /** One declared source, read as the viewer: its shaped answer, or the sentence that says why not. */
 export function useAppSource<T>(slug: string, sourceName: string, options: Options, live = false) {
+  const caps = useCapabilitiesFor(slug);
+  const viewer = caps?.role === "viewer";
   const listing = useQuery({ queryKey: ["app-sources", slug], queryFn: () => api.listAppSources(slug), enabled: !!slug, staleTime: 60_000 });
   const source = listing.data?.items.find((s) => s.source === sourceName) ?? null;
   const args = options ?? {};
   const bound = source ? bindAppSource(source, args) : null;
-  const target = bound && bound.ok ? `${bound.path}${bound.query}` : null;
+  const permitted = bound?.ok && source?.enabled && (!viewer || viewerMayReadSource(source ?? undefined, args));
+  const target = permitted && bound?.ok ? `${bound.path}${bound.query}` : null;
   const read = useQuery({
     queryKey: ["app-source", slug, sourceName, target, JSON.stringify(args)],
     queryFn: async (): Promise<T> => shapeSource(source!.block?.renderer, await api.readAppSource(slug, target!), args) as T,
     enabled: !!target,
-    refetchInterval: live ? REFRESH_MS : false,
+    refetchInterval: viewer ? 30_000 : live ? REFRESH_MS : false,
     retry: false,
   });
+  const denied = read.error instanceof ApiError && [401, 403].includes(read.error.status);
   let refusal: SourceRefusal | null = null;
   const label = source?.label ?? sourceName;
-  if (listing.isError) refusal = { kind: "unavailable", message: "The list of what an app can show could not be read just now." };
+  if (listing.isError && !listing.data) refusal = { kind: "unavailable", message: "The list of what an app can show could not be read just now." };
   else if (listing.isSuccess && !source) refusal = { kind: "unavailable", message: `This block shows "${sourceName}", which this workspace does not offer.` };
   else if (bound && !bound.ok) refusal = { kind: "unavailable", message: `This block needs ${bound.error}.` };
-  else if (read.isError) {
+  else if (viewer && source && !permitted) refusal = { kind: "unavailable", message: "This block is not available to a shop viewer." };
+  else if (read.isError && (!read.data || denied)) {
     const e = read.error;
     refusal = e instanceof ApiError ? sourceRefusal(label, e.status, { error: { code: e.code, message: e.message } }) : sourceRefusal(label, 0, null);
   } else if (source && !source.enabled) refusal = { kind: "not-on", message: `${label} is not turned on in this workspace.` };
-  return { source, listing: listing.data?.items ?? [], data: read.data as T | undefined, loading: listing.isLoading || read.isLoading, refusal };
+  return { source, listing: listing.data?.items ?? [], data: denied ? undefined : read.data as T | undefined, loading: listing.isLoading || read.isLoading, refreshError: ((read.isError && !!read.data) || (listing.isError && !!listing.data)) && !denied, refusal };
 }
 
 function Refused({ refusal, theme }: { refusal: SourceRefusal; theme?: AppTheme | null }) {
@@ -68,9 +77,14 @@ function Frame({ title, theme, children }: { title?: string; theme?: AppTheme | 
 /** What a source block draws: a printer farm, history, a feed or a needs-you list, by the renderer the source names. */
 export function SourceBlock({ slug, source, title, options, theme }: { slug: string; source: string; title?: string; options?: Options; theme?: AppTheme | null }) {
   const listing = useQuery({ queryKey: ["app-sources", slug], queryFn: () => api.listAppSources(slug), enabled: !!slug, staleTime: 60_000 });
+  const caps = useCapabilitiesFor(slug);
+  const viewer = caps?.role === "viewer";
+  const declared = listing.data?.items.find(s => s.source === source);
+  if (viewer && listing.isSuccess && !viewerMayReadSource(declared, options)) return <p>This block is not available to a shop viewer.</p>;
   const renderer = listing.data?.items.find((s) => s.source === source)?.block?.renderer;
   const heading = title ?? listing.data?.items.find((s) => s.source === source)?.block?.label;
   switch (renderer) {
+    case "material-outlook": return <MaterialOutlookBlock slug={slug} source={source} title={heading} options={options} theme={theme} />;
     case "farm": return <FarmBlock slug={slug} source={source} title={heading} options={options} theme={theme} />;
     case "history": return <HistoryBlock slug={slug} source={source} title={heading} options={options} theme={theme} />;
     case "activity": return <ActivityBlock slug={slug} source={source} title={heading} options={options} theme={theme} />;
@@ -173,12 +187,13 @@ function FarmBlock({ slug, source, title, options, theme }: BlockProps) {
   const printers = (floor.data?.printers ?? []).filter((p) => !only || p.connection_id === only || p.connection === only);
   return (
     <Frame title={title} theme={theme}>
+      {floor.refreshError && <p role="status">Could not refresh. Showing the last answer.</p>}
       {floor.refusal ? <Refused refusal={floor.refusal} theme={theme} />
         : floor.loading || !floor.data ? <div className="text-xs text-faint italic">Loading…</div>
         : printers.length === 0 ? <div className="text-xs text-faint italic py-4">No printers are connected yet.</div>
         : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {printers.map((p) => <PrinterCard key={`${p.connection_id}:${p.device_id}`} slug={slug} p={p} pictures={pictures} theme={theme} />)}
+            {printers.map((p, index) => <PrinterCard key={`${p.connection_id}:${p.device_id || index}`} slug={slug} p={p} pictures={pictures} theme={theme} />)}
           </div>
         )}
     </Frame>
@@ -269,4 +284,22 @@ function AttentionBlock({ slug, source, title, theme }: BlockProps) {
         )}
     </Frame>
   );
+}
+
+
+type MaterialOutlookRead = { issue?: string | null; items: Array<{ part_id: string; name: string; unit?: string | null; issue: string | null; deliveries_known: boolean; on_hand: number | null; available: number | null; runs_out_on: string | null; first_job: { id: string; name: string } | null; incoming: Array<{ order_id: string; day: string | null; quantity: number; late: boolean }>; undated_jobs: Array<{ job_id: string; job_name: string }> }> };
+function MaterialOutlookBlock({ slug, source, title, options, theme }: BlockProps) {
+  const read = useAppSource<MaterialOutlookRead>(slug, source, options, true);
+  if (read.refusal) return <Refused refusal={read.refusal} theme={theme} />;
+  if (read.loading) return <div role="status">Loading material outlook…</div>;
+  if (!read.data) return null;
+  if (read.data.issue) return <Frame title={title} theme={theme}><p role="status">{read.data.issue}</p></Frame>;
+  return <Frame title={title} theme={theme}>{read.data.items.length === 0 && <p>No materials needed by open jobs.</p>}{read.data.items.length > 0 && <div className="hidden md:block overflow-x-auto"><table className="w-full text-sm"><thead><tr>{["Material", "On hand", "Available", "Runs short", "First job", "Deliveries", "Undated jobs"].map(label => <th key={label} className="p-2 text-left">{label}</th>)}</tr></thead><tbody>{read.data.items.map(row => <tr key={row.part_id} className="border-t border-line"><td className="p-2">{row.name}{row.issue && <p>{row.issue}</p>}</td><td className="p-2">{row.issue ? "Unknown" : formatQuantity(row.on_hand, row.unit, BUILTIN_UNITS)}</td><td className="p-2">{row.issue ? "Unknown" : formatQuantity(row.available, row.unit, BUILTIN_UNITS)}</td><td className="p-2">{row.issue ? "Unknown" : row.runs_out_on ? dayLabel(row.runs_out_on) : "Dated work covered"}</td><td className="p-2">{row.first_job?.name ?? "None"}</td><td className="p-2">{!row.deliveries_known ? "Nothing is known about deliveries." : row.incoming.map(delivery => `${formatQuantity(delivery.quantity, row.unit, BUILTIN_UNITS)}: ${delivery.day ? dayLabel(delivery.day) : "date unknown"}${delivery.late ? " (late)" : ""}`).join("; ") || "None"}</td><td className="p-2">{row.undated_jobs.map(job => job.job_name).join(", ") || "None"}</td></tr>)}</tbody></table></div>}{read.refreshError && <p role="status">Could not refresh. Showing the last answer.</p>}<div className="space-y-3 md:hidden">{read.data.items.map(row => <article key={row.part_id} className={`${CARD} p-4`} style={cardStyle(theme)}>
+    <h3 className="text-sm font-semibold">{row.name}</h3>
+    {row.issue && <p role="status">{row.issue}</p>}
+    {!row.deliveries_known && <p>Nothing is known about deliveries.</p>}
+    {!row.issue && <p>{formatQuantity(row.on_hand, row.unit, BUILTIN_UNITS)} on hand; {formatQuantity(row.available, row.unit, BUILTIN_UNITS)} free for work. {row.first_job ? `Runs short on ${dayLabel(row.runs_out_on)}; ${row.first_job.name} waits.` : "Dated work is covered by known stock and deliveries."}</p>}
+    {row.incoming.map((delivery, index) => <p key={`${delivery.order_id}:${index}`}>{formatQuantity(delivery.quantity, row.unit, BUILTIN_UNITS)} incoming: {delivery.late ? `late, was due on ${dayLabel(delivery.day)}` : delivery.day ? dayLabel(delivery.day) : "arrival date unknown"}.</p>)}
+    {row.undated_jobs.map((job, index) => <p key={`${job.job_id}:${index}`}>{job.job_name}: no date.</p>)}
+  </article>)}</div></Frame>;
 }

@@ -1,6 +1,6 @@
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../lib/can";
-import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, IdentityProblems, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
+import { SelectBox, useNewRecordBarcode, RecordFormModal, NewItemMenu, BulkGiveTo, BulkShareWith, CustomFieldsPanel, EditField, EditSelect, IdentityProblems, EntityActionsBar, FaceSection, FacesOn, faceShows, FieldPack, RecordFaces, editFieldItem, fieldNeed, useAskCobbAboutSelection, useTickedRows, Modal, SegmentedChoice, useToast, useConfirm, usePageTitle, usePageWidth, TILE_GRID, InboxWaitingStrip, SearchInput, CollectionHeader, HEADER_CONTROL, headerButton, PresentationGate, useFaces, UsedValueInput, usedValueFieldItem, productName, useRecordEdits, CreateDraftNote, useCreateDraft, useListSearch, fieldDefaults } from "@cobblr/platform-web";
 // /machines — list view for the machines module, with a detail
 // modal launched per row. URL pattern:
 //
@@ -1303,24 +1303,24 @@ export function MachineDetailModal({
               <EntityActionsBar entityKind={ENTITY_KIND} entityId={m.id} entityLabel={m.name} />
               <div className="flex flex-wrap gap-3">
                 {printerKind !== null && (
-                  <label className="block">
+                  <label className="block min-w-0 max-w-full">
                     <span className="block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1">Kind</span>
                     <select
                       value={typeof m.metadata?.printer_kind === "string" ? (m.metadata.printer_kind as string) : printerKind}
                       onChange={(e) => update.mutate({ metadata: { printer_kind: e.target.value } })}
-                      className="input !w-auto !py-1 text-xs"
+                      className="input !w-auto max-w-full !py-1 text-xs"
                     >
                       {PRINTER_KIND_OPTIONS.map((k) => (<option key={k.id} value={k.id}>{k.label}</option>))}
                     </select>
                   </label>
                 )}
                 {specialisations.length > 0 && (
-                  <label className="block">
+                  <label className="block min-w-0 max-w-full">
                     <span className="block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1">{Noun} type</span>
                     <select
                       value={typeof m.metadata?.specialisation === "string" ? (m.metadata.specialisation as string) : ""}
                       onChange={(e) => update.mutate({ metadata: { specialisation: e.target.value || null } })}
-                      className="input !w-auto !py-1 text-xs"
+                      className="input !w-auto max-w-full !py-1 text-xs"
                     >
                       <option value=""> - unspecialised - </option>
                       {specialisations.map((s) => (<option key={s.name} value={s.name}>{s.label}</option>))}
@@ -1694,6 +1694,9 @@ export function NewMachineModal({
   }
 
   const [barcodeMetadata, setBarcodeMetadata] = useState<Record<string, unknown>>({});
+  // What this person's role starts a new record with.
+  const roleKind = instance ? `${instance}:item` : "machines:machine";
+  const roleDefs = useQuery({ queryKey: ["platform-field-defs", activeSlug, roleKind, "effective"], queryFn: () => api.listFieldDefs(activeSlug, roleKind, true), enabled: open });
   const [barcodeImage, setBarcodeImage] = useState("");
   const barcode = useNewRecordBarcode({ kind: instance ? `${instance}:item` : "machines:machine", metadata: barcodeMetadata, setMetadata: setBarcodeMetadata, natives: [
     { name: "name", label: "Name", key: "title", value: name, setValue: setName },
@@ -1722,7 +1725,7 @@ export function NewMachineModal({
 
   const create = useMutation({
     mutationFn: async () => {
-      const initialMetadata = { ...barcodeMetadata, ...(printerFlow && kind ? { printer_kind: kind } : {}) };
+      const initialMetadata = { ...fieldDefaults(roleDefs.data?.items ?? []), ...barcodeMetadata, ...(printerFlow && kind ? { printer_kind: kind } : {}) };
       const m = await api.createMachine(
         activeSlug,
         {

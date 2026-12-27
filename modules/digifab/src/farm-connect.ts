@@ -125,6 +125,17 @@ export interface NotOnFloorPrinter {
 const isPrinterRecord = (r: MachineRecord) =>
   r.instance === "3d-printers" || /^3d-printers:/.test(r.kind) || !!recordField(r, "printer_kind") || /print/i.test(recordField(r, "family") + " " + recordField(r, "type"));
 
+/** The stock collections whose machines are not 3D printers, whatever a field on one says. */
+const NOT_PRINTER_COLLECTIONS = new Set(["laser-cutters", "cnc-machines", "assembly-machines", "robot-arms"]);
+
+/** A machine Cobblr KNOWS is a 3D printer: filed in 3D printers, or elsewhere with a printer kind set. Stricter than the
+ *  guess below, which only offers a connection: this one lets a slicer start it. */
+export function isKnown3dPrinter(r: MachineRecord): boolean {
+  if (r.instance === "3d-printers" || /^3d-printers:/.test(r.kind)) return true;
+  if (r.instance && NOT_PRINTER_COLLECTIONS.has(r.instance)) return false;
+  return !!recordField(r, "printer_kind");
+}
+
 /** A printer record that looks like it is on a network and is not on the farm:
  *  an address on the record, or a networked board or firmware (a Bambu only
  *  with its serial, since it has no address to give). */

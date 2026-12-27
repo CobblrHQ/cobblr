@@ -1,3 +1,4 @@
+import type { WorkAccess } from "@cobblr/platform-contract/people-roster";
 // Web-side types — mirror the API response shapes so the shared
 // components can be strongly typed without depending on the host
 // app's api client. Each host injects an api adapter (see api.ts).
@@ -111,6 +112,7 @@ export interface PlatformPerson {
   member: boolean;
   /** A member who has left; their things are still theirs. */
   left: boolean;
+  work_access?: WorkAccess;
 }
 
 export interface UsedValueBody {
@@ -139,6 +141,8 @@ export interface PlatformFieldDef {
   display_label: string;
   type: FieldType;
   required: boolean;
+  /** What a new record starts with, for this person's role (form reads only). */
+  default_value?: string;
   position: number;
   bundle_id: string | null;
   source_module?: string | null;
@@ -187,6 +191,8 @@ export interface FieldSection {
 export type BulkFieldOption = Pick<PlatformFieldDef, "name" | "display_label" | "type" | "required" | "choices" | "learns" | "ref_kind" | "unit" | "field_role"> & { native: boolean; money?: "cents" | "amount" };
 
 export interface PlatformWebApi {
+  /** One record on the workspace's own printed form, as a page (PrintFormButton). */
+  printFormPage?(slug: string, formId: string, recordId: string): Promise<{ html: string }>;
   /** What the viewer may do here (GET /:slug/me/capabilities), read through
    *  useCan / useCapabilities (can.ts); a host without it draws no gated
    *  control, since nothing can say it would be allowed. */

@@ -263,9 +263,10 @@ export function extractJson(text) {
 // paths that would defeat a prompt-keyed cache. Successful replies only; the
 // MCC/tool paths are never cached (their answers depend on live data).
 
-export function cacheKey({ model, jsonMode, messages }) {
+export function cacheKey({ model, jsonMode, messages, format }) {
   const h = createHash("sha256");
   h.update(String(model));
+  h.update(JSON.stringify(format ?? null));
   h.update(jsonMode ? "json" : "text");
   for (const m of messages ?? []) {
     h.update(`${m.role ?? ""}${typeof m.content === "string" ? m.content : ""}`);
@@ -321,9 +322,16 @@ export class RunQueue {
   }
   /** Run `fn` under the cap. Rejects with {classified: QUEUE_FULL} when the
    *  wait line is at its bound. */
-  run(fn) {
+  run(fn, { signal } = {}) {
     return new Promise((resolve, reject) => {
+      const cancel = () => {
+        const index = this.waiting.indexOf(task);
+        if (index >= 0) this.waiting.splice(index, 1);
+        reject(signal.reason);
+      };
       const task = async () => {
+        signal?.removeEventListener("abort", cancel);
+        if (signal?.aborted) return reject(signal.reason);
         this.active++;
         try {
           resolve(await fn());
@@ -335,12 +343,16 @@ export class RunQueue {
           if (next) next();
         }
       };
+      if (signal?.aborted) return reject(signal.reason);
       if (this.active < this.concurrency) void task();
       else if (this.waiting.length >= this.maxWaiting) {
         const err = new Error("queue full");
         err.classified = QUEUE_FULL;
         reject(err);
-      } else this.waiting.push(task);
+      } else {
+        this.waiting.push(task);
+        signal?.addEventListener("abort", cancel, { once: true });
+      }
     });
   }
   get depth() {

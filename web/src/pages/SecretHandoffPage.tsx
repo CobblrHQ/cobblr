@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { errorSentence, PasswordInput, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
+import { errorSentence, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
 import type { HandoffState } from "@cobblr/platform-contract/secret-handoff";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
@@ -30,7 +30,6 @@ export function SecretHandoffPage() {
   const toast = useToast();
   const confirm = useConfirm();
   const qc = useQueryClient();
-  const [password, setPassword] = useState("");
   const [name, setName] = useState("");
   const [publicKey, setPublicKey] = useState("");
   const [busy, setBusy] = useState(false);
@@ -52,8 +51,6 @@ export function SecretHandoffPage() {
       return false;
     } finally {
       setBusy(false);
-      // Typed once, used once.
-      setPassword("");
       void qc.invalidateQueries({ queryKey: ["secret-handoff", slug] });
     }
   };
@@ -62,7 +59,6 @@ export function SecretHandoffPage() {
   if (query.isLoading) return <p role="status">Loading the secret hand-off…</p>;
   if (query.isError || !query.data) return <p role="alert">{errorSentence(query.error)}</p>;
   const state = query.data;
-  const proof = password ? { current_password: password } : {};
   const waiting = state.asks.filter((a) => a.status === "waiting");
 
   return (
@@ -70,14 +66,6 @@ export function SecretHandoffPage() {
       <p className="text-sm text-muted">
         Hand a stored secret, such as an access code or a key, to something outside this server that truly needs it. You add the recipient's public key here. An assistant may ask, and never sees the value. When you approve, the value is encrypted to that key and can be collected once, within 10 minutes.
       </p>
-
-      {state.has_password && (
-        <label className="block space-y-1">
-          <span className="text-sm font-medium">Your password, to approve, add or switch on</span>
-          <PasswordInput autoComplete="current-password" className={FIELD} value={password} onChange={(e) => setPassword(e.target.value)} />
-          <span className="block text-xs text-muted">Not needed within 10 minutes of signing in.</span>
-        </label>
-      )}
 
       <section className="rounded-xl border border-line bg-surface p-3 space-y-2">
         <p className="text-sm font-medium" data-testid="handoff-switch-state">{state.enabled ? "The secret hand-off is on." : "The secret hand-off is off. Nothing can be asked for or handed over."}</p>
@@ -87,7 +75,7 @@ export function SecretHandoffPage() {
           className={state.enabled ? QUIET : PRIMARY}
           onClick={async () => {
             if (state.enabled && !(await confirm({ title: "Switch off the secret hand-off?", message: "Recipients and requests are forgotten. Add the recipients again if you switch it back on.", confirmLabel: "Switch off", destructive: true }))) return;
-            await act(() => api.setSecretHandoff(slug, { on: !state.enabled, ...proof }), state.enabled ? "Switched off." : "Switched on.");
+            await act(() => api.setSecretHandoff(slug, { on: !state.enabled }), state.enabled ? "Switched off." : "Switched on.");
           }}
         >
           {state.enabled ? "Switch off" : "Switch on"}
@@ -106,7 +94,7 @@ export function SecretHandoffPage() {
               <p className="text-xs break-words">Its reason: “{a.reason}”</p>
               <p className="text-xs text-muted break-words">Recipient key {a.fingerprint}. Lapses {new Date(a.expires_at).toLocaleString()}.</p>
               <div className="flex flex-wrap gap-2">
-                <button type="button" disabled={busy} className={PRIMARY} onClick={() => void act(() => api.answerSecretHandoff(slug, a.id, "approve", proof), "Approved.")}>Approve</button>
+                <button type="button" disabled={busy} className={PRIMARY} onClick={() => void act(() => api.answerSecretHandoff(slug, a.id, "approve", {}), "Approved.")}>Approve</button>
                 <button type="button" disabled={busy} className={QUIET} onClick={() => void act(() => api.answerSecretHandoff(slug, a.id, "decline", {}), "Declined.")}>Decline</button>
               </div>
             </div>
@@ -144,7 +132,7 @@ export function SecretHandoffPage() {
             className="rounded-xl border border-line bg-surface p-3 space-y-2"
             onSubmit={async (e) => {
               e.preventDefault();
-              if (await act(() => api.addSecretRecipient(slug, { name, public_key: publicKey, ...proof }), "Added.")) {
+              if (await act(() => api.addSecretRecipient(slug, { name, public_key: publicKey }), "Added.")) {
                 setName("");
                 setPublicKey("");
               }

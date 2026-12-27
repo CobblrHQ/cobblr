@@ -30,13 +30,13 @@ export function isPrintable(filename: string): boolean {
 const message = (err: unknown) => (errorSentence(err));
 
 /** Ask for the material (and colour), then start Print this and open the Make. */
-export function PrintThisDialog({ fileId, makeId, what, initialQuantity = 1, onClose }: { fileId?: string; makeId?: string; what: string; initialQuantity?: number; onClose: () => void }) {
+export function PrintThisDialog({ fileId, makeId, what, initialQuantity = 1, initialMaterial = "PLA", initialColor = "", onClose }: { fileId?: string; makeId?: string; what: string; initialQuantity?: number; initialMaterial?: string; initialColor?: string; onClose: () => void }) {
   const { activeSlug } = useActiveOrg();
   const navigate = useNavigate();
   const toast = useToast();
   const qc = useQueryClient();
-  const [material, setMaterial] = useState("PLA");
-  const [color, setColor] = useState("");
+  const [material, setMaterial] = useState(initialMaterial);
+  const [color, setColor] = useState(initialColor);
   const [quantity, setQuantity] = useState(initialQuantity);
   const [error, setError] = useState<string | null>(null);
   const start = useMutation({

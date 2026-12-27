@@ -4,9 +4,9 @@ import { sql, type Kysely } from "kysely";
 import { z } from "zod";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
 import { checkInspection, inspectionSummary, assemblyTrace } from "../assembly-inspection.js";
+import { assemblyPreflight } from "./assembly-preflight.js";
 import { assemblyOrder, assemblyOrderView } from "./assembly-orders.js";
 import { invoke, operator } from "./placement.js";
-import { revision } from "./board-revisions.js";
 import { tenantContext, sessionUser, type BuildsDB } from "../db.js";
 import { asyncHandler } from "./util.js";
 const Order = z.object({ order_id: z.string().uuid() });
@@ -45,18 +45,20 @@ export function registerInspectionActions() {
  platform().actions.registerHandler("builds.prepare-inspection", async ctx => {
   await operator(ctx); const p = Machine.parse(ctx.args), db = await database(ctx.orgId);
   if (!await platform().devices.machineRecord(ctx.orgId, p.machine_kind, p.machine_id, ctx.userId)) throw new ActionRefusal("Choose an available native inspection bench.");
-  await db.transaction().execute(async trx => { const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst(); if (!row?.assembly || row.assembly.state !== "reflowed" || row.assembly.finish_intent) throw new ActionRefusal("Complete reflow before preparing inspection. A finishing batch cannot change stations."); await trx.updateTable("builds_planned").set({ assembly: { ...row.assembly, inspection_machine: { kind: p.machine_kind, id: p.machine_id } }, updated_at: new Date() }).where("id", "=", row.id).execute(); });
+  await db.transaction().execute(async trx => { const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst(); if (!row?.assembly || row.assembly.state !== "reflowed" || (row.assembly.finish_intent || row.assembly.finish_stock_intent)) throw new ActionRefusal("Complete reflow before preparing inspection. A finishing batch cannot change stations."); await trx.updateTable("builds_planned").set({ assembly: { ...row.assembly, inspection_machine: { kind: p.machine_kind, id: p.machine_id } }, updated_at: new Date() }).where("id", "=", row.id).execute(); });
   return { ok: true, changed: true, data: await assemblyOrderView(ctx, p.order_id) };
  });
  platform().actions.registerHandler("builds.inspect-board", async ctx => {
   const p = Decision.parse(ctx.args), db = await database(ctx.orgId);
   const files = await platform().files.describe(ctx.orgId, [p.front_file_id, p.back_file_id]);
   if (files?.length !== 2 || files.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.mimeType))) throw new ActionRefusal("Keep front and back image files from this workspace.");
+  const before = await assemblyOrder(db, p.order_id);
+  const station = await authorize(ctx, before.assembly.inspection_machine, p.station_token);
   let inspectionId: string;
   try { inspectionId = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
    const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();
-   if (!row?.assembly || row.assembly.state !== "reflowed" || row.assembly.finish_intent) throw new ActionRefusal("Inspect a reflowed batch before finishing it. Finished evidence cannot be replaced.");
-   const station = await authorize(ctx, row.assembly.inspection_machine, p.station_token);
+   if (!row?.assembly || row.assembly.state !== "reflowed" || (row.assembly.finish_intent || row.assembly.finish_stock_intent)) throw new ActionRefusal("Inspect a reflowed batch before finishing it. Finished evidence cannot be replaced.");
+   if (JSON.stringify(row.assembly.inspection_machine) !== JSON.stringify(before.assembly.inspection_machine)) throw new ActionRefusal("The inspection bench changed. Reload this board before recording its evidence.");
    try { checkInspection(p, Number(row.qty), row.assembly.reflow?.report?.in_spec !== true); } catch (e) { throw new ActionRefusal((e as Error).message); }
    const old = await trx.selectFrom("builds_inspections").selectAll().where("order_id", "=", row.id).where("ordinal", "=", p.ordinal).executeTakeFirst();
    if ((old?.revision ?? 0) !== p.revision) throw new ActionRefusal("This board was inspected on another screen. Reload its latest evidence before changing it.");
@@ -74,19 +76,60 @@ export function registerInspectionActions() {
  });
  platform().actions.registerHandler("builds.finish-assembly", async ctx => {
   const p = Station.extend({ confirmed_all_boards: z.literal(true) }).parse(ctx.args), db = await database(ctx.orgId);
-  const intent = await db.transaction().execute(async trx => {
-   const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst(); const a = row?.assembly;
-   if (!row || !a || !["reflowed", "tested"].includes(a.state) || !a.placement || !a.reflow || !a.paste) throw new ActionRefusal("Complete placement and reflow before finishing this batch.");
-   // SECOND-CONNECTION: KNOWN: station authorization needs a versioned preflight rechecked against the locked inspection before accepting its proof.
+  return platform().exclusive.serial(`builds:finish:${ctx.orgId}:${p.order_id}`, async () => {
+  const complete = await assemblyOrder(db, p.order_id);
+  if (complete.assembly.finished) {
+   await authorize(ctx, complete.assembly.inspection_machine, p.station_token);
+   return { ok: true, changed: false, data: await assemblyOrderView(ctx, p.order_id) };
+  }
+  await assemblyPreflight(db, p.order_id, async (row, { build, spec }) => {
+   const a = row.assembly;
+   if (!["reflowed", "tested"].includes(a.state) || !a.placement || !a.reflow || !a.paste) throw new ActionRefusal("Complete placement and reflow before finishing this batch.");
    await authorize(ctx, a.inspection_machine, p.station_token);
+   if (a.finish_stock_intent) return a.finish_stock_intent;
+   const kind = spec.tested_kind ?? "inventory:part", resolved = await platform().entities.resolveKind(ctx.orgId, kind), writer = await platform().entities.getWriter(ctx.orgId, kind);
+   if (!writer?.createKeyed || (await platform().entities.getKind(resolved.base))?.profile !== "stock-material") throw new ActionRefusal("Install a tested-board count collection with recoverable stock creation first.");
+   const source = `tested:${row.id}`;
+   return { kind, source, fields: { instance: resolved.instance ?? resolved.base.split(":")[0], name: `${build.name}, assembled and tested batch ${row.id.slice(0, 8)}`, qty: 0, unit: "each", metadata: { assembly_output_source: source, board_revision_id: row.build_id, assembly_order_id: row.id, stage: "tested" } } };
+  }, async (trx, row, _board, next) => {
+   if (!row.assembly.finish_stock_intent) {
+    const inspected = await trx.selectFrom("builds_inspections").select(["ordinal", "status", "serial_code"]).where("order_id", "=", row.id).execute();
+    try { inspectionSummary(inspected, Number(row.qty)); assemblyTrace(row.assembly); } catch (error) { throw new ActionRefusal((error as Error).message); }
+   }
+   await trx.updateTable("builds_planned").set({ assembly: { ...row.assembly, finish_stock_intent: { ...next, by: row.assembly.finish_stock_intent?.by ?? ctx.userId } }, updated_at: new Date() }).where("id", "=", row.id).execute();
+   return next;
+  }, "Complete placement and reflow before finishing this batch.");
+  const changed = await deliverInspection(ctx, db, p.order_id);
+  return { ok: true, changed, data: await assemblyOrderView(ctx, p.order_id) };
+  });
+ });
+}
+export const inspectionRouter = Router({ mergeParams: true });
+inspectionRouter.get("/assembly-orders/:id/inspection-resources", asyncHandler(async (req, res) => { res.json(await inspectionResources(tenantContext(req).org.id, String(req.params.id), sessionUser(req)?.id ?? null, req.query.ordinal ? z.coerce.number().int().positive().parse(req.query.ordinal) : undefined)); }));
+inspectionRouter.get("/assembly-inspections/:id", asyncHandler(async (req, res) => { res.json(await inspectionView(tenantContext(req).org.id, String(req.params.id))); }));
+inspectionRouter.get("/assembly-recall", asyncHandler(async (req, res) => { res.json(await assemblyRecall(tenantContext(req).org.id, z.string().trim().min(1).max(160).parse(req.query.code))); }));
+
+export async function deliverInspection(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: string): Promise<boolean> {
+  const pending = await assemblyOrder(db, id);
+  const stock = pending.assembly.finish_stock_intent;
+  const recorded = pending.assembly.finish_intent;
+  if ((!stock && !recorded) || pending.assembly.finished) return false;
+  ctx = { ...ctx, userId: recorded?.by ?? stock?.by ?? ctx.userId };
+  let output_id = recorded?.output_id;
+  const outputKind = recorded?.output_kind ?? stock!.kind;
+  if (!output_id) {
+   const writer = await platform().entities.getWriter(ctx.orgId, outputKind);
+   if (!writer?.createKeyed || !stock) throw new ActionRefusal("This stock collection cannot recover tested-board output safely.");
+   output_id = await writer.createKeyed(ctx.orgId, { field: "assembly_output_source", metadata: true }, stock.source, stock.fields);
+  }
+  const outputId = output_id;
+  const intent = await db.transaction().execute(async trx => {
+   const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", id).forUpdate().executeTakeFirst(); const a = row?.assembly;
+   if (!row || !a || !["reflowed", "tested"].includes(a.state) || !a.placement || !a.reflow || !a.paste) throw new ActionRefusal("Complete placement and reflow before finishing this batch.");
    if (a.finish_intent) return a.finish_intent;
    const inspected = await trx.selectFrom("builds_inspections").select(["ordinal", "status", "serial_code", "inspected_by"]).where("order_id", "=", row.id).execute();
    let summary; try { summary = inspectionSummary(inspected, Number(row.qty)); } catch (e) { throw new ActionRefusal((e as Error).message); }
-   const { build, spec } = await revision(trx, row.build_id), kind = spec.tested_kind ?? "inventory:part", resolved = await platform().entities.resolveKind(ctx.orgId, kind), writer = await platform().entities.getWriter(ctx.orgId, kind);
-   if (!writer || (await platform().entities.getKind(resolved.base))?.profile !== "stock-material") throw new ActionRefusal("Install the tested-board count collection first.");
-   const source = `tested:${row.id}`;
-   const output_id = await writer.findByKey?.(ctx.orgId, { field: "assembly_output_source", metadata: true }, source) ?? await writer.create(ctx.orgId, { instance: resolved.instance ?? resolved.base.split(":")[0], name: `${build.name}, assembled and tested batch ${row.id.slice(0, 8)}`, qty: 0, unit: "each", metadata: { assembly_output_source: source, board_revision_id: row.build_id, assembly_order_id: row.id, stage: "tested" } });
-   const next = { run_id: randomUUID(), source_id: row.id, input_kind: a.placement.output_kind, input_id: a.placement.output_id, output_kind: kind, output_id, ...summary, by: ctx.userId };
+   const next = { run_id: randomUUID(), source_id: row.id, input_kind: a.placement.output_kind, input_id: a.placement.output_id, output_kind: outputKind, output_id: outputId, ...summary, by: ctx.userId };
    const trace = assemblyTrace(a);
    trace.operators = [...new Set([...trace.operators, ctx.userId, ...inspected.map(board => board.inspected_by)].filter((value): value is string => !!value))];
    await trx.updateTable("builds_planned").set({ assembly: { ...a, finish_intent: next, trace }, updated_at: new Date() }).where("id", "=", row.id).execute();
@@ -94,7 +137,7 @@ export function registerInspectionActions() {
   });
   await invoke(ctx, "inventory:finish-assembly-stock", { ...intent, source_kind: "builds:work-order" });
   const changed = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
-   const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirstOrThrow(), a = row.assembly!;
+   const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow(), a = row.assembly!;
    if (a.finished) return false;
    await trx.insertInto("builds_runs").values({ id: intent.run_id, build_id: row.build_id, qty_built: String(intent.accepted), consumed: { assembly_order_id: row.id, trace: a.trace }, built_by: ctx.userId }).execute();
    const trace = a.trace!;
@@ -105,19 +148,14 @@ export function registerInspectionActions() {
    const outputs = boards.map(board => ({ run_id: intent.run_id, part_id: intent.output_id, serial_code: board.serial_code, quantity: "1" }));
    if (intent.accepted > boards.length) outputs.push({ run_id: intent.run_id, part_id: intent.output_id, serial_code: null, quantity: String(intent.accepted - boards.length) });
    if (outputs.length) await trx.insertInto("builds_run_outputs").values(outputs).execute();
-   await trx.updateTable("builds_planned").set({ status: "done", assembly: { ...a, state: "tested", finished: { run_id: intent.run_id, output_kind: intent.output_kind, output_id: intent.output_id, accepted: intent.accepted, rejected: intent.rejected, by: ctx.userId, at: new Date().toISOString() } }, updated_at: new Date() }).where("id", "=", row.id).execute();
-   await log({ orgId: ctx.orgId, userId: ctx.userId, action: "build_completed", ref: { module: "builds", entityType: "build", entityId: row.build_id }, diff: { accepted: intent.accepted, rejected: intent.rejected, order_id: p.order_id, run_id: intent.run_id } });
+   await trx.updateTable("builds_planned").set({ status: "done", assembly: { ...a, state: "tested", finish_stock_intent: undefined, finish_intent: undefined, finished: { run_id: intent.run_id, output_kind: intent.output_kind, output_id: intent.output_id, accepted: intent.accepted, rejected: intent.rejected, by: ctx.userId, at: new Date().toISOString() } }, updated_at: new Date() }).where("id", "=", row.id).execute();
+   await log({ orgId: ctx.orgId, userId: ctx.userId, action: "build_completed", ref: { module: "builds", entityType: "build", entityId: row.build_id }, diff: { accepted: intent.accepted, rejected: intent.rejected, order_id: id, run_id: intent.run_id } });
    return true;
   });
   if (changed) {
-   const order = await assemblyOrder(db, p.order_id);
-   await platform().events.emit("builds.planned.completed", { orgId: ctx.orgId, plannedId: p.order_id, buildId: order.build_id });
+   const order = await assemblyOrder(db, id);
+   await platform().events.emit("builds.planned.completed", { orgId: ctx.orgId, plannedId: id, buildId: order.build_id });
    await platform().events.emit("builds.build.completed", { orgId: ctx.orgId, buildId: order.build_id, qtyBuilt: intent.accepted, viaWire: false });
   }
-  return { ok: true, changed, data: await assemblyOrderView(ctx, p.order_id) };
- });
+  return changed;
 }
-export const inspectionRouter = Router({ mergeParams: true });
-inspectionRouter.get("/assembly-orders/:id/inspection-resources", asyncHandler(async (req, res) => { res.json(await inspectionResources(tenantContext(req).org.id, String(req.params.id), sessionUser(req)?.id ?? null, req.query.ordinal ? z.coerce.number().int().positive().parse(req.query.ordinal) : undefined)); }));
-inspectionRouter.get("/assembly-inspections/:id", asyncHandler(async (req, res) => { res.json(await inspectionView(tenantContext(req).org.id, String(req.params.id))); }));
-inspectionRouter.get("/assembly-recall", asyncHandler(async (req, res) => { res.json(await assemblyRecall(tenantContext(req).org.id, z.string().trim().min(1).max(160).parse(req.query.code))); }));

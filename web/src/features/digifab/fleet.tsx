@@ -1,4 +1,5 @@
 import { productName } from "@cobblr/platform-web";
+import { MakerWorldSection } from "./MakerWorldSection";
 import { cncBridgeConfig, cncEnvelopeFields } from "./cncBridgeConfig";
 import { jobDisplayName } from "./jobDisplayName";
 import { MachinePrintBatches } from "./PrintBatchCard";
@@ -538,7 +539,7 @@ function FleetBatchBar({
   };
   const btn = "inline-flex items-center gap-1.5 rounded px-2.5 py-1 text-xs transition disabled:opacity-50";
   return (
-    <div className="sticky bottom-3 z-10 flex items-center gap-2 rounded-lg border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 shadow-lg px-3 py-2">
+    <div className="sticky bottom-3 z-10 flex flex-wrap items-center gap-2 rounded-lg border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 shadow-lg px-3 py-2">
       <span className="text-xs font-medium text-content dark:text-mortar-100">{devices.length} selected</span>
       {pausable.length + resumable.length + stoppable.length + clearable.length === 0 && (
         <span className="text-[11px] text-faint italic">no batch actions for this selection - select running or finished machines</span>
@@ -915,10 +916,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
       </section>
     );
   }
-  // Scope filter (the instance Fleet tab): only devices linked to the given
-  // machines. Kept OUT of the whole-shop floor (/digifab), which passes no
-  // machineIds. Counted for the honesty footer below — never silently dropped.
-  const inScope = (d: DigifabFleetDevice) => !machineIds || (!!d.linked_machine_id && machineIds.has(d.linked_machine_id));
+  const inScope = (d: DigifabFleetDevice) => !machineIds || !d.linked_machine_id || machineIds.has(d.linked_machine_id);
   const allDevsUnscoped = data.connections.filter((c) => !c.error).flatMap((c) => c.devices);
   const scopedOutCount = machineIds ? allDevsUnscoped.filter((d) => !inScope(d)).length : 0;
   // Bucket counts over the (scoped) floor — the chips both inform AND filter.
@@ -933,6 +931,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
   ];
   return (
     <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-3">
+      <BambuConnectionNotices slug={slug} connections={data.connections} />
       <div className="flex items-center gap-2 flex-wrap">
         <h2 className="text-sm font-semibold text-content dark:text-mortar-100">Fleet</h2>
         {/* Operator buckets — clickable filters, Bambu-style ("what do I do?"). */}
@@ -1039,7 +1038,6 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
         };
         return (
           <>
-            {!machineIds && <BambuConnectionNotices slug={slug} connections={data.connections} />}
             {!machineIds && <CameraAccessRequest slug={slug} />}
             {!machineIds && <CameraWatchPrompt slug={slug} hasPrinters={data.connections.some((c) => c.devices.some((x) => x.station_kind === "print" || !x.station_kind))} />}
             {sections.map((sec) => {
@@ -1095,7 +1093,6 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
             {errored.map((c) => (
               <div key={c.connection_id} className="flex items-center gap-1.5 text-xs text-ember-600 dark:text-ember-500">
                 <AlertTriangle size={13} className="shrink-0" /> {c.label} unreachable - {c.error}
-                {c.type === "bambu" && bambuSignInExpired(c.error) && !!machineIds && <BambuSignInAgainButton connectionId={c.connection_id} label={c.label} />}
               </div>
             ))}
             {sections.length === 0 && errored.length === 0 && (
@@ -2020,9 +2017,9 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
                   <div className="flex flex-wrap items-center gap-1.5">
                     {cs.map((c) =>
                       c.input === "card-file" ? (!mayStart ? null :
-                        <span key={c.id} className="inline-flex items-center gap-1.5 text-xs">
+                        <span key={c.id} className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs">
                           <span className="text-muted dark:text-slate-400">{c.label}</span>
-                          <input value={cardFile} onChange={(e) => setCardFile(e.target.value)} placeholder="name.3mf" aria-label="File name on the printer's card" className="input !py-0.5 text-xs !w-40" />
+                          <input value={cardFile} onChange={(e) => setCardFile(e.target.value)} placeholder="name.3mf" aria-label="File name on the printer's card" className="input !py-0.5 text-xs !w-40 max-w-full" />
                           <button type="button" onClick={doStartCard} disabled={startCard.isPending || !cardFile.trim() || (mayHoldAPart && !bedClearTicked)} className={btn}>Start</button>
                           {mayHoldAPart && (
                             <label className="inline-flex items-center gap-1 text-xs"><input type="checkbox" checked={bedClearTicked} onChange={(e) => setBedClearTicked(e.target.checked)} />The bed is clear</label>
@@ -2868,6 +2865,7 @@ export function PrintDetailModal({ item, onClose, onZoom, onReprint, laser = fal
           {row("Job time", dur)}
           {row("When", new Date(item.at).toLocaleString())}
         </div>
+        <MakerWorldSection item={item} />
         {onReprint && isReprintable(item) && (
           <div className="flex justify-end pt-1">
             <button

@@ -89,7 +89,7 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
     // The covered_by list below names what an action does instead, so the
     // why says only what the screen is still FOR (#3378 added two sweeps to
     // the list and the description hit its cap).
-    why: "changing a field's type",
+    why: "retyping a field",
     covered_by: [
       "platform:add-field",
       "platform:edit-field",
@@ -97,6 +97,7 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
       "platform:update-fields",
       "platform:restore-batch-field",
       "platform:remove-field",
+      "platform:set-role-field",
       "platform:group-fields",
       "platform:ungroup-fields",
       "platform:set-field-preset",

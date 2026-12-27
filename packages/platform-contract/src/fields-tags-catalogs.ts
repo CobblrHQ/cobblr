@@ -13,6 +13,9 @@ export interface PlatformFields {
    *  trait scope puts on it, "@physical"), so a module reads a meaning
    *  without guessing a field's name: a thing's outer size, say. */
   withRole(args: { orgId: string; kind: string; role: FieldRole }): Promise<string[]>;
+  /** A record's added fields as the workspace words them, for a printed form:
+   *  only the ones with a value, never a hidden, private or secret one. */
+  labelled(args: { orgId: string; kind: string; values: Record<string, unknown> | null | undefined; viewer?: { userId: string; role: string } }): Promise<Array<{ label: string; value: string }>>;
 }
 
 /** Tags as a platform seam. core-tags OWNS the tables and the HTTP surface;
