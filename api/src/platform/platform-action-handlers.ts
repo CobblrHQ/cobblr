@@ -56,7 +56,7 @@ import { listEntries } from "../modules/registry.js";
 import { meta } from "../db/meta.js";
 import { MAX_STEPS, jobOfWords, myAiDefaultsView, pickMyAiStep, saveMyAiDefaults } from "./my-ai-defaults.js";
 import { actionLabelOf, invoke as invokeAction, registerHandler, registerPlanner, registerRequester, registerUndo } from "./actions.js";
-import { getMover, instancesHolding, moveRecords } from "./move-records.js";
+import { getMover, instancesHolding, moveRecords, planMove } from "./move-records.js";
 import { bringBack, markGone } from "./dispositions.js";
 import { lend, returnLoan } from "./custody.js";
 import { readRecordLoan, type RecordLoan } from "@cobblr/platform-contract/loan";
@@ -95,8 +95,8 @@ import { kindsWithHeading, groupFields, ungroupFields } from "./field-sections.j
 import { demoteInstance, promoteCategory } from "./instance-promote.js";
 import { listInstances } from "./instances.js";
 import { registerSetListPresentationAction } from "./set-list-presentation-action.js";
+import { countInstanceItems, findInstance, getInstance, provisionInstance, setScanFallback, tearDownInstance } from "./instances.js";
 import { registerWorkWaysActions } from "./work-ways-actions.js";
-import { countInstanceItems, getInstance, provisionInstance, setScanFallback, tearDownInstance } from "./instances.js";
 import { setWireEnabled } from "./wires.js";
 import { decideApprovalRequest } from "./approvals.js";
 import { confirmHeldChange, heldChangeRequester, keepHeldChange } from "./ai-held-changes.js";
@@ -2021,28 +2021,6 @@ export function registerPlatformActionHandlers(): void {
     return { action_id: "platform:rename-thing", args: { target: d.name, name: d.before.name, plural: d.before.plural } };
   });
 
-  /** An instance by what it is called. Promote and fold-back both name lists,
-   *  and neither should need the short name a person never sees. */
-  const findInstance = async (
-    orgId: string,
-    said: string,
-  ): Promise<{ name: string; label: string; module: string } | { error: string }> => {
-    const instances = await listInstances(orgId);
-    const candidates = instances.map((i) => ({
-      label: i.display_name ?? i.instance_name,
-      name: i.instance_name,
-      module: i.module_name,
-    }));
-    const byName = candidates.filter((c) => c.name === said.trim().toLowerCase());
-    if (byName.length === 1) return byName[0]!;
-    const hit = matchByLabel(said, candidates);
-    if (!hit) return { error: `no list called "${said}" — see get_workspace_setup (instances)` };
-    if ("ambiguous" in hit) {
-      return { error: `"${said}" could be ${hit.ambiguous.map((a) => `"${a.label}"`).join(" or ")} — which one?` };
-    }
-    return hit;
-  };
-
   // Bundles from the catalog, their optional parts, their saved versions, and
   // a feature's scan catch-all (#6528): the Bundles and Presentation screens'
   // own operations (installBundleDoor, changeBundleFeatures,
@@ -2460,6 +2438,12 @@ export function registerPlatformActionHandlers(): void {
       return { error: `none of those ids is a record in ${from.label}; pass record ids, not names` };
     }
     const n = lines.length;
+    try {
+      const plan = await planMove(ctx.orgId, from.module, ids, from.name, to.name, await mover.metadataFor(ctx.orgId, ids));
+      for (const field of plan.fieldsToCarry) lines.push(`${to.label} has no field for ${field.display_label}. To keep it, include ${field.name} in carry_fields.`);
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : "This move could not be planned." };
+    }
     return {
       title: n === 1 ? `Move 1 record from ${from.label} into ${to.label}` : `Move ${n} records from ${from.label} into ${to.label}`,
       lines,

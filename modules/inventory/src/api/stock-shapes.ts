@@ -9,6 +9,7 @@ import { tenantDb, tenantContext, sessionUser, type InventoryDB } from "../db.js
 import { StockConfig, stockReading, consumeAmount } from "../stock-shapes.js";
 import { sheetSpec, emptySheetState, sheetArea, recordCut } from "../sheet-area.js";
 import { recordConsumption } from "./stock-ledger.js";
+import { takeFreeStock } from "./on-hold.js";
 import { stockMoved } from "./stock-moved.js";
 import { stockTrackerAllows } from "../stock-tracker.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
@@ -143,7 +144,7 @@ async function maintenance(ctx: ActionInvokeContext, view: StockView) {
 /** The steps that put one recorded use back. Pure: the run's result in, the recount out. */
 export function consumeStockUndo(result: unknown, ctx: { entity?: { id: string } }) {
   const r = result as { changed?: unknown; duplicate?: unknown; before?: StockView; data?: StockView } | null;
-  const before = r?.before, after = r?.data, id = ctx.entity?.id;
+  const before = r?.before, after = r?.data, id = ctx.entity?.id ?? after?.id;
   if (!r || r.duplicate || r.changed === false || !before || !after || !id) return null;
   // A sheet's cut, and a tool's accumulated wear (the recount refuses to lower it), are not put back by a recount.
   if (before.shape === "sheet" || after.shape === "sheet" || before.shape === "wearing-tool" || after.shape === "wearing-tool") return null;
@@ -202,7 +203,7 @@ export function registerShapedStockActions() {
     let p: z.infer<typeof ConsumeStock>;
     try { p = ConsumeStock.parse(fields(ctx)); } catch (e) { return refuse(e); }
     const id = idOf(ctx.entity?.id ?? ctx.args?.partId), db = await platform().tenants.getDb(ctx.orgId) as Kysely<InventoryDB>;
-    const out = await db.transaction().execute(async trx => {
+    const out = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
       const row = await locked(trx, id);
       const before = (await stockViews(trx, [row])).get(id)!;
       const duplicate = await trx.selectFrom("inventory_stock_uses").selectAll().where("part_id", "=", id).where("source", "=", p.source).executeTakeFirst();
@@ -227,6 +228,7 @@ export function registerShapedStockActions() {
         let use;
         try { use = consumeAmount(before.config, Number(row.qty), before.used, { amount: p.amount ?? 0, unit: p.unit === before.unit ? before.config.unit : p.unit ?? before.config.unit, waste: p.waste }); } catch (e) { return refuse(e); }
         amount = use.amount;
+        if (before.config.shape !== "wearing-tool") await takeFreeStock(trx, ctx.orgId, row, amount);
         if (before.config.shape === "wearing-tool") {
           await trx.updateTable("inventory_stock").set({ used: String(use.used), revision: sql<number>`revision + 1`, updated_at: new Date() }).where("part_id", "=", id).execute();
         } else {
@@ -239,6 +241,7 @@ export function registerShapedStockActions() {
       const view = (await stockViews(trx, [fresh])).get(id)!;
       // check-then-insert: the part row is locked before the source lookup, serializing writers for this stock.
       await trx.insertInto("inventory_stock_uses").values({ part_id: id, source: p.source, verdict: p.verdict, amount: String(amount), unit: view.unit, remaining: String(view.remaining), by_user: ctx.userId ?? null }).execute();
+      await log({ orgId: ctx.orgId, userId: ctx.userId, action: "stock_used", ref: { module: "inventory", entityType: "part", entityId: id }, diff: { source: p.source, verdict: p.verdict, before: before.remaining, remaining: view.remaining } });
       return { before, view, duplicate: false };
     });
     if (!out.duplicate && out.view.shape !== "sheet" && out.view.shape !== "wearing-tool") await stockMoved(db, ctx.orgId, { partId: id, delta: out.view.remaining - out.before.remaining, newQty: out.view.remaining, minQty: out.view.low_threshold, ledger: false });

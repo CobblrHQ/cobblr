@@ -101,7 +101,7 @@ export async function reserveAllocation(
     // FK would error eventually but we want a clean 404 not a 5xx.
     const part = await trx
       .selectFrom("inventory_parts")
-      .select("id")
+      .select(["id", "name", "qty", "metadata"])
       .where("id", "=", d.part_id)
       .forUpdate().executeTakeFirst();
     if (!part) return null;

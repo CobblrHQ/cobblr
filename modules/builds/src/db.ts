@@ -1,7 +1,7 @@
 // Kysely table types for builds. Column names match the migration (snake_case).
 // Numeric columns come back from pg as strings; coerce when doing math.
 
-import type { Generated, ColumnType, Kysely } from "kysely";
+import type { Generated, ColumnType, Kysely, Selectable } from "kysely";
 import type { Request } from "express";
 import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
 
@@ -13,8 +13,76 @@ export interface BuildsTable {
   output_qty: Generated<string>;
   notes: string | null;
   metadata: Generated<unknown>;
+  /** The item revision this is the recipe of (0021). */
+  item_revision_id: Generated<string | null>;
+  same_recipe_as: Generated<string | null>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+}
+
+export type RevisionStatus = "draft" | "in_review" | "approved" | "released" | "obsolete";
+export type ChangeStatus = "requested" | "in_work" | "in_review" | "approved" | "released" | "declined";
+export interface DesignLink {
+  label: string;
+  url: string;
+}
+
+export interface ItemRevisionsTable {
+  id: Generated<string>;
+  part_id: string;
+  part_name: string;
+  seq: number;
+  rev: string;
+  status: Generated<RevisionStatus>;
+  effective_date: string | null;
+  notes: string | null;
+  links: ColumnType<DesignLink[], string | undefined, string>;
+  change_id: string | null;
+  created_by: string | null;
+  released_at: Date | null;
+  obsoleted_at: Date | null;
+  metadata: Generated<Record<string, unknown>>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface DocumentCopy {
+  from: string;
+  to: string;
+}
+
+export interface ChangesTable {
+  document_copies: ColumnType<DocumentCopy[], string | undefined, string>;
+  id: Generated<string>;
+  number: Generated<number>;
+  title: string;
+  reason: string | null;
+  status: Generated<ChangeStatus>;
+  effective_date: string | null;
+  open_jobs: Generated<"finish" | "move">;
+  stock_note: string | null;
+  asked_person: string | null;
+  requested_by: string | null;
+  accepted_by: string | null;
+  accepted_at: Date | null;
+  submitted_by: string | null;
+  submitted_at: Date | null;
+  approved_by: string | null;
+  approved_at: Date | null;
+  decision_note: string | null;
+  released_at: Date | null;
+  metadata: Generated<Record<string, unknown>>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface ChangeItemsTable {
+  change_id: string;
+  part_id: string;
+  part_name: string;
+  from_revision_id: string | null;
+  to_revision_id: string | null;
+  created_at: Generated<Date>;
 }
 
 export interface ComponentsTable {
@@ -40,6 +108,9 @@ export interface RunsTable {
   consumed: Generated<unknown>;
   built_by: string | null;
   built_at: Generated<Date>;
+  /** Stamped by the database from the recipe (0021). */
+  item_revision_id: Generated<string | null>;
+  item_rev: Generated<string | null>;
   /** pending: asked for, nothing known taken. drawn: parts taken, output owed. done (0016). */
   status: Generated<"pending" | "drawn" | "done">;
   /** What the run asked for, so a restart can finish it (run-receipts.ts). */
@@ -68,6 +139,15 @@ export interface OperationsTable {
   metadata: Generated<unknown>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+  /** The job this operation belongs to; null for a step of the recipe's routing (0016). */
+  planned_id: Generated<string | null>;
+  source_operation_id: Generated<string | null>;
+  setup_minutes: Generated<string | null>;
+  work_centre: Generated<string | null>;
+  required_skill: Generated<string | null>;
+  state_reason: Generated<string | null>;
+  blocked_by: Generated<string | null>;
+  state_since: Generated<Date | null>;
 }
 
 export interface OpTimeTable {
@@ -79,6 +159,9 @@ export interface OpTimeTable {
   notes: string | null;
   logged_by: string | null;
   logged_at: Generated<Date>;
+  planned_id: Generated<string | null>;
+  worker_id: Generated<string | null>;
+  worker_name: Generated<string | null>;
 }
 
 export interface OpQtyTable {
@@ -95,6 +178,49 @@ export interface OpQtyTable {
   /** The digifab job whose verdict wrote this count; one good and one scrap row
    *  per job at most (a unique index), so a re-delivered verdict counts once. */
   source_job_id: string | null;
+  /** The shop-floor job this count belongs to; null for the recipe's own log (0016). */
+  planned_id: Generated<string | null>;
+  worker_id: Generated<string | null>;
+  worker_name: Generated<string | null>;
+  request_key: Generated<string | null>;
+  voided_at: Generated<Date | null>;
+  voided_by: Generated<string | null>;
+}
+
+export interface JobEventsTable {
+  id: Generated<string>;
+  planned_id: string;
+  operation_id: string | null;
+  kind: string;
+  from_status: string | null;
+  to_status: string | null;
+  quantity: string | null;
+  reason: string | null;
+  user_id: string | null;
+  worker_id: string | null;
+  worker_name: string | null;
+  at: Generated<Date>;
+}
+
+export interface OpClocksTable {
+  id: Generated<string>;
+  planned_id: string;
+  operation_id: string;
+  kind: Generated<string>;
+  who: string;
+  worker_id: string | null;
+  worker_name: string | null;
+  user_id: string | null;
+  started_at: Generated<Date>;
+  stopped_at: Date | null;
+}
+
+export interface FloorSettingsTable {
+  id: Generated<number>;
+  allow_out_of_sequence: Generated<boolean>;
+  over_report_pct: Generated<string>;
+  scrap_limit_pct: string | null;
+  updated_at: Generated<Date>;
 }
 
 export interface RunOutputsTable {
@@ -131,8 +257,26 @@ export interface PlannedTable {
   /** The record this is made for (a sales order), when it is a work order. */
   source_kind: string | null;
   source_id: string | null;
+  /** Stamped by the database from the recipe (0021). */
+  item_revision_id: Generated<string | null>;
+  item_rev: Generated<string | null>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+  /** Set when it was released to the floor: from then on it is a job (0016). */
+  job_no: Generated<string | null>;
+  released_at: Generated<Date | null>;
+  released_by: Generated<string | null>;
+  parent_id: Generated<string | null>;
+  split_at_operation_id: Generated<string | null>;
+  /** The plan of the record it is made for, when the run is made to a revision's recipe instead (own-plan.ts). */
+  asked_plan: Generated<import("./own-plan.js").AskedPlan | null>;
+  metadata: Generated<Record<string, unknown>>;
+  customer: Generated<string | null>;
+  customer_po: Generated<string | null>;
+  part_label: Generated<string | null>;
+  spec: Generated<string | null>;
+  closed_at: Generated<Date | null>;
+  short_reason: Generated<string | null>;
 }
 
 export interface InspectionsTable {
@@ -152,7 +296,16 @@ export interface BuildsDB {
   builds_run_outputs: RunOutputsTable;
   builds_run_inputs: RunInputsTable;
   builds_planned: PlannedTable;
+  builds_job_events: JobEventsTable;
+  builds_op_clocks: OpClocksTable;
+  builds_floor_settings: FloorSettingsTable;
+  builds_item_revisions: ItemRevisionsTable;
+  builds_changes: ChangesTable;
+  builds_change_items: ChangeItemsTable;
 }
+
+export type ItemRevision = Selectable<ItemRevisionsTable>;
+export type Change = Selectable<ChangesTable>;
 
 /** Re-exported from the contract so this module cannot fall behind the
  *  vocabulary. It already had: this line used to omit "editor". */

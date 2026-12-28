@@ -148,7 +148,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       void qc.invalidateQueries({ queryKey: ["invites", slug] });
       toast.success("Join link on again.");
     },
-    onError: (e: unknown, v) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't resume it."));
     },
   });
@@ -163,7 +163,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "New code made; the old QR no longer works. Press Print QR to print the new one.",
       );
     },
-    onError: (e: unknown, v) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't make a new code."));
     },
   });
@@ -252,7 +252,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       toast.success("Role updated.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
-    onError: (e: unknown, m) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't change role."));
     },
   });
@@ -263,7 +263,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
       toast.success("Member removed.");
       void qc.invalidateQueries({ queryKey: ["members", slug] });
     },
-    onError: (e: unknown, v) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't remove."));
     },
   });
@@ -291,7 +291,7 @@ export function MembersModal({ open, onClose, slug, inline, chromeless, focus }:
           : "Member removed. What they own stays theirs.",
       );
     },
-    onError: (e: unknown, v) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't remove."));
     },
   });

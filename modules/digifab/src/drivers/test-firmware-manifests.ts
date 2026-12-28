@@ -225,7 +225,7 @@ const FILE = new Uint8Array([1, 2, 3, 4]);
   });
   try {
     const d = new DeclarativeDriver(m, { baseUrl: "http://192.168.50.20", apiKey: "ha-token" });
-    note("home-assistant testConnection ok", (await d.testConnection()).ok);
+    note("a home automation server alone never verifies a machine", !(await d.testConnection()).ok);
     const res = await d.runCommand("run-zone", { zone: "3", seconds: "45" });
     note("home-assistant run-zone acks ok", res.ok);
     const call = f.calls.find((c) => c.url.endsWith("/api/services/script/turn_on"))!;

@@ -4,6 +4,8 @@
 // records after the live read was blank for that long: the bench station,
 // saved readings and all (#8653), and the kiln, arm and cell pages the same way.
 
+import { isServiceSilent } from "@cobblr/platform-contract/connected-service-fetch";
+
 export const BRIDGE_WAIT_MS = 5000;
 export const BRIDGE_SILENT = "The bridge did not answer within five seconds.";
 
@@ -21,11 +23,12 @@ export async function bridgeAnswer<T>(work: Promise<T>, waitMs = BRIDGE_WAIT_MS)
 
 /** What went wrong with a bridge or what it answered, in words for the person at
  *  the bench. A reading that fails its schema carries its sentence inside a zod
- *  error, whose own message is JSON; a bridge that is gone is node's "fetch failed". */
+ *  error, whose own message is JSON; a bridge that is gone
+ *  is a silent service, or node's own "fetch failed". */
 export function bridgeErrorText(error: unknown, otherwise: string): string {
   if (!(error instanceof Error)) return otherwise;
   const issues = (error as { name?: string; issues?: Array<{ message: string }> }).name === "ZodError" ? (error as unknown as { issues: Array<{ message: string }> }).issues : null;
   if (issues?.length) return [...new Set(issues.map(issue => issue.message))].join(" ");
-  if (error.message === "fetch failed") return "The bridge did not answer. Check that it is running and on this network.";
+  if (error.message === "fetch failed" || isServiceSilent(error)) return "The bridge did not answer. Check that it is running and on this network.";
   return error.message;
 }

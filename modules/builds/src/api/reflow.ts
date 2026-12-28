@@ -1,3 +1,4 @@
+import { refuseOrderStop } from "../production-stops.js";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
@@ -92,6 +93,7 @@ export function registerReflowActions() {
   });
   platform().actions.registerHandler("builds.start-reflow", async ctx => {
     const p = Step.parse(ctx.args), db = await dbFor(ctx.orgId);
+    await refuseOrderStop(db, ctx.orgId, p.order_id);
     const run = await assemblyPreflight(db, p.order_id, async (row) => {
       const a = row.assembly, run = a.reflow;
       if (!row || !a || !run || a.state !== "placed" || (run.state !== "controller-prepared" || run.profile_pending)) throw new ActionRefusal("Send or confirm the selected profile at this station before Start. A started run cannot start again.");

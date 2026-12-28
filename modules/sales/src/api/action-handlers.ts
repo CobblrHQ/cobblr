@@ -1,3 +1,4 @@
+import { shipRefusal } from "../on-hold.js";
 import { registerUndoStartOrderWorkAction } from "./undo-start-order-work-action.js";
 import { registerStartOrderWorkAction } from "./start-order-work-action.js";
 import { readOrderEmail } from "../order-email.js";
@@ -13,6 +14,7 @@ import type { SalesDB, SalesOrderStatus } from "../db.js";
 import { fulfilOrder } from "../fulfilment.js";
 import { cancelOrder, reinstateOrder, type Restocked } from "../cancel.js";
 import { createOrder } from "../create-order.js";
+import { creditWarningFor } from "../customer-relationship.js";
 import { shipOrder } from "../ship.js";
 import { makeLine } from "../make-line.js";
 
@@ -64,12 +66,17 @@ export function registerSalesActionHandlers(): void {
     return { action_id: "sales:reinstate-order", args: { from: r.from, restocked: JSON.stringify(r.restocked ?? []) }, entity_kind: ctx.entity.kind, entity_id: ctx.entity.id };
   });
 
+  // On hold: Fulfil and Ship are greyed with the hold's own words, and refuse with them.
+  for (const actionId of ["sales:fulfill-order", "sales:ship-order", "sales:add-parcel"]) {
+    platform().actions.registerRecordCheck(actionId, async ({ orgId, entity }) => shipRefusal((await platform().tenants.getDb(orgId)) as Kysely<SalesDB>, orgId, entity.id, "sales:order"));
+  }
   platform().actions.registerHandler("sales.fulfill-order", async (ctx) => {
     const args = (ctx.args as FulfillArgs | null) ?? {};
     const orderId = args.order_id?.trim() || (ctx.entity?.kind === "sales:order" ? ctx.entity.id : undefined);
     if (!orderId) return { ok: false, skipped: "no order_id" };
 
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<SalesDB>;
+    const was = await db.selectFrom("sales_orders").select(["status", "customer_id"]).where("id", "=", orderId).executeTakeFirst();
     const result = await fulfilOrder(db, ctx.orgId, ctx.userId, orderId, args.ship === "available" ? "available" : "all");
     if (!result.ok) {
       if (result.code === "already_fulfilled") return { ok: true, skipped: result.message };
@@ -78,7 +85,8 @@ export function registerSalesActionHandlers(): void {
     }
     const decremented = result.shipped.map((s) => ({ part_id: s.part_id, qty: s.qty }));
     void platform().events.emit("sales.order.fulfilled", { orgId: ctx.orgId, orderId, decremented, complete: result.complete, viaWire: ctx.event?.trigger_type === "event" });
-    return { ok: true, orderId, decremented, complete: result.complete };
+    const credit_warning = was?.status === "draft" ? await creditWarningFor(db, was.customer_id, await platform().money.currency(ctx.orgId)) : null;
+    return { ok: true, orderId, decremented, complete: result.complete, credit_warning };
   });
 
   // sales.ship-order: carrier + tracking on the order and status shipped, for

@@ -8,7 +8,11 @@ import { PersonsWritesCache, WAITING_MUTATIONS } from "./lib/offline-writes";
 import { ThemeProvider } from "./theme/ThemeContext";
 import "./index.css";
 import { App } from "./App";
-import { awaitPanelRegistrations, panelRegistrationsDone } from "@cobblr/platform-web";
+import { awaitPanelRegistrations, configureViewKey, installViewKey, panelRegistrationsDone } from "@cobblr/platform-web";
+import { getImpersonationToken } from "./lib/impersonation";
+
+configureViewKey(getImpersonationToken);
+installViewKey(window);
 
 const queryClient = new QueryClient({
   // A write a person asked for in a View as (a Create, a Save) is refused and

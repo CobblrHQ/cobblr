@@ -2,23 +2,60 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-28
+
+### Security
+- Work checks apply consistently while keeping reasons for people allowed to read them. Operators without costs can see readable holds, print travelers and open uploaded drawings. Workspace-drawn papers protect their source fields, and searches use readable fields.
+- An action kept for a person runs from an assistant's request only on that person's own yes, once, exactly as the request showed it. The assistant can't approve its own request, and a record that changed since is left alone.
+- Restored workspaces kept their audience choices, editable list settings and chosen published fields. Unfinished automation deliveries arrived for review and stayed until decided. Bank and vendor payment details travelled encrypted, with clear instructions when they needed entering again.
+- Settings approvals keep keys and token values out of assistant answers, activity and notifications. A token handed to a registered machine is encrypted, collected once and revoked if never collected; changed recipients need a new request. Server sessions, scripts, tokens and automations cannot approve for the owner.
+
+### Features
+- Bambu print jobs gained a choice of external holder or AMS tray for each file filament, shown before Send with the known loaded material and spool.
+- Floor jobs gained dated hourly rates and a cost breakdown for their own material, time, outside work and scrap, with updates carried into the books.
+- Assistants can ask for API tokens, backups and AI keys, with related steps on one approval card.
+
+### Improvements
+- Saved stock changes, machine outcomes, shipments and customer promises now keep their follow-ups through a server restart. A failed receiver is retried without repeating acknowledged receivers. Each receiver hears a take-back after its original change. After six spaced failed attempts, an abandoned follow-up is said once in History while healthy receivers and later saves continue. Empty queues are removed, and a save delivers its own records before background backlog. Shared discussion replies keep the same delivery key when retried.
+
+### Fixes
+- Someone with the Viewer role can open their own account pages again: password, notifications, appearance and connections were blank.
+- Approve asks for your password in a small dialog wherever you press it: the home page, the bell, the approvals page and the secret hand-off page. One answer covers the next 10 minutes. Search now finds Approvals, and your account menu shows it while something waits. An assistant can send a test notification to your own phone when you are checking whether it gets them.
+- Blank and stencil preparation now checks a revision again when someone edits it while stock is being prepared. An older delivery keeps a newer link intact, and retrying an interrupted preparation keeps the original stock record.
+- The books kept refused arrivals and retried other refused postings without moving stock twice. Entries owned by goods or costs now direct corrections to their source. Returns on older invoices use the original price or ask for the original line, and partly invoiced customer work keeps its agreed price basis.
+- "Undone." now appears once the page shows what was put back. It appeared as soon as the server answered, while the page could still hold the values you had just taken back. Opening Edit at that moment showed those values, and saving wrote them again.
+- Undos kept newer stops, machine problems and payment matches intact. New job drafts kept their operations, badge sign-ins could filter the floor, and a reopened machine page kept its repair Undo. A stop or problem reported during upload prevented Start and left the reason on the job. Dismissed deliveries kept unfinished stock visible, new money and cost changes reached personal automations, and plan Undo removed the custom fields the plan added.
+
 ## 2026-12-27
 
 ### Security
+- Printed purchase orders, sales forms and shop travelers now withhold names of private linked records while keeping quantities and prices. All registered forms carry mandatory sensitivity markings and record delivery of labelled printable pages in the export log, including layout previews.
+- The shop floor now keeps worker identity, quality scrap, stock holds, quoted rates, payroll history and job closure in agreement. Shared tablets still accept badges and PINs. Restricted rates stay hidden in saved quote snapshots, assistant answers, exports and printed forms.
 - An assistant can ask you to let something receive a stored secret, and you approve it from the notification: you see the name and the key, and your yes adds exactly that. It wants your password unless you signed in within the last 10 minutes. Each secret still needs its own yes.
 
 ### Features
 - When an assistant can't do something itself because it needs you, it can now ask: you get a notification with exactly what it would run, on what and with which values, and it runs once if you approve.
+- Automation delivery choices and history controls now wrap on phones with enlarged text. Long failure reasons stay inside their cards, and each wire's details stack on a narrow screen.
+- Operators can see when workspace deletion is in progress. Deletion confirmations and retention figures fit a phone with enlarged text.
+- CSV previews now show stacked row details on phones and say not counted for blank counts, with wrapping, finger-sized Back and Import buttons. Device checks cover pasted screw names, blank and empty counts in a file, rejected rows, and finding screws in cabinets with matching drawer names.
 
 ### Fixes
+- Kept automatic print starts, finishes and their reasons in the bed's history even when other history writes were waiting.
+- Gathered late updates kept their delivery results in every originating record's story.
+- Stopped unreleased revisions reaching the floor, kept rework on open jobs, posted known stock scrap costs once, and converted report costs before showing margins.
+- Taking back refused receipts cleared their unbilled value, older Sales payments settled the same amount in the books, and purchase comparisons and delayed scans kept each line's currency and receipt day.
 - Customer contact and address actions wrapped on phones, follow-up notes stayed readable, and customer fields and buttons gained room to tap with enlarged text. Sales report grouping buttons wrapped and long row links stayed within their cards.
+- Script plan controls fit a finger, and long proposal values wrap on a phone. Answered plans show their results in place of selection controls. Successful Undo answers replace their controls during the page visit.
 - An app page with two custom blocks starts both of them. Since 24 December one of them could say "This app could not start".
 
 ## 2026-12-26
 
 ### Security
+- Secret custom fields in a new inventory record are no longer kept in a draft on the device. Reopening the form restores its other editable details and leaves secret fields empty.
 - Calls to a connected service follow a redirect only within that service. If a service answers from another address, Connections explains which address to correct. Uploaded documents and pictures are checked by their contents, including when their declared type is unknown.
 - Self-hosted server operators can limit which workspaces use their Claude helper. Abandoned requests now stop spending the plan, an empty pairing secret repairs itself, schema answers get JSON cleanup and one repair attempt, and the helper's temporary storage is capped at 512 MB.
+- Fields added later no longer appeared on existing public pages, shared links, guest portals or calendar subscriptions without an owner or admin publishing them. The same boundary covered searches, conditions, ordering, exports and totals.
+- Records kept to chosen people now retain their handling rules across activity, notifications, parent removal and outside AI. Purchase lines keep their amounts while references to unavailable records show no name, id or link. Activity totals and pages include only records you can open; old and queued notifications follow current access. Parent removal preserves records kept to other people and explains that an owner can help. Outside AI requires an expressly allowing label, including when the owner asks, and explains when a record stays inside the workspace.
 - Public report links, board sections and app blocks stop showing a saved view after its audience is narrowed to roles or made private. Workspace wires also leave restricted views out.
 - Private app blocks, pages, sources and unshared list names are removed before a viewer receives them. Viewer access to shared private lists now stops at the list or record, keeping nested previews and files closed. Material outlook respects stock ownership, physical reservation limits and purchases kept only as records. Large forecasts explain their limits, broken recipes show Unknown, and phone shop menus scroll to their last entry. Order starts and Undo batch their reads across lines. Viewer lists page through every record without counting private apps.
 - View-as reads use the viewed workspace member for workspace selection and connection settings, while private account routes refuse in words. Workspace pages open as the viewed member across modules; confirmed editing remains available, does only what the viewed person may do, and is attributed to the operator. A guest's workspace shows what the guest sees.
@@ -26,55 +63,82 @@ User-facing changes, newest first. Dates are release dates.
 
 ### Features
 - Deleting a project that has open tasks now asks whether to delete them too or keep them in your task list, the list and record menu share a cancellable choice, one Undo brings back the saved tasks without overwriting later edits, and the task list tells you when it is cut short and can be read to its end.
+- Lists can be kept to chosen people, roles and custom roles, with records inheriting the list's restriction.
 - Assistants can move a record their connection just created to the right list, with missing fields named before moving and Undo afterwards.
+- Scripts keep one durable plan across chat and connected assistants. A plan's new record keeps its Undo receipt; taking it back separately leaves it alone. Whole-plan Undo protects later edits. Moving records keeps their private documents, messages and dismissed suggestions attached.
 - Set up a Discord channel and print updates for every printer with one approval.
+- New fields stayed off existing public pages, shared links, guest portals and calendar subscriptions until an owner or admin published them.
+- Shops can save their usual estimate markup once. Finished jobs offer closing from the list, part names have a full phone row, and a station link missing its workspace explains how to open the right address. Hold and report actions sit below their titles on phones and desktops.
 - Viewers now see shop pages they can open, with no editing controls or refused background reads.
 - Shop viewers can sign out, switch workspaces and read enabled shop pages and wall apps.
 - Sales settings gained Set aside with Undo for waiting orders. Checking again rereads corrected source orders, and a document renewal can be confirmed again after Undo finishes.
+- What happened here, and why: a record's History panel and Cobb say what was done, what was not and why, and where each message went
 
 ### Improvements
 - Machine tests require a fresh machine answer. Existing printer records are offered by serial for a person to link, and assistant stock receipts keep their activity line and Undo.
 
 ### Fixes
+- Small foreign-currency entries with split lines can now be posted and reversed when their converted amounts round to zero.
 - Paste checks, reel scans, placement steps and oven completion released their database connection while checking the station and materials. Concurrent edits repeat those checks before saving.
+- Admins can grant customer-parts tasks to floor staff while keeping prices hidden. A new cutover practice gets its own address after the previous copy is discarded.
 - Cancelled board batches release reservations before saying cancelled. Interrupted assembly steps, shared-item answers, serial allocations, kiln results and filed renewals recover their saved deliveries without repeating stock changes or physical Start. Undo can cancel a waiting renewal. Damaged intake orders wait with their visible error while later orders and pages continue.
 - An outside failure detector can identify the printer, print, layer and capture time of a picture uploaded from the shared camera feed. Unknown details are left out rather than guessed.
 - The assistant can list linked Discord servers without asking a person to run the read in the app. Changes to Discord channels still require confirmation.
 - An owner or admin can ask the assistant for the Bambu sign-in page without being sent to find it themselves. Passwords and verification codes stay on that page.
 - Board preparation, serial allocation, document renewal and offer transfers release their database connection before delivering work to another module. Interrupted deliveries retain their intended operation and reuse the original stock record, private document or offered copy when retried.
+- Printer supply alerts retain their reasons and skip empty workspaces after the merge. Slots settling together share their lookups, and build recovery reads saved causes together. History joins and waiting printer cards respect the dates selected by the reader.
+- Moving a record to another list kept its private documents, sent messages and dismissed suggestions attached. Undo brought them back too. Earlier moves with retained receipts were repaired without guessing missing history.
 - Shop intake and kiln finishing release their transaction before delivery and keep progress for a retry. A paced join link saves its pause notice with the pause, then delivers it through the durable queue.
 - Pattern stash matches now count free stock across places and reservations for yarn, tools and notions. Material held for someone else or owned by a customer is no longer offered as yours to use.
 - Board kit reservation, stock creation, placement preparation, inspection finishing and oven profile sending release the workspace connection before delivery. Interrupted steps retain their request and recover the same stock identity instead of creating competing output records. Inventory keeps an atomic creation receipt for keyed stock deliveries.
 - Restores now refuse incomplete indexed backups before changing your workspace, save file details with restored records, and keep bundle fields attached to their installed bundle for later updates and removal. A file whose folder is missing comes back without a folder, with an explanation.
 - A restored backup now also brings back the records of switched-off modules, small stored pictures, custom fields' sections and dates, and each file's folder. History keeps every line, and any shared rows the target refuses are reported by table and count.
+- Script plans load correctly, keep ordinary create Undo working, and require previews from any action that registers one. Plan notifications open the correct workspace. Plan tools have explicit reading limits and stay out of chat turns without scripts.
 - Health reports no longer count workspaces still being set up or missing optional device connections as failed automatic stock reads. Unfinished setup becomes eligible after ten minutes so real failures remain visible.
 
 ## 2026-12-25
 
 ### Security
+- Customer stock is reserved and consumed only for its confirmed customer, and permitted consumption updates its custody receipt in the stock transaction. Corrected imports keep later stock movements and resume once after a restart. Receipt cleanup retains its stock IDs until complete. Existing workspaces recover unprocessed shipment counts from their packing lists, and purchase evidence preserves customer stock's custody facts. Hidden custody fields are omitted from reads and action answers; other work remains available. Writes naming hidden fields are refused.
+- Floor staff can receive, report and return customer parts while prices are hidden. Shared field projection removes hidden fields from custody answers and packing lists, and writes naming them are refused. Price-derived totals and invoices stay hidden, including in History.
 - Text from an email that Cobblr recognises as a personal document is no longer kept as a note in the shared scan inbox. The reply says where you can add it yourself.
 - Model imports keep files in the chosen table. Downloads stop at the size limit, and malformed file addresses leave readable page facts available. Shopping replacement preserves the previous request when withdrawal fails.
 - An assistant with read access can now report service schedules that cannot come due. Its grant permits only that read in the connected workspace; changing or deleting a schedule still requires its own permission.
+- Location deletion now preserves trees containing records unavailable to the caller. Adding principals to an existing record audience now requires a person's own signed-in session.
+- Location trees stay complete when deletion is refused. Wider record audiences and handling-policy changes require a person's own session. Label edits check their current audience with the update. Windows backup and recovery keep requests closed until captured data and release state agree. Native Windows API access goes through IIS. Maintenance operations run one at a time. Changed module versions exceed main. Change tokens cannot redefine sensitivity labels, and member settings walks cover Record access. PDF stamping uses disposable workers with size, page, concurrency, heap and time limits; module archive processes have deadlines.
+- Script plans show complete proposal details and keep the reviewed contents of a move. Each line is claimed before execution and keeps its ledger receipt and saved progress. Later updates retain the state and values actually saved by earlier lines. Reloading an interrupted plan keeps completed changes and their Undo handles.
 - Added a shop viewer role that reads operational data and cannot change anything, even through old grants or Undo. Money and personal details stay hidden unless the owner opens them separately.
 - Printer starts require current permission after transfer. Slicer submissions and their queued jobs are saved together. Slicer starts use the shared bed state and require a person's first confirmation. A recorded finished print no longer blocks a start after its bed was cleared, including printers that keep displaying completion without a run identity.
 - Printed added fields follow the viewer's capabilities. Scans count each operation once, require exact identifiers for automatic entry, and ask for a choice when several receiving lines match. Undo preserves later layout changes. Previews stay with the selected record and workspace, and saved sales PDFs include permitted added fields.
+- Workspace deletion resumes from its kept final export after interrupted cleanup and waits for backup publication. It erases the server's database, files, rows and backup folder. Backups in owner-connected storage stay theirs to delete; an unreachable destination does not stop deletion. The settings page, deletion bar, API and assistant name the connected places and explain that those copies stay. Keeping or scheduling a workspace confirms success only before deletion begins. File cleanup requires an exclusive tenant database and confirms removal from the active storage driver.
 
 ### Features
 - Unfinished scans return to the inbox after their filing claim ages, and retrying a record creation resumes the same record. Spreadsheet entries stay in their named Records collection. Catalog imports save their rows, count and columns together.
+- Your assistant can plan many changes at once, and you agree to them once. When Claude or another assistant you connected needs to change several things, it can now write them all down as one plan first. Nothing changes until the plan is agreed to. You can leave lines out, and each change that was made can be undone by itself.
 - "Which spool is this?" comes once, when a filament really changes, with every waiting slot in one message
+- Payment retries keep the original payment and its invoice matches. Sales payments and refunds use their own dated exchange rates. ACH runs keep the first downloaded instructions.
+- Builds and sales keep their material costs when saved stock operations finish after a restart. Taking goods back keeps their original cost, and partial sales count only what left. Purchase take-backs retain their order details. Bills select each arrival once, and posted books keep their starting day. Existing workspaces gain payment replay storage and saved ACH files on update.
 - Released jobs opened their pinned drawing revision. Drawing warnings included revisions effective that day, and production starts waited for drawing decisions. Released document history stayed intact during deletion, and interrupted recipe instruction copies could be retried before approval.
+- Late print updates now say when the change could have happened in workspace time, and arrive together after an outage. Safety warnings still arrive immediately. Camera evidence keeps its capture time, bridge notices distinguish last contact from outage time, and mailbox and shared-record batches keep their original timing context.
 - Open jobs now have a material outlook showing the first shortage, the job that waits, and what is already on its way. Undated jobs and deliveries stay explicitly undated. Late deliveries do not cover shortages, and missing materials or unavailable delivery information leave the other forecast rows visible. Recipe and material reads are batched across jobs. Arrival dates follow the reader's calendar, or the workspace calendar for background reads.
+- Review a script plan from its own page or notification, whether Cobb or an outside assistant proposed it. Read complete values before agreeing and undo the whole plan with protection for newer edits. Retrying Undo skips changes already restored.
 - Imports showed separate added, updated and unchanged totals. Moving a record kept its linked documents and sent messages with it. Bambu sign-in notices and unlinked printers appeared at the top of collection floors too.
+- Screw lists keep shared details between creates and restore the currency of a draft cost. Inch lengths discard conversion noise before storage and keep every stored decimal on the card. Starter words route boxes of screws without a model, even when a keyword repeats a choice word. Decimal, fractional and mixed inch sizes sort by value in groups before paging. Bulk drawer labels include the cabinet when names repeat, and pages read many place names in one batch. List imports recognise ordinary headings, keep blank counts as not counted, and name every row needing a name-column mapping. Forms and imports accept the same inch lengths. A receipt creates one record, without carrying its details into another.
+- Added inch-length entry, offers to fill empty details from a name, and Create and add another. New-item drafts keep custom details. Duplicate drawer titles include their cabinet, and Recently deleted can be searched.
 - Accepted orders gained Start work for all remaining lines, with clear refusals, repeat-safe jobs and an Undo that leaves other work alone. Assignment and clock pickers now share one People roster with sign-in, clock-only and departed status.
+- Estimates kept the floor's actual work under the right step, and operators could finish started work while its order was held.
+- Automations keep a delivery receipt before their actions start. Stock adjustments, package receiving, purchase outboxes and build completion stage deliveries with their business transactions, so a restart between commit and emit does not lose their automations. Interrupted deliveries recover in the workspace sweep; actions that may already have happened are shown for review. Owners and admins can Retry or Dismiss from the automations page or API. The assistant can inspect failures and take the person to their delivery choices. Resolving requires a person because it has no exact Undo. Loop refusals stop their own delivery and keep their activity explanation without failing the original change. Existing automations stay as configured and old events do not recruit new follow-ups.
 
 ### Improvements
 - Tool budgets include chat scripts, fabrication controls wrap with large text, repeated imports explain unchanged rows, broken schedules say what needs attention, sales figures name unusable lines, and backup restores reject damaged entries before changing a workspace.
+- Automations stop loops and excessive branching with a reason in recent failures.
 
 ### Fixes
 - On Bambu printers, a start counts only once the printer shows the job, a heat or move the printer refused is not called done, a cancelled print reads cancelled, a finished plate needs clearing before the next start, and a change to one AMS slot no longer hides the others. P1 and A1 printers show no chamber temperature.
 - A change you ask the assistant for through a Claude bridge or the Claude helper is offered and made once. The same change could be on the confirm card twice, so one Confirm took 24 screws off instead of 12.
 - The AI page says when a job would leave your own machines. If a job starts on your local AI and a cloud one is next in line, the job's row names where your data would go when the local one is down. One press keeps that job on your own AI only. Under This month it also counts how many of Cobb's changes were confirmed, refused, made on his own or undone.
 - Cobb asks before a change that sets off a message. With Changes on Auto, an edit applied by itself because it can be undone, even when one of your automations then messaged someone or started a machine because of it. Such a change now waits for your Confirm, and the card names the automation.
+- Returning unprocessed pieces leaves the remaining processed pieces ready to ship and limits new work to the pieces still available. Undoing a shipment restores its separate return counts.
 - A Bambu print that was started at the printer and finished while Cobblr was off now keeps its bed marked as needing clearing, so the next queued print is not sent onto the finished part.
 - Comments hidden by older collection moves returned in one thread with newer replies, follows and read marks intact. Older document, message, vault file and bench references also followed records whose current collection could be proved.
 - Restored workspaces are checked again by every API. Purchase and import repairs that wait for a restart remain eligible after that restart. Inventory upgrades release their schema lock before filling and indexing search text, so existing parts remain readable. Pending local repair saves and visits finish without preserving pre-restore decisions. Slow module lookups keep one scheduled round in flight.
@@ -130,6 +194,7 @@ User-facing changes, newest first. Dates are release dates.
 ### Improvements
 - A service schedule that can no longer come due now says so. If the thing it was for was deleted, or it stopped counting the hours or miles the schedule follows, you see it at the top of the Maintenance page, on the record and in Needs you, and you can remove it from there. Setting a schedule or logging a service on something that isn't there is refused, and the message says what is missing.
 - Choose whether an assistant you connect may only look. Where you make its token (Connect an AI assistant), "Look only" now sits beside "Look and make changes". The page says which one the token has, and that the token decides it, not the Changes setting in the chat. On a server opened over plain http, the notifications page now says it needs https instead of sending you to another browser.
+- An assistant can take back a record it just made, without asking you, when it is empty and nothing has touched it or depends on it. It stays in Recently deleted for 30 days.
 - A Claude or OpenAI key added without naming a model is now tested with a model it really has. It used to be told that its model does not exist, and a connection saved that way is tested again by itself after the update.
 - Importing a file you imported before now tells you how many rows were new, changed and unchanged. Rows that are the same are left alone, and a file with nothing new adds no line to your history.
 - A sales figure that leaves out a line whose stored number can't be right now says so beside it, on the order, its card, the month, who owes you and Home. The page says how many lines Export for accountant leaves out before you download it, that file and Export CSV name the line, and a quote or invoice is not made until you correct it.
@@ -150,6 +215,7 @@ User-facing changes, newest first. Dates are release dates.
 ## 2026-12-22
 
 ### Features
+- You can report a machine's problem and put it back in use (Undo keeps how long it was down), stop a job with a reason that nothing can start past, and starting work on a machine that is down is refused with its words.
 - Print updates carry a fresh picture of the bed, and say why when they cannot. A print-update rule with a photo takes its own picture on every event (started, progress, finished, failed), whether or not you answered the camera-watch question, and a rule that covers printers by tag or family now gets its pictures too. If a picture cannot be taken, the message ends with one line ("No picture: the camera did not answer through the bridge") and the rule shows its last picture error to you and to the assistant. Print started no longer shows the print before it (100%, no time left), and Print failed gives the printer's own reason or "cancelled at the printer". A print that starts while an old outside print is still open now gets its own record, so the bed, the history and the filament follow the right print.
 - A customer now keeps their people, places, terms, credit limit and notes with follow-ups, and Sales has the five weekly reports a shop runs (open orders, late orders, what is owed, on-time delivery and margin per order), each with a CSV.
 - A job keeps the drawing revision it was released on. When a newer one is released the next step stops until somebody allowed to decide moves the job to it, or carries on with the old one and says why.
@@ -159,23 +225,36 @@ User-facing changes, newest first. Dates are release dates.
 ## 2026-12-21
 
 ### Security
+- Self-hosters can replace the encryption key without stopping the server: keep the old one in TENANT_CREDS_PREVIOUS_KEYS, re-seal, and a status check says when the old key can be dropped. Vault documents, which rotation used to leave behind, are covered.
+- Signing in through Microsoft Entra ID with more than 200 groups is now refused with the reason when groups decide roles, where it used to sign the person in without the roles their groups give.
+- Closed more ways in which someone else could read or reach what is yours: a Gmail, Drive, Discord or sign-in link finished in another person's browser stores nothing on your account; an account made before its address was confirmed asks its person once, when the address is proven, whether its password, tokens and connections are theirs; members no longer read the contents of background jobs, connector calls or other people's service runs; web addresses typed by an admin can no longer reach this server's own loopback; a token for any record no longer reaches a module's connectors or settings; request logs no longer keep secrets that travel in web addresses; each member has their own calendar feed address that ends when they are removed; a machine share link opens for one workspace and ends by default.
 - Closed several ways a signed-in member or a leftover development setting could reach more than they should: sign-in tokens, a workspace admin's password reset, the bridge connection, backup destinations, and development shortcuts on a server not marked production.
 - Your assistant can delete one record when you say so, with its own switch beside the print one, off until you turn it on.
 
 ### Features
 - When your assistant tries to start a print and only the bed stands in the way, you now get one card, "Is the bed clear?", with Bed is clear, start it and Not now, and one press starts exactly that file.
 - A book, film or anything else in a Records collection can now be marked sold, given away or thrown out, and brought back, instead of only deleted.
+- Keep your books in Cobblr with the new Accounting module: what customers owe, vendor bills matched to what arrived, checks and ACH files, and reports that always tie, with a check that names where the books and your records differ.
 - Your assistant can upload a photo and undo it, record stock use and undo it, hand a file over a one-use address without it passing through the chat, and every action it cannot run now carries a written reason.
 - A Bambu printer can purge only when its filament changes: a per-printer switch, off until you turn it on, then the files Cobblr sends it purge nothing for the same filament, a short purge for a darker colour of the same type, and Bambu's own otherwise, and the job says which.
 - Change a printer connection's name, address or port without deleting it, from the app or through your assistant, and see when a printer's record and its connection name different addresses.
+- Added a way to run Cobblr on Windows Server 2022, natively or in a Hyper-V virtual machine
+- Self-hosters can turn on FIPS mode, which runs the server with OpenSSL's FIPS provider and approved algorithms only, and refuses to start when the provider is missing. It is off unless set.
 - Sign-up asks home or shop and the workspace matches; Where is it? says where; a typed count is the quantity
 - A gauge whose calibration is overdue or failed says it is not to be used, and an inspection bench in that state cannot record an inspection.
+- You can keep a record to the roles and people you pick, and set up sensitivity labels such as CUI that put a banner on every screen and print and list every copy that left.
 - Connect Manyfold as a library: your 3D models are found for your projects and Models, open in Manyfold, and can be copied in.
 - Your assistant can now upload a photo you give it, crop it, and set it as a record's picture, with no step in the app.
 - Keep your 3D models in a Models table: one dropped zip is one model, named from its 3MF, and a MakerWorld print on a Bambu can be kept as a model.
 - A part can be kept under revision control: how it is made changes only through an approved change, and every job says which revision it was made to.
 - Save a model from its link: paste a model page address on Models and keep it with its name, credit, license, pictures and link.
 - Work instructions and specs can be kept under revision control: approved before anyone works to them, listed on the parts and builds they are for, and signed for by the people who have to read them.
+- Customers' own parts can be received against their PO, counted, sent back with a packing list and invoiced for the work only, and they never count toward what your stock is worth.
+- Move a whole business over from the system you run on now: customers, vendors, parts, stock, customers' own parts and open orders. Practise on a copy until every count and total matches, then load it once for real.
+- Estimates price a part at several quantities, send the quote, and turn the accepted one into a job that shows what it really took.
+- Run a planned build as a job on the shop floor: report pieces as they come off, split a job, print a traveler, and see what is next at every work centre.
+- Workforce keeps your people, shifts and certificates, lets them clock in and out, and gives you hours and a payroll file.
+- Quality is a new module: inspect work against a plan, stop what fails from being used or shipped, decide what happens to it, and issue a certificate of conformance.
 
 ### Improvements
 - Claude connections now offer Opus 5.6, Sonnet 5.6 and Fable 5.2, with their prices in the AI log. Haiku stays on 5.5. Sonnet 4.5 and Opus 4.5 are no longer suggested, because Anthropic is retiring them.
@@ -189,6 +268,7 @@ User-facing changes, newest first. Dates are release dates.
 - An assistant can file an opened spool: a list's own State field is checked against its own choices, a list can be named the way its page names it ("Spools"), and a spool is never mistaken for another maker's filament type.
 - Automations say what happened: one that has nothing to do no longer holds a purchase receipt open, a refused or crashed run shows as failed on the wires page (and one that found nothing to do says so), one failing record no longer skips the rest, and a condition that cannot be read stops the automation instead of running it on everything. The dashboard's needs-you list reads every record and says which part it could not read, a connection past its monthly AI budget is no longer asked, the run-out date of an item you only ever buy now counts down, and a long background job is no longer run twice.
 - Scheduled backups now keep their promises: the folder destination refuses a folder an update would erase, retention deletes only what that destination uploaded, a backup that cannot read a file fails and names it, and a failed or late backup is retried and told to the workspace's owners.
+- Deleting a workspace erases its forwarded email, folder backups and stored files before removing its row. Cleanup that cannot finish stops and is tried again. The final export stays available to its owners under its retention policy.
 - Searching a large parts list reads an index instead of every part, a pause of a few seconds no longer makes the next click slow, opening a big records, assets, builds or machines list is faster, and a restart no longer reopens every workspace to check repairs that already finished.
 - Money and dates read right everywhere: Purchases spend no longer counts cancelled or unbought orders, an invoice with tax can be paid in full and the tax appears in the totals and the accountant's file, the stock worth tile never adds currencies as one amount, a price under a cent keeps its digits, 0,125 reads as an eighth and not 125, a parcel's delivery day and a trend's dates no longer show a day early, and a scan card, a label, a discard, an Undo or a public page no longer says it worked when the call failed.
 - A question your assistant leaves you (a delete, a print, a setting) now has one answer: a newer ask for the same printer replaces the older, answering one copy closes the others, a record deleted another way closes its card, and pressing an old copy says what was already decided instead of leaving a live button.

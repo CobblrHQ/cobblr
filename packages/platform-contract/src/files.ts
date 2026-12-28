@@ -36,7 +36,32 @@ export interface FileWriteResult {
 /** What a file is written from: bytes in hand, or a file already on disk (an
  *  upload the door streamed there, with the hash it took as it arrived), which
  *  the store moves in without reading it into memory. */
-export type FileSource = Uint8Array | { path: string; size: number; sha256?: string };
+export type FileSource = Uint8Array | { path: string; size: number; sha256?: string } | DrawnPdf;
+
+/** The record a drawn PDF shows, as an attachment names one. */
+export interface DrawnFrom { source_module: string; source_type: string; source_id: string }
+
+/** A PDF Cobblr draws from one of the workspace's own records. Files does not
+ *  read it for personal details: it says only what the record already shows
+ *  there, and a certificate for a "Base plate" was refused as somebody's papers.
+ *
+ *  It carries the drawing, never bytes: Files calls `draw` as it stores, so
+ *  nothing uploaded, scanned, emailed or restored can come in this way, and an
+ *  object that only looks like one (from JSON) is not one. A picture drawn into
+ *  the page must already be in Files. Who may use it is pinned with a reason in
+ *  scripts/lib/drawn-pdfs-pinned.test.ts. */
+export class DrawnPdf {
+  readonly #drawn = true;
+  readonly from: DrawnFrom;
+  readonly draw: () => Promise<Uint8Array>;
+  constructor(from: DrawnFrom, draw: () => Promise<Uint8Array>) {
+    this.from = from;
+    this.draw = draw;
+  }
+  static is(v: unknown): v is DrawnPdf {
+    return typeof v === "object" && v !== null && #drawn in v;
+  }
+}
 
 export type FileWriter = (
   orgId: string,

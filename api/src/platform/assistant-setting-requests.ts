@@ -39,6 +39,7 @@ import { settleCard, tellTheOwner } from "./assistant-request-notices.js";
 import { connectionName, connectionOfToken, setStartSwitch, startSwitchHint, startSwitchIsOn, type Connection } from "./assistant-start.js";
 import { currentActor, currentNoticePress } from "../lib/request-context.js";
 import { addRecipient, handoffProofRefusal, preparedRecipient, recipientIsThere, setSwitch, type Proof } from "./secret-handoff.js";
+import { applyRun, notAskable, prepareRun, RUN_ASK_HOW } from "./assistant-run-requests.js";
 import { alreadyDecided } from "./request-closing.js";
 import { registerSettingAskCloser } from "./assistant-start-request-subject.js";
 import { KIND_CHANNEL_WORDS, choiceSentence, isKindChannel, isKnownKindPattern, kindPatternLabel, listKindChoices, setKindChoice, KIND_CHANNELS, type KindChannel } from "./notification-kind-channels.js";
@@ -99,13 +100,15 @@ export interface SettingDef {
    *  `apply`) and what they are about, so two asks about different things wait
    *  side by side while a repeat of one is the same ask. Absent: the setting
    *  takes none. */
-  prepare?(args: SettingArgs, context: { orgId: string }): Promise<Prepared>;
+  prepare?(args: SettingArgs, context: { orgId: string; userId: string }): Promise<Prepared>;
   /** A step whose own page wants the owner's password or a fresh sign-in wants
    *  it here too. Asked before the request is claimed, so a missing password
    *  leaves it waiting. */
   proof?(userId: string, proof: Proof, now: Date): Promise<{ code: string; message: string } | null>;
   /** The owner's no holds for a day for the same ask. */
   quietAfterNo?: boolean;
+  /** A press counts only from the request's own notice or the approvals page. */
+  ownNoticeOnly?: boolean;
   isOn(orgId: string, conn: Connection, ctx: { userId: string; args: SettingArgs | null }): Promise<boolean>;
   apply(orgId: string, userId: string, conn: Connection, args: SettingArgs | null, proof?: Proof): Promise<{ ok: true; summary: string } | { ok: false; message: string }>;
 }
@@ -149,6 +152,7 @@ const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingD
   "secret-recipient": {
     approver: "owner",
     quietAfterNo: true,
+    ownNoticeOnly: true,
     prepare: (args, ctx) => preparedRecipient(ctx.orgId, args),
     proof: async (userId, proof, now) => {
       const no = await handoffProofRefusal(userId, proof, now);
@@ -169,6 +173,15 @@ const SETTINGS: Record<AssistantSettingId, SettingDef> & Record<string, SettingD
       const added = await addRecipient(orgId, userId, { name: a.name, public_key: a.public_key }, proof);
       return added.ok ? { ok: true, summary: `Added “${String(a.name)}”, key ${added.fingerprint}. Each secret it asks for still waits for your yes.` } : { ok: false, message: added.message };
     },
+  },
+  "run-action": {
+    // Theirs to run at all: the run asks their role and grants again, as them.
+    approver: "member",
+    quietAfterNo: true,
+    ownNoticeOnly: true,
+    prepare: (args, ctx) => prepareRun(ctx.orgId, ctx.userId, args),
+    isOn: async () => false,
+    apply: (orgId, userId, _conn, args) => applyRun(orgId, userId, args),
   },
   "notification-channels": {
     approver: "member",
@@ -249,7 +262,7 @@ export async function raiseSettingRequests(
   for (const setting of wanted) {
     const def = defs[setting]!;
     if (!def.prepare) { prepared.set(setting, { args: null, subject: "" }); continue; }
-    const got = await def.prepare(given, { orgId: asker.orgId });
+    const got = await def.prepare(given, { orgId: asker.orgId, userId: asker.userId });
     if (!got.ok) return refuse(got.code, got.message);
     prepared.set(setting, { args: got.args, subject: got.subject });
   }
@@ -469,7 +482,7 @@ export function settingNeedsProof(setting: string): boolean {
  *  borrow an owner who has just signed in. */
 export async function approveSettingPress(id: string, orgId: string, userId: string): Promise<Answer> {
   const row = /^[0-9a-f-]{36}$/i.test(id) ? await meta.selectFrom("assistant_setting_requests").select("setting").where("id", "=", id).where("org_id", "=", orgId).executeTakeFirst() : undefined;
-  if (row && settingNeedsProof(row.setting)) {
+  if (row && SETTINGS[row.setting]?.ownNoticeOnly) {
     const press = currentNoticePress();
     const n = press ? await meta.selectFrom("notifications").select(["org_id", "entity_type", "entity_id"]).where("id", "=", press).executeTakeFirst() : undefined;
     if (!n || n.org_id !== orgId || n.entity_type !== SETTING_REQUEST_SUBJECT || n.entity_id !== id) return { ok: false, message: "Answer this on its own notification or on the approvals page." };
@@ -566,4 +579,36 @@ export function registerSettingRecovery(): void {
       }
     },
   });
+}
+
+/** An action the invoke door refused an assistant: left for its person when
+ *  the call quotes their words, said how when it does not. The refusal stands
+ *  either way, and a failure here never changes it. */
+export async function leaveRunRequest(
+  asker: { orgId: string; userId: string; aiDoor?: string | null; apiTokenId?: string | null },
+  door: { body: { error: Record<string, unknown> } },
+  call: { actionId: string; args?: Record<string, unknown>; entityKind?: string | null; entityId?: string | null; authorization?: { words?: unknown; request_id?: unknown } | null },
+): Promise<void> {
+  const error = door.body.error;
+  const forAPerson = error.code === "needs_a_person" || (error.code === "token_access" && !!asker.aiDoor);
+  if (!asker.aiDoor || !forAPerson) return;
+  try {
+    if (await notAskable(call.actionId, call.args ?? null)) return;
+    if (!text(call.authorization?.words)) {
+      error.message = `${String(error.message ?? "")} ${RUN_ASK_HOW}`.trim();
+      return;
+    }
+    const raised = await raiseSettingRequests(
+      { orgId: asker.orgId, userId: asker.userId, assistant: asker.aiDoor, apiTokenId: asker.apiTokenId ?? null },
+      { settings: ["run-action"], words: call.authorization?.words, request_id: call.authorization?.request_id, args: { action_id: call.actionId, action_args: call.args ?? {}, entity_kind: call.entityKind, entity_id: call.entityId } },
+    );
+    const left = raised.ok ? raised.items[0] : undefined;
+    error.message = raised.ok ? raised.message : `${String(error.message ?? "")} It was not asked for either: ${raised.message}`;
+    if (left?.id) {
+      error.request_id = left.id;
+      error.request_expires_at = left.expires_at;
+    }
+  } catch (err) {
+    console.warn(`[assistant-setting-requests] could not leave ${call.actionId} for its person: ${(err as Error).message}`);
+  }
 }

@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Google OAuth for a mailbox connection: the consent round trip, the token
 // refresh a sync mints its hour of access from, and the revoke a Disconnect
 // sends so a grant is ended at Google and not merely forgotten here.
@@ -152,7 +153,7 @@ function emailOfIdToken(idToken: string | undefined): string | null {
  *  plain error and the person tries again. */
 export async function exchangeGoogleCode(code: string, verifier: string, fetchImpl: typeof fetch = fetch): Promise<GoogleGrant | null> {
   try {
-    const r = await fetchImpl(`${GOOGLE_OAUTH_BASE}/token`, {
+    const r = await connectedServiceFetch(`${GOOGLE_OAUTH_BASE}/token`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -163,7 +164,7 @@ export async function exchangeGoogleCode(code: string, verifier: string, fetchIm
         grant_type: "authorization_code",
         code_verifier: verifier,
       }),
-    });
+    }, fetchImpl);
     if (!r.ok) return null;
     const t = (await r.json()) as { access_token?: string; refresh_token?: string; expires_in?: number; id_token?: string };
     if (!t.access_token || !t.refresh_token) return null;
@@ -177,7 +178,7 @@ export async function exchangeGoogleCode(code: string, verifier: string, fetchIm
  *  Google says the grant is gone (revoked, password changed, the unverified
  *  app's grace ended): that is the person's to fix, not the next round's. */
 export async function refreshGoogleAccess(refreshToken: string, fetchImpl: typeof fetch = fetch): Promise<string> {
-  const r = await fetchImpl(`${GOOGLE_OAUTH_BASE}/token`, {
+  const r = await connectedServiceFetch(`${GOOGLE_OAUTH_BASE}/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -186,14 +187,14 @@ export async function refreshGoogleAccess(refreshToken: string, fetchImpl: typeo
       client_secret: CLIENT_SECRET,
       grant_type: "refresh_token",
     }),
-  });
+  }, fetchImpl);
   const t = (await r.json().catch(() => ({}))) as { access_token?: string; error?: string; error_description?: string };
   if (r.status === 400 || r.status === 401) {
     if (t.error === "invalid_grant" || t.error === "invalid_client" || t.error === "unauthorized_client") {
-      throw new MailSourceGrantError(t.error_description || t.error);
+      throw new MailSourceGrantError("Google did not accept this email connection. Reconnect it in Connections.");
     }
   }
-  if (!r.ok || !t.access_token) throw new Error(`token refresh failed: HTTP ${r.status}${t.error ? ` ${t.error}` : ""}`);
+  if (!r.ok || !t.access_token) throw new Error(`Email connection refresh answered ${r.status}. Check it in Connections.`);
   return t.access_token;
 }
 
@@ -201,10 +202,10 @@ export async function refreshGoogleAccess(refreshToken: string, fetchImpl: typeo
  *  logged by the caller and the local secret is deleted regardless. */
 export async function revokeGoogleToken(token: string, fetchImpl: typeof fetch = fetch): Promise<boolean> {
   try {
-    const r = await fetchImpl(`${GOOGLE_OAUTH_BASE}/revoke?token=${encodeURIComponent(token)}`, {
+    const r = await connectedServiceFetch(`${GOOGLE_OAUTH_BASE}/revoke?token=${encodeURIComponent(token)}`, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-    });
+    }, fetchImpl);
     return r.ok;
   } catch {
     return false;

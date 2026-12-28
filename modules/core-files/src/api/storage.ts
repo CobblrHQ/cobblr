@@ -8,7 +8,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import sharp from "sharp";
-import { platform, type FilesDriver, type WorkspaceFolder } from "@cobblr/platform-contract";
+import { DrawnPdf, platform, type FilesDriver, type WorkspaceFolder } from "@cobblr/platform-contract";
 import type { FileKind, FileVariants } from "../db.js";
 import { PERSONAL_READER_PLACE, PersonalDocumentRefused, readSharedDocument } from "@cobblr/platform-contract/personal-documents";
 import { sniffType } from "@cobblr/platform-contract/sniff-type";
@@ -209,8 +209,10 @@ export async function storeUpload(
   source: FileSourceIn,
   claimedMime: string,
   known?: Fingerprint,
+  /** The page the file writer has just had drawn: the one thing not read for personal details. */
+  drawn: DrawnPdf | null = null,
 ): Promise<StoredFile> {
-  await assertSharedFileSource(source, claimedMime, orgId, known);
+  if (!DrawnPdf.is(drawn)) await assertSharedFileSource(source, claimedMime, orgId, known);
   // The bytes' own type over whatever the upload claimed: a PDF stored under
   // a wrong type was served as a download and shown as raw bytes (#4523).
   const declaredMime = sniffType(await headOf(source)) ?? claimedMime;

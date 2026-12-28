@@ -3,7 +3,7 @@
 // has to be read: three call sites caught the throw, logged it, and went on to
 // say the build had added its output and the reversal had given its parts back.
 
-import { platform } from "@cobblr/platform-contract";
+import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import { stockWrite, type StockWriteKey } from "@cobblr/platform-contract/stock-write";
 
 export const OUTPUT_PART_GONE = "The part this build makes is no longer here, so what it makes would have nowhere to go. Choose what it makes, then build. Nothing moved.";
@@ -36,6 +36,9 @@ export async function moveStock(m: {
     if (answer?.ok === false) return { ok: false, error: answer.error || "Inventory refused the change.", ...(answer.ref ? { transient: true } : {}), ...(answer.final ? { final: true } : {}) };
     return { ok: true };
   } catch (e) {
+    // Said no (the stock is on hold): nothing moved, and asking again by itself
+    // would move it the day the hold is lifted.
+    if (isActionRefusal(e)) return { ok: false, error: e.message };
     console.error(`[builds] ${m.reason} failed:`, (e as Error).message);
     return { ok: false, error: "Inventory could not be reached.", transient: true };
   }

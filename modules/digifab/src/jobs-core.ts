@@ -19,7 +19,7 @@ import { machineOfJob } from "./core/printing.js";
 import { priceCompletedJob } from "./print-cost.js";
 import { creditPendingOutput } from "./output-credit.js";
 import { settleMakeForJob } from "./makes-core.js";
-import { platform } from "@cobblr/platform-contract";
+import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { takeBatchStartPermit, type BatchStartPermit } from "./batch-start-permit.js";
 import { isEdgeManagerUrl, edgeInstanceOf } from "@cobblr/platform-contract/edge-bridge-client";
 import { machineHoldRefusal } from "./core/holds.js";
@@ -919,6 +919,12 @@ async function releaseSend(db: Kysely<DigifabDB>, jobId: string, token: string):
 
 const SENDABLE = ["queued", "assigning", "sent", "awaiting-assignment", "printing", "paused"] as const;
 
+async function refuseDrawingStop(orgId: string, job: { id: string; linked_build_id: string | null }): Promise<void> {
+  const refs = [{ kind: "digifab:job", id: job.id }, ...(job.linked_build_id ? [{ kind: "builds:build", id: job.linked_build_id }] : [])];
+  const stops = await platform().blocks.on(orgId, { act: "start", refs });
+  if (stops.length) throw new ActionRefusal(stops.map((s) => s.sentence).join(" "));
+}
+
 /** Upload + place a job on its connection's farm. Pure (no express, no poll
  *  enqueue) so the send ROUTE and the assignment WORKER share it — the caller
  *  enqueues the poll when `shouldPoll`. Mirrors the original /jobs/:id/send body.
@@ -942,6 +948,7 @@ export async function sendJob(
   // terminal job flip straight back to `sent`). Retry is an explicit endpoint.
   if (TERMINAL.has(job.status)) return { ok: false, code: "already_terminal" };
   if (!job.connection_id) return { ok: false, code: "no_connection" };
+  await refuseDrawingStop(orgId, job);
   // A printer lent out is away; the job stays as it is for when it is back.
   const lent = await lentPrinterRefusal(db, orgId, job);
   if (lent) return { ok: false, code: "printer_lent", message: lent };
@@ -1328,6 +1335,7 @@ export async function assignJob(
   if (job.status !== "awaiting-assignment") return { ok: false, code: "not_awaiting" };
   if (!job.connection_id) return { ok: false, code: "no_connection" };
   if (!job.remote_file_id) return { ok: false, code: "no_file" };
+  await refuseDrawingStop(orgId, job);
   const lent = await lentPrinterRefusal(db, orgId, { connection_id: job.connection_id, target_device: deviceId });
   if (lent) return { ok: false, code: "printer_lent", message: lent };
   const held = await machineHoldRefusal(db, job.connection_id, deviceId);

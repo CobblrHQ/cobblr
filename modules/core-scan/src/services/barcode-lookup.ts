@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Barcode lookup: go-upc.com first (authoritative — curated data, never
 // a wrong-product answer; see tryGoUpc for the politeness contract),
 // then two free API providers fired concurrently as the fallback.
@@ -120,7 +121,7 @@ async function fetchJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await connectedServiceFetch(url, {
       headers: { "user-agent": "cobblr-core-scan/0.2", accept: "application/json", ...headers },
       signal: controller.signal,
     });
@@ -300,7 +301,7 @@ export async function tryGoUpc(upc: string): Promise<ProviderResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   try {
-    const res = await fetch(`https://go-upc.com/search?q=${encodeURIComponent(upc)}`, {
+    const res = await connectedServiceFetch(`https://go-upc.com/search?q=${encodeURIComponent(upc)}`, {
       headers: {
         accept: "text/html",
         "user-agent": "cobblr-core-scan/0.2 (respects Crawl-delay)",
@@ -438,7 +439,7 @@ async function tryResolver(upc: string): Promise<ProviderResult> {
   // take ~20s; the scan route's own inline deadline owns responsiveness.
   const timer = setTimeout(() => controller.abort(), 25_000);
   try {
-    const res = await fetch(`${base}/lookup?upc=${encodeURIComponent(upc)}`, {
+    const res = await connectedServiceFetch(`${base}/lookup?upc=${encodeURIComponent(upc)}`, {
       headers: {
         accept: "application/json",
         authorization: `Bearer ${process.env.COBBLR_BARCODE_RESOLVER_TOKEN ?? ""}`,

@@ -49,7 +49,7 @@ import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../../lib/can";
 import { useLater, Lightbox, SegmentedChoice, Modal, useToast, useConfirm, useImageSrc, relativeTime, EntityPhoto, SecretInput, AddressInput, NumberField } from "@cobblr/platform-web";
 import { Combobox } from "../../components/Combobox";
-import { fetchAllMachines, type LinkableMachine } from "./all-machines";
+import { fetchAllMachines, machinesWithSerial, type LinkableMachine } from "./all-machines";
 import { BambuConnectionNotices } from "./UnlinkedPrinters";
 import { CameraAccessRequest, CameraWatchLine, CameraWatchPrompt } from "./CameraWatch";
 import type { ModulePageTabCtx, EntityDetailPanelCtx } from "../../panels/types";
@@ -2640,6 +2640,7 @@ export function PrinterDetailModal({ slug, connId, device, onClose }: { slug: st
 
   const t = detail.data?.telemetry;
   const machineList = machines.data?.items ?? [];
+  const serialMatches = machinesWithSerial(machineList, device.serial ?? "");
   const linkedId = device.linked_machine_id;
   const linkedMachine = machineList.find((m) => m.id === linkedId) ?? null;
   const machineImg = useImageSrc(linkedMachine?.image ? (/^https?:/i.test(linkedMachine.image) ? linkedMachine.image : api.fileRawUrl(slug, linkedMachine.image)) : null);
@@ -2685,6 +2686,10 @@ export function PrinterDetailModal({ slug, connId, device, onClose }: { slug: st
               {setsUp && <button type="button" onClick={() => setLinkEdit((v) => !v)} className="text-accent hover:underline ml-1.5">{linkEdit ? "close" : linkedMachine ? "change" : "link"}</button>}
             </div>
           </div>
+          {setsUp && !linkedId && serialMatches.length > 0 && <div className="flex flex-wrap items-center gap-2">
+            <span className="text-sm">{serialMatches.length > 1 ? "Several records have this serial. Choose one:" : "Matching serial:"}</span>
+            {serialMatches.map(m => <button key={m.id} type="button" className="btn" disabled={link.isPending} onClick={() => link.mutate(m)}>Link to {m.name}{m.instLabel ? ` · ${m.instLabel}` : ""}</button>)}
+          </div>}
           {setsUp && linkEdit && (
             <Combobox
               value={linkedId ?? ""}

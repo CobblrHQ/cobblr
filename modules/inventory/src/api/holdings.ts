@@ -33,6 +33,7 @@ import { isLowStock, onHandCount, openUnitsFor } from "../on-hand.js";
 import { expiryFor, takeLots, addBatch, servedLots, type Batch } from "../batches.js";
 import { finishBatches, MoveRefused, moveStockIn, prepareBatches, withBatches } from "./action-handlers.js";
 import { recordConsumption } from "./stock-ledger.js";
+import { holdRefusal, setAsideHeldLots, stockBlocks } from "./on-hold.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 import { refuseIfLent } from "@cobblr/platform-contract/action-gate";
 
@@ -503,8 +504,17 @@ export async function transferStock(
     return { status: 409, error: { code: "not_enough", message: `There ${from.qty === 1 ? "is" : "are"} only ${from.qty} at ${from.location_name ?? "that place"}.` } };
   }
   const pick = input.lot || input.expires_on ? { lot: input.lot, expires_on: input.expires_on } : undefined;
+  // A hold is on the record, so moving held stock to another row would free it.
+  // Moving the record itself (to a quarantine shelf) keeps the hold.
+  const blocks = await stockBlocks(c.db, c.orgId, fromId);
+  if (blocks.length) {
+    const stock = await c.db.selectFrom("inventory_parts").select(["id", "name", "qty", "metadata"]).where("id", "=", fromId).executeTakeFirstOrThrow();
+    const lotHeld = input.lot ? blocks.find((b) => b.lot === input.lot!.trim()) : undefined;
+    const why = lotHeld ? `Lot ${lotHeld.lot}: ${lotHeld.sentence}` : await holdRefusal(c.db, c.orgId, stock, input.qty);
+    if (why) return { status: 409, error: { code: "on_hold", message: why } };
+  }
   if (pick) {
-    const probe = takeLots(from.lots, input.qty, pick);
+    const probe = takeLots(setAsideHeldLots(from.lots, blocks).free, input.qty, pick);
     if ("refused" in probe) {
       return probe.refused === "no_such_lot"
         ? { status: 409, error: { code: "no_such_lot", message: "There is no such lot there." } }
@@ -587,6 +597,11 @@ export async function moveAllTo(
   }
   const rows = await readHoldingRows(c, [cardId, ...held]);
   const moved: Array<{ from_id: string; from_location_id: string | null; qty: number; lots: Batch[] }> = [];
+  // Before the first move: a hold on one place would stop halfway through them.
+  for (const stock of held.length ? await c.db.selectFrom("inventory_parts").select(["id", "name", "qty", "metadata"]).where("id", "in", held).execute() : []) {
+    const why = Number(stock.qty) > 0 ? await holdRefusal(c.db, c.orgId, stock, Number(stock.qty)) : null;
+    if (why) return { status: 409, error: { code: "on_hold", message: why } };
+  }
   for (const h of held) {
     const r = rows.get(h);
     if (!r || !(r.qty > 0)) continue;

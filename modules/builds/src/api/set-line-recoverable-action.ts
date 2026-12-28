@@ -5,6 +5,7 @@ import { platform } from "@cobblr/platform-contract";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "../db.js";
+import { meantByName, refuseIfLocked } from "../revisions.js";
 
 type Args = { build?: unknown; part?: unknown; recoverable?: unknown };
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -15,8 +16,8 @@ export async function setLineRecoverable(db: Kysely<BuildsDB>, orgId: string, ar
   const said = text(args.build);
   const builds = await db.selectFrom("builds_builds").select(["id", "name"]).execute();
   const hits = builds.filter((b) => b.id === said || b.name.toLowerCase() === said.toLowerCase());
-  if (hits.length !== 1) return { ok: false, error: hits.length ? `More than one build is called ${said}.` : `No build is called ${said}.` };
-  const build = hits[0]!;
+  const build = await meantByName(db, hits);
+  if (!build) return { ok: false, error: hits.length ? `More than one build is called ${said}.` : `No build is called ${said}.` };
   const lines = await db.selectFrom("builds_components").select(["id", "part_id"]).where("build_id", "=", build.id).where("part_id", "is not", null).execute();
   const named = await Promise.all(lines.map(async (l) => ({ ...l, name: (await platform().entities.lookup(orgId, "inventory:part", l.part_id!).catch(() => null))?.title ?? "" })));
   const part = text(args.part);
@@ -25,6 +26,7 @@ export async function setLineRecoverable(db: Kysely<BuildsDB>, orgId: string, ar
     const names = named.map((l) => l.name).filter(Boolean).slice(0, 8);
     return { ok: false, error: `${part} is not a part line of ${build.name}.${names.length ? ` Its parts are: ${names.join(", ")}.` : " It has none."}` };
   }
+  await refuseIfLocked(db, build.id);
   await db.updateTable("builds_components").set({ recoverable }).where("id", "=", line[0]!.id).execute();
   const name = line[0]!.name || "That part";
   return { ok: true, summary: recoverable ? `${name} goes back to stock when ${withArticle(build.name)} print is scrapped.` : `${name} stays used up when ${withArticle(build.name)} print is scrapped.` };

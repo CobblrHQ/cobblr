@@ -1,3 +1,4 @@
+import { refuseOrderStop } from "../production-stops.js";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
@@ -6,6 +7,7 @@ import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platf
 import { checkInspection, inspectionSummary, assemblyTrace } from "../assembly-inspection.js";
 import { assemblyPreflight } from "./assembly-preflight.js";
 import { assemblyOrder, assemblyOrderView } from "./assembly-orders.js";
+import { refuseUnfit } from "../fit-to-measure.js";
 import { invoke, operator } from "./placement.js";
 import { tenantContext, sessionUser, type BuildsDB } from "../db.js";
 import { asyncHandler } from "./util.js";
@@ -50,10 +52,14 @@ export function registerInspectionActions() {
  });
  platform().actions.registerHandler("builds.inspect-board", async ctx => {
   const p = Decision.parse(ctx.args), db = await database(ctx.orgId);
+  await refuseOrderStop(db, ctx.orgId, p.order_id);
   const files = await platform().files.describe(ctx.orgId, [p.front_file_id, p.back_file_id]);
   if (files?.length !== 2 || files.some(file => !["image/jpeg", "image/png", "image/webp"].includes(file.mimeType))) throw new ActionRefusal("Keep front and back image files from this workspace.");
+  // Asked before the work order is locked, so the ask never waits on a second connection while it is held.
   const before = await assemblyOrder(db, p.order_id);
-  const station = await authorize(ctx, before.assembly.inspection_machine, p.station_token);
+  const bench = before.assembly.inspection_machine;
+  if (bench) await refuseUnfit(ctx, [{ kind: bench.kind, id: bench.id }]);
+  const station = await authorize(ctx, bench, p.station_token);
   let inspectionId: string;
   try { inspectionId = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
    const row = await trx.selectFrom("builds_planned").selectAll().where("id", "=", p.order_id).forUpdate().executeTakeFirst();

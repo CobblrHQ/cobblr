@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // The destination half of "bring what I built": a trial's package, replayed
 // into a real workspace as the person. docs/design-decisions/trial-ledger.md.
 //
@@ -93,7 +94,7 @@ export async function fetchCarryPackage(from: string, token: string): Promise<{ 
   if (!source) throw new CarryError("unknown_source", "This server does not take trials from there.");
   let res: Response;
   try {
-    res = await fetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(60_000) });
+    res = await connectedServiceFetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}`, { signal: AbortSignal.timeout(60_000) });
   } catch (err) {
     throw new CarryError("unreachable", `Could not reach the trial: ${(err as Error).message}`);
   }
@@ -152,7 +153,7 @@ async function copyPicture(
   slug: string,
 ): Promise<string | null> {
   try {
-    const res = await fetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}/files/${encodeURIComponent(fileId)}`, {
+    const res = await connectedServiceFetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}/files/${encodeURIComponent(fileId)}`, {
       signal: AbortSignal.timeout(30_000),
     });
     if (!res.ok) return null;
@@ -223,7 +224,7 @@ export async function replayCarry(opts: {
 
 async function tellSourceItLanded(source: string, token: string): Promise<boolean> {
   try {
-    const res = await fetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}/done`, {
+    const res = await connectedServiceFetch(`${source}/api/v1/try/carry/${encodeURIComponent(token)}/done`, {
       method: "POST",
       signal: AbortSignal.timeout(15_000),
     });

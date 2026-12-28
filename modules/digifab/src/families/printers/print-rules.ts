@@ -1,3 +1,4 @@
+import { connectedServiceFetch, redactConnectionReply } from "@cobblr/platform-contract/connected-service-fetch";
 // Configurable print-update rules — the "post a photo + status to Discord as the
 // print runs" flow (the OctoEverywhere experience), but fully user-defined:
 //
@@ -176,16 +177,16 @@ export async function postDiscord(
     const form = new FormData();
     form.append("payload_json", JSON.stringify({ embeds: [embed] }));
     form.append("files[0]", new Blob([new Uint8Array(o.photo)], { type: "image/jpeg" }), "frame.jpg");
-    const res = await fetch(webhookUrl, { method: "POST", body: form });
-    if (!res.ok) throw new Error(`discord: ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+    const res = await connectedServiceFetch(webhookUrl, { method: "POST", body: form });
+    if (!res.ok) throw new Error(`discord: ${res.status} ${redactConnectionReply(await res.text().catch(() => ""), webhookUrl).slice(0, 200)}`);
     return;
   }
-  const res = await fetch(webhookUrl, {
+  const res = await connectedServiceFetch(webhookUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ embeds: [embed] }),
   });
-  if (!res.ok) throw new Error(`discord: ${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  if (!res.ok) throw new Error(`discord: ${res.status} ${redactConnectionReply(await res.text().catch(() => ""), webhookUrl).slice(0, 200)}`);
 }
 
 // ── Cadence ────────────────────────────────────────────────────────────────────

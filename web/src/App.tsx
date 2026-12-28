@@ -21,6 +21,7 @@ const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ 
 const LentOutPage = lazy(() => import("./pages/LentOutPage").then((m) => ({ default: m.LentOutPage })));
 const RecentlyDeletedPage = lazy(() => import("./pages/RecentlyDeletedPage").then((m) => ({ default: m.RecentlyDeletedPage })));
 import { ScanFiledRefresh } from "./lib/scanFiled";
+import { ACCOUNT_DESTINATIONS } from "./lib/account-nav";
 import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation, useParams } from "react-router-dom";
 import { Boxes, FolderKanban } from "lucide-react";
 import { ModuleOffGate } from "./components/ModuleOffGate";
@@ -32,9 +33,12 @@ import { useNavHasRow } from "./components/useNavModules";
 const ProjectsUI = lazy(() => import("@cobblr/projects/ui").then((m) => ({ default: m.ProjectsUI })));
 const ListsUI = lazy(() => import("@cobblr/lists/ui").then((m) => ({ default: m.ListsUI })));
 const KnowledgeUI = lazy(() => import("@cobblr/knowledge/ui").then((m) => ({ default: m.KnowledgeUI })));
+const QualityUI = lazy(() => import("@cobblr/quality/ui").then((m) => ({ default: m.QualityUI })));
 const BuildsUI = lazy(() => import("@cobblr/builds/ui").then((m) => ({ default: m.BuildsUI })));
+const EstimatesUI = lazy(() => import("@cobblr/estimates/ui").then((m) => ({ default: m.EstimatesUI })));
 const SalesUI = lazy(() => import("@cobblr/sales/ui").then((m) => ({ default: m.SalesUI })));
 const TrackingUI = lazy(() => import("@cobblr/tracking/ui").then((m) => ({ default: m.TrackingUI })));
+const WorkforceUI = lazy(() => import("@cobblr/workforce/ui").then((m) => ({ default: m.WorkforceUI })));
 // Side-effect import: registers the UNIVERSAL file renderers (svg, …).
 // The FABRICATION renderers (stl/gcode) are gated by FilePreviewGate.
 import "@cobblr/core-file-preview/ui";
@@ -164,6 +168,8 @@ const InspectionStationPage = lazy(() => import("./pages/InspectionStationPage")
 const BoardInspectionPage = lazy(() => import("./pages/BoardInspectionPage").then(m => ({ default: m.BoardInspectionPage })));
 const ReflowStationPage = lazy(() => import("./pages/ReflowStationPage").then(m => ({ default: m.ReflowStationPage })));
 const AssemblyStationPage = lazy(() => import("./pages/AssemblyStationPage").then(m => ({ default: m.AssemblyStationPage })));
+const ScanOneSheet = lazy(() => import("./components/ScanOneSheet").then(m => ({ default: m.ScanOneSheet })));
+const WorkCentreStationPage = lazy(() => import("./pages/WorkCentreStationPage").then(m => ({ default: m.WorkCentreStationPage })));
 const KilnStationPage = lazy(() => import("./pages/KilnStationPage").then(m => ({ default: m.KilnStationPage })));
 const ArmStationPage = lazy(() => import("./pages/ArmStationPage").then(m => ({ default: m.ArmStationPage })));
 const RobotSafetyPage = lazy(() => import("./pages/RobotSafetyPage").then(m => ({ default: m.RobotSafetyPage })));
@@ -658,9 +664,47 @@ function WorkspaceAppRedirect() {
   return <Navigate to={`/portal/${activeSlug}/app/${appSlug}`} replace />;
 }
 
-function ActiveOrgScopedRoutes() {
+/** A person's own pages. Every role has them, so every shell that serves a workspace mounts this one list. */
+const ACCOUNT_ROUTES = (
+  <>
+    <Route path="/me/activity" element={<MeActivityPage />} />
+    <Route path="/me/notifications" element={<MeNotificationsPage />} />
+    <Route path="/me/notification-channels" element={<MeNotificationChannelsPage />} />
+    <Route path="/me/communication" element={<CommunicationPreferencesPage />} />
+    <Route path="/me/photos" element={<PhotoConsentPage />} />
+    <Route path="/me/feedback" element={<MyFeedbackPage />} />
+    <Route path="/me/app-settings" element={<AppSettingsPage />} />
+    <Route path="/me/drive" element={<DriveSettingsPage />} />
+    <Route path="/me" element={<MeProfilePage />} />
+    <Route path="/me/s/:section" element={<AccountSectionPage />} />
+    <Route path="/me/identity" element={<MeIdentityPage />} />
+    <Route path="/me/appearance" element={<MeAppearancePage />} />
+    <Route path="/me/connections" element={<ConnectionsPage />} />
+    <Route path="/me/connections/new" element={<ConnectionsPage startAdding />} />
+    <Route path="/me/connections/mailbox-check/:id" element={<MailboxCheckPage />} />
+    {/* Inside the managed-app surface on purpose: a locked app prints labels
+        from the camera, and this is the only door where a Bluetooth printer
+        can be paired (Configuration → Devices is outside it). */}
+    <Route path="/me/printer" element={<PrintPageLazy embedded />} />
+  </>
+);
+
+export function ActiveOrgScopedRoutes() {
   const { activeSlug, activeOrg } = useActiveOrg();
-  if (activeOrg?.role === "viewer") return <AppLayout activeSlug={activeSlug} />;
+  if (activeOrg?.role === "viewer") {
+    return (
+      <Routes>
+        <Route element={<AppLayout activeSlug={activeSlug} />}>
+          {ACCOUNT_DESTINATIONS.filter((d) => d.notForViewers).map((d) => (
+            <Route key={d.to} path={d.to} element={<Navigate to="/me" replace />} />
+          ))}
+          <Route element={<AccountLayout />}>{ACCOUNT_ROUTES}</Route>
+          <Route path="/me/profile" element={<Navigate to="/me" replace />} />
+          <Route path="*" element={null} />
+        </Route>
+      </Routes>
+    );
+  }
   return <MemberOrgScopedRoutes />;
 }
 
@@ -769,6 +813,7 @@ function MemberOrgScopedRoutes() {
           <Route path="/station/assembly/:machineId/:orderId" element={<AssemblyStationPage />} />
           <Route path="/station/reflow/:machineId/:orderId" element={<ReflowStationPage />} />
           <Route path="/station/inspection/:machineId/:orderId" element={<InspectionStationPage />} />
+          <Route path="/station/work-centre/:centre" element={<WorkCentreStationPage />} />
           <Route path="/station/floor" element={<FloorManagerPage screen />} />
           <Route path="/station/kiln/:machineId" element={<KilnStationPage />} />
           <Route path="/station/arm/:machineId" element={<ArmStationPage />} />
@@ -822,11 +867,29 @@ function MemberOrgScopedRoutes() {
             }
           />
           <Route
+            path="/quality/*"
+            element={
+              <>
+                <QualityUI orgSlug={activeSlug} getToken={getToken} />
+                <div className="max-w-4xl"><WorksWith module="quality" orgSlug={activeSlug} /></div>
+              </>
+            }
+          />
+          <Route
             path="/builds/*"
             element={
               <>
-                <BuildsUI orgSlug={activeSlug} getToken={getToken} />
+                <BuildsUI orgSlug={activeSlug} getToken={getToken} camera={(onCode, onClose) => <ScanOneSheet open title="Scan a badge" onCode={onCode} onClose={onClose} />} />
                 <div className="max-w-4xl"><WorksWith module="builds" orgSlug={activeSlug} /></div>
+              </>
+            }
+          />
+          <Route
+            path="/estimates/*"
+            element={
+              <>
+                <EstimatesUI orgSlug={activeSlug} getToken={getToken} />
+                <div className="max-w-4xl"><WorksWith module="estimates" orgSlug={activeSlug} /></div>
               </>
             }
           />
@@ -845,6 +908,15 @@ function MemberOrgScopedRoutes() {
               <>
                 <TrackingUI orgSlug={activeSlug} getToken={getToken} />
                 <div className="max-w-4xl"><WorksWith module="tracking" orgSlug={activeSlug} /></div>
+              </>
+            }
+          />
+          <Route
+            path="/workforce/*"
+            element={
+              <>
+                <WorkforceUI orgSlug={activeSlug} getToken={getToken} />
+                <div className="max-w-4xl"><WorksWith module="workforce" orgSlug={activeSlug} /></div>
               </>
             }
           />
@@ -1065,27 +1137,9 @@ function MemberOrgScopedRoutes() {
               reading column. Pages used to set their own and drifted to five
               widths and three alignments. See lib/account-nav.ts. */}
           <Route element={<AccountLayout />}>
-            <Route path="/me/activity" element={<MeActivityPage />} />
-            <Route path="/me/notifications" element={<MeNotificationsPage />} />
+            {ACCOUNT_ROUTES}
             <Route path="/services/runs" element={<ServiceRunsPage />} />
             <Route path="/services/runs/:id" element={<ServiceRunPage />} />
-            <Route path="/me/notification-channels" element={<MeNotificationChannelsPage />} />
-            <Route path="/me/communication" element={<CommunicationPreferencesPage />} />
-            <Route path="/me/photos" element={<PhotoConsentPage />} />
-            <Route path="/me/feedback" element={<MyFeedbackPage />} />
-            <Route path="/me/app-settings" element={<AppSettingsPage />} />
-            <Route path="/me/drive" element={<DriveSettingsPage />} />
-            <Route path="/me" element={<MeProfilePage />} />
-            <Route path="/me/s/:section" element={<AccountSectionPage />} />
-            <Route path="/me/identity" element={<MeIdentityPage />} />
-            <Route path="/me/appearance" element={<MeAppearancePage />} />
-            <Route path="/me/connections" element={<ConnectionsPage />} />
-            <Route path="/me/connections/new" element={<ConnectionsPage startAdding />} />
-            <Route path="/me/connections/mailbox-check/:id" element={<MailboxCheckPage />} />
-            {/* Inside the managed-app surface on purpose: a locked app prints labels
-                from the camera, and this is the only door where a Bluetooth printer
-                can be paired (Configuration → Devices is outside it). */}
-            <Route path="/me/printer" element={<PrintPageLazy embedded />} />
           </Route>
           {/* /me is canonical; /me/profile redirects so old bookmarks keep
               working. Outside the layout: a redirect renders no content. */}

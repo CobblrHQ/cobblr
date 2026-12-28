@@ -1,4 +1,5 @@
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
+import { failureText } from "@cobblr/platform-contract/connected-service-fetch";
 import { sql } from "kysely";
 import { DriverSaid, plainDriverError } from "../job-truth.js";
 import type { RemoteDevice } from "../drivers/types.js";
@@ -113,7 +114,7 @@ stationsRouter.get("/:connectionId/:deviceId", asyncHandler(async (req, res) => 
   let remote: RemoteDevice | undefined, connectionError: string | null = null;
   try { remote = processKind ? undefined : (await driver?.listDevices())?.find(d => d.id === device); }
   catch (error) {
-    const unavailable = error instanceof EdgeOffline || error instanceof EdgeTimeout || error instanceof DriverSaid || error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ECONNRESET|fetch failed|socket hang up/i.test(error.message));
+    const unavailable = error instanceof EdgeOffline || error instanceof EdgeTimeout || error instanceof DriverSaid || error instanceof Error && (error.name === "AbortError" || error.name === "TimeoutError" || /ECONNREFUSED|ENOTFOUND|EHOSTUNREACH|ENETUNREACH|ECONNRESET|fetch failed|socket hang up/i.test(failureText(error)));
     if (!unavailable) throw error;
     // Any other machine's screen needs the bridge to know what it is; it says
     // why it cannot be shown, never "Something went wrong" (#8798).

@@ -17,7 +17,44 @@ export interface Customer {
   address: string | null;
   notes: string | null;
   metadata?: Record<string, unknown>;
+  payment_terms?: string | null;
+  tax_status?: "taxable" | "exempt" | "resale" | "foreign";
+  tax_exempt_number?: string | null;
+  credit_limit?: number | null;
+  required_specs?: string | null;
+  certificate_template?: string | null;
   created_at: string;
+}
+export interface CustomerContact { id: string; name: string; role: string | null; email: string | null; phone: string | null; is_primary: boolean; notes: string | null }
+export interface CustomerAddress { id: string; kind: "billing" | "shipping" | "other"; label: string | null; address: string; is_default: boolean }
+export type CustomerNoteKind = "note" | "call" | "visit" | "complaint";
+export interface CustomerNote { id: string; kind: CustomerNoteKind; body: string; author_name: string | null; created_at: string; follow_up_on: string | null; follow_up_done_at: string | null }
+export interface CustomerOrderRow { id: string; order_number: string | null; status: SalesOrderStatus; order_date: string | null; due_date: string | null; total: number; owed: number; currency: string; late: boolean }
+export interface CustomerRelationship {
+  customer: Customer;
+  contacts: CustomerContact[];
+  addresses: CustomerAddress[];
+  notes: CustomerNote[];
+  follow_ups: Array<CustomerNote & { overdue: boolean }>;
+  complaints: CustomerNote[];
+  open_orders: CustomerOrderRow[];
+  recent_orders: CustomerOrderRow[];
+  documents: Array<{ id: string; order_id: string; order_number: string | null; kind: "quote" | "invoice"; number: string; created_at: string }>;
+  shipments: Array<{ order_id: string; order_number: string | null; carrier: string | null; tracking_number: string | null; shipped_at: string | null }>;
+  jobs: Array<{ id: string; title: string; number: string | null; status: string | null; due_date: string | null; detail_url: string | null }>;
+  owed_by_currency: Array<{ currency: string; owed: number }>;
+  /** Absent when the server could not work it out; the page then says nothing about what they owe. */
+  standing?: { made_not_invoiced?: number; on_order?: number; credit_used?: number; at_limit?: boolean; means?: string; owed: number; currency: string; credit_limit: number | null; over_credit: boolean; over_by: number | null };
+  order_count: number;
+}
+/** A part the server left out (an older server, a module that is off, an answer that is not a customer's page) reads as nothing: the page shows what it has. */
+export function readRelationship(id: string, raw: Partial<CustomerRelationship>): CustomerRelationship {
+  return {
+    ...raw,
+    customer: raw.customer ?? ({ id } as Customer), contacts: raw.contacts ?? [], addresses: raw.addresses ?? [], notes: raw.notes ?? [], follow_ups: raw.follow_ups ?? [],
+    complaints: raw.complaints ?? [], open_orders: raw.open_orders ?? [], recent_orders: raw.recent_orders ?? [], documents: raw.documents ?? [], shipments: raw.shipments ?? [],
+    jobs: raw.jobs ?? [], owed_by_currency: raw.owed_by_currency ?? [], order_count: raw.order_count ?? 0,
+  };
 }
 export interface CustomerSummary extends Customer {
   order_count: number;
@@ -25,6 +62,12 @@ export interface CustomerSummary extends Customer {
 
 export interface SalesOrder {
   id: string;
+  /** The first line's words and how many more, on a list of orders. */
+  what?: string | null;
+  /** Said when confirming this order left its customer over their credit limit. */
+  credit_warning?: string | null;
+  /** Said on a quote: confirming it would put its customer over their credit limit. */
+  credit_notice?: string | null;
   customer_id: string | null;
   customer_name: string | null;
   order_number: string | null;
@@ -378,13 +421,19 @@ export class SalesApi {
     if (!res.ok) { await this.parse(res); throw new Error("The file could not be downloaded."); }
     return res.blob();
   }
+  report(kind: ReportKind, by?: "month" | "week") { return this.req<ReportView>("GET", `/reports/${kind}${by === "week" ? "?by=week" : ""}`); }
+  async reportCsv(kind: ReportKind, by?: "month" | "week") {
+    const res = await workspaceFetch(`/api/v1/orgs/${this.slug}/modules/sales/reports/${kind}.csv${by === "week" ? "?by=week" : ""}`, { headers: this.headers() });
+    if (!res.ok) { await this.parse(res); throw new Error("The file could not be downloaded."); }
+    return res.blob();
+  }
   getOrder(id: string) { return this.req<SalesOrderDetail>("GET", `/orders/${id}`); }
   createOrder(body: Partial<SalesOrder>) { return this.req<SalesOrder>("POST", "/orders", body); }
   /** `edit` from editOf: only what changed, and what it was when the form opened (#7925). */
   updateOrder(id: string, edit: Edit<SalesOrder>) { return this.req<SalesOrder>("PATCH", `/orders/${id}`, edit.body, edit.headers); }
   deleteOrder(id: string) { return this.req<void>("DELETE", `/orders/${id}`); }
   fulfillOrder(id: string, ship: "all" | "available" = "all") {
-    return this.req<{ order: SalesOrder; decremented: Array<{ part_id: string; qty: number }>; complete: boolean }>("POST", `/orders/${id}/fulfill`, { ship });
+    return this.req<{ order: SalesOrder; credit_warning?: string | null; decremented: Array<{ part_id: string; qty: number }>; complete: boolean }>("POST", `/orders/${id}/fulfill`, { ship });
   }
   shipPreview(id: string, trackingNumber: string) {
     return this.req<ShipPreview>("GET", `/orders/${id}/ship-preview?tracking_number=${encodeURIComponent(trackingNumber)}`);
@@ -468,6 +517,17 @@ export class SalesApi {
   createCustomer(body: Partial<Customer>) { return this.req<Customer>("POST", "/customers", body); }
   updateCustomer(id: string, edit: Edit<Customer>) { return this.req<Customer>("PATCH", `/customers/${id}`, edit.body, edit.headers); }
   deleteCustomer(id: string) { return this.req<void>("DELETE", `/customers/${id}`); }
+  async relationship(id: string): Promise<CustomerRelationship> {
+    return readRelationship(id, await this.req<Partial<CustomerRelationship>>("GET", `/customers/${id}/relationship`));
+  }
+  addContact(id: string, body: Partial<CustomerContact>) { return this.req<CustomerContact>("POST", `/customers/${id}/contacts`, body); }
+  changeContact(id: string, contactId: string, body: Partial<CustomerContact>) { return this.req<CustomerContact>("PATCH", `/customers/${id}/contacts/${contactId}`, body); }
+  removeContact(id: string, contactId: string) { return this.req<void>("DELETE", `/customers/${id}/contacts/${contactId}`); }
+  addAddress(id: string, body: Partial<CustomerAddress>) { return this.req<CustomerAddress>("POST", `/customers/${id}/addresses`, body); }
+  changeAddress(id: string, addressId: string, body: Partial<CustomerAddress>) { return this.req<CustomerAddress>("PATCH", `/customers/${id}/addresses/${addressId}`, body); }
+  removeAddress(id: string, addressId: string) { return this.req<void>("DELETE", `/customers/${id}/addresses/${addressId}`); }
+  addNote(id: string, body: { kind?: CustomerNoteKind; body: string; follow_up_on?: string | null }) { return this.req<CustomerNote>("POST", `/customers/${id}/notes`, body); }
+  setFollowUpDone(id: string, noteId: string, done: boolean) { return this.req<CustomerNote>("PATCH", `/customers/${id}/notes/${noteId}`, { done }); }
 
   // following sent parcels
   setCloseDelivered(on: boolean) { return this.req<{ on: boolean }>("PUT", "/follow-parcels/close-delivered", { on }); }
@@ -483,6 +543,14 @@ export class SalesApi {
     const data = await this.parse<{ items: Array<{ id: string; kind: string; title: string; subtitle?: string; collection: string; unit?: string | null }> }>(res);
     return data.items.map((i) => ({ id: i.id, kind: i.kind, title: i.title, subtitle: i.subtitle, collection: i.collection, unit: i.unit ?? null }));
   }
+}
+
+export type ReportKind = "open-orders" | "late-orders" | "owed" | "on-time-delivery" | "margin";
+export interface ReportView {
+  kind: ReportKind; title: string; about: string; note: string | null;
+  columns: Array<{ key: string; label: string; type: "text" | "date" | "number" | "money" | "percent" }>;
+  rows: Array<Record<string, string | number | null>>;
+  totals: Array<{ currency: string; figures: Record<string, number> }>;
 }
 
 export interface DocumentRow {

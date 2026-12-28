@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - the hosted resolver is the operator's setting
 // Client for the operator-hosted shared reference-catalog service (the cloud
 // shared-catalog mode — docs/architecture/shared-reference-catalogs.md). When
@@ -47,7 +48,7 @@ async function call<T>(_orgId: string, path: string): Promise<T | null> {
     // which silently broke ALL hosted-catalog calls on the hosted service (empty results
     // → every catalog reported browsable:false). The guard is for tenant/user
     // URLs (webhooks, edge devices, sync), not trusted internal infrastructure.
-    const res = await fetch(url, {
+    const res = await connectedServiceFetch(url, {
       headers: TOKEN ? { Authorization: `Bearer ${TOKEN}` } : {},
       signal: ctrl.signal,
     });

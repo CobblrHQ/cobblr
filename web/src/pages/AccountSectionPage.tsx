@@ -21,7 +21,7 @@ export function AccountSectionPage() {
   const { activeOrg } = useActiveOrg();
   const known = ACCOUNT_SECTION_ORDER.includes(section as AccountSection);
   const offered = useOfferedAccountFeatures();
-  const hit = accountSections({ appMode: !!activeOrg?.app_mode, offered }).find((s) => s.id === section);
+  const hit = accountSections({ appMode: !!activeOrg?.app_mode, role: activeOrg?.role, offered }).find((s) => s.id === section);
   const discord = useDiscordStatus();
 
   usePageTitle(hit?.meta.label ?? "Your account");

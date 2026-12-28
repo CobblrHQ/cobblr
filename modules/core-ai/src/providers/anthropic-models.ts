@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Claude's models, as Anthropic's own models endpoint reports them for a key.
 //
 // The adapter used to write claude-sonnet-4-5, claude-haiku-4-5 and
@@ -233,7 +234,7 @@ export const anthropicCatalog: AiModelCatalog = declareModelCatalog("anthropic",
     let after: string | null = null;
     for (let i = 0; i < 10; i++) {
       const url = `${ANTHROPIC_MODELS_URL}?limit=1000${after ? `&after_id=${encodeURIComponent(after)}` : ""}`;
-      const res = await fetch(url, { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(10_000) });
+      const res = await connectedServiceFetch(url, { headers: { "x-api-key": apiKey, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(10_000) });
       if (!res.ok) throw new Error(`anthropic: listing models answered ${res.status}`);
       const page = (await res.json()) as ListedPage;
       pages.push(page);

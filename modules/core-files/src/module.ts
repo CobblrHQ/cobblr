@@ -19,7 +19,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-files",
-  version: "0.11.1",
+  version: "0.11.3",
   displayName: "Files",
   description:
     "Keep photos, manuals and other files with the things they belong to.",
@@ -36,7 +36,7 @@ export default defineModule({
   // It draws its Files section onto a part's page (contributes.panels), which
   // is declaring that it works on inventory. It is still a place you keep
   // things, not a tool you go to, so the sidebar keeps it with collections.
-  operatesOn: ["inventory"],
+  operatesOn: ["inventory", "builds"],
   navKind: "collection",
 
   schema: {
@@ -198,6 +198,13 @@ export default defineModule({
         surface: "entity-detail-panel" as const,
         target: "inventory:part",
         title: "Files",
+      },
+      {
+        // Drawings and CAD exports of one revision of a part.
+        id: "core-files:files",
+        surface: "entity-detail-panel" as const,
+        target: "builds:item-revision",
+        title: "Design files",
       },
     ],
   },

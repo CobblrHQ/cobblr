@@ -3,6 +3,7 @@ import { sql, type Kysely } from "kysely";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
 import type { InventoryDB } from "../db.js";
 import { recordConsumption } from "./stock-ledger.js";
+import { takeFreeStock } from "./on-hold.js";
 import { stockMoved } from "./stock-moved.js";
 const Request = z.object({ source_id: z.string().uuid(), source_kind: z.literal("builds:work-order"), input_kind: z.string().min(3), input_id: z.string().uuid(), output_kind: z.string().min(3), output_id: z.string().uuid(), accepted: z.number().int().min(0).max(1_000_000) });
 export function registerAssemblyFinish() {
@@ -23,6 +24,7 @@ export function registerAssemblyFinish() {
    if (old) { if (old.part_id !== p.output_id || Number(old.delta) !== p.accepted) throw new ActionRefusal("This batch already finished with different tested stock."); return false; }
    const reserved = await trx.selectFrom("inventory_allocations").select(sql<string>`coalesce(sum(qty), 0)`.as("qty")).where("part_id", "=", p.input_id).where("status", "=", "reserved").executeTakeFirst();
    if (Number(input.qty) - Number(reserved?.qty ?? 0) < p.accepted) throw new ActionRefusal("There are not enough unreserved placed boards to finish this batch.");
+   await takeFreeStock(trx, ctx.orgId, input, p.accepted);
    await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty - ${p.accepted}::numeric`, updated_at: new Date() }).where("id", "=", p.input_id).execute();
    await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty + ${p.accepted}::numeric`, updated_at: new Date() }).where("id", "=", p.output_id).execute();
    await recordConsumption(trx, { partId: p.input_id, delta: -p.accepted, reason: "Boards passed inspection", sourceKind: "assembly-finish-input", sourceId: source, byUser: ctx.userId });

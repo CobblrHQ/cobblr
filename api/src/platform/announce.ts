@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Platform announcements → Discord. A small categorized router so noteworthy
 // platform events (feedback resolved, a bundle release, a feature update) post
 // to a Discord channel — each category independently toggleable from the
@@ -94,8 +95,8 @@ export async function logAnnounceRouting(): Promise<void> {
         `${overrides} per-category override(s). New feedback is POSTED to that webhook, so a report ` +
         "leaves this instance. Clear it if this deployment serves people you do not know.",
     );
-  } catch (err) {
-    console.warn("[announce] could not report the routing:", err instanceof Error ? err.message : err);
+  } catch {
+    console.warn("[announce] could not report the routing.");
   }
 }
 
@@ -149,8 +150,8 @@ async function deliver(category: string, payload: AnnouncePayload, opts?: { wait
   let cfg: { enabled: boolean; webhook: string };
   try {
     cfg = await settingsFor(category, payload.originGuildId);
-  } catch (err) {
-    console.error(`[announce] settings lookup failed for ${category}:`, err);
+  } catch {
+    console.error(`[announce] settings lookup failed for ${category}:`);
     return MISS;
   }
   if (!cfg.enabled || !cfg.webhook) return MISS;
@@ -176,8 +177,8 @@ async function deliver(category: string, payload: AnnouncePayload, opts?: { wait
         form.append("payload_json", JSON.stringify({ embeds: [embed] }));
         return postToWebhook(url, { method: "POST", body: form }, category);
       }
-    } catch (err) {
-      console.error(`[announce] image attach failed for ${category}:`, err);
+    } catch {
+      console.error(`[announce] image attach failed for ${category}:`);
       // fall through to a plain (text-only) post
     }
   }
@@ -233,23 +234,22 @@ export async function announceReturningMessage(category: string, payload: Announ
  *  error — a 4xx/5xx (bad/expired webhook, malformed embed, rate-limit) resolves
  *  with `ok:false`, so the old `void fetch().catch()` dropped every Discord
  *  rejection SILENTLY and the composer still reported success. Check the status,
- *  log the body on failure, and return the verdict so callers (the "Post an
+ *  log the status on failure, and return the verdict so callers (the "Post an
  *  update" composer) can surface a real outcome. Still never throws — event
  *  callers `void announce(...)` and ignore the result. */
 async function postToWebhook(url: string, init: RequestInit, category: string): Promise<AnnounceResult> {
   try {
-    const r = await fetch(url, init);
+    const r = await connectedServiceFetch(url, init);
     if (!r.ok) {
-      const detail = await r.text().catch(() => "");
-      console.error(`[announce] ${category} webhook POST failed: HTTP ${r.status} ${detail.slice(0, 300)}`);
+      console.error(`[announce] ${category} webhook POST failed: HTTP ${r.status}`);
       return MISS;
     }
     // With ?wait=true Discord returns the created message JSON; without it a 204
     // with no body (json() would throw — tolerated as delivered-without-ref).
     const msg = (await r.json().catch(() => null)) as { id?: string; channel_id?: string } | null;
     return { delivered: true, messageId: msg?.id ?? null, channelId: msg?.channel_id ?? null };
-  } catch (err) {
-    console.error(`[announce] ${category} webhook POST threw (network):`, err);
+  } catch {
+    console.error(`[announce] ${category} webhook POST threw (network):`);
     return MISS;
   }
 }
@@ -342,26 +342,25 @@ export async function editAnnouncement(
   let cfg: { enabled: boolean; webhook: string };
   try {
     cfg = await settingsFor(category, ref.originGuildId);
-  } catch (err) {
-    console.error(`[announce] settings lookup failed for ${category} (edit):`, err);
+  } catch {
+    console.error(`[announce] settings lookup failed for ${category} (edit):`);
     return false;
   }
   if (!cfg.enabled || !cfg.webhook) return false;
   const embed = announceEmbed(payload);
   try {
-    const r = await fetch(announceEditUrl(cfg.webhook, ref.messageId), {
+    const r = await connectedServiceFetch(announceEditUrl(cfg.webhook, ref.messageId), {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ embeds: [embed] }),
     });
     if (!r.ok) {
-      const detail = await r.text().catch(() => "");
-      console.error(`[announce] ${category} webhook EDIT failed: HTTP ${r.status} ${detail.slice(0, 300)}`);
+      console.error(`[announce] ${category} webhook EDIT failed: HTTP ${r.status}`);
       return false;
     }
     return true;
-  } catch (err) {
-    console.error(`[announce] ${category} webhook EDIT threw (network):`, err);
+  } catch {
+    console.error(`[announce] ${category} webhook EDIT threw (network):`);
     return false;
   }
 }

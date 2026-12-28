@@ -22,15 +22,20 @@ import {
   SearchInput,
   usePhotoPick,
   Lightbox,
+  useCan,
 } from "@cobblr/platform-web";
-import { BookOpen, Plus, Pin, PinOff, Trash2, ImagePlus, X } from "lucide-react";
+import { BookOpen, FileLock2, Plus, Pin, PinOff, Trash2, ImagePlus, X } from "lucide-react";
 import { KnowledgeApi, type Entry, type EntryInput, KnowledgeApiError } from "./api.js";
 import { textHas } from "@cobblr/platform-contract/search-text";
 import { errorSentence } from "@cobblr/platform-web";
+import { DocumentSheet, RevisionSheet } from "./Document.js";
+import { Badge, DocBadge, useAct } from "./shared.js";
+
+export { DocumentsPanel } from "./DocumentsPanel.js";
 
 export const navItems = [{ label: "Knowledge Base", path: "/knowledge", icon: BookOpen }];
 
-const KINDS = ["note", "reference", "SOP", "prompt", "paper"];
+const KINDS = ["note", "reference", "SOP", "work instruction", "spec", "safety data sheet", "prompt", "paper"];
 
 interface Props {
   orgSlug: string;
@@ -46,11 +51,15 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
 
   const [q, setQ] = useState("");
   const [kindFilter, setKindFilter] = useState<string | null>(null);
+  const [only, setOnly] = useState<"controlled" | "to-read" | null>(null);
   const key = ["knowledge", orgSlug];
   const entries = useQuery({ queryKey: key, queryFn: () => api.listEntries() });
 
   // An entry's address (/knowledge/<id>) opens it; a new one is local until saved.
-  const [entryId, setEntryId] = useRecordInPath("knowledge");
+  const [entryId, setEntryId] = useRecordInPath("knowledge", { reserved: ["revisions"] });
+  const [revisionId, setRevisionId] = useRecordInPath("knowledge", { sub: "revisions" });
+  const waiting = useQuery({ queryKey: ["knowledge-to-read", orgSlug], queryFn: () => api.toRead(), enabled: (entries.data?.items ?? []).some((e) => e.controlled) });
+  const toRead = new Set((waiting.data?.items ?? []).map((e) => e.id));
   const [creatingNew, setCreatingNew] = useState(false);
   const listedEntry = entryId ? entries.data?.items.find((e) => e.id === entryId) : undefined;
   const addressed = useQuery({
@@ -92,6 +101,8 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
   const kinds = [...new Set([...KINDS, ...(entries.data?.items ?? []).flatMap((e) => (e.kind ? [e.kind] : []))])];
   const items = (entries.data?.items ?? []).filter((e) => {
     if (kindFilter && e.kind !== kindFilter) return false;
+    if (only === "controlled" && !e.controlled) return false;
+    if (only === "to-read" && !toRead.has(e.id)) return false;
     if (q.trim()) {
       if (!textHas(`${e.title} ${e.body ?? ""} ${e.code ?? ""}`, q)) return false;
     }
@@ -125,6 +136,16 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
               {k}
             </Chip>
           ))}
+          {(entries.data?.items ?? []).some((e) => e.controlled) && (
+            <Chip active={only === "controlled"} onClick={() => setOnly(only === "controlled" ? null : "controlled")}>
+              Controlled
+            </Chip>
+          )}
+          {(toRead.size > 0 || only === "to-read") && (
+            <Chip active={only === "to-read"} onClick={() => setOnly(only === "to-read" ? null : "to-read")}>
+              For you to read ({toRead.size})
+            </Chip>
+          )}
         </div>
       </div>
 
@@ -137,7 +158,7 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
       {entries.isError && <QueryError what="entries" onRetry={() => void entries.refetch()} />}
       {entries.isSuccess && items.length === 0 && (
         <div className="rounded-lg border border-dashed border-line dark:border-slate-700 p-6 text-center text-sm text-muted italic">
-          {q || kindFilter ? "No entries match." : "No entries yet. Capture a note, an SOP, a reference, a prompt."}
+          {q || kindFilter || only ? "No entries match." : "No entries yet. Capture a note, an SOP, a reference, a prompt."}
         </div>
       )}
 
@@ -166,12 +187,14 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
                       {e.kind}
                     </span>
                   )}
+                  {e.controlled && <DocBadge status={e.doc_status} rev={e.rev} />}
+                  {toRead.has(e.id) && <Badge tone="wait">Read it</Badge>}
                 </div>
                 {e.body && (
                   <p className="mt-0.5 text-xs text-muted line-clamp-1">{stripMarkdown(e.body)}</p>
                 )}
               </button>
-              <button disabled={del.isPending}
+              {!e.controlled && <button disabled={del.isPending}
                 aria-label="Delete"
                 type="button"
                 title="Delete"
@@ -182,13 +205,25 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
                 className="mt-0.5 shrink-0 text-faint hover:text-ember-500"
               >
                 <Trash2 size={15} />
-              </button>
+              </button>}
             </div>
           </div>
         ))}
       </div>
 
-      {editing && (
+      {revisionId && <RevisionSheet key={revisionId} api={api} slug={orgSlug} id={revisionId} onClose={() => setRevisionId(null)} />}
+      {editing && editing !== "new" && editing.controlled && (
+        <DocumentSheet
+          key={editing.id}
+          api={api}
+          slug={orgSlug}
+          entry={editing}
+          kinds={KINDS}
+          gone={goneHere ? <RecordGone slug={orgSlug} getToken={getToken} kind="knowledge:entry" id={entryId!} noun="entry" /> : null}
+          onClose={() => setEditing(null)}
+        />
+      )}
+      {editing && (editing === "new" || !editing.controlled) && (
         <EntryEditor
           getToken={getToken}
           key={editing === "new" ? "new" : editing.id}
@@ -198,8 +233,10 @@ export function KnowledgeUI({ orgSlug, getToken }: Props) {
           gone={goneHere && editing !== "new" ? <RecordGone slug={orgSlug} getToken={getToken} kind="knowledge:entry" id={entryId!} noun="entry" /> : null}
           onClose={() => setEditing(null)}
           onChanged={() => void qc.invalidateQueries({ queryKey: key })}
-          onSaved={() => {
-            setEditing(null);
+          onSaved={(saved) => {
+            // A new controlled document opens on its draft: sending it for approval is the next thing.
+            setCreatingNew(false);
+            setEntryId(saved?.controlled ? saved.id : null);
             void qc.invalidateQueries({ queryKey: key });
           }}
         />
@@ -254,7 +291,7 @@ function EntryEditor({
   gone?: ReactNode;
   onClose: () => void;
   onChanged: () => void;
-  onSaved: () => void;
+  onSaved: (saved?: Entry) => void;
   getToken?: () => string | null;
 }) {
   const toast = useToast();
@@ -285,6 +322,18 @@ function EntryEditor({
       setCode(String(v.code ?? ""));
       setBody(String(v.body ?? ""));
     },
+  });
+  const [controlled, setControlled] = useState(false);
+  const mayControl = useCan("knowledge:control-document");
+  const confirm = useConfirm();
+  const act = useAct();
+  const control = useMutation({
+    mutationFn: (inUse: boolean) => act("knowledge:control-document", { kind: "knowledge:entry", id: entry!.id }, { in_use: inUse }),
+    onSuccess: (said) => {
+      toast.success(said);
+      onChanged();
+    },
+    onError: (e) => toast.error(errorSentence(e)),
   });
   const [preview, setPreview] = useState(false);
   const [imagePath, setImagePath] = useState(entry?.image_path ?? null);
@@ -328,16 +377,16 @@ function EntryEditor({
         pinned,
         image_path: imagePath,
       };
-      if (!entry) return api.createEntry(input);
+      if (!entry) return api.createEntry(controlled ? { ...input, controlled } : input);
       // Only what this editor changed, with what it was: a title saved in
       // another tab stands, or this save says it changed (#7980, #7925).
       const edit = editOf(entry, input);
       return Object.keys(edit.body).length ? api.updateEntry(entry.id, edit) : Promise.resolve(entry);
     },
-    onSuccess: () => {
+    onSuccess: (saved) => {
       draft.clear();
       toast.success(entry ? "Saved" : "Entry created");
-      onSaved();
+      onSaved(entry ? undefined : saved);
     },
     onError: (e) => toast.error(errorSentence(e)),
   });
@@ -440,6 +489,25 @@ function EntryEditor({
             <MarkdownEditor value={body} onChange={setBody} minRows={10} ariaLabel="Entry body" />
           )}
         </div>
+
+        {!entry && (
+          <label className="flex min-h-11 items-center gap-2 text-sm text-content dark:text-mortar-200">
+            <input type="checkbox" className="accent-cobble-500" checked={controlled} onChange={(e) => setControlled(e.target.checked)} />
+            Keep it under revision control: nobody works to it until it is approved
+          </label>
+        )}
+        {entry && !gone && mayControl && (
+          <button
+            type="button"
+            disabled={control.isPending}
+            onClick={async () => {
+              if (await confirm({ title: "Put it under revision control?", message: "Its saved text is released as revision A and stays in use. From then on it changes only through a revision somebody approves.", confirmLabel: "Put under control" })) control.mutate(true);
+            }}
+            className="inline-flex min-h-11 items-center gap-1.5 text-sm text-accent hover:underline disabled:opacity-50"
+          >
+            <FileLock2 size={15} /> Put under revision control
+          </button>
+        )}
 
         {/* Only once the entry EXISTS. There is nothing to tag or talk about
             while it is still being typed, and a conversation attached to a

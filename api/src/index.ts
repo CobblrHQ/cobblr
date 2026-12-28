@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 import { registerJoinInviteWorker } from "./platform/join-invite.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { entityReader } from "./platform/entity-reader.js";
@@ -58,7 +59,7 @@ import { sql, type Kysely, type Generated } from "kysely";
 import { env } from "./env.js";
 import { meta, metaPool, pingMeta } from "./db/meta.js";
 import { applyConnectionBudget } from "./db/apply-connection-budget.js";
-import { currentActor, currentVia, perRequest, readingOnly } from "./lib/request-context.js";
+import { currentActor, currentVia, permissionsAre, perRequest, readingOnly } from "./lib/request-context.js";
 import { endOpenStreams } from "./lib/event-stream.js";
 import { runMigrations } from "./db/migrate.js";
 import { getTenantDb, releaseIdleTenantPool, withTenantDbForSweep } from "./db/tenant.js";
@@ -130,6 +131,7 @@ import * as templates from "./platform/templates.js";
 import * as wires from "./platform/wires.js";
 import * as health from "./platform/health.js";
 import * as recurrenceRegistry from "./platform/recurrence-registry.js";
+import * as blocks from "./platform/blocks.js";
 import * as calendarRegistry from "./platform/calendar-registry.js";
 import * as printForms from "./platform/print-forms.js";
 import { registerDateFieldSource, queryDateField, unreadableDateField, registerOverdueSource, overdue } from "./platform/date-field-calendar.js";
@@ -716,6 +718,7 @@ async function boot() {
       registerScanner: recurrenceRegistry.registerScanner,
       listScanners: recurrenceRegistry.listScanners,
     },
+    blocks: { registerSource: blocks.registerSource, on: (orgId, q) => blocks.on(orgId, q), read: (orgId, q) => blocks.read(orgId, q) },
     printForms: { register: printForms.registerPrintForm, layout: printForms.printLayout },
     calendar: {
       registerSource: calendarRegistry.registerSource,
@@ -973,6 +976,20 @@ async function boot() {
         const { personForUser } = await import("./platform/people.js");
         return personForUser(orgId, userId);
       },
+      listPeople: async (orgId) => {
+        const { listPeople } = await import("./platform/people.js");
+        return (await listPeople(orgId)).map((p) => ({ id: p.id, name: p.name, user_id: p.user_id, member: p.member }));
+      },
+      personNames: async (orgId, personIds) => {
+        const { personNamesFor } = await import("./platform/people.js");
+        const names = await personNamesFor(orgId);
+        return Object.fromEntries(personIds.flatMap((id) => (names.has(id) ? [[id, names.get(id)!] as const] : [])));
+      },
+      addPerson: async (orgId, name) => {
+        const { addPerson } = await import("./platform/people.js");
+        const p = await addPerson(orgId, { name });
+        return { id: p.id, name: p.name, user_id: p.user_id };
+      },
       userForPerson: async (orgId, personId) => {
         const { userForPerson } = await import("./platform/people.js");
         return userForPerson(orgId, personId);
@@ -1028,7 +1045,7 @@ async function boot() {
     auth: {
       entityReader,
       userHasRole: async ({ orgId, userId, minRole }) => {
-        const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
+        const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", permissionsAre(orgId, userId)).executeTakeFirst();
         const { roleSatisfies } = await import("@cobblr/platform-contract/org-roles");
         return roleSatisfies(membership?.role, [minRole]);
       },
@@ -1036,7 +1053,7 @@ async function boot() {
       // person's role in the workspace, then userHasCapability below.
       apiKeyStillLive,
       userMayRun: async ({ orgId, userId, actionId }) => {
-        const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", userId).executeTakeFirst();
+        const membership = await meta.selectFrom("org_memberships").select("role").where("org_id", "=", orgId).where("user_id", "=", permissionsAre(orgId, userId)).executeTakeFirst();
         if (!membership) return false;
         return platformSeams().auth.userHasCapability({ orgId, userId, role: membership.role, actionId });
       },
@@ -1864,9 +1881,9 @@ async function boot() {
           if (meta?.source === "hosted" && meta.semantic_type === "lego.bom") {
             try {
               const url = `${catResolver}/bom?dataset=rebrickable&set_num=${encodeURIComponent(payloadEq.set_num)}`;
-              const res = await egressImpl.guardedFetch(orgId, url, {
+              const res = await connectedServiceFetch(url, {
                 headers: { Authorization: `Bearer ${process.env.COBBLR_CATALOG_RESOLVER_TOKEN ?? ""}` },
-              });
+              }, (address, options) => egressImpl.guardedFetch(orgId, address, options));
               if (res.ok) {
                 const body = (await res.json()) as {
                   parts?: Array<{

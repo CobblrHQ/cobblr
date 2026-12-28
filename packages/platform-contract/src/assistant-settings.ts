@@ -10,7 +10,7 @@
 // decision made here, one row, and the api's registry (assistant-setting-
 // requests.ts) must give it an `apply` or the types refuse to compile.
 
-export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "secret-recipient", "registered-change"] as const;
+export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "secret-recipient", "run-action", "registered-change"] as const;
 export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
 
 export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
@@ -36,6 +36,17 @@ export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; ask
       return `${who} asks to add “${String(a.name ?? "")}” as a recipient of secrets, with key ${String(a.fingerprint ?? "")}.${a.switch_on ? " This also switches the secret hand-off on." : ""} Every secret still needs its own yes from you.`;
     },
     alreadyOn: "That recipient is already added, with that key.",
+  },
+  // Left by the invoke door when an assistant calls an action that needs its
+  // person (assistant-run-requests.ts), never named by the assistant itself.
+  "run-action": {
+    label: "One action, once",
+    asks: (who, args) => {
+      const a = (args ?? {}) as { label?: unknown; on?: unknown; shows?: unknown };
+      const shows = Array.isArray(a.shows) ? a.shows.map(String) : [];
+      return `${who} asks you to run “${String(a.label ?? "an action")}”${a.on ? ` on “${String(a.on)}”` : ""}, once.${shows.length ? ` ${shows.map((s) => (/[.!?…)]$/.test(s) ? s : `${s}.`)).join(" ")}` : ""}`;
+    },
+    alreadyOn: "That was already done.",
   },
   "notification-channels": {
     label: "Which channels a kind of notification uses",

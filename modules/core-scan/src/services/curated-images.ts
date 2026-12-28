@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - the manifest address is the operator's setting
 // Curated-first image lookup. The on-the-fly DDG image search guesses a real but
 // often WRONG model (a Prusa MK4 photo for a Prusa Mini). For known machines we'd
@@ -34,7 +35,7 @@ async function loadManifest(): Promise<Manifest | null> {
     const token = process.env.COBBLR_CATALOG_IMAGES_TOKEN;
     const headers: Record<string, string> = { "user-agent": "cobblr-core-scan/0.1" };
     if (token) headers.Authorization = `token ${token}`;
-    const r = await fetch(url, { headers, signal: AbortSignal.timeout(5_000) });
+    const r = await connectedServiceFetch(url, { headers, signal: AbortSignal.timeout(5_000) });
     const data = r.ok ? ((await r.json()) as Manifest) : null;
     cache = { at: Date.now(), data: data && Array.isArray(data.entries) ? data : null };
     return cache.data;

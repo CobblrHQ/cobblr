@@ -4,7 +4,7 @@
   "rows": [
     "page-level-module-ui"
   ],
-  "ms": 510,
-  "recorded": "2026-10-19",
-  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+  "ms": 4706,
+  "recorded": "2026-12-28",
+  "source": "CI typecheck run 71033 (88228b731, status success)"
 }

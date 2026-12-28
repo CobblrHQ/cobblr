@@ -375,7 +375,7 @@ export class EdgeAdapterDriver implements MachineDriver {
         // that did not answer). Keep its words; a 403 from the bridge is not a
         // refused key.
         const said = sentenceIn(r.body);
-        throw said ? refusal(r.status, r.body, said) : new Error(`adapter ${method} ${this.tunnelPrefix + path} → ${r.status} (tunnel)`);
+        throw refusal(r.status, r.body, said || `The bridge refused this request (HTTP ${r.status}).`);
       }
       return r.body ?? null;
     }
@@ -399,10 +399,23 @@ export class EdgeAdapterDriver implements MachineDriver {
 
   async testConnection(): Promise<ConnectionResult> {
     try {
-      const listed = (await this.req("GET", "/devices")) as unknown;
-      return bridgeVerdict(Array.isArray(listed) ? (listed as Array<{ state?: unknown }>) : [], this.printerHost);
+      const probe = randomUUID();
+      const answer = await this.req("GET", `/devices?probe=${encodeURIComponent(probe)}`) as {
+        probe?: unknown; observed_at?: unknown; devices?: unknown; failure?: unknown;
+      } | null;
+      const unverified: ConnectionResult = { ok: false, detail: "No fresh machine answer for this test. The bridge must support a live device probe; a saved state is not a test.", capabilities: { routing: false } };
+      if (answer?.probe !== probe) return unverified;
+      const failure = answer.failure;
+      if (failure === "no_answer") return { ok: false, detail: `No answer at ${this.printerHost || "the machine address"}.`, capabilities: { routing: false } };
+      if (failure === "wrong_key") return { ok: false, detail: "The machine refused the stored key.", capabilities: { routing: false } };
+      if (failure === "wrong_kind") return { ok: false, detail: "The address answered, but it is another kind of machine.", capabilities: { routing: false } };
+      if (typeof answer.observed_at !== "number" || !Number.isFinite(answer.observed_at) || !Array.isArray(answer.devices)) return unverified;
+      return bridgeVerdict(answer.devices, this.printerHost);
     } catch (e) {
-      return { ok: false, detail: (e as Error).message, capabilities: { routing: false } };
+      const detail = e instanceof DriverSaid
+        ? e.status === 401 ? "The bridge refused the stored key." : e.status === 403 ? "The bridge refused access; the machine was not tested." : `The bridge answered but could not complete this test (HTTP ${e.status}).`
+        : `No answer at ${this.printerHost || "the machine address"}.`;
+      return { ok: false, detail, capabilities: { routing: false } };
     }
   }
 
@@ -411,6 +424,7 @@ export class EdgeAdapterDriver implements MachineDriver {
     return (Array.isArray(data) ? data : []).map((d) => ({
       id: String(d.id ?? ""),
       name: String(d.name ?? "device"),
+      ...(typeof d.serial === "string" ? { serial: d.serial } : {}),
       enabled: d.enabled !== false,
       station_kind: typeof d.station_kind === "string" && ((CORE_STATION_KINDS as readonly string[]).includes(d.station_kind) || familyStationKinds().has(d.station_kind)) ? d.station_kind : undefined,
       camera_available: d.camera_available === true,

@@ -3,6 +3,7 @@ import { baseKindOf, kindRecordForOrg, hiddenFieldsFor as hiddenKindFields } fro
 import { hiddenFieldsFor } from "./field-scope-projection.js";
 import { historyBag, restoreImage } from "./record-history.js";
 import { changesIn } from "@cobblr/platform-contract/activity-changes";
+import { RecordRestoreRefused } from "@cobblr/platform-contract/activity-and-events";
 import { IMPLICIT_EXPOSABLE_PROPS } from "@cobblr/platform-contract/entity-metadata";
 
 export async function historyVisibilityForKind(orgId: string, kind: string, userId: string, role: string): Promise<(diff: unknown) => Set<string>> {
@@ -46,7 +47,11 @@ export async function restoreHistoryVersion(orgId: string, userId: string, role:
   for (const field of await hiddenKindFields(orgId, kind, { userId, role })) hidden.add(field);
   const image = restoreImage(current, entry.diff, hidden);
   if ("updated_at" in image) image.updated_at = new Date();
-  await writer.restore(orgId, image);
+  await writer.restore(orgId, image).catch((err: unknown) => {
+    // The record's own module said no, in a sentence for the person.
+    if (err instanceof RecordRestoreRefused) throw new HistoryRestoreError(err.status, err.message);
+    throw err;
+  });
   const restored = await selected().select("id").orderBy("id", "desc").executeTakeFirst();
   return Number(restored!.id);
 }

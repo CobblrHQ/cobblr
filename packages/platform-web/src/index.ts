@@ -417,6 +417,7 @@ export { useStationWakeLock } from "./station-wake-lock";
 export { ConnectCobblr } from "./ConnectCobblr";
 export type { OwnConnections } from "./ConnectCobblr";
 export { GUEST_NOT_SHARED, SUPPORT_READ_ONLY, makesBackgroundWrites, mayRead, refusedForGuest, refusedForSupportSession, rememberRole, roleIn, workspaceFetch } from "./acting-role";
+export { VIEW_KEY_HEADER, configureViewKey, installViewKey, isWorkspaceCall, withViewKey } from "./view-key";
 export { PRIMED_FOR_MS, clearPrimedReads, holdPrimedReads, primeReads, primeTicket, primedRead, releasePrimedReads, resetPrimedReads } from "./primed-reads";
 export { resetSharedReads, sharedRead } from "./shared-reads";
 export { ASKS_NOW_HEADER, IDEMPOTENCY_KEY, asAPersonsWrite, browserOffline, forgetWaitingWrites, keepWaitingWrite, keptByThisPage, keptWaitingWrites, keptEditedFrom, landedWrite, madeByAMutation, madeByAPerson, sendWaitingWrites, sendingFailed, sendingWaits, subscribeWaitingWrites, waitingCreates, waitingWriteCount, waitingWritesToSend, withWaitingWrites, type SendOutcome, type WaitingWrite } from "./waiting-writes";

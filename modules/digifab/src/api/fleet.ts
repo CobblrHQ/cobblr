@@ -1,3 +1,4 @@
+import { deviceSerial } from "../drivers/types.js";
 import { poolGroupCondition } from "../pool-groups.js";
 import { personMarksBedClear } from "../bed-person.js";
 import { clearedSinceLastEnd, startCardPrintThroughGate } from "../bed-state.js";
@@ -235,6 +236,7 @@ fleetRouter.get(
             const managedByDetector = owned.has(`${c.id}:${d.id}`);
             return {
               id: d.id,
+              serial: deviceSerial(d) ?? (c.type === "bambu" ? d.id : null),
               name: d.name,
               state,
               klass: classify(state),

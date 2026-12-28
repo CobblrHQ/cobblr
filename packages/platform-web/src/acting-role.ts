@@ -16,7 +16,9 @@
 // The role is recorded while the active workspace is worked out (in render,
 // not an effect): a page's queries start before its parents' effects run, and
 // a query that started before the role was known would still be sent.
+import { withViewKey } from "./view-key";
 import { guestMayAsk, type PortalShares } from "@cobblr/platform-contract/guest-reads";
+import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { approvalDedupeKey, type BlockedAction } from "@cobblr/platform-contract/blocked-action";
 import { awaitBlockedAction, carriesOnItself, raiseBlockedAction, refusedRequestFor } from "./blocked-action";
 import { primedRead } from "./primed-reads";
@@ -59,13 +61,14 @@ export function refusedForGuest(method: string, path: string): boolean {
 
 /** For a write the page makes on its own, not one a person pressed (a scanned
  *  label asking its shelf to light up, a live stream's ticket): would it be
- *  made at all? A guest changes nothing but what the portal lets them, and a
- *  read-only View as nothing at all, so the page does not send it: the stream
+ *  made at all? A guest changes nothing but what the portal lets them, a
+ *  viewer changes nothing (#10241), and a read-only View as nothing at all, so the page does not send it: the stream
  *  ticket asked, was refused and asked again for the life of the tab (#9129).
  *  A write a person asked for still goes, so the server's refusal can offer to
  *  ask for more. */
 export function makesBackgroundWrites(slug: string): boolean {
-  return roleIn(slug) !== "guest" && !readOnlySupport.has(slug);
+  const role = roleIn(slug);
+  return (role === null || roleSatisfies(role, ["member"])) && !readOnlySupport.has(slug);
 }
 
 /** Is this a write the server would refuse because the tab is a read-only
@@ -114,6 +117,10 @@ export async function workspaceFetch(input: string | URL | Request, init?: Reque
     init = { ...init, headers: marked };
   }
   const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+  // Set before the write is looked at below: one made in somebody's view is
+  // never kept on the device to be sent later as the operator.
+  const viewed = input instanceof Request ? null : withViewKey(init?.headers, url, typeof location === "undefined" ? "http://localhost" : location.origin);
+  if (viewed) init = { ...init, headers: viewed };
   const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
   const byAPerson = madeByAPerson(method);
   const byAMutation = madeByAMutation();

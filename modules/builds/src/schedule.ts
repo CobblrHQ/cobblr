@@ -12,12 +12,18 @@ export interface PlannedItem {
   assembly_state?: string | null;
   build_id: string;
   build_name: string;
+  /** The item revision this job is made to, and whether another has replaced it. */
+  item_rev?: string | null;
+  rev_replaced?: boolean;
   qty: number;
   due_date: string | null; // YYYY-MM-DD
   priority: number;
   resource_label: string | null;
   /** Estimated minutes to make ONE (Σ operation est_minutes; 0 if unestimated). */
   est_minutes_each: number;
+  /** A job on the floor: the minutes its operations still have to work, from what is really left. */
+  minutes_left?: number;
+  job_no?: string | null;
   /** Good and scrap counted for this build since the work order was planned
    *  (hand logs and judged prints alike). Absent in the pure scheduler's tests. */
   good_qty?: number;
@@ -81,7 +87,7 @@ export function scheduleEDD(items: PlannedItem[], nowIso: string): ScheduleResul
     let lateCount = 0;
     const scheduled: ScheduledItem[] = ordered.map((it) => {
       const each = Math.max(0, it.est_minutes_each) || 0;
-      const totalMin = each * (it.qty > 0 ? it.qty : 0);
+      const totalMin = it.minutes_left ?? each * (it.qty > 0 ? it.qty : 0);
       const start = cursor;
       const finish = start + totalMin * 60_000;
       cursor = finish;

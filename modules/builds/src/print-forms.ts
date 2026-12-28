@@ -4,6 +4,7 @@ import { platform } from "@cobblr/platform-contract";
 import type { PrintFormData, PrintFormDecl } from "@cobblr/platform-contract/print-form";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "./db.js";
+import { revisionOf } from "./revisions.js";
 
 const db = async (orgId: string) => (await platform().tenants.getDb(orgId)) as unknown as Kysely<BuildsDB>;
 
@@ -11,9 +12,10 @@ async function data(orgId: string, buildId: string): Promise<PrintFormData | nul
   const conn = await db(orgId);
   const build = await conn.selectFrom("builds_builds").selectAll().where("id", "=", buildId).executeTakeFirst();
   if (!build) return null;
-  const steps = await conn.selectFrom("builds_operations").selectAll().where("build_id", "=", build.id).orderBy("seq").orderBy("created_at").execute();
+  const steps = await conn.selectFrom("builds_operations").selectAll().where("build_id", "=", build.id).where("planned_id", "is", null).orderBy("seq").orderBy("created_at").execute();
   const planned = await conn.selectFrom("builds_planned").selectAll().where("build_id", "=", build.id).where("status", "=", "planned").orderBy("due_date").orderBy("created_at").execute();
   const parts = await conn.selectFrom("builds_components").selectAll().where("build_id", "=", build.id).orderBy("created_at").execute();
+  const rev = await revisionOf(conn, build.id);
   const partLines: string[] = [];
   for (const p of parts) {
     const hit = p.part_id
@@ -27,7 +29,7 @@ async function data(orgId: string, buildId: string): Promise<PrintFormData | nul
     number: "",
     blocks: {
       shop: [(await platform().orgs.get(orgId))?.name ?? ""],
-      job: [build.name, ...(build.description ? build.description.split("\n") : [])],
+      job: [build.name, ...(rev ? [`Revision ${rev.rev}${rev.status === "released" ? "" : `, ${rev.status === "obsolete" ? "replaced" : "not released"}`}`] : []), ...(build.description ? build.description.split("\n") : [])],
       quantity: planned.length
         ? planned.map((p) => `${Number(p.qty)} to make${p.due_date ? `, due ${String(p.due_date).slice(0, 10)}` : ""}${p.resource_label ? `, on ${p.resource_label}` : ""}`)
         : [`Makes ${Number(build.output_qty)} per run`],

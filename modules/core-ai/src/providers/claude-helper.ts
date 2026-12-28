@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // "Claude subscription (helper)": the optional container beside a self-hosted
 // Cobblr that answers with the person's own Claude plan
 // (bridges/claude-code/, docs/operations/claude-subscription-helper.md).
@@ -165,7 +166,7 @@ async function post(path: string, body: unknown, timeoutMs = CALL_TIMEOUT_MS): P
   let res: Response;
   try {
     // EGRESS: operator-configured - the compose service name, or the operator's COBBLR_CLAUDE_HELPER_URL
-    res = await fetch(`${helperUrl()}${path}`, {
+    res = await connectedServiceFetch(`${helperUrl()}${path}`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${secret}` },
       body: JSON.stringify(body),

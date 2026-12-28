@@ -13,6 +13,7 @@ export const PrepareDocument = z.object({
   deadline: day.nullable().default(null),
   tax_rate: z.number().min(0).max(100).default(0),
   logo_file_id: z.string().uuid().nullable().default(null),
+  price_breaks: z.array(z.object({ qty: z.number().finite().positive(), unit_price: z.number().finite().nonnegative(), total: z.number().finite().nonnegative() })).max(12).optional(),
 }).strict();
 export type PrepareDocumentInput = z.input<typeof PrepareDocument>;
 
@@ -37,7 +38,9 @@ export async function prepareDocument(db: Kysely<SalesDB>, orgId: string, userId
       if (!file || !["image/png", "image/jpeg"].includes(file.mimeType) || file.bytes.length > 1_000_000) throw new Error("Choose a PNG or JPEG logo smaller than 1 MB from this workspace.");
       logo = { mime: file.mimeType as "image/png" | "image/jpeg", base64: Buffer.from(file.bytes).toString("base64") };
     }
-    const snapshot = salesDocument({ ...order, items, availability }, currency, { ...input, number: "", date, logo, customer_address: customer?.address ?? null });
+    const snapshot = salesDocument({ ...order, items, availability }, currency, { ...input, number: "", date, logo, customer_address: customer?.address ?? null,
+      // Prepared again from the order, a quote keeps the quantities it offered, as it keeps its logo.
+      price_breaks: input.kind === "quote" ? input.price_breaks ?? existing?.snapshot.price_breaks ?? null : null });
     await documentPdf(snapshot);
     if (existing) snapshot.number = existing.number;
     else {

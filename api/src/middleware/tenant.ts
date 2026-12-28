@@ -23,7 +23,7 @@ import { getTenantDb, notePersonServed, tenantOpenWait } from "../db/tenant.js";
 import { readyOrAnsweredUpdating } from "./workspace-updating.js";
 import { answerTenantTeardown } from "./tenant-errors.js";
 import { verifyImpersonation } from "../auth/jwt.js";
-import { currentActor, perRequest } from "../lib/request-context.js";
+import { currentActor, permissionsAre, perRequest } from "../lib/request-context.js";
 import { noteActiveDay } from "../platform/product-events.js";
 import type { OrgRole } from "../db/schema.js";
 import { servedShapeVersion, WORKSPACE_SHAPE_HEADER } from "../platform/workspace-shape.js";
@@ -39,12 +39,12 @@ export interface RequestTenant {
   db: Kysely<TenantDB>;
 }
 
-/** Set ONLY when the request is served under an operator impersonation grant
- *  (a valid X-Impersonation token). The operator's own identity still rides the
- *  Bearer (`req.session`); `req.tenant.role` is the TARGET's role. */
+/** A verified support grant: the operator remains the audit actor, while
+ *  req.session and req.tenant.role describe the viewed member. */
 export interface RequestImpersonation {
   operatorId: string;
   targetId: string;
+  orgId: string;
   sessionId: string;
   mode: "read" | "write";
 }
@@ -130,8 +130,7 @@ export async function withTenant(
   }
 
   // Operator impersonation: a valid X-Impersonation token resolves the tenant as
-  // the TARGET member (their role/grants/field-scopes), read-only unless write
-  // mode is armed. The operator's own Bearer still identifies them in req.session.
+  // the TARGET member (their role/grants/field-scopes), read-only unless write mode is armed. The operator remains the request's audit actor.
   const impToken = req.header("X-Impersonation");
   if (impToken) {
     await resolveImpersonatedTenant(req, res, next, slug, impToken);
@@ -230,48 +229,7 @@ export async function withTenant(
     if (row.role === "viewer" && !guardViewer(req, res, row)) return;
     const db = await getTenantDb(row.org_id);
     notePersonServed(row.org_id);
-    // A guest reads what the workspace shares in its portal, not the
-    // workspace itself, and changes only what auth/guest-reads.ts names.
-    const readOnly = req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS";
-    if (row.role === "guest" && !readOnly) {
-      const key = guestRouteKey(req.baseUrl, req.route?.path as string | undefined, req.path, slug);
-      if (!guestMayWrite(req.method, key)) {
-        res.status(403).json({
-          error: {
-            code: "guest_read_only",
-            message: "A guest can look at what this workspace shares, and ask for more, but cannot change it.",
-            blocked: await describeGuestWrite(row.org_id, req.session!.id),
-          },
-        });
-        return;
-      }
-    }
-    if (row.role === "guest" && readOnly) {
-      let shared: Promise<{ views: Set<string>; kinds: Set<string> }> | null = null;
-      const shares = () => (shared ??= portalShares(row.portal_config, db as unknown as Kysely<unknown>));
-      const fileKinds = async (fileId: string) => {
-        const { rows } = await sql<{ k: string; source_id: string }>`select source_module || ':' || source_type as k, source_id from core_files_attachments where file_id::text = ${fileId}`
-          .execute(db)
-          .catch(() => ({ rows: [] as { k: string; source_id: string }[] }));
-        const visible = [];
-        for (const r of rows) if (await guestMayReadRecord(row.org_id, r.k, r.source_id)) visible.push(r.k);
-        return visible;
-      };
-      const key = guestRouteKey(req.baseUrl, req.route?.path as string | undefined, req.path, slug);
-      if (!(await guestMayRead(key, req.route ? (req.params as Record<string, string>) : {}, shares, fileKinds))) {
-        res.status(403).json({
-          error: { code: "guest_not_shared", message: "A guest sees what this workspace shares in its portal, and this is not part of it." },
-        });
-        return;
-      }
-    }
-    if (row.role === "guest" && (req.method === "GET" || req.method === "HEAD")) {
-      const match = /\/entities\/([^/]+)\/([^/]+)(?:\/|$)/.exec(req.originalUrl.split("?")[0]!);
-      if (match && match[2] !== "export.csv" && !(await guestMayReadRecord(row.org_id, decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)))) {
-        res.status(404).json({ error: { code: "not_found", message: "That record is not here." } });
-        return;
-      }
-    }
+    if (row.role === "guest" && !(await guestMayPass(req, res, row, slug, db))) return;
     serveShapeVersion(res, row.org_id, row.shape_version);
     req.tenant = {
       org: { id: row.org_id, name: row.org_name, slug: row.org_slug },
@@ -323,10 +281,62 @@ export async function withTenant(
   }
 }
 
-/** Resolve tenant context for an impersonated request. Verifies the grant, swaps
- *  in the target member's role, enforces read-only (unless write mode is armed),
- *  and stamps req.impersonation. Every guard is server-side — the client banner
- *  is disclosure, not security. */
+/** What a guest may reach, asked the same way whoever makes the request: the
+ *  guest, or an operator viewing as them. Answers the refusal itself. */
+async function guestMayPass(
+  req: Request,
+  res: Response,
+  row: { org_id: string; portal_config: Parameters<typeof portalShares>[0] },
+  slug: string,
+  db: Awaited<ReturnType<typeof getTenantDb>>,
+): Promise<boolean> {
+  // A guest reads what the workspace shares in its portal, not the
+  // workspace itself, and changes only what auth/guest-reads.ts names.
+  const readOnly = req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS";
+  if (!readOnly) {
+    const key = guestRouteKey(req.baseUrl, req.route?.path as string | undefined, req.path, slug);
+    if (!guestMayWrite(req.method, key)) {
+      res.status(403).json({
+        error: {
+          code: "guest_read_only",
+          message: "A guest can look at what this workspace shares, and ask for more, but cannot change it.",
+          blocked: await describeGuestWrite(row.org_id, permissionsAre(row.org_id, req.session!.id)),
+        },
+      });
+      return false;
+    }
+  }
+  if (readOnly) {
+    let shared: Promise<{ views: Set<string>; kinds: Set<string> }> | null = null;
+    const shares = () => (shared ??= portalShares(row.portal_config, db as unknown as Kysely<unknown>));
+    const fileKinds = async (fileId: string) => {
+      const { rows } = await sql<{ k: string; source_id: string }>`select source_module || ':' || source_type as k, source_id from core_files_attachments where file_id::text = ${fileId}`
+        .execute(db)
+        .catch(() => ({ rows: [] as { k: string; source_id: string }[] }));
+      const visible = [];
+      for (const r of rows) if (await guestMayReadRecord(row.org_id, r.k, r.source_id)) visible.push(r.k);
+      return visible;
+    };
+    const key = guestRouteKey(req.baseUrl, req.route?.path as string | undefined, req.path, slug);
+    if (!(await guestMayRead(key, req.route ? (req.params as Record<string, string>) : {}, shares, fileKinds))) {
+      res.status(403).json({
+        error: { code: "guest_not_shared", message: "A guest sees what this workspace shares in its portal, and this is not part of it." },
+      });
+      return false;
+    }
+  }
+  if (req.method === "GET" || req.method === "HEAD") {
+    const match = /\/entities\/([^/]+)\/([^/]+)(?:\/|$)/.exec(req.originalUrl.split("?")[0]!);
+    if (match && match[2] !== "export.csv" && !(await guestMayReadRecord(row.org_id, decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)))) {
+      res.status(404).json({ error: { code: "not_found", message: "That record is not here." } });
+      return false;
+    }
+  }
+  return true;
+}
+
+/** Resolve the viewed membership while keeping the operator's audit identity
+ *  and refusing mutations unless write mode was deliberately armed. */
 async function resolveImpersonatedTenant(
   req: Request,
   res: Response,
@@ -342,7 +352,7 @@ async function resolveImpersonatedTenant(
     return;
   }
   // The token must belong to the operator making the call (their Bearer session).
-  if (!req.session || claims.sub !== req.session.id) {
+  if (!req.session || claims.sub !== (req.impersonation?.operatorId ?? req.session.id)) {
     res.status(403).json({ error: { code: "impersonation_mismatch", message: "Impersonation token does not match the authenticated operator." } });
     return;
   }
@@ -350,7 +360,7 @@ async function resolveImpersonatedTenant(
   // is recomputed from SUPERADMIN_EMAILS every request, so an operator removed from
   // that list stops impersonating immediately rather than riding an outstanding
   // token for up to its 60-minute TTL (audit L-IMPADMIN).
-  if (!req.session.is_platform_admin) {
+  if (!req.session.is_platform_admin && !req.impersonation) {
     res.status(403).json({ error: { code: "impersonation_revoked", message: "Operator is no longer a platform admin." } });
     return;
   }
@@ -367,7 +377,7 @@ async function resolveImpersonatedTenant(
   const row = await meta
     .selectFrom("org_memberships as m")
     .innerJoin("orgs as o", "o.id", "m.org_id")
-    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.shape_version", "o.viewer_money", "o.viewer_personal", "m.role"])
+    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.portal_config", "o.shape_version", "o.viewer_money", "o.viewer_personal", "m.role"])
     .where("m.user_id", "=", claims.act)
     .where("o.slug", "=", slug)
     .executeTakeFirst();
@@ -395,8 +405,8 @@ async function resolveImpersonatedTenant(
     res.status(403).json({ error: { code: "impersonation_read_only", message: "This is a read-only support session. Enable editing to make changes." } });
     return;
   }
-  // Amortized audit: bump the request counter (fire-and-forget).
-  void meta
+  // Authentication has already counted a verified account or workspace read.
+  if (req.impersonation?.sessionId !== sess.id) void meta
     .updateTable("impersonation_sessions")
     .set({ request_count: sql`request_count + 1` })
     .where("id", "=", sess.id)
@@ -407,16 +417,10 @@ async function resolveImpersonatedTenant(
     if (row.role === "viewer" && !guardViewer(req, res, row)) return;
     const db = await getTenantDb(row.org_id);
     notePersonServed(row.org_id);
-    if (row.role === "guest" && (req.method === "GET" || req.method === "HEAD")) {
-      const match = /\/entities\/([^/]+)\/([^/]+)(?:\/|$)/.exec(req.originalUrl.split("?")[0]!);
-      if (match && match[2] !== "export.csv" && !(await guestMayReadRecord(row.org_id, decodeURIComponent(match[1]!), decodeURIComponent(match[2]!)))) {
-        res.status(404).json({ error: { code: "not_found", message: "That record is not here." } });
-        return;
-      }
-    }
+    if (row.role === "guest" && !(await guestMayPass(req, res, row, slug, db))) return;
     serveShapeVersion(res, row.org_id, row.shape_version);
     req.tenant = { org: { id: row.org_id, name: row.org_name, slug: row.org_slug }, role: row.role, db };
-    req.impersonation = { operatorId: claims.sub, targetId: claims.act, sessionId: sess.id, mode: sess.mode };
+    req.impersonation = { operatorId: claims.sub, targetId: claims.act, orgId: claims.org, sessionId: sess.id, mode: sess.mode };
     const { protectSecretResponses } = await import("../platform/secret-field-responses.js");
     await protectSecretResponses(req, res, next);
     next();

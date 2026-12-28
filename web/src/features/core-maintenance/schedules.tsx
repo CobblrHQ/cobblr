@@ -14,6 +14,7 @@
 import { errorSentence } from "@cobblr/platform-web";
 import { openAuthedFile } from "../../lib/authed-file";
 import { ReminderControls, ReminderPicker, CadencePicker } from "./renewals";
+import { FitNote, RecordResult, RequiredForUse } from "./service-result";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, History, Loader2, Pencil, Trash2 } from "lucide-react";
@@ -83,6 +84,8 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
   const [unit, setUnit] = useState<string>("month");
   const [lastText, setLastText] = useState("");
   const [adding, setAdding] = useState(false);
+  const [required, setRequired] = useState(false);
+  const [recording, setRecording] = useState<string | null>(null);
 
   const refresh = () => {
     void qc.invalidateQueries({ queryKey: key });
@@ -99,7 +102,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
         entity_type: entityType ?? kind,
         entity_id: ctx.entityId,
         name: name.trim(),
-        remind, overdue_every: cadence,
+        remind, overdue_every: cadence, required_for_use: required,
         ...(counter ? { counter_field: counter.key, counter_every: n } : { every_n: Math.round(n), every_unit: unit as MaintenanceIntervalUnit }),
         ...(lastText ? { last_done_at: instantOnDay(lastText)?.toISOString() } : {}),
       });
@@ -109,6 +112,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
       setName("");
       setEveryText("");
       setLastText("");
+      setRequired(false);
       setAdding(false);
       refresh();
     },
@@ -148,12 +152,12 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
   // what the save says it changed from (#9446).
   const [opened, setOpened] = useState<Record<string, unknown> | null>(null);
   const edit = useMutation({
-    mutationFn: (v: { id: string; name: string; n: number; unit: string; remind: MaintenanceReminder; overdue_every: OverdueCadence | null }) => {
+    mutationFn: (v: { id: string; name: string; n: number; unit: string; remind: MaintenanceReminder; overdue_every: OverdueCadence | null; required_for_use: boolean }) => {
       const prior = schedulesQ.data?.items.find((s) => s.id === v.id);
       const counter = counters.find((c) => c.key === v.unit)?.key ?? (prior?.counter_field === v.unit ? v.unit : null);
       // Through the action, so the change carries its Undo (#5808).
       return runWithUndo({ actionId: "core-maintenance:update-schedule", args: {
-        schedule_id: v.id, name: v.name, remind: v.remind, overdue_every: v.overdue_every, ...(opened ? { [EDITED_FROM_ARG]: opened } : {}),
+        schedule_id: v.id, name: v.name, remind: v.remind, overdue_every: v.overdue_every, required_for_use: v.required_for_use, ...(opened ? { [EDITED_FROM_ARG]: opened } : {}),
         ...(counter
           ? { counter_field: counter, counter_every: v.n, every_n: prior?.counter_field ? prior.every_n : null, every_unit: prior?.counter_field ? prior.every_unit : null }
           : { every_n: Math.round(v.n), every_unit: v.unit as MaintenanceIntervalUnit, counter_field: null, counter_every: null }),
@@ -215,19 +219,32 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
                   onSave={(v) => edit.mutate({ id: s.id, ...v })}
                 />
               </li>
+            ) : recording === s.id ? (
+              <li key={s.id}>
+                <RecordResult slug={ctx.slug} schedule={s} onCancel={() => setRecording(null)} onDone={() => { setRecording(null); refresh(); void qc.invalidateQueries({ queryKey: historyKey }); }} />
+              </li>
             ) : (
-            <li key={s.id} className="flex items-start gap-2 rounded-lg border border-line/70 dark:border-slate-700/70 px-3 py-2">
-              <div className="flex-1 min-w-0">
+            <li key={s.id} className="flex flex-wrap items-start gap-2 rounded-lg border border-line/70 dark:border-slate-700/70 px-3 py-2">
+              <div className="min-w-32 flex-1">
                 <div className="text-sm font-medium text-content dark:text-slate-100 truncate">{s.name}</div>
                 <div className="text-xs text-muted dark:text-slate-400">
                   {s.rule}
                   {lastDone(s) ? ` · ${lastDone(s)}` : ""}
                 </div>
                 <div className={`text-xs ${STATE_STYLE[s.due.state]}`}>{s.due.reason}</div>
+                <FitNote fit={s.fit} />
                 {s.needs_attention && <div className="text-xs font-medium text-ember-700 dark:text-ember-300">Needs attention: {s.needs_attention}</div>}
                 {s.occurrence && s.due.state === "overdue" && <ReminderControls occurrence={s.occurrence} refresh={refresh} />}
               </div>
-              <button
+              {s.required_for_use ? (
+                <button
+                  type="button"
+                  onClick={() => setRecording(s.id)}
+                  className="shrink-0 inline-flex min-h-11 items-center gap-1 rounded px-2 py-1 text-xs bg-moss-600 text-white hover:bg-moss-700"
+                >
+                  <Check size={12} aria-hidden /> Record result
+                </button>
+              ) : <button
                 type="button"
                 onClick={() => done.mutate(s)}
                 disabled={done.isPending}
@@ -236,7 +253,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
                 className="shrink-0 inline-flex items-center gap-1 rounded px-2 py-1 text-xs bg-moss-600 text-white hover:bg-moss-700 disabled:opacity-50"
               >
                 <Check size={12} /> Done
-              </button>
+              </button>}
               <button
                 type="button"
                 onClick={() => { setEditing(s.id); setOpened(scheduleAsOpened(s)); }}
@@ -273,6 +290,8 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
                 <span className="font-medium">{h.name}</span>
                 <span className="text-muted">{h.performed_at ? dayLabel(dayStoredHere(h.performed_at)) : ""}</span>
                 {h.counter_reading != null && <span className="text-muted">Reading: {Number(h.counter_reading).toLocaleString()}</span>}
+                {h.result && <span className={h.result === "failed" ? "font-medium text-ember-700 dark:text-ember-300" : "text-muted"}>{h.result === "failed" ? "Failed" : "Passed"}</span>}
+                {h.reference && <span className="text-muted">Certificate {h.reference}</span>}
                 {h.cost_cents != null && <span className="text-muted">{formatStoredMoney(h.cost_cents, "cents")}</span>}
                 {h.attachments?.map((f) => <button type="button" key={f.fileId} className="text-accent underline" onClick={() => { void openAuthedFile(ctx.slug, f.fileId, { filename: f.filename }); }}>{f.filename}</button>)}
                 {h.notes && <span className="text-muted italic truncate">{h.notes}</span>}
@@ -335,6 +354,7 @@ export function MaintenanceSchedulesPanel({ ctx }: { ctx: EntityDetailPanelCtx }
           <input type="date" value={lastText} onChange={(e) => setLastText(e.target.value)} className={input} />
         </label>
         <ReminderPicker value={remind} onChange={setRemind} /><CadencePicker value={cadence} onChange={setCadence} />
+        <RequiredForUse checked={required} onChange={setRequired} />
         <button
           type="submit"
           disabled={!ready || create.isPending}
@@ -366,10 +386,11 @@ function EditSchedule({
   input: string;
   pending: boolean;
   onCancel: () => void;
-  onSave: (v: { name: string; n: number; unit: string; remind: MaintenanceReminder; overdue_every: OverdueCadence | null }) => void;
+  onSave: (v: { name: string; n: number; unit: string; remind: MaintenanceReminder; overdue_every: OverdueCadence | null; required_for_use: boolean }) => void;
 }) {
   const [remind, setRemind] = useState<MaintenanceReminder>(schedule.remind ?? { before: 7, unit: "day" });
   const [cadence, setCadence] = useState<OverdueCadence | null>(schedule.overdue_every ?? null);
+  const [required, setRequired] = useState(schedule.required_for_use ?? false);
   const [name, setName] = useState(schedule.name);
   const [n, setN] = useState(String(schedule.counter_field ? schedule.counter_every ?? "" : schedule.every_n ?? ""));
   const [unit, setUnit] = useState<string>(schedule.counter_field ?? schedule.every_unit ?? "month");
@@ -381,7 +402,7 @@ function EditSchedule({
       className="space-y-2 rounded-lg border border-accent/50 px-3 py-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (ok && !pending) onSave({ name: name.trim(), n: num, unit, remind, overdue_every: cadence });
+        if (ok && !pending) onSave({ name: name.trim(), n: num, unit, remind, overdue_every: cadence, required_for_use: required });
       }}
     >
       <ChoiceCombobox label="What needs doing" value={name || null} options={jobs} onCommit={(v) => setName(v ?? "")} live />
@@ -401,6 +422,7 @@ function EditSchedule({
         </select>
       </div>
       <ReminderPicker value={remind} onChange={setRemind} /><CadencePicker value={cadence} onChange={setCadence} />
+      <RequiredForUse checked={required} onChange={setRequired} />
       <div className="flex gap-2">
         <button type="submit" disabled={!ok || pending} className="rounded-md bg-accent px-3 py-1 text-sm text-white disabled:opacity-50">Save</button>
         <button type="button" onClick={onCancel} className="text-sm text-muted">Cancel</button>

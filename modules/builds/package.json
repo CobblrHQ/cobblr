@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/builds",
-  "version": "0.1.29",
+  "version": "0.4.2",
   "private": true,
   "type": "module",
   "main": "dist/module.js",
@@ -22,9 +22,12 @@
     "@cobblr/platform-contract": "workspace:*",
     "@types/express": "^4.17.21",
     "@types/node": "^22.10.5",
+    "@types/qrcode": "^1.5.6",
     "express": "^4.21.2",
     "fflate": "^0.8.3",
     "kysely": "^0.27.5",
+    "pdf-lib": "^1.17.1",
+    "qrcode": "^1.5.4",
     "zod": "^3.24.1"
   },
   "peerDependencies": {

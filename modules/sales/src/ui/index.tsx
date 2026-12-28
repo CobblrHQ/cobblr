@@ -11,7 +11,7 @@ import { MovedUnderNote, downloadBlob, useMoneyCurrency, RecordFormModal, Collec
 
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { ShoppingCart, Plus, Trash2, X, Users, PackageCheck, Truck, Copy, ExternalLink, Hammer, Settings } from "lucide-react";
+import { BarChart3, ShoppingCart, Plus, Trash2, X, Users, PackageCheck, Truck, Copy, ExternalLink, Hammer, Settings } from "lucide-react";
 import {
   SalesApi, SalesApiError, orderWriteKey,
   type SalesOrder, type SalesOrderStatus, type CustomerSummary, type PartOption, type FulfilDoor, type HistoryRow, type OrderSort, type Paged,
@@ -23,6 +23,8 @@ import { ParcelsPanel } from "./parcels.js";
 import { HoldPanel } from "./holds.js";
 import { SalesSummary } from "./summary.js";
 import { IntakeSettings } from "./intake.js";
+import { CustomerRelationship } from "./customer-relationship.js";
+import { ReportsModal } from "./reports.js";
 import { invoiceCsv, lineCannotAddUp, orderTotal } from "../invoice.js";
 import { Link } from "react-router-dom";
 import { fieldCurrency, formatStoredMoney, formatUnitPrice, linesTotalWords, notCountedWords, parseMoneyAmount } from "@cobblr/platform-contract/money";
@@ -93,6 +95,7 @@ export function SalesUI({ orgSlug, getToken }: Props) {
   const [customerInPath, setCustomerInPath] = useRecordInPath("sales", { sub: "customers" });
   const [creating, setCreating] = useState(false);
   const [customersList, setCustomersList] = useState(false);
+  const [reportsOpen, setReportsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const customersOpen = customersList || !!customerInPath;
   const setCustomersOpen = (v: boolean) => {
@@ -150,6 +153,9 @@ export function SalesUI({ orgSlug, getToken }: Props) {
             <button type="button" disabled={exportingFile} onClick={() => void exportForAccountant()} className={headerButton()} title="One row per order with its total, refunds and what is owed, for the orders shown">
               Export for accountant
             </button>
+            <button type="button" onClick={() => setReportsOpen(true)} className={headerButton()}>
+              <BarChart3 size={14} /> Reports
+            </button>
             <button type="button" onClick={() => setCustomersOpen(true)} className={headerButton()}>
               <Users size={14} /> Customers
             </button>
@@ -193,6 +199,7 @@ export function SalesUI({ orgSlug, getToken }: Props) {
       {creating && <NewOrderModal api={api} orgSlug={orgSlug} getToken={getToken} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpen(id); }} />}
       {open && <OrderDetailModal api={api} orgSlug={orgSlug} orderId={open} onClose={() => setOpen(null)} />}
       {settingsOpen && <SalesSettingsModal api={api} onClose={() => setSettingsOpen(false)} />}
+      {reportsOpen && <ReportsModal api={api} orgSlug={orgSlug} onClose={() => setReportsOpen(false)} />}
       {customersOpen && <CustomersModal api={api} initialEditing={customerInPath} onClose={() => setCustomersOpen(false)} />}
     </div>
   );
@@ -284,6 +291,7 @@ function OrderCard({ order, onOpen, onDelete }: { order: SalesOrder; onOpen: () 
             <StatusPill status={order.status} />
             {order.delivered_at && <span className="text-moss-700 dark:text-moss-300">delivered {new Date(order.delivered_at).toLocaleDateString()}</span>}
             {order.order_number && order.customer_name && <span>{order.order_number}</span>}
+            {order.what && <span className="min-w-0 truncate">{order.what}</span>}
             {order.currency && order.status !== "cancelled" && typeof order.net_total === "number" && <span data-testid="order-card-amount" className="tabular-nums text-content dark:text-mortar-100">{formatStoredMoney(order.net_total, "amount", { currency: order.currency })}</span>}
             {order.status !== "cancelled" && (order.impossible_lines ?? 0) > 0 && <span data-testid="order-card-not-counted" className="text-ember-600 dark:text-ember-400">{notCountedWords(order.impossible_lines!)}</span>}
             {order.status !== "cancelled" && order.paid && <span className="text-moss-700 dark:text-moss-300">paid</span>}
@@ -389,7 +397,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     mutationKey: orderWriteKey(orderId),
     // Judged against the order as this page shows it (#7925).
     mutationFn: (patch: Partial<SalesOrder>) => edits(patch, (e) => api.updateOrder(orderId, e)),
-    onSuccess: invalidate,
+    onSuccess: (r) => { if (r.credit_warning) toast.error(r.credit_warning); invalidate(); },
     onError: (e) => toast.error(errorSentence(e)),
   });
   const [waitingLines, setWaitingLines] = useState(() => api.waitingLines(orderId));
@@ -425,6 +433,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
     mutationFn: (ship: "all" | "available") => api.fulfillOrder(orderId, ship),
     onSuccess: (r) => {
       setShort(null);
+      if (r.credit_warning) toast.error(r.credit_warning);
       const n = r.decremented.reduce((a, d) => a + d.qty, 0);
       toast.success(r.complete ? `Fulfilled: ${n} taken from stock` : `Shipped ${n} from stock. The rest of the order is still open.`);
       invalidate();
@@ -514,6 +523,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
             {/* Laid out by the platform's packer, as every record form is: a
                 phone gets two columns where the fields fit and a row where one
                 needs it, instead of a hand grid squeezing the customer picker. */}
+            {d.credit_notice && <p role="alert" className="text-sm font-medium text-ember-700 dark:text-ember-300">{d.credit_notice}</p>}
             {d.source_ref && <p className="text-xs text-muted break-words">Source: {d.source_name}, order {d.source_ref}{d.source_url && /^https?:\/\//.test(d.source_url) && <> · <a href={safeHref(d.source_url)} target="_blank" rel="noopener noreferrer" className="underline">Open source order</a></>}</p>}
             {d.metadata?.order_email && typeof d.metadata.order_email === "object" && "text" in d.metadata.order_email && <section aria-label="Original order email" className="rounded border border-line p-3 space-y-2">
               <h3 className="font-medium">Original order email</h3>
@@ -1386,6 +1396,7 @@ function CustomersModal({ api, initialEditing, onClose }: { api: SalesApi; initi
                   <CustomerForm api={api} customer={c} onDone={() => { setEditing(null); invalidate(); }} onCancel={() => setEditing(null)} />
                   {/* A customer opened is that customer's own page: its
                       History, Links and Tags come with it (#5954). */}
+                  <CustomerRelationship api={api} customerId={c.id} />
                   <ContributedDetailPanels target="sales:customer" ctx={{ slug: api.workspace, entityId: c.id, entityTitle: c.name }} />
                 </>
               ) : (
@@ -1445,28 +1456,28 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
   });
   return (
     <form className="rounded-lg border border-line dark:border-slate-700 p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save.mutate(); }}>
-      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name *" className="w-full rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
+      <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name *" className="w-full min-w-0 min-h-11 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
       <FieldPack items={[
         {
-          need: fieldNeed("email", { control: "text", label: "Email" }),
+          need: fieldNeed("email", { control: "text", label: "Email", valueLength: email.length }),
           node: (
-            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="w-full min-w-0 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
+            <input value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Email" className="w-full min-w-0 min-h-11 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
           ),
         },
         {
-          need: fieldNeed("phone", { control: "text", label: "Phone" }),
+          need: fieldNeed("phone", { control: "text", label: "Phone", valueLength: phone.length }),
           node: (
-            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="w-full min-w-0 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
+            <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Phone" className="w-full min-w-0 min-h-11 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
           ),
         },
       ]} />
-      <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Address" className="w-full rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
+      <input value={address} onChange={(e) => setAddress(e.target.value)} placeholder="Address" className="w-full min-w-0 min-h-11 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
       {customer && (
         <CustomFieldsPanel entityKind="sales:customer" entityId={customer.id} values={fields} onCommit={(name, value) => setField.mutate({ name, value })} />
       )}
-      <div className="flex justify-end gap-2">
-        <button type="button" onClick={onCancel} className="px-2.5 py-1.5 rounded text-xs bg-subtle dark:bg-slate-800">Cancel</button>
-        <button type="submit" disabled={!name.trim() || save.isPending} className="px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">{customer ? "Save" : "Add"}</button>
+      <div className="flex flex-wrap justify-end gap-2">
+        <button type="button" onClick={onCancel} className="min-h-11 min-w-11 px-2.5 py-1.5 rounded text-xs bg-subtle dark:bg-slate-800">Cancel</button>
+        <button type="submit" disabled={!name.trim() || save.isPending} className="min-h-11 min-w-11 px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">{customer ? "Save" : "Add"}</button>
       </div>
     </form>
   );

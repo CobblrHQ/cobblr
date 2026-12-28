@@ -29,6 +29,9 @@ export interface MaintenanceEntry {
   performed_by: string | null;
   notes: string | null;
   recurrence_rule: string | null;
+  /** How it came out, for one its record needs before use. */
+  result?: "passed" | "failed" | null;
+  reference?: string | null;
   /** The schedule this entry is an occurrence of. */
   schedule_id?: string | null;
   /** The name of the record this is for; null when it is no longer there. */
@@ -88,6 +91,9 @@ export interface MaintenanceSchedule {
   counter_every: number | null;
   last_done_at: string | null;
   last_done_counter: number | null;
+  /** Its record must not be used while this is undone, failed or overdue. */
+  required_for_use?: boolean;
+  fit?: { state: "ok" | "never" | "failed" | "overdue"; sentence: string | null } | null;
   /** The rule in words: "every 3 months", "every 200 print hours". */
   rule: string;
   due: {
@@ -198,6 +204,7 @@ export const maintenanceApi = {
       anchor?: RenewalAnchor | null;
       remind?: MaintenanceReminder | null;
       overdue_every?: OverdueCadence | null;
+      required_for_use?: boolean;
       expiry_field?: string | null;
       current_expiry?: string | null;
     },

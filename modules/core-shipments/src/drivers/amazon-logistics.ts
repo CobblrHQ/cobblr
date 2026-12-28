@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Amazon Logistics (TBA… numbers), via Amazon's own public tracking page.
 //
 // The page at track.amazon.com reads its data from an unauthenticated JSON
@@ -230,7 +231,7 @@ export const amazonLogisticsDriver: CarrierDriver = {
       return parseAmazonTracker(number, recorded ? (JSON.parse(recorded) as AmazonTrackerResponse) : {}, new Date(now).toISOString());
     }
 
-    const res = await fetch(`${ENDPOINT}${encodeURIComponent(number)}`, {
+    const res = await connectedServiceFetch(`${ENDPOINT}${encodeURIComponent(number)}`, {
       headers: { Accept: "application/json" },
       signal: AbortSignal.timeout(15_000),
     });

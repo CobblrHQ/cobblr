@@ -23,8 +23,54 @@ export interface SalesCustomersTable {
   notes: string | null;
   metadata: ColumnType<Record<string, unknown>, Record<string, unknown> | undefined, Record<string, unknown> | undefined>;
   instance: Generated<string>;
+  /** How the customer pays, in their words: "Net 30". */
+  payment_terms: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+  tax_status: ColumnType<"taxable" | "exempt" | "resale" | "foreign", string | undefined, string | undefined>;
+  tax_exempt_number: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+  /** Money; the database hands back text. */
+  credit_limit: ColumnType<string | null, number | null | undefined, number | null | undefined>;
+  required_specs: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+  certificate_template: ColumnType<string | null, string | null | undefined, string | null | undefined>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
+}
+
+export interface SalesCustomerContactsTable {
+  id: Generated<string>;
+  customer_id: string;
+  name: string;
+  role: string | null;
+  email: string | null;
+  phone: string | null;
+  is_primary: Generated<boolean>;
+  notes: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export interface SalesCustomerAddressesTable {
+  id: Generated<string>;
+  customer_id: string;
+  kind: Generated<"billing" | "shipping" | "other">;
+  label: string | null;
+  address: string;
+  is_default: Generated<boolean>;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export type CustomerNoteKind = "note" | "call" | "visit" | "complaint";
+export interface SalesCustomerNotesTable {
+  id: Generated<string>;
+  customer_id: string;
+  kind: Generated<CustomerNoteKind>;
+  body: string;
+  author_id: string | null;
+  author_name: string | null;
+  follow_up_on: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+  follow_up_done_at: ColumnType<Date | null, Date | null | undefined, Date | null | undefined>;
+  follow_up_reminded_for: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+  created_at: Generated<Date>;
 }
 
 export interface SalesOrdersTable {
@@ -191,10 +237,14 @@ export interface SalesStockDrawsTable {
 }
 
 export interface SalesDB {
+  sales_follow_up_deliveries: { id: Generated<string>; note_id: string; customer_id: string; user_id: string; batch: string; reminder_day: string; message: string; delivered: Generated<boolean> };
   sales_stock_draws: SalesStockDrawsTable;
   sales_order_documents: SalesOrderDocumentsTable;
   sales_document_counters: { instance: string; kind: "quote" | "invoice"; last_number: number };
   sales_customers: SalesCustomersTable;
+  sales_customer_contacts: SalesCustomerContactsTable;
+  sales_customer_addresses: SalesCustomerAddressesTable;
+  sales_customer_notes: SalesCustomerNotesTable;
   sales_orders: SalesOrdersTable;
   sales_order_items: SalesOrderItemsTable;
   sales_returns: SalesReturnsTable;

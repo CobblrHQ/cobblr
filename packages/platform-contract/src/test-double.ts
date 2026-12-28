@@ -20,6 +20,8 @@ const DEFAULTS = {
     fanOut: <T, R>(_orgId: string, items: readonly T[], fn: (item: T, i: number) => Promise<R>) => mapLimit(items, FAN_OUT_SHARE, fn),
     share: <R>(_orgId: string, fn: () => Promise<R>) => fn(),
   },
+  // A workspace where nothing is on hold.
+  blocks: { on: async () => [], read: async () => ({ blocks: [], unchecked: [] }) },
 };
 
 /** Every platform() namespace, as the contract's Platform interface lists
@@ -47,6 +49,7 @@ export const PLATFORM_NAMESPACES = [
   "health",
   "recurrence",
   "calendar",
+  "blocks",
   "printForms",
   "addresses",
   "queue",

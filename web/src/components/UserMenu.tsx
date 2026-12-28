@@ -10,6 +10,7 @@ import { productName } from "@cobblr/platform-web";
 import { InstallThisPhoneItem } from "../tips/install-tip";
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink } from "react-router-dom";
 import { discordConnectable } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";

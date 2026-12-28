@@ -17,6 +17,7 @@
 import { actionsRunBy, capabilitiesHeldBy } from "../platform/action-gates.js";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { meta } from "../db/meta.js";
+import { permissionsAre } from "../lib/request-context.js";
 import { MEMBER_DEFAULT_CAPABILITIES, MEMBER_LEND_CAPABILITIES, memberHoldsByDefault } from "../platform/capability-grants.js";
 
 async function hasAnyCustomRole(orgId: string, userId: string): Promise<boolean> {
@@ -42,9 +43,10 @@ export interface EffectiveCapabilities {
 
 export async function effectiveCapabilities(
   orgId: string,
-  userId: string,
+  askedFor: string,
   role: string,
 ): Promise<EffectiveCapabilities> {
+  const userId = permissionsAre(orgId, askedFor);
   if (role === "guest" || role === "viewer") return { all: false, caps: new Set() };
   if (roleHoldsEveryCapability(role)) {
     return { all: true, caps: new Set() };

@@ -8,7 +8,7 @@ export function startSpoolmanBridge({ upstream, token, host = "127.0.0.1", port 
   const sockets = new WebSocketServer({ noServer: true });
   const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
   const allowed = (path, method) => method === "GET" && /^\/api\/v1\/(info|spool(?:\/\d+)?|filament|vendor)$/.test(path) || method === "PUT" && /^\/api\/v1\/spool\/\d+\/use$/.test(path);
-  const request = (path, options = {}) => fetch(new URL(base.href.replace(/\/$/, "") + path), { ...options, headers, signal: AbortSignal.timeout(15000) });
+  const request = (path, options = {}) => fetch(new URL(base.href.replace(/\/$/, "") + path), { ...options, headers, redirect: "error", signal: AbortSignal.timeout(15000) });
   const server = createServer(async (req, res) => {
     try {
       const url = new URL(req.url, "http://localhost");

@@ -11,6 +11,7 @@ import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarClock, Check, History, Pencil, Trash2, Wrench } from "lucide-react";
 import { api, type MaintenanceEntry } from "../lib/api";
+import { FitNote, RecordResult } from "../features/core-maintenance/service-result";
 import { ReminderControls } from "../features/core-maintenance/renewals";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
@@ -28,6 +29,7 @@ export function MaintenancePage() {
   const runWithUndo = useRunWithUndo();
   const [kind, setKind] = useState<Kind>("scheduled");
   const [dueWithin, setDueWithin] = useState<number | "any">("any");
+  const [recordFor, setRecordFor] = useState<MaintenanceEntry | null>(null);
   const [editFor, setEditFor] = useState<MaintenanceEntry | null>(null);
 
   const list = useQuery({
@@ -192,6 +194,7 @@ export function MaintenancePage() {
             entry={e}
             refresh={() => { invalidate(); }}
             onComplete={() => complete.mutate(e.id)}
+            onRecord={() => setRecordFor(e)}
             onEdit={() => setEditFor(e)}
             onDelete={async () => {
               const ok = await confirm({
@@ -206,6 +209,11 @@ export function MaintenancePage() {
         ))}
       </div>
 
+      {recordFor?.schedule && (
+        <RecordFormModal open onClose={() => setRecordFor(null)} title={`${recordFor.name}: ${recordFor.entity_title ?? "record"}`}>
+          <RecordResult slug={activeSlug} schedule={recordFor.schedule} onCancel={() => setRecordFor(null)} onDone={() => { setRecordFor(null); invalidate(); }} />
+        </RecordFormModal>
+      )}
       {editFor && (
         <EditEntryModal
           slug={activeSlug}
@@ -225,12 +233,14 @@ function MaintenanceCard({
   entry,
   refresh,
   onComplete,
+  onRecord,
   onEdit,
   onDelete,
 }: {
   entry: MaintenanceEntry;
   refresh: () => void;
   onComplete: () => void;
+  onRecord: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -264,6 +274,12 @@ function MaintenanceCard({
               </span>
             )}
           </div>
+          {!done && <FitNote fit={entry.schedule?.fit} />}
+          {done && (entry.result || entry.reference) && (
+            <div className="text-xs text-muted dark:text-slate-400">
+              {[entry.result && (entry.result === "failed" ? "Failed" : "Passed"), entry.reference && `Certificate ${entry.reference}`].filter(Boolean).join(" · ")}
+            </div>
+          )}
           {!done && entry.due?.state === "overdue" && <ReminderControls occurrence={entry} refresh={refresh} />}
           {entry.description && (
             <div className="text-xs text-content dark:text-mortar-200 mt-0.5">
@@ -292,7 +308,12 @@ function MaintenanceCard({
           )}
         </div>
         <div className="flex items-center gap-1 shrink-0">
-          {entry.scheduled_at && !done && (
+          {entry.scheduled_at && !done && entry.schedule?.required_for_use && (
+            <button type="button" onClick={onRecord} className="inline-flex min-h-11 items-center gap-1 rounded bg-emerald-600 px-2 py-1 text-xs text-white transition hover:bg-emerald-700">
+              <Check size={12} aria-hidden /> Record result
+            </button>
+          )}
+          {entry.scheduled_at && !done && !entry.schedule?.required_for_use && (
             <button
               onClick={onComplete}
               className="inline-flex items-center gap-1 text-xs rounded px-2 py-1 bg-emerald-600 hover:bg-emerald-700 text-white transition"
@@ -314,6 +335,7 @@ function MaintenanceCard({
           <button
             aria-label="Delete"
             onClick={onDelete}
+            hidden={!!entry.result}
             className="text-faint hover:text-ember-500 transition p-1"
             title="Delete"
           >

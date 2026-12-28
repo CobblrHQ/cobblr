@@ -238,7 +238,7 @@ export const accountApi = {
   },
   /** Prove it's them for the next ten minutes (ConfirmPasswordHost). */
   confirmPassword: async (current_password: string) => {
-    const res = await request<{ token: string }>("POST", "/me/confirm-password", { current_password });
+    const res = await request<{ token: string }>("POST", "/me/confirm-password", { current_password }); // lint-fetch-mounts-ignore: mounted by confirmPasswordRouter under meRouter, a sub-router the lint does not follow
     setToken(res.token);
   },
   /** End every API token of this person's that still works. */

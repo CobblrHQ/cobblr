@@ -13,7 +13,7 @@ import { BackupTooLargeError, makeUncompressedBudget, readEntryBounded, readJson
 export interface DataIndexTable {
   table: string;
   file: string;
-  row_count: number;
+  row_count?: number;
 }
 export interface DataIndexFile {
   file_id: string;
@@ -29,7 +29,7 @@ export interface DataIndexFile {
 
 export interface ParsedBackup {
   manifest: BlueprintManifestT & {
-    data_index?: { tables: DataIndexTable[]; files: DataIndexFile[]; platform?: DataIndexTable[] };
+    data_index?: { tables: DataIndexTable[]; files: DataIndexFile[]; platform?: DataIndexTable[]; source_org_id?: string; bundles?: Array<{ id: string; external_id: string }> };
   };
   tables: Map<string, Array<Record<string, unknown>>>;
   /** Null for a backup taken before the shared tables were carried: a restore
@@ -130,5 +130,34 @@ async function parseBackupDir(source: ZipSource, dir: unzipper.CentralDirectory,
   }
   if (!manifest || typeof manifest !== "object" || Array.isArray(manifest)) throw Object.assign(new Error("manifest.json missing from backup, or not a manifest"), { code: "bad_archive" });
   const carriesPlatform = Array.isArray(manifest.data_index?.platform);
-  return { manifest, tables, platform: carriesPlatform ? shared : null, files };
+  const parsed = { manifest, tables, platform: carriesPlatform ? shared : null, files };
+  validateBackupIndex(parsed);
+  return parsed;
+}
+
+export class BackupIndexError extends Error {
+  readonly code = "bad_archive";
+}
+
+/** Old backups omit tables from the index, or omit row_count. Only an
+ *  explicit index entry promises presence; only an explicit count promises
+ *  size. Neither omission in an old format is evidence of damage. */
+export function validateBackupIndex(parsed: ParsedBackup): void {
+  const { manifest, tables, platform, files } = parsed;
+  const check = (entries: DataIndexTable[], rows: ParsedBackup["tables"], prefix: string): void => {
+    for (const entry of entries) {
+      const source = rows.get(entry.table);
+      if (entry.file !== `${prefix}/${entry.table}.jsonl` || !source) {
+        throw new BackupIndexError(`This backup is missing its indexed table: ${entry.file}. Download a complete copy and try again. Nothing was restored.`);
+      }
+      if (entry.row_count !== undefined && (!Number.isSafeInteger(entry.row_count) || entry.row_count < 0 || source.length !== entry.row_count)) {
+        throw new BackupIndexError(`This backup has the wrong number of rows in ${entry.file}. Download a complete copy and try again. Nothing was restored.`);
+      }
+    }
+  };
+  check(manifest.data_index?.tables ?? [], tables, "data");
+  check(manifest.data_index?.platform ?? [], platform ?? new Map(), "platform");
+  for (const file of manifest.data_index?.files ?? []) {
+    if (!files.has(file.file_id)) throw new BackupIndexError(`This backup is missing an indexed file: ${file.name}. Download a complete copy and try again. Nothing was restored.`);
+  }
 }

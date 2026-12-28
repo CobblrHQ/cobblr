@@ -56,9 +56,16 @@ export function swapIds(value: unknown, map: Map<string, string>): unknown {
   return value;
 }
 
+export function restoreBinaryValue(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !("type" in value) || value.type !== "Buffer" || !("data" in value) || !Array.isArray(value.data)) return value;
+  if (!value.data.every((byte: unknown) => typeof byte === "number" && Number.isInteger(byte) && byte >= 0 && byte <= 255)) throw new Error("Invalid binary value in backup");
+  return Buffer.from(value.data);
+}
+
 interface MetaColumns {
   all: Set<string>;
   jsonb: Set<string>;
+  binary: Set<string>;
   generated: Set<string>;
 }
 async function metaColumns(db: Kysely<unknown>, table: string): Promise<MetaColumns> {
@@ -69,6 +76,7 @@ async function metaColumns(db: Kysely<unknown>, table: string): Promise<MetaColu
   return {
     all: new Set(r.rows.map((c) => c.column_name)),
     jsonb: new Set(r.rows.filter((c) => c.data_type === "jsonb" || c.data_type === "json").map((c) => c.column_name)),
+    binary: new Set(r.rows.filter((c) => c.data_type === "bytea").map((c) => c.column_name)),
     generated: new Set(r.rows.filter((c) => c.is_generated === "ALWAYS").map((c) => c.column_name)),
   };
 }
@@ -92,6 +100,7 @@ export function rowForTarget(
 ): Record<string, unknown> {
   const row = swapIds(raw, ids) as Record<string, unknown>;
   row.org_id = orgId;
+  if (policy.bundle) row.bundle_id = typeof raw.bundle_id === "string" ? ids.get(raw.bundle_id) ?? null : null;
   for (const c of policy.drop ?? []) delete row[c];
   for (const c of policy.users ?? []) {
     const v = row[c];
@@ -116,33 +125,37 @@ export async function restorePlatformRows(
         (r) => r.user_id,
       ),
     );
-    for (const [table] of [...BACKUP_TABLES].reverse()) {
+    const carried = BACKUP_TABLES.filter(([table]) => rows.has(table));
+    // History says which workspace it happened in, so that id stays the old one. A person or a file in it still
+    // points at the restored one, whose id is new: their page shows their own past.
+    const historyIds = new Map([...ids].filter(([, to]) => to !== orgId));
+    for (const [table] of [...carried].reverse()) {
       await sql`delete from ${sql.table(table)} where org_id = ${orgId}`.execute(trx);
     }
     let restored = 0;
     const refused: PlatformRestoreResult["refused"] = [];
     const reenter: PlatformRestoreResult["reenter"] = [];
-    for (const [table, policy] of BACKUP_TABLES) {
+    for (const [table, policy] of carried) {
       const source = rows.get(table) ?? [];
       if (source.length === 0) continue;
       const cols = await metaColumns(trx, table);
       let refusedHere = 0;
       for (const raw of source) {
         const unopened: string[] = [];
-        const row = rebindBackupSecrets(orgId, rowForTarget(raw, policy, orgId, ids, members), unopened);
+        const row = rebindBackupSecrets(orgId, rowForTarget(raw, policy, orgId, policy.historical ? historyIds : ids, members), unopened);
         for (const field of unopened) reenter.push({ table, field });
         const names = Object.keys(row).filter((c) => cols.all.has(c) && !cols.generated.has(c));
-        if (names.length === 0) continue;
+        if (names.length === 0) { refusedHere++; continue; }
         const values = names.map((c) => {
           const v = row[c];
           if (v === null || v === undefined) return sql`null`;
-          return cols.jsonb.has(c) ? sql`${JSON.stringify(v)}::jsonb` : sql`${v}`;
+          return cols.jsonb.has(c) ? sql`${JSON.stringify(v)}::jsonb` : sql`${cols.binary.has(c) ? restoreBinaryValue(v) : v}`;
         });
         await sql`savepoint backup_row`.execute(trx);
         try {
           const r = await sql`
             insert into ${sql.table(table)} (${sql.join(names.map((c) => sql.ref(c)))})
-            values (${sql.join(values)})
+            overriding system value values (${sql.join(values)})
             on conflict do nothing
           `.execute(trx);
           await sql`release savepoint backup_row`.execute(trx);
@@ -150,10 +163,11 @@ export async function restorePlatformRows(
           else refusedHere++;
         } catch {
           await sql`rollback to savepoint backup_row`.execute(trx);
+          await sql`release savepoint backup_row`.execute(trx);
           refusedHere++;
         }
       }
-      if (refusedHere) refused.push({ table, count: refusedHere, why: policy.mayRefuse ?? "the target already holds it" });
+      if (refusedHere) refused.push({ table, count: refusedHere, why: policy.mayRefuse ?? "the target could not accept it" });
     }
     return { rows: restored, refused, reenter };
   });

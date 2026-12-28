@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // GET /api/v1/registry/index — the curated extension catalog (HACS-style),
 // the single index over all three lanes (bundles / drivers / modules),
 // merged with any third-party source index URLs the caller passes in
@@ -139,7 +140,7 @@ async function verifyRoot(rawIndex: string): Promise<boolean> {
   if (!ROOT_PUBKEY || !DEFAULT_SIG) return false; // no anchor / no sig to fetch
   try {
     await assertSafeUrl(DEFAULT_SIG);
-    const r = await fetch(DEFAULT_SIG, { headers: githubRegistryHeaders(DEFAULT_SIG) });
+    const r = await connectedServiceFetch(DEFAULT_SIG, { headers: githubRegistryHeaders(DEFAULT_SIG) });
     if (!r.ok) return false;
     const sig = (await r.text()).trim();
     return verifyEd25519(ROOT_PUBKEY, Buffer.from(rawIndex, "utf8"), sig);

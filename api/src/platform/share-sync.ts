@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // What one side of a share tells the other, and how it gets there.
 //
 // A share links a workspace to a share space, often on another Cobblr
@@ -128,8 +129,8 @@ export class ShareDeliveryError extends Error {
 export async function peerFetch(orgId: string, url: string, init: RequestInit): Promise<Response> {
   const trusted = trustedPeers();
   const origin = new URL(url).origin;
-  if (trusted.some((t) => t === origin)) return fetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
-  return platform().egress.guardedFetch(orgId, url, { ...init, signal: AbortSignal.timeout(30_000) });
+  if (trusted.some((t) => t === origin)) return connectedServiceFetch(url, { ...init, signal: AbortSignal.timeout(30_000) });
+  return connectedServiceFetch(url, { ...init, signal: AbortSignal.timeout(30_000) }, (address, options) => platform().egress.guardedFetch(orgId, address, options));
 }
 
 /** POST to the other side of a paired link, signed with this side's key:

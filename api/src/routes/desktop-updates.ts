@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // /api/v1/desktop/updates — the auto-update feed for the Cobblr desktop apps
 // (Tauri). ACCOUNT-LEVEL / non-tenant: desktop releases are instance-global, not
 // per-workspace. MULTIPLE products share this feed (edge-helper, studio, …),
@@ -36,6 +37,7 @@ import {
   versionGt,
 } from "./desktop-updates-manifest.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { releaseAssetFetch } from "../lib/release-asset-fetch.js";
 
 export const desktopUpdatesRouter = Router();
 
@@ -154,7 +156,7 @@ let assetCache: { at: number; map: Record<string, string> } | null = null;
 
 async function latestAssetUrls(repoApi: string, token: string): Promise<Record<string, string>> {
   if (assetCache && Date.now() - assetCache.at < 5 * 60_000) return assetCache.map;
-  const r = await fetch(`${repoApi}/releases/latest`, { headers: { authorization: `token ${token}` } });
+  const r = await connectedServiceFetch(`${repoApi}/releases/latest`, { headers: { authorization: `token ${token}` } });
   if (!r.ok) throw new Error(`release lookup ${r.status}`);
   const rel = (await r.json()) as { assets?: Array<{ name: string; browser_download_url: string }> };
   const map: Record<string, string> = {};
@@ -198,7 +200,7 @@ desktopUpdatesRouter.get("/bridge/:os/:arch", async (req, res, next) => {
     // host out of TCP memory.
     const abort = new AbortController();
     res.on("close", () => abort.abort());
-    const upstream = await fetch(url, { headers: { authorization: `token ${token}` }, signal: abort.signal });
+    const upstream = await releaseAssetFetch(url, { headers: { authorization: `token ${token}` }, signal: abort.signal });
     if (!upstream.ok || !upstream.body) {
       await upstream.body?.cancel();
       return void res.status(502).json({ error: { code: "upstream", message: `asset fetch ${upstream.status}` } });

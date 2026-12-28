@@ -10,6 +10,7 @@
 // got, and whether someone asked Cobblr to cancel it.
 
 import { EdgeOffline, EdgeTimeout } from "@cobblr/platform-contract";
+import { failureText } from "@cobblr/platform-contract/connected-service-fetch";
 
 export type JobStatusName = "queued" | "assigning" | "sent" | "awaiting-assignment" | "printing" | "paused" | "completed" | "failed" | "cancelled";
 
@@ -139,8 +140,7 @@ export function plainDriverError(err: unknown, manager: string, doing: string): 
   // bridge by name, how long it has been gone, what to check).
   if (err instanceof EdgeOffline || err instanceof EdgeTimeout) return err.message;
   const raw = err instanceof Error ? err.message : String(err ?? "");
-  const cause = err instanceof Error && err.cause instanceof Error ? err.cause.message : "";
-  const text = `${raw} ${cause}`;
+  const text = failureText(err);
   if (/abort|timeout|timed out/i.test(text) || (err as { name?: string })?.name === "TimeoutError") {
     return `${manager} didn't answer while ${doing}.`;
   }

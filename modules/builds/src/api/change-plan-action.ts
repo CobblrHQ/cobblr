@@ -31,7 +31,7 @@ export function registerChangePlanAction(): void {
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
     const plan = await findPlan(db, build.id, a.plan);
     if ("error" in plan) return { ok: false, error: plan.error };
-    const out = await changePlan(db, ctx.orgId, plan.id, change);
+    const out = await changePlan(db, ctx.orgId, plan.id, change, ctx.userId);
     if (!out) return { ok: false, error: "That planned run is gone." };
     const b = out.before;
     return {

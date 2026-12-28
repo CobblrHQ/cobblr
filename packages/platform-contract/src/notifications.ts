@@ -138,6 +138,10 @@ export interface PlatformNotifications {
    *  preferences, and delivers via every enabled channel. */
   dispatch(p: NotificationDestination & AttentionDeclaration & {
     idempotencyKey?: string;
+    /** A durable producer retries the same key until each channel has accepted
+     *  delivery or a durable deferred job. Failed channels throw; acknowledged
+     *  channels and the inbox row are reused on retry. */
+    retryIncomplete?: boolean;
     orgId: string;
     userId: string;
     eventType: string;

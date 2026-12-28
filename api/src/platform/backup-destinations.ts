@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Backup destinations — Phase C of Blueprint/Backup/Export. Where a workspace's
 // backups GO: a pluggable driver (filesystem / Google Drive / …) + config +
 // encrypted credentials + a schedule. The cron builds a backup and pushes it
@@ -175,7 +176,7 @@ export function googleDriveUsable(): boolean {
 }
 async function googleAccessToken(refreshToken: string): Promise<string> {
   // EGRESS: vendor-fixed - Google's token endpoint, written in the code
-  const res = await fetch(GOOGLE_TOKEN_URL(), {
+  const res = await connectedServiceFetch(GOOGLE_TOKEN_URL(), {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -208,13 +209,13 @@ registerBackupDriver({
     const tail = `\r\n--${boundary}--`;
     const body = Buffer.concat([Buffer.from(head, "utf8"), bytes, Buffer.from(tail, "utf8")]);
     // EGRESS: vendor-fixed - Google Drive's upload endpoint, written in the code
-    const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
+    const res = await connectedServiceFetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart", {
       method: "POST",
       headers: { authorization: `Bearer ${accessToken}`, "content-type": `multipart/related; boundary=${boundary}` },
       body,
       signal: AbortSignal.timeout(120000),
     });
-    if (!res.ok) throw new Error(`Drive upload failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw new Error(`Drive upload failed (${res.status}). Check the backup connection.`);
     const j = (await res.json()) as { id?: string };
     return { ref: j.id ?? "uploaded" };
   },
@@ -228,7 +229,7 @@ registerBackupDriver({
     // to avoid listing the user's whole Drive.
     const q = [folder ? `'${folder}' in parents` : null, "trashed = false"].filter(Boolean).join(" and ");
     // EGRESS: vendor-fixed - Google Drive's list endpoint, written in the code
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=100&fields=${encodeURIComponent("files(id,name,size,createdTime)")}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
+    const res = await connectedServiceFetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=100&fields=${encodeURIComponent("files(id,name,size,createdTime)")}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
     if (!res.ok) throw new Error(`Drive list failed (${res.status})`);
     const j = (await res.json()) as {
       files?: Array<{ id?: string; name?: string; size?: string; createdTime?: string }>;
@@ -247,7 +248,7 @@ registerBackupDriver({
     if (!refresh) throw new Error("Google Drive not connected (no refresh token)");
     const accessToken = await googleAccessToken(refresh);
     // EGRESS: vendor-fixed - Google Drive's file endpoint, written in the code
-    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(ref)}`, {
+    const res = await connectedServiceFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(ref)}`, {
       method: "DELETE",
       headers: { authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(30000),
@@ -283,7 +284,7 @@ async function s3Send(
   const signed = await s3Client(creds, region).sign(url, init as RequestInit);
   const headers = Object.fromEntries(signed.headers.entries());
   delete headers.host; // HOST-OK: the bucket host a signed S3 request must name; no link is built from it
-  return guardedFetch(orgId, signed.url, { method: signed.method, headers, ...(init.body ? { body: init.body as unknown as RequestInit["body"] } : {}), signal: AbortSignal.timeout(init.body ? 120_000 : 30_000) });
+  return connectedServiceFetch(signed.url, { method: signed.method, headers, ...(init.body ? { body: init.body as unknown as RequestInit["body"] } : {}), signal: AbortSignal.timeout(init.body ? 120_000 : 30_000) }, (address, options) => guardedFetch(orgId, address, options));
 }
 /** What a caller is told of a refused call: the status and a fixed sentence,
  *  never what the far end said. */

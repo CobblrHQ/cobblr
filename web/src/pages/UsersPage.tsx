@@ -87,7 +87,7 @@ export function UsersPage({ embedded = false }: { embedded?: boolean } = {}) {
       });
       toast.success("Temp password generated.");
     },
-    onError: (e: unknown, v) => {
+    onError: (e: unknown) => {
       toast.error(errorSentence(e, "Couldn't reset"));
     },
   });

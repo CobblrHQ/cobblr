@@ -4,9 +4,9 @@
   "rows": [
     "boot-reconcile"
   ],
-  "ms": 500,
+  "ms": 211,
   "readMB": 17.2,
   "readTreeMB": 80.1,
-  "recorded": "2026-09-29",
-  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+  "recorded": "2026-12-28",
+  "source": "CI typecheck run 71033 (88228b731, status success)"
 }

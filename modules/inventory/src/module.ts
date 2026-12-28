@@ -14,7 +14,7 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.24.4",
+  version: "0.25.0",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
@@ -801,7 +801,7 @@ export default defineModule({
         undoable: true,
         label: "Adjust part stock",
         description:
-          "Add or subtract from a part's on-hand qty. Wire it to purchases.order_item.received for auto-bump-on-arrival, or fire it from any other event source. Args: { partId, delta, reason?, restock?, lots?, once?, reversible?, restoreSource?, resolveHolding?, exact?, takeBack?, takesBack?, sourceKind?, sourceId? }, or { draws: [{ partId, quantity, optional }], reason? } for an atomic component draw. Required draws move in full or the entire draw rolls back; optional draws take what is available. lots: [{ lot, qty }], how many of the arriving units carry which batch number; each becomes a lot of its own. With restock: true (set in the args, or carried by the event, as a received purchase does) a positive delta is stock that arrived: a lot dated today, good until today plus the item's shelf life, and the record's bought-on date moves to today. Anything arriving on an empty record is dated the same way.",
+          "Add or subtract from a part's on-hand qty. Wire it to purchases.order_item.received for auto-bump-on-arrival, or fire it from any other event source. Args: { partId, delta, reason?, restock?, lots?, lot?, once?, reversible?, restoreSource?, resolveHolding?, exact?, takeBack?, takesBack?, sourceKind?, sourceId? }, or { draws: [{ partId, quantity, optional }], reason? } for an atomic component draw. Required draws move in full or the entire draw rolls back; optional draws take what is available. lots: [{ lot, qty }], how many of the arriving units carry which batch number; each becomes a lot of its own. With restock: true (set in the args, or carried by the event, as a received purchase does) a positive delta is stock that arrived: a lot dated today, good until today plus the item's shelf life, and the record's bought-on date moves to today. Anything arriving on an empty record is dated the same way.",
         // Tightened from { any: true } to inventory:part-only — wire
         // can still hit it for any source via target traversal, but
         // the manual-button surface stays scoped.
@@ -831,6 +831,7 @@ export default defineModule({
           restock: { label: "This is stock that arrived: date it today (optional)", type: "boolean" },
           draws: { label: "Atomic stock draw: [{ partId, quantity, optional }] (optional)", type: "json" },
           lots: { label: "Of the units arriving, how many carry which lot or batch number, as their boxes printed it: [{ lot, qty }] (optional)", type: "json" },
+          lot: { label: "The one lot or batch number a negative delta leaves by (optional)", type: "text" },
           timezone: { label: "Timezone to date arriving stock in (optional)", type: "text" },
           reason: { label: "Reason (optional)", type: "text" },
           correction: { label: "This sets the count to what is actually there, a recount: filed as a correction, never as use or a purchase (optional)", type: "boolean" },

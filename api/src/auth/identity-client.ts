@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Central identity federation client (Slice 3). This surface is a CLIENT of the
 // central Cobblr identity service (CobblrHQ/identity): it verifies identity tokens
 // against the service's published JWKS and links its local users to global identities.
@@ -168,7 +169,7 @@ export async function backfillToIdentity(users: BackfillUser[]): Promise<Record<
   if (!env.IDENTITY_URL || !env.IDENTITY_ADMIN_TOKEN) {
     throw new Error("identity backfill not configured (need IDENTITY_URL + IDENTITY_ADMIN_TOKEN)");
   }
-  const res = await fetch(base() + "/admin/backfill", {
+  const res = await connectedServiceFetch(base() + "/admin/backfill", {
     method: "POST",
     headers: {
       "content-type": "application/json",
@@ -193,7 +194,7 @@ export async function backfillToIdentity(users: BackfillUser[]): Promise<Record<
 export async function redeemIdentityCode(code: string): Promise<string | null> {
   if (!env.IDENTITY_URL || !env.IDENTITY_DEPLOYMENT_SECRET) return null;
   try {
-    const res = await fetch(base() + "/authorize/redeem", {
+    const res = await connectedServiceFetch(base() + "/authorize/redeem", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -249,7 +250,7 @@ export interface IdentityProfile {
 export async function fetchIdentityProfile(token: string): Promise<IdentityProfile | null> {
   if (!env.IDENTITY_URL) return null;
   try {
-    const res = await fetch(base() + "/me", {
+    const res = await connectedServiceFetch(base() + "/me", {
       headers: { authorization: `Bearer ${token}` },
       signal: AbortSignal.timeout(15_000),
     });
@@ -297,7 +298,7 @@ export type SurfaceReply =
 export async function surfaceAccountCall(kind: "signup" | "login", call: SurfaceAccountCall): Promise<SurfaceReply> {
   if (!env.IDENTITY_URL || !env.IDENTITY_DEPLOYMENT_SECRET) return { ok: false, status: 404, error: "identity_disabled" };
   try {
-    const res = await fetch(`${base()}/surface/${kind}`, {
+    const res = await connectedServiceFetch(`${base()}/surface/${kind}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -341,7 +342,7 @@ export function callbackReturnTo(origin: string, opts: { app?: string | null; so
 export async function currentAccountTerms(): Promise<{ document: string; version: string } | null> {
   if (!env.IDENTITY_URL) return null;
   try {
-    const res = await fetch(`${base()}/terms`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+    const res = await connectedServiceFetch(`${base()}/terms`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return null;
     const body = (await res.json()) as { issuance?: { document?: unknown; version?: unknown } };
     const d = body.issuance?.document, v = body.issuance?.version;

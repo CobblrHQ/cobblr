@@ -61,7 +61,7 @@ export function MeProfilePage() {
   const { user } = useAuth();
   const { activeOrg } = useActiveOrg();
   const offered = useOfferedAccountFeatures();
-  const sections = accountSections({ appMode: !!activeOrg?.app_mode, offered });
+  const sections = accountSections({ appMode: !!activeOrg?.app_mode, role: activeOrg?.role, offered });
 
   return (
     <div className="space-y-4">
@@ -77,26 +77,31 @@ export function MeProfilePage() {
         ))}
       </div>
       <DeletedWorkspaceBackups />
-      <Link
-        to="/vault"
-        className="flex items-center gap-2 rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 px-4 py-3 text-sm text-muted dark:text-slate-400 hover:border-cobble-300 dark:hover:border-cobble-700 transition"
-      >
-        <Lock size={15} className="text-accent shrink-0" />
-        <span>
-          <span className="font-medium text-content dark:text-mortar-200">Your Vault</span>: personal documents, encrypted, opened only by the people you choose.
-        </span>
-        <span className="ml-auto text-faint">→</span>
-      </Link>
-      <Link
-        to="/configuration"
-        className="flex items-center gap-2 rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 px-4 py-3 text-sm text-muted dark:text-slate-400 hover:border-cobble-300 dark:hover:border-cobble-700 transition"
-      >
-        <Unlock size={15} className="text-accent shrink-0" />
-        <span>
-          Looking for <span className="font-medium text-content dark:text-mortar-200">this workspace</span> - modules, fields, members, integrations?
-        </span>
-        <span className="ml-auto text-faint">→</span>
-      </Link>
+      {/* Neither opens for a viewer. */}
+      {activeOrg?.role !== "viewer" && (
+        <>
+          <Link
+            to="/vault"
+            className="flex items-center gap-2 rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 px-4 py-3 text-sm text-muted dark:text-slate-400 hover:border-cobble-300 dark:hover:border-cobble-700 transition"
+          >
+            <Lock size={15} className="text-accent shrink-0" />
+            <span>
+              <span className="font-medium text-content dark:text-mortar-200">Your Vault</span>: personal documents, encrypted, opened only by the people you choose.
+            </span>
+            <span className="ml-auto text-faint">→</span>
+          </Link>
+          <Link
+            to="/configuration"
+            className="flex items-center gap-2 rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 px-4 py-3 text-sm text-muted dark:text-slate-400 hover:border-cobble-300 dark:hover:border-cobble-700 transition"
+          >
+            <Unlock size={15} className="text-accent shrink-0" />
+            <span>
+              Looking for <span className="font-medium text-content dark:text-mortar-200">this workspace</span> - modules, fields, members, integrations?
+            </span>
+            <span className="ml-auto text-faint">→</span>
+          </Link>
+        </>
+      )}
     </div>
   );
 }
@@ -168,6 +173,7 @@ function AccountCard({
 export function MeIdentityPage() {
   usePageTitle("Identity & password");
   const { user, refreshMe } = useAuth();
+  const { activeOrg } = useActiveOrg();
   const qc = useQueryClient();
   const toast = useToast();
   // The session user is what each section starts from, so a save refreshes it;
@@ -199,7 +205,8 @@ export function MeIdentityPage() {
         />
       )}
       <PasswordSection onChanged={() => toast.success("Password updated - you stay signed in.")} />
-      <StationPinSection />
+      {/* A viewer never works a Station, so there is no PIN to set. */}
+      {activeOrg?.role !== "viewer" && <StationPinSection />}
       <DownloadMyDataSection />
       <DeleteAccountSection />
     </div>

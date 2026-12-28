@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Shared HTTP helpers for outbound-webhook channels (Discord, Slack,
 // generic webhook, Twilio SMS). All of them POST JSON or form data,
 // all need an aggressive timeout, all need to return false on
@@ -15,9 +16,9 @@ import { devMode } from "../dev-mode.js";
 export function notifyFetch(orgId: string, url: string, init: RequestInit): Promise<Response> {
   if (process.env.COBBLR_WEBHOOK_ALLOW_INTERNAL === "1" && devMode()) {
     // EGRESS: operator-configured - the dev/test escape the deployment's environment sets; never honored in production
-    return fetch(url, init);
+    return connectedServiceFetch(url, init);
   }
-  return guardedFetch(orgId, url, init);
+  return connectedServiceFetch(url, init, (address, options) => guardedFetch(orgId, address, options));
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;
@@ -74,16 +75,16 @@ export async function postJson(opts: PostOptions): Promise<boolean> {
     });
     if (!res.ok) {
       console.warn(
-        `[notify${opts.channelName ? `:${opts.channelName}` : ""}] ${opts.url} → ${res.status}`,
+        `[notify${opts.channelName ? `:${opts.channelName}` : ""}] connected service → ${res.status}`,
       );
       return false;
     }
     return true;
   } catch (err) {
     const e = err as Error;
-    const msg = e.name === "AbortError" ? "timed out" : e.message;
+    const msg = e.name === "AbortError" ? "timed out" : "Check this connection in Connections.";
     console.warn(
-      `[notify${opts.channelName ? `:${opts.channelName}` : ""}] ${opts.url} → ${msg}`,
+      `[notify${opts.channelName ? `:${opts.channelName}` : ""}] connected service → ${msg}`,
     );
     return false;
   } finally {

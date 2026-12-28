@@ -1,6 +1,6 @@
 import type { LineAvailability } from "./availability.js";
 import { toCsv } from "@cobblr/platform-contract/csv";
-import { fieldCurrency, formatStoredMoney, lineIsUnusable, notCountedWords, roundMoneyAmount, totalOfLines, type LinesTotal } from "@cobblr/platform-contract/money";
+import { fieldCurrency, formatStoredMoney, formatUnitPrice, roundMoneyAmount, totalOfLines, type LinesTotal, lineIsUnusable, notCountedWords } from "@cobblr/platform-contract/money";
 
 interface InvoiceOrder {
   id: string;
@@ -95,7 +95,10 @@ export interface DocumentOptions {
   tax_rate: number;
   logo?: { mime: "image/png" | "image/jpeg"; base64: string } | null;
   customer_address?: string | null;
+  /** A quote's other quantities and what each costs, printed under its total. */
+  price_breaks?: PriceBreak[] | null;
 }
+export interface PriceBreak { qty: number; unit_price: number; total: number }
 export interface SalesDocument extends DocumentOptions {
   reference: string;
   customer: string;
@@ -124,10 +127,14 @@ export function documentText(d: SalesDocument, payment: DocumentPayment = { paid
   if (d.customer_address) lines.push(d.customer_address);
   lines.push(`${d.kind === "quote" ? "Prepared" : "Issued"}: ${d.date}`);
   if (d.deadline) lines.push(`${d.kind === "quote" ? "Valid until" : "Due"}: ${d.deadline}`);
-  lines.push("", ...d.lines.map(l => `${l.description} | ${l.qty}${l.unit ? ` ${l.unit}` : ""} x ${money(l.price!)} | ${money(l.total!)}`));
+  lines.push("", ...d.lines.map(l => `${l.description} | ${l.qty}${l.unit ? ` ${l.unit}` : ""} x ${formatUnitPrice(l.price!, { currency: d.currency, locale: "en" })} | ${money(l.total!)}`));
   lines.push("", `Subtotal (${d.currency}): ${money(d.subtotal)}`);
   if (d.tax_rate) lines.push(`Tax (${d.tax_rate}%): ${money(d.tax)}`);
   lines.push(`Total (${d.currency}): ${money(d.total)}`);
+  if (d.kind === "quote" && d.price_breaks?.length) {
+    lines.push("", "Other quantities:");
+    for (const b of d.price_breaks) lines.push(`${b.qty} x ${formatUnitPrice(b.unit_price, { currency: d.currency, locale: "en" })} | ${money(b.total)}`);
+  }
   if (d.kind === "invoice") {
     lines.push(`Payment: ${payment.paid === true ? "Paid" : "Not marked paid"}`);
     if (payment.paid === true) lines.push(`Payment date: ${payment.paid_on || "Not recorded"}`);

@@ -1,3 +1,4 @@
+import { trueType } from "@cobblr/platform-contract/sniff-type";
 import { renewalDocumentTypeIn } from "@cobblr/platform-contract/renewal-document-types";
 import { readRenewalPeriod } from "./renewal-draft.js";
 import { looksLikeBillOfSale } from "./bill-of-sale.js";
@@ -386,6 +387,7 @@ export function containerOf(bytes: Uint8Array, format: string | undefined, textM
  *  pixels cannot be decoded. */
 const TOO_SMALL_FOR_WRITING = (width?: number, height?: number) => !!width && !!height && (width < 48 || height < 16 || width * height < 64 * 64);
 export async function readPersonalDocumentLocally(input: DocumentInput): Promise<PersonalDocumentRead> {
+  input = { ...input, mime: trueType(input.bytes, input.mime) };
   let forcePersonal = Boolean(input.vault);
   let needsLocalConnection = false;
   // A whole photo: one decodable page with nothing after its pixels. Only a

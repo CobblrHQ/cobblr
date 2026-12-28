@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Web Push, the protocol (#5267): VAPID (RFC 8292) to say who is sending, and
 // the aes128gcm content encoding (RFC 8291) so only the browser that
 // subscribed can read what is sent. Node's own crypto does all of it, so a
@@ -149,7 +150,7 @@ export async function sendPush(
   opts: { vapid: VapidKeys; subject: string; ttlSec: number; urgency: PushUrgency; timeoutMs?: number; fetchImpl?: typeof fetch },
 ): Promise<PushSendResult> {
   const body = encryptPayload(Buffer.from(JSON.stringify(payload)), target);
-  const res = await (opts.fetchImpl ?? fetch)(target.endpoint, {
+  const res = await connectedServiceFetch(target.endpoint, {
     method: "POST",
     headers: {
       Authorization: vapidAuthorization(target.endpoint, opts.vapid, opts.subject),
@@ -160,8 +161,8 @@ export async function sendPush(
     },
     body: new Uint8Array(body),
     signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
-  });
+  }, opts.fetchImpl);
   const retry = Number(res.headers.get("retry-after"));
-  const detail = res.ok ? null : (await res.text().catch(() => "")).slice(0, 200) || null;
+  const detail = res.ok ? null : `The push service answered ${res.status}. Check this device connection.`;
   return { status: res.status, retryAfterSec: Number.isFinite(retry) && retry > 0 ? retry : null, detail };
 }

@@ -11,20 +11,20 @@ import { api, type DigifabFleetConnection } from "../../lib/api";
 import { useRoleAtLeast } from "../../lib/can";
 import { Combobox } from "../../components/Combobox";
 import { BambuSignInAgainButton } from "../../components/BambuSignInAgain";
-import { fetchAllMachines } from "./all-machines";
+import { fetchAllMachines, machinesWithSerial } from "./all-machines";
 import { bambuSignInExpired } from "../../lib/bambu-sign-in";
 
 // vocab-lint-ok: what a Bambu account lists is a printer, whatever the workspace calls its machine collection
 const PICK_RECORD = " - pick the printer record - ";
 
-export interface UnlinkedPrinter { id: string; name: string; model?: string }
+export interface UnlinkedPrinter { id: string; name: string; model?: string; serial?: string }
 
 /** Link one printer a connection lists to a machine record, or make the record and link it. */
 export function UnlinkedPrinterActions({ slug, connectionId, printer, onLinked }: { slug: string; connectionId: string; printer: UnlinkedPrinter; onLinked?: () => void }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [picking, setPicking] = useState(false);
-  const machines = useQuery({ queryKey: ["digifab-all-machines", slug], queryFn: () => fetchAllMachines(slug), enabled: picking });
+  const machines = useQuery({ queryKey: ["digifab-all-machines", slug], queryFn: () => fetchAllMachines(slug), enabled: true });
   const done = () => {
     for (const key of [["digifab-links", slug], ["digifab-fleet", slug], ["fabrication-floor", slug], ["digifab-all-machines", slug], ["machines", slug]]) void qc.invalidateQueries({ queryKey: key });
     onLinked?.();
@@ -44,11 +44,16 @@ export function UnlinkedPrinterActions({ slug, connectionId, printer, onLinked }
     onSuccess: () => { toast.success(`${printer.name} is added as a printer and linked.`); done(); },
     onError: (e) => toast.error(errorSentence(e, "Couldn't add the printer.")),
   });
+  const matches = machinesWithSerial(machines.data?.items ?? [], printer.serial ?? printer.id);
   const btn = "min-h-11 inline-flex items-center gap-1.5 rounded border border-line px-3 text-sm text-accent hover:bg-subtle disabled:opacity-50 dark:border-slate-600";
   return (
     <div className="flex flex-wrap items-center gap-2">
       <button type="button" className={btn} disabled={link.isPending || add.isPending} onClick={() => setPicking((v) => !v)}><Link2 size={14} /> Link to a printer</button>
-      <button type="button" className={btn} disabled={link.isPending || add.isPending} onClick={() => add.mutate()}><Plus size={14} /> {add.isPending ? "Adding…" : "Add as a new printer"}</button>
+      <button type="button" className={btn} disabled={link.isPending || add.isPending} onClick={() => add.mutate()}><Plus size={14} /> Add as a new printer</button>
+      {matches.length > 0 && <div className="basis-full space-y-2">
+        <p className="text-sm">{matches.length === 1 ? "A printer record has this serial number:" : "Several printer records have this serial number. Choose which one:"}</p>
+        {matches.map(m => <button key={m.id} type="button" className={btn} disabled={link.isPending || add.isPending} onClick={() => link.mutate(m)}>Link to {m.name}{m.instLabel ? ` · ${m.instLabel}` : ""}</button>)}
+      </div>}
       {picking && (
         <div className="basis-full">
           <Combobox

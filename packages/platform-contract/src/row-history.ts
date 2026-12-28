@@ -1,7 +1,7 @@
 import { sql, type Kysely } from "kysely";
 import { isJunkCategory } from "@cobblr/platform-contract/category-reconcile";
 import { platform } from "@cobblr/platform-contract/platform-runtime";
-import type { DeletionSnapshot, HistoryWriter } from "@cobblr/platform-contract/activity-and-events";
+import { RecordRestoreRefused, type DeletionSnapshot, type HistoryWriter } from "@cobblr/platform-contract/activity-and-events";
 
 // ── Putting a row back exactly as it was ────────────────────────────────────
 //
@@ -37,6 +37,9 @@ export function imageId(image: Record<string, unknown>): string | null {
  *  the rows come back exactly as they were, with their status and order. */
 export interface RowHistoryOptions {
   reinsertCleared?: boolean;
+  /** Answers why an earlier version may not be put back over the row as it is
+   *  now (its text is a released document's), or null. */
+  refuse?: (db: unknown, image: Record<string, unknown>) => Promise<string | null>;
   runDelete?: HistoryWriter["runDeletion"];
   runRestore?: (orgId: string, restore: () => Promise<void>) => Promise<void>;
   /** Removes rows that have a separate retained deletion, in one lookup. */
@@ -70,7 +73,12 @@ export function registerRowHistoryWriter(kind: string, table: string, opts: RowH
       else await run();
     },
     snapshot: async (orgId, id) => snapshotRow(await platform().tenants.getDb(orgId), table, id),
-    restore: async (orgId, image) => restoreRow(await platform().tenants.getDb(orgId), table, image),
+    restore: async (orgId, image) => {
+      const db = await platform().tenants.getDb(orgId);
+      const why = await opts.refuse?.(db, image);
+      if (why) throw new RecordRestoreRefused(why);
+      await restoreRow(db, table, image);
+    },
   });
 }
 

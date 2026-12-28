@@ -20,6 +20,7 @@
 // (see core-ai's pinnedFetch) closes the last gap — a follow-up; this shuts the
 // wide-open hostname bypass + the cloud-allows-LAN hole. See 2026-06-10 audit.
 
+import { AddressRefusedError } from "@cobblr/platform-contract/address-refused";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { platform } from "@cobblr/platform-contract";
@@ -37,7 +38,7 @@ export { isDangerousIp, isPrivateIp };
  *  URL is not one a machine may have. Every resolved address is checked; the
  *  first is the pin. Async because it resolves DNS. */
 export async function resolveSafeMachineTarget(u: URL): Promise<{ address: string; family: number } | null> {
-  if (u.protocol !== "http:" && u.protocol !== "https:") throw new Error("only http(s) URLs are allowed");
+  if (u.protocol !== "http:" && u.protocol !== "https:") throw new AddressRefusedError("only http(s) URLs are allowed");
   const host = u.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   // CI/test-only escape: the FDMM-import + webhook tests spin a fake manager on
   // loopback (127.0.0.1 / ::1) next to the api. Mirrors the webhook guard's
@@ -46,7 +47,7 @@ export async function resolveSafeMachineTarget(u: URL): Promise<{ address: strin
   const allowInternal = process.env.COBBLR_MACHINE_ALLOW_INTERNAL === "1";
   const isLoopbackIp = (ip: string) => ip === "::1" || (isIP(ip) === 4 && ip.split(".")[0] === "127");
   if (!allowInternal && (host === "localhost" || host === "ip6-localhost" || host.endsWith(".localhost"))) {
-    throw new Error(platform().ai.getEndpointPolicy() === "strict" ? "loopback host is not allowed" : ownAddressSentence(u.href));
+    throw new AddressRefusedError(platform().ai.getEndpointPolicy() === "strict" ? "loopback host is not allowed" : ownAddressSentence(u.href));
   }
   const strict = platform().ai.getEndpointPolicy() === "strict";
   const blocked = (ip: string) => {
@@ -56,8 +57,8 @@ export async function resolveSafeMachineTarget(u: URL): Promise<{ address: strin
 
   const literal = isIP(host);
   if (literal) {
-    if (blocked(host) && !strict && isOwnAddress(u.href)) throw new Error(ownAddressSentence(u.href));
-    if (blocked(host)) throw new Error(`address ${host} is not allowed (${strict ? "strict" : "lan"} egress policy)`);
+    if (blocked(host) && !strict && isOwnAddress(u.href)) throw new AddressRefusedError(ownAddressSentence(u.href));
+    if (blocked(host)) throw new AddressRefusedError(`address ${host} is not allowed (${strict ? "strict" : "lan"} egress policy)`);
     return { address: host, family: literal };
   }
   let records: Array<{ address: string; family: number }>;
@@ -72,12 +73,12 @@ export async function resolveSafeMachineTarget(u: URL): Promise<{ address: strin
     // nothing can't be an SSRF target. On cloud (strict) there's no legitimate
     // non-resolving machine URL, and allowing one would re-open a rebind via an
     // NXDOMAIN-at-check host, so refuse it.
-    if (strict) throw new Error(`host ${host} does not resolve (strict egress policy)`);
+    if (strict) throw new AddressRefusedError(`host ${host} does not resolve (strict egress policy)`);
     return null;
   }
   for (const r of records) {
     if (blocked(r.address)) {
-      throw new Error(`host ${host} resolves to a blocked address ${r.address} (${strict ? "strict" : "lan"} egress policy)`);
+      throw new AddressRefusedError(`host ${host} resolves to a blocked address ${r.address} (${strict ? "strict" : "lan"} egress policy)`);
     }
   }
   return { address: records[0]!.address, family: records[0]!.family };
@@ -91,7 +92,7 @@ export async function assertSafeMachineUrl(raw: string): Promise<void> {
   try {
     u = new URL(raw);
   } catch {
-    throw new Error("invalid URL");
+    throw new AddressRefusedError("invalid URL");
   }
   await resolveSafeMachineTarget(u);
 }

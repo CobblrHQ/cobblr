@@ -10,7 +10,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "sales",
-  version: "0.6.2",
+  version: "0.7.0",
   displayName: "Sales",
   description:
     "Customers and the orders they place; fulfilling an order takes what you sold out of stock.",
@@ -57,6 +57,12 @@ export default defineModule({
           { name: "phone", type: "text" },
           { name: "address", type: "text" },
           { name: "notes", type: "text" },
+          { name: "payment_terms", type: "text" },
+          { name: "tax_status", type: "text" },
+          { name: "tax_exempt_number", type: "text" },
+          { name: "credit_limit", type: "number", money: "amount" },
+          { name: "required_specs", type: "text" },
+          { name: "certificate_template", type: "text" },
         ],
         // Name only is safe to surface cross-module; contact details stay private.
         exposableFields: ["name"],
@@ -109,8 +115,13 @@ export default defineModule({
           { name: "description", type: "text", role: "title" },
           { name: "qty", type: "number", role: "quantity" },
           { name: "unit_price", type: "number", aggregate: "per_unit" },
+          { name: "part_id", type: "text", label: "Part record", readOnly: true },
+          { name: "qty_fulfilled", type: "number", label: "Sent", readOnly: true },
+          { name: "created_at", type: "date", label: "Added", readOnly: true },
         ],
-        exposableFields: ["description", "qty"],
+        // Which part, how many went out and in what order: a certificate reads
+        // them to cite the right inspections. The price stays private.
+        exposableFields: ["description", "qty", "part_id", "qty_fulfilled", "created_at"],
       },
     ],
   },
@@ -134,8 +145,142 @@ export default defineModule({
     notifications: [
       { eventType: "sales.order.closed", label: "Delivered orders closed", description: "A paid, fully fulfilled order closed after delivery, with Undo." },
       { eventType: "sales.order.due", label: "Orders due", description: "An open order due tomorrow, or late, once for each due date." },
+      { eventType: "sales.report.sent", label: "Weekly reports", description: "A report you chose to have sent on a schedule: open orders, late orders, what is owed, on-time delivery or margin." },
+      { eventType: "sales.customer.follow_up", label: "Customer follow-ups", description: "A follow-up written on a customer's notes has come due, once for each day." },
     ],
     actions: [
+      { // ACTION-TEMPLATE: the customer doors and the report read share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:run-report",
+        changes: "records",
+        runBy: "member",
+        effect: "none",
+        examples: ["what orders are late", "who owes us money", "are we shipping on time"],
+        label: "Run a weekly report",
+        description: "Read one of the weekly reports and change nothing: open-orders, late-orders, owed (what is owed and how old), on-time-delivery (by month, or by week with by: week) or margin (sold for, less parts; labour is not counted). Owed counts invoices not yet paid; quotes and work not yet made are not counted. Answers the rows, the totals and anything the reader must know. The Reports page has the whole list, a CSV, and margin with part costs. Args: { report, by? }.",
+        icon: "bar-chart-3",
+        scope: "workspace",
+        invokeHandler: "sales.run-report",
+        argsSchema: {
+          report: { label: "open-orders, late-orders, owed, on-time-delivery or margin", type: "text", required: true },
+          by: { label: "month or week (on-time-delivery only)", type: "text", required: false },
+        },
+      },
+      { // ACTION-TEMPLATE: the report doors share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:send-report",
+        changes: "records",
+        runBy: "member",
+        examples: ["send me the late orders report every week", "email me what is owed at the end of each month"],
+        label: "Send a weekly report",
+        description: "Send one of the weekly reports (open-orders, late-orders, owed, on-time-delivery or margin) as a notice to the person who runs it, by the channels they chose for it, email or a chat channel among them. Schedule it in Wires to have it arrive on the day and hour you pick; nothing is sent until you do. Args: { report }.",
+        icon: "send",
+        scope: "workspace",
+        invokeHandler: "sales.send-report",
+        argsSchema: {
+          report: { label: "open-orders, late-orders, owed, on-time-delivery or margin", type: "text", required: true },
+        },
+      },
+      { // ACTION-TEMPLATE: the customer doors and the report read share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:add-customer-contact",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["add Dana Reyes as the buyer at Acme Plating", "their purchasing contact is Lee, 555-0100"],
+        label: "Add a contact to a customer",
+        description: "Add a person to a customer: name, role, email, phone. The first one is the primary contact; pass is_primary to make a later one primary. Args: { name, role?, email?, phone?, is_primary? }.",
+        icon: "user-plus",
+        appliesTo: { kinds: ["sales:customer"] },
+        invokeHandler: "sales.add-customer-contact",
+        argsSchema: {
+          name: { label: "Their name", type: "text", required: true },
+          role: { label: "What they do there (optional)", type: "text" },
+          email: { label: "Email (optional)", type: "text" },
+          phone: { label: "Phone (optional)", type: "text" },
+          is_primary: { label: "Make this the primary contact", type: "boolean" },
+        },
+      },
+      { // ACTION-TEMPLATE: the customer doors and the report read share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:add-customer-address",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["their shipping dock is at 12 Mill Road", "add a billing address for that customer"],
+        label: "Add an address to a customer",
+        description: "Add a billing, shipping or other address to a customer. The first of a kind is its default; pass is_default to make a later one the default. Args: { address, kind?, label?, is_default? }.",
+        icon: "map-pin",
+        appliesTo: { kinds: ["sales:customer"] },
+        invokeHandler: "sales.add-customer-address",
+        argsSchema: {
+          address: { label: "The address, all its lines", type: "text", required: true },
+          kind: { label: "billing, shipping or other (default shipping)", type: "text" },
+          label: { label: "A name for the place (optional)", type: "text" },
+          is_default: { label: "Make this the default of its kind", type: "boolean" },
+        },
+      },
+      { // ACTION-TEMPLATE: the customer doors and the report read share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:add-customer-note",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["note that they called about the late order, follow up on the 14th", "log a complaint from that customer about the finish"],
+        label: "Write a note on a customer",
+        description: "Write a note on a customer: what was said, kind (note, call, visit or complaint), and optionally follow_up_on, a day like 2026-03-14 when the shop is told to pick it up again. The note keeps who wrote it and when. Args: { body, kind?, follow_up_on? }.",
+        icon: "message-square",
+        appliesTo: { kinds: ["sales:customer"] },
+        invokeHandler: "sales.add-customer-note",
+        argsSchema: {
+          body: { label: "What was said or done", type: "text", required: true },
+          kind: { label: "note, call, visit or complaint", type: "text" },
+          follow_up_on: { label: "The day to follow up, YYYY-MM-DD (optional)", type: "text" },
+        },
+      },
+      { // ACTION-TEMPLATE: the customer doors and the report read share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:complete-follow-up",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["I called them back, that follow-up is done"],
+        label: "Mark a follow-up done",
+        description: "Mark a customer note's follow-up done, or not done after all (done: false). Args: { note_id, done? }.",
+        icon: "check",
+        appliesTo: { kinds: ["sales:customer"] },
+        invokeHandler: "sales.complete-follow-up",
+        argsSchema: {
+          note_id: { label: "The note whose follow-up it is", type: "text", required: true },
+          done: { label: "true (default) marks it done; false opens it again", type: "boolean" },
+        },
+      },
+      { // ACTION-TEMPLATE: the customer doors and their Undo share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
+        // NO-PHRASING: the way back for adding a contact, address or note, run only from Undo
+        group: "more",
+        id: "sales:undo-customer-add",
+        changes: "records",
+        runBy: "member",
+        internal: true,
+        examples: ["undo that contact"],
+        label: "Take back a customer addition",
+        description: "Internal, the inverse of adding a contact, address or note to a customer: removes it, and says no when it has been changed since.",
+        icon: "undo",
+        appliesTo: { kinds: ["sales:customer"] },
+        userInvokable: false,
+        invokeHandler: "sales.undo-customer-add",
+        argsSchema: {
+          what: { label: "contact, address or note", type: "text", required: true },
+          id: { label: "The row to take back", type: "text", required: true },
+          displaced_id: { label: "The primary or default it took over from", type: "text" },
+        },
+      },
       {
         id: "sales:start-order-work",
         changes: "records",
@@ -442,7 +587,7 @@ export default defineModule({
         examples: ["a new order came in", "record an order from the shop"],
         label: "Create order",
         description:
-          "Create a sales order programmatically (e.g. importing an order from a connected store). Optionally upserts the customer by email and adds line items. Args: { order_number?, status?, order_date?, due_date?, notes?, metadata?, customer?: {name,email,phone,address}, items?: [{part_id?, description?, qty, unit_price?, metadata?}] }.",
+          "Create a sales order programmatically (e.g. importing an order from a connected store). Optionally upserts the customer by email and adds line items. Args: { order_number?, status?, order_date?, due_date?, notes?, metadata?, customer?: {id} or {name,email,phone,address}, items?: [{part_id?, description?, qty, unit_price?, metadata?}] }.",
         // Creates an order; it never operates on an existing one, so it is
         // not a button on an order (#3378).
         scope: "workspace",
@@ -451,7 +596,7 @@ export default defineModule({
           source: { label: "Source name, stable order reference and optional URL for duplicate prevention", type: "json" },
           instance: { label: "Sales instance to receive the order", type: "text" },
           order_number: { label: "Your reference for the order, generated if you leave it out", type: "text" },
-          customer: { label: "The customer: name, email, phone, address", type: "json" },
+          customer: { label: "The customer: id of one already in Sales, or name, email, phone, address", type: "json" },
           items: { label: "The line items to order", type: "json", required: true },
           status: { label: "Order status", type: "text" },
           order_date: { label: "The date of the order, ISO date", type: "text" },
@@ -477,6 +622,24 @@ export default defineModule({
           deadline: { label: "Due or valid-until date (YYYY-MM-DD)", type: "text" },
           tax_rate: { label: "Tax percentage", type: "number" },
           logo_file_id: { label: "Optional PNG or JPEG logo file", type: "text" },
+          price_breaks: { label: "For a quote: other quantities offered, each { qty, unit_price, total }", type: "json" },
+        },
+      },
+      {
+        // UI-SCREEN: /sales (the order's status list confirms a draft)
+        group: "more",
+        id: "sales:confirm-order",
+        changes: "records",
+        runBy: "member",
+        examples: ["they accepted the quote", "confirm that order"],
+        label: "Confirm order",
+        description: "The customer said yes: move a draft order to confirmed. An order past draft is left as it is.",
+        icon: "check",
+        appliesTo: { kinds: ["sales:order"] },
+        invokeHandler: "sales.confirm-order",
+        argsSchema: {
+          customer_po: { label: "The customer's purchase order number (optional)", type: "text" },
+          due_date: { label: "When the customer needs it, as a date (optional)", type: "text" },
         },
       },
       {

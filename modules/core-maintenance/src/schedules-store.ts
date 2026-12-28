@@ -20,7 +20,7 @@ import { MaintenanceRefusal } from "./refusal.js";
 import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely, type Selectable } from "kysely";
 import type { CoreMaintenanceDB, CoreMaintenanceEntriesTable, CoreMaintenanceSchedulesTable } from "./db.js";
-import { serviceDay, dueState, hasCounter, nextRenewalExpiry, reminderAt, addInterval, type Due, type ScheduleState } from "./schedule.js";
+import { serviceDay, dueState, neverDone, hasCounter, nextRenewalExpiry, reminderAt, addInterval, type Due, type ScheduleState } from "./schedule.js";
 import { termValues } from "./term-fields.js";
 
 export type ScheduleRow = Selectable<CoreMaintenanceSchedulesTable>;
@@ -86,7 +86,11 @@ export async function dueOf(orgId: string, s: ScheduleRow, now = new Date(), tim
   const kind = kindOf(s);
   const counter = hasCounter(state) ? await readCounter(orgId, kind, s.entity_id, state.counter_field) : null;
   const label = await counterLabel(orgId, kind, s.counter_field);
-  return { ...dueState(state, now, counter, label, timeZone || zone), counter, counter_label: label, reminder_at: nextDueAtReminder(state) };
+  const due = dueState(state, now, counter, label, timeZone || zone);
+  // Required before use and never done is due from the day it was asked for,
+  // not one interval later: the record is unusable until it is.
+  if (s.required_for_use && neverDone(s)) return { ...due, state: "overdue", reason: "not done yet", next_due_at: state.created_at, counter, counter_label: label, reminder_at: state.created_at };
+  return { ...due, counter, counter_label: label, reminder_at: nextDueAtReminder(state) };
 }
 
 async function openOccurrences(db: Db, scheduleId: string): Promise<EntryRow[]> {
@@ -215,6 +219,14 @@ async function rollForwardLocked(
     if (s.last_done_at && entry.performed_at.getTime() < s.last_done_at.getTime()) {
       if (newExpiry) throw new MaintenanceRefusal("This renewal predates the last renewal. Log it as history instead.");
       return null;
+    }
+    if (s.required_for_use && !entry.result) throw new MaintenanceRefusal(`Say whether ${s.name} passed or failed: open the record and press Passed or Failed on its schedule.`);
+    // A fail was done but settles nothing: the schedule stays where it was, and
+    // the occurrence it used up is made again.
+    if (entry.result === "failed") {
+      if (entry.schedule_id !== s.id) await db.updateTable("core_maintenance_entries").set({ schedule_id: s.id }).where("id", "=", entry.id).execute();
+      const next = await ensureOccurrence(db, orgId, s);
+      return { schedule_id: s.id, next, was: { schedule_id: s.id, last_done_at: s.last_done_at?.toISOString() ?? null, last_done_counter: num(s.last_done_counter) } };
     }
     if (s.counter_field && entry.counter_reading == null) {
       const today = await platform().accounts.dayFor(entry.performed_by);
@@ -389,12 +401,22 @@ export async function rollForward(db: Db, orgId: string, entry: EntryRow, newExp
 }
 
 
-export async function completeEntry(db: Db, orgId: string, id: string, userId: string | null, at: Date, reading?: number | null) {
+/** What was written down about a service besides when it was done. */
+export interface CompletionDetail {
+  result?: "passed" | "failed" | null;
+  reference?: string | null;
+  notes?: string | null;
+}
+
+/** A result and when it was written down, as the entry keeps them. */
+export const resultValues = (result: "passed" | "failed" | null | undefined) => (result ? { result, result_at: new Date() } : {});
+
+export async function completeEntry(db: Db, orgId: string, id: string, userId: string | null, at: Date, reading?: number | null, detail: CompletionDetail = {}) {
   return db.transaction().execute(async (tx) => {
     const before = await tx.selectFrom("core_maintenance_entries").selectAll().where("id", "=", id).executeTakeFirst();
     if (!before) return null;
     if (before.schedule_id) await tx.selectFrom("core_maintenance_schedules").select("id").where("id", "=", before.schedule_id).forUpdate().executeTakeFirst();
-    const row = await tx.updateTable("core_maintenance_entries").set({ performed_at: at, performed_by: userId, ...(reading !== undefined ? { counter_reading: reading } : {}), updated_at: new Date() }).where("id", "=", id).where("performed_at", "is", null).returningAll().executeTakeFirst();
+    const row = await tx.updateTable("core_maintenance_entries").set({ performed_at: at, performed_by: userId, ...(reading !== undefined ? { counter_reading: reading } : {}), ...resultValues(detail.result), ...(detail.reference ? { reference: detail.reference } : {}), ...(detail.notes ? { notes: detail.notes } : {}), updated_at: new Date() }).where("id", "=", id).where("performed_at", "is", null).returningAll().executeTakeFirst();
     if (!row) {
       const current = await tx.selectFrom("core_maintenance_entries").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
       return { row: current, rolled: null, before, skipped: true };

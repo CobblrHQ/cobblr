@@ -78,6 +78,9 @@ export function nextDueCounter(s: ScheduleState): number | null {
   return (s.last_done_counter ?? 0) + s.counter_every;
 }
 
+/** A schedule never done, and not one that runs to a given expiry. */
+export const neverDone = (s: { anchor?: unknown; last_done_at: Date | null }): boolean => !s.anchor && !s.last_done_at;
+
 export type DueState = "ok" | "due-soon" | "overdue";
 
 export interface Due {

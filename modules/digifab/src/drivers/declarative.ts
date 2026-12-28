@@ -157,23 +157,44 @@ export class DeclarativeDriver implements MachineDriver {
     if (model) return model;
     if (this.manifest.objectModel === "rrf" && path.startsWith(`${this.base}/rr_status?`)) {
       const res = await this.req(method, path, init, timeoutMs);
-      if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
+      if (!res.ok) throw new Error(`The connected machine answered ${res.status}. Check its connection in Connections.`);
       return oldStatus(await res.json().catch(() => null));
     }
     const res = await this.req(method, path, init, timeoutMs);
-    if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    if (!res.ok) throw new Error(`The connected machine answered ${res.status}. Check its connection in Connections.`);
     return res.status === 204 ? null : res.json().catch(() => null);
   }
 
   // ── MachineDriver ───────────────────────────────────────────────────────
   async testConnection(): Promise<ConnectionResult> {
+    const capabilities = { routing: !!this.manifest.routing };
     try {
+      if (this.manifest.test.method !== "GET" || this.manifest.listDevices.method !== "GET") return { ok: false, detail: "This driver has no read-only machine test.", capabilities };
       const url = this.path(this.manifest.test.path);
-      if (await this.fromObjectModel(this.manifest.test.method, url)) return { ok: true, capabilities: { routing: !!this.manifest.routing } };
-      const res = await this.req(this.manifest.test.method, url);
-      return { ok: res.ok, detail: res.ok ? undefined : `status ${res.status}`, capabilities: { routing: !!this.manifest.routing } };
-    } catch (e) {
-      return { ok: false, detail: (e as Error).message, capabilities: { routing: false } };
+      if (await this.fromObjectModel("GET", url)) return { ok: true, capabilities };
+      const res = await this.req("GET", url);
+      if (res.status === 401 || res.status === 403) return { ok: false, detail: "The machine refused the stored key.", capabilities };
+      if (!res.ok) return { ok: false, detail: `The address answered, but not as this kind of machine (HTTP ${res.status}).`, capabilities };
+      const statusProbe = this.manifest.status;
+      if (statusProbe?.parse === "text" && statusProbe.method === "GET" && !statusProbe.path.includes("{")) {
+        const state = (await this.getJobStatus("")).state;
+        return { ok: state !== "unknown", detail: state === "unknown" ? "The address answered, but it is another kind of machine." : undefined, capabilities };
+      }
+      const m = this.manifest.listDevices;
+      const status = await this.req("GET", this.path(m.path));
+      if (status.status === 401 || status.status === 403) return { ok: false, detail: "The machine refused the stored key.", capabilities };
+      if (!status.ok) return { ok: false, detail: "The address answered, but not as this kind of machine.", capabilities };
+      const data: unknown = await status.json().catch(() => null);
+      if (!data || typeof data !== "object") return { ok: false, detail: "The address answered, but it is another kind of machine.", capabilities };
+      const rows = m.result === "single" ? [data] : m.arrayPath ? this.deref(data, m.arrayPath) : data;
+      if (!Array.isArray(rows) || !rows.length || !m.map.state) return { ok: false, detail: "The address answered, but gave no state for this kind of machine.", capabilities };
+      const states = rows.map(d => this.deviceState(m.map.state, d));
+      if (states.every(state => !state)) return { ok: false, detail: "The address answered, but it is another kind of machine.", capabilities };
+      if (states.every(state => !state || /^(unknown|offline|disconnected)$/i.test(state))) return { ok: false, detail: "No answer from the machine at this address.", capabilities };
+      if (!states.some(state => /^(idle|operational|ready|standby|printing|running|paused|busy|complete|completed|error|fault|shutdown|halted)$/i.test(state ?? ""))) return { ok: false, detail: "The address answered, but it is another kind of machine.", capabilities };
+      return { ok: true, capabilities };
+    } catch {
+      return { ok: false, detail: "No answer at the machine address, or its state could not be read.", capabilities };
     }
   }
 

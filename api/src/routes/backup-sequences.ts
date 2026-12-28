@@ -1,5 +1,12 @@
 import { escapeIdentifier as identifier, type Client } from "pg";
 
+/** A picture or document kept in a row is written to the zip as Node writes bytes, { type: "Buffer", data: [...] }.
+ *  Handed on as that object it was stored as its own JSON text, and no picture opened after a restore. */
+export function storedBytes(v: unknown): unknown {
+  const b = v as { type?: unknown; data?: unknown } | null | undefined;
+  return b && typeof b === "object" && b.type === "Buffer" && Array.isArray(b.data) ? Buffer.from(b.data as number[]) : v;
+}
+
 /** Explicit restored values do not advance nextval. Include sequences used by
  * defaults without OWNED BY, as well as serial and identity columns. */
 export async function advanceRestoredSequences(client: Pick<Client, "query">, tables: string[]): Promise<void> {

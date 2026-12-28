@@ -10,9 +10,10 @@ import { purgeFile, restoreFile } from "../purge.js";
 // file's raw bytes — print farm uploading gcode, vision reading a
 // scan photo — without importing core-files or its disk layout.
 
-import { RecordRestoreRefused } from "@cobblr/platform-contract";
+import { DrawnPdf, RecordRestoreRefused } from "@cobblr/platform-contract";
 import { readableFilename } from "./filename.js";
 import { sameBytes } from "./intake.js";
+import { drawHere, noteDrawnFrom } from "./drawn-pdf.js";
 import { notePhotoSource, photoSourceOf } from "./photo-source.js";
 import { photoSourceLabel } from "@cobblr/platform-contract/photo-source";
 import { randomUUID } from "node:crypto";
@@ -115,7 +116,9 @@ export function registerFileResolvers(): void {
 
   platform().files.registerWorkspaceFolderLister(listLocalWorkspaceFolders);
 
-  platform().files.registerWriter(async (orgId, source, opts) => {
+  platform().files.registerWriter(async (orgId, given, opts) => {
+    const drawn = DrawnPdf.is(given) ? given : null;
+    const source = DrawnPdf.is(given) ? await drawHere(orgId, given) : given;
     const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreFilesDB>;
     const fp = await fingerprintOf(source);
     const sha = fp.sha256;
@@ -130,10 +133,11 @@ export function registerFileResolvers(): void {
       const same = await sameBytes(tx, fp, { catalogOnly: !!opts.photoSource && photoSourceLabel(opts.photoSource.kind) === "Catalog photo" });
       if (same) {
         if (opts.photoSource) await notePhotoSource(tx, same.id, opts.photoSource);
+        if (drawn) await noteDrawnFrom(tx, same.id, drawn.from);
         return { fileId: same.id, mimeType: same.mime_type, sizeBytes: Number(same.size_bytes), kind: same.kind, existed: true };
       }
       const fileId = randomUUID();
-      const stored = await storeUpload(orgId, fileId, source, opts.mimeType || "application/octet-stream", fp);
+      const stored = await storeUpload(orgId, fileId, source, drawn ? "application/pdf" : opts.mimeType || "application/octet-stream", fp, drawn);
       try {
         await tx
           .insertInto("core_files_files")
@@ -152,6 +156,7 @@ export function registerFileResolvers(): void {
             ...(opts.photoSource ? { metadata: { photo_source: opts.photoSource } } : {}),
           })
           .execute();
+        if (drawn) await noteDrawnFrom(tx, fileId, drawn.from);
       } catch (err) {
         await removeStoredFile(orgId, fileId).catch(() => {});
         throw err;

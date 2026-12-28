@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Discord's REST API as the Cobblr bot, for managing a linked server's channels
 // (#9912). The one place core calls discord.com with the bot's token.
 //
@@ -85,7 +86,7 @@ export const DISCORD_CALL_TIMEOUT_MS = 15_000;
 type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
 export function createDiscordRest(o: { token: string; fetchImpl?: FetchLike }): DiscordRest {
-  const doFetch: FetchLike = o.fetchImpl ?? ((url, init) => fetch(url, init));
+  const doFetch: FetchLike = (url, init) => connectedServiceFetch(url, init, o.fetchImpl);
   const tokenSchedule = schedules.get(o.token) ?? { routes: new Map<string, RouteSchedule>(), globalAfter: 0 };
   schedules.set(o.token, tokenSchedule);
   async function call<T>(method: "GET" | "POST" | "PATCH", path: string, body?: unknown, form?: FormData): Promise<T> {
@@ -124,9 +125,8 @@ export function createDiscordRest(o: { token: string; fetchImpl?: FetchLike }): 
         throw new DiscordApiError(`Discord is limiting how fast Cobblr can change this server and asked it to wait ${Math.ceil(after)} seconds`, 429, after);
       }
       if (!res.ok) {
-        const text = (await res.text().catch(() => "")).slice(0, 200);
         const why = res.status === 403 ? "Discord refused: the Cobblr bot lacks the permission, or cannot see that channel" : res.status === 404 ? "Discord does not have that server or channel (or the bot is not in the server)" : `Discord answered ${res.status}`;
-        throw new DiscordApiError(`${why}${text ? ` (${text})` : ""}`, res.status);
+        throw new DiscordApiError(why, res.status);
       }
       return (await res.json()) as T;
     } finally { if (waitingTimer) clearTimeout(waitingTimer); release(); }

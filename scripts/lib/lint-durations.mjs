@@ -212,13 +212,19 @@ export function auditDurations(dir = DURATIONS_DIR, legacy = LEGACY_MAP) {
 export const PROVISIONAL = "scaffolded by new-lint.sh";
 
 /** Is this lint's recorded time still the scaffold's guess? */
-export function isProvisional(name) {
+export function isProvisional(name, dir = DURATIONS_DIR) {
   try {
-    const d = JSON.parse(readFileSync(durationPath(name), "utf8"));
+    const d = JSON.parse(readFileSync(durationPath(name, dir), "utf8"));
     return typeof d.source === "string" && d.source.startsWith(PROVISIONAL);
   } catch {
     return false;
   }
+}
+
+/** What a failure for slowness adds when the limit rests on the scaffold's guess. gated-writes-ask-the-gate grew
+ *  past a 0.5 s guess and was over its limit on 5 of 15 runs, and nothing said the number was never measured. */
+export function guessedTimeNote(name, dir = DURATIONS_DIR) {
+  return isProvisional(name, dir) ? "\n      its recorded time is a guess, never measured in CI: node scripts/lint-durations-record-missing.mjs <a green run>" : "";
 }
 
 /** Every recorded read volume, `{ "lint:x": 26.4 }` in MB (lib/lint-reads.cjs). */

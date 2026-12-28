@@ -123,9 +123,8 @@ function diskEngine(routeCap: number | undefined, policy: readonly UploadSizeRow
     _handleFile(req, file, cb) {
       const rq = req as Req;
       rq[DECLARED_TYPE] = file.mimetype;
-      const row = uploadSizeRowFor(file.originalname, file.mimetype, policy);
-      const limit = routeCap ?? row.maxBytes;
-      const label = routeCap ? "" : row.label;
+      let row = uploadSizeRowFor(file.originalname, file.mimetype, policy);
+      let head = Buffer.alloc(0);
       const dir = uploadTempDir();
       mkdirSync(dir, { recursive: true });
       const path = join(dir, `${randomUUID()}.part`);
@@ -134,6 +133,13 @@ function diskEngine(routeCap: number | undefined, policy: readonly UploadSizeRow
       let size = 0;
       const meter = new Transform({
         transform(chunk: Buffer, _enc, done) {
+          if (head.length < 16) {
+            head = Buffer.concat([head, chunk.subarray(0, 16 - head.length)]);
+            file.mimetype = trueType(head, file.mimetype);
+            row = uploadSizeRowFor(file.originalname, file.mimetype, policy);
+          }
+          const limit = routeCap ?? row.maxBytes;
+          const label = routeCap ? "" : row.label;
           size += chunk.length;
           if (size > limit) {
             rq[TOO_LARGE] = { limitBytes: limit, label, readBytes: size };

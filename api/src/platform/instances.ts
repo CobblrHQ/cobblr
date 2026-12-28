@@ -1,3 +1,4 @@
+import { matchByLabel } from "@cobblr/platform-contract/said-names";
 // Module instances service. A workspace can install one module
 // multiple times under different instance names; this is the platform
 // service that creates / lists / deletes those rows and exposes
@@ -531,4 +532,24 @@ export async function instanceConfig(orgId: string, instanceName: string): Promi
     const overrideCfg = await getOverrideConfig(orgId, "instance", `${inst.module_name}:${inst.instance_name}`);
     return { module_name: inst.module_name, config: { ...((inst.config as Record<string, unknown> | null) ?? {}), ...(overrideCfg ?? {}) } };
   });
+}
+
+export async function findInstance(
+  orgId: string,
+  said: string,
+): Promise<{ name: string; label: string; module: string } | { error: string }> {
+  const instances = await listInstances(orgId);
+  const candidates = instances.map((i) => ({
+    label: i.display_name ?? i.instance_name,
+    name: i.instance_name,
+    module: i.module_name,
+  }));
+  const byName = candidates.filter((c) => c.name === said.trim().toLowerCase());
+  if (byName.length === 1) return byName[0]!;
+  const hit = matchByLabel(said, candidates);
+  if (!hit) return { error: `no list called "${said}" — see get_workspace_setup (instances)` };
+  if ("ambiguous" in hit) {
+    return { error: `"${said}" could be ${hit.ambiguous.map((a) => `"${a.label}"`).join(" or ")} — which one?` };
+  }
+  return hit;
 }

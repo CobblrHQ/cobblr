@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // The sync engine — the idempotent upsert + reconcile that BOTH the live
 // webhook and the reconcile poll converge on. Everything is keyed by
 // (connection, entity_type, external_id) through the synced_records id-map, so
@@ -204,7 +205,7 @@ export function fetchCtx(ref: SyncConnectionRef): SyncFetchContext {
     fetch:
       ref.transport === "edge"
         ? edgeRelayFetch(ref)
-        : (input, init) => platform().egress.guardedFetch(ref.orgId, input, init),
+        : (input, init) => connectedServiceFetch(typeof input === "string" || input instanceof URL ? input : input.url, init, (url, options) => platform().egress.guardedFetch(ref.orgId, url, options)),
   };
 }
 

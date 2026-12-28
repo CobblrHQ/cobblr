@@ -15,7 +15,69 @@ export interface Entry {
   metadata?: Record<string, unknown>;
   created_at: string;
   updated_at: string;
+  /** Under revision control: title, body and image are the released revision's. */
+  controlled?: boolean;
+  doc_status?: DocStatus | null;
+  rev?: string | null;
+  effective_date?: string | null;
+  read_by?: "nobody" | "everyone" | "named";
 }
+
+export type DocStatus = "unreleased" | "released" | "obsolete";
+export interface Revision {
+  id: string;
+  entry_id: string;
+  rev: string;
+  title: string;
+  body: string | null;
+  image_path: string | null;
+  change_notes: string | null;
+  status: "draft" | "in_review" | "approved" | "released" | "obsolete";
+  effective_date: string | null;
+  read_again: boolean;
+  returned_note: string | null;
+  approval_note: string | null;
+  submitted_at: string | null;
+  approved_at: string | null;
+  released_at: string | null;
+  obsoleted_at: string | null;
+  submitted_by_name: string | null;
+  approved_by_name: string | null;
+  created_by_name: string | null;
+  metadata?: Record<string, unknown>;
+  updated_at: string;
+}
+export interface ReaderRow {
+  kind: string;
+  id: string;
+  name: string;
+  state: "read" | "again" | "unread";
+  rev: string | null;
+  at: string | null;
+}
+export interface DocumentView {
+  entry: Entry;
+  open: (Revision & { asked_name: string | null }) | null;
+  revisions: Array<Omit<Revision, "body">>;
+  read_by: "nobody" | "everyone" | "named";
+  readers: ReaderRow[];
+  also_read: ReaderRow[];
+  mine: { on_list: boolean; state: ReaderRow["state"]; rev: string | null } | null;
+  attached_to: Array<{ kind: string; id: string; title: string; url: string | null }>;
+  today: string;
+}
+export interface AttachedDocument {
+  id: string;
+  title: string;
+  code: string | null;
+  kind: string | null;
+  controlled: boolean;
+  doc_status: DocStatus | null;
+  rev: string | null;
+  effective_date: string | null;
+  to_read: boolean;
+}
+export type RevisionInput = Partial<Pick<Revision, "rev" | "title" | "body" | "image_path" | "change_notes" | "effective_date" | "read_again" | "metadata">>;
 
 export type EntryInput = {
   title: string;
@@ -25,6 +87,8 @@ export type EntryInput = {
   code?: string | null;
   image_path?: string | null;
   metadata?: Record<string, unknown>;
+  /** A new entry only: start it as draft A of a controlled document. */
+  controlled?: boolean;
 };
 
 export class KnowledgeApiError extends Error {
@@ -82,6 +146,10 @@ export class KnowledgeApi {
       return this.req<{ items: Entry[]; total?: number | null; complete?: boolean }>("GET", `/entries?${page}`);
     });
   }
+  /** The first few entries a typed name finds, for a picker. */
+  findEntries(q: string) {
+    return this.req<{ items: Entry[] }>("GET", `/entries?${new URLSearchParams({ ...(q ? { q } : {}), limit: "12" })}`);
+  }
   getEntry(id: string) {
     return this.req<Entry>("GET", `/entries/${id}`);
   }
@@ -95,6 +163,29 @@ export class KnowledgeApi {
   deleteEntry(id: string) {
     return this.req<void>("DELETE", `/entries/${id}`);
   }
+  document(id: string) {
+    return this.req<DocumentView>("GET", `/entries/${id}/document`);
+  }
+  revision(id: string) {
+    return this.req<Revision>("GET", `/revisions/${id}`);
+  }
+  updateRevision(id: string, edit: Edit<RevisionInput>) {
+    return this.req<Revision>("PATCH", `/revisions/${id}`, edit.body, edit.headers);
+  }
+  discardRevision(id: string) {
+    return this.req<void>("DELETE", `/revisions/${id}`);
+  }
+  toRead() {
+    return this.req<{ items: Array<Pick<Entry, "id" | "title" | "rev">>; total: number }>("GET", "/to-read");
+  }
+  // RECORD-LINK-OK: an api address under /records, not a page a person opens.
+  documentsOn(kind: string, id: string) {
+    return this.req<{ items: AttachedDocument[] }>("GET", `/records/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/documents`);
+  }
+  // RECORD-LINK-OK: an api address under /records, not a page a person opens.
+  pinsOn(kind: string, id: string) {
+    return this.req<{ items: PinnedDocument[] }>("GET", `/records/${encodeURIComponent(kind)}/${encodeURIComponent(id)}/pins`);
+  }
   async uploadImage(id: string, file: File): Promise<{ image_path: string }> {
     const token = this.getToken();
     const form = new FormData();
@@ -106,4 +197,21 @@ export class KnowledgeApi {
       throw err;
     }
   }
+}
+
+/** A document a record was released against: the revision it keeps, and any newer one nobody has decided about. */
+export interface PinnedDocument {
+  id: string;
+  revision_id: string;
+  entry_id: string;
+  title: string;
+  code: string | null;
+  category: string | null;
+  rev: string;
+  file: string | null;
+  pinned_at: string;
+  pinned_by_name: string | null;
+  newer: { rev: string; released_at: string | null } | null;
+  decided: { decision: "keep" | "move"; rev: string | null; reason: string | null; by_name: string | null; at: string } | null;
+  sentence: string | null;
 }

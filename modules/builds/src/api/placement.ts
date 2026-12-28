@@ -1,3 +1,4 @@
+import { refuseOrderStop } from "../production-stops.js";
 import { Router } from "express";
 import { createHash } from "node:crypto";
 import { z } from "zod";
@@ -132,6 +133,7 @@ export function registerPlacementActions() {
   for (const operation of ["start", "finish"] as const) platform().actions.registerHandler(`builds.${operation}-placement`, async ctx => platform().exclusive.serial(`builds:consume:${ctx.orgId}:${String(ctx.args?.order_id)}`, async () => {
     await operator(ctx);
     const p = Step.parse(ctx.args), db = await platform().tenants.getDb(ctx.orgId) as Kysely<BuildsDB>;
+    if (operation === "start") await refuseOrderStop(db, ctx.orgId, p.order_id);
     const lastSide = await assemblyPreflight(db, p.order_id, async (row, { spec }) => {
       const a = row?.assembly, placement = a?.placement;
       if (!row || !a || !placement || !a.paste || !["pasted", "placing", "placed", "reflowed", "tested"].includes(a.state)) throw new ActionRefusal("Record usable paste and prepare this placement job first.");

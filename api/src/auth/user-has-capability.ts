@@ -1,10 +1,12 @@
 import type { PlatformAuth } from "@cobblr/platform-contract";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { meta } from "../db/meta.js";
+import { permissionsAre } from "../lib/request-context.js";
 import { actionGateOf, gatePasses, capabilitiesHeldBy } from "../platform/action-gates.js";
 import { MEMBER_DEFAULT_CAPABILITIES, MEMBER_LEND_CAPABILITIES, memberHoldsByDefault } from "../platform/capability-grants.js";
 
-export const userHasCapability: PlatformAuth["userHasCapability"] = async ({ orgId, userId, role, actionId }) => {
+export const userHasCapability: PlatformAuth["userHasCapability"] = async ({ orgId, userId: askedFor, role, actionId }) => {
+  const userId = permissionsAre(orgId, askedFor);
   if (role === "guest" || role === "viewer") return false;
   if (roleHoldsEveryCapability(role)) return true;
   // The action's own declaration (#5170): the role it runs by, read by

@@ -44,7 +44,7 @@ import { fileURLToPath } from "node:url";
 // reads each compiler's peak and fails by name when one outgrows this
 // (typecheck-tsgo.mjs, outgrewUnit), so it cannot go stale silently again.
 // 3400 since 2026-11-07: run 62919 peaked at 3073. Over the 89 typecheck logs read, one commit swung up to 179 MiB, and the
-// median grew about 130 MiB in three days. 3584 since 2026-12-25: run 69884 peaked at 3427. Above 3584, a compiler leaves its job under 1 GiB on a 4608 MiB cap: past that, raise the cap.
+// median grew about 130 MiB in three days. 3584 since 2026-12-25: run 69884 peaked at 3427. 4096 since 2026-12-28: run 71007 peaked at 3685. A tsgo job is little more than its compiler (run 70965: 3668 MiB job, 3507 compiler), so 4096 still fits the smallest lane, 4608 MiB; past it, raise that cap first.
 // unit: a worker of the root vitest config (the unit job), apart from the api integration suite's forks (vitest, ~320
 // measured). 550 since 2026-11-11: run 63712's unit job started 8 workers at 350 under a 4608 MiB cap (4522 read) and two
 // were OOM-killed; the same job peaks at 4.6-6.0 GiB with 8 workers on a 6656 cap (the A6's memory sampler, 11-02 to
@@ -52,7 +52,7 @@ import { fileURLToPath } from "node:url";
 // SMALL CAP, 2026-12-23: run 69079's unit shard ran 6 workers under 4608 MiB and two were OOM-killed (the shards peak at
 // 6248 and 7122 MiB with 8). Under SMALL_CAP_MIB a worker is counted at SMALL_CAP_UNIT_MIB.
 // 1000 since 2026-12-27: the 4 workers that 750 gave were OOM-killed too (runs 70707 and 70748, peak 4608), so that lane runs 3.
-export const UNIT_MIB = { tsc: 900, tsgo: 3584, vitest: 350, unit: 550, lint: 150 };
+export const UNIT_MIB = { tsc: 900, tsgo: 4096, vitest: 350, unit: 550, lint: 150 };
 export const SHARE = 0.5;
 export const SMALL_CAP_MIB = 5000;
 export const SMALL_CAP_UNIT_MIB = 1000;

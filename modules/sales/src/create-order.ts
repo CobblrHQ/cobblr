@@ -5,6 +5,7 @@ import type { SalesDB } from "./db.js";
 import { nextOrderNumber, refuseTakenOrderNumber } from "./order-number.js";
 import { addLine, MOST_A_LINE_COSTS, MOST_ON_A_LINE } from "./order-lines.js";
 import { isSaleDay } from "./sale-day.js";
+import { creditWarningFor } from "./customer-relationship.js";
 import { orderHappened } from "./history.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
 
@@ -19,7 +20,7 @@ export const CreateOrder = z.object({
   notes: z.string().max(10000).optional(),
   metadata: z.record(z.unknown()).optional(),
   source: z.object({ name: text, ref: text, url: webLink().max(4000).refine((v) => /^https?:\/\//.test(v)).optional() }).optional(),
-  customer: z.object({ name: text.optional(), email: z.string().trim().toLowerCase().email().optional(), phone: z.string().max(200).optional(), address: z.string().max(4000).optional() }).optional(),
+  customer: z.object({ id: z.string().uuid().optional(), name: text.optional(), email: z.string().trim().toLowerCase().email().optional(), phone: z.string().max(200).optional(), address: z.string().max(4000).optional() }).optional(),
   items: z.array(z.object({ part_id: z.string().uuid().nullable().optional(), description: z.string().max(2000).nullable().optional(), qty: z.number().finite().positive().max(MOST_ON_A_LINE), unit_price: z.number().finite().nonnegative().max(MOST_A_LINE_COSTS).nullable().optional(), metadata: z.record(z.unknown()).optional() })).min(1).max(200),
 });
 export type CreateOrderInput = z.infer<typeof CreateOrder>;
@@ -33,13 +34,21 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
     // Serialize creates in an instance, including customer reuse and generated numbers.
     await sql`select pg_advisory_xact_lock(hashtextextended(${`sales:create:${a.instance}`}, 0))`.execute(trx);
     if (a.source) {
-      const old = await trx.selectFrom("sales_orders").select(["id", "customer_id"]).where("instance", "=", a.instance)
+      const old = await trx.selectFrom("sales_orders").select(["id", "customer_id", "order_number"]).where("instance", "=", a.instance)
         .where("source_name", "=", a.source.name).where("source_ref", "=", a.source.ref).executeTakeFirst();
-      if (old) return { ok: true as const, orderId: old.id, customerId: old.customer_id, duplicate: true };
+      if (old) {
+        const lines = await trx.selectFrom("sales_order_items").select("id").where("order_id", "=", old.id).orderBy("created_at").orderBy("id").execute();
+        return { ok: true as const, orderId: old.id, orderNumber: old.order_number, customerId: old.customer_id, lineIds: lines.map((l) => l.id), duplicate: true };
+      }
     }
     let customerId: string | null = null;
     let customerName = a.customer?.name ?? null;
-    if (a.customer?.email) {
+    // A customer already chosen from this shop's list, by id: never matched again by email or name.
+    if (a.customer?.id) {
+      const chosen = await trx.selectFrom("sales_customers").select(["id", "name"]).where("instance", "=", a.instance).where("id", "=", a.customer.id).executeTakeFirst();
+      if (!chosen) return { ok: false as const, error: "That customer is not in Sales any more. Choose one that is." };
+      customerId = chosen.id; customerName = chosen.name;
+    } else if (a.customer?.email) {
       const old = await trx.selectFrom("sales_customers").select(["id", "name"]).where("instance", "=", a.instance)
         .where(sql<string>`lower(email)`, "=", a.customer.email).executeTakeFirst();
       if (old) { customerId = old.id; customerName = old.name; }
@@ -62,13 +71,18 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
       source_name: a.source?.name ?? null, source_ref: a.source?.ref ?? null, source_url: a.source?.url ?? null,
     } as never).returningAll().executeTakeFirstOrThrow();
     await orderHappened(trx, orgId, order.id, { kind: "status", to_status: order.status, by_user: userId }, afterCommit, log);
-    for (const line of a.items) await addLine(trx, orgId, userId, order.id, line, afterCommit, log);
+    const lineIds: string[] = [];
+    for (const line of a.items) lineIds.push((await addLine(trx, orgId, userId, order.id, line, afterCommit, log)).id);
     await log({ orgId, userId, action: "order_created", ref: { module: "sales", entityType: "order", entityId: order.id }, diff: { name: customerName ?? order.order_number, source: a.source ?? null } });
     afterCommit.push(async () => {
       await platform().events.emit("sales.order.created", { orgId, orderId: order.id });
     });
-    return { ok: true as const, orderId: order.id, customerId, duplicate: false };
+    return { ok: true as const, orderId: order.id, orderNumber: order.order_number, customerId, lineIds, duplicate: false };
   });
   for (const publish of afterCommit) await publish();
-  return result;
+  if (result.ok && a.status === "confirmed" && !result.duplicate) {
+    const credit_warning = await creditWarningFor(db, result.customerId, await platform().money.currency(orgId));
+    return { ...result, credit_warning };
+  }
+  return { ...result, credit_warning: null as string | null };
 }

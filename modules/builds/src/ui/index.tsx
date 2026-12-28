@@ -3,24 +3,32 @@ import { BoardRevisionCard } from "./BoardRevisions.js";
 import type { BoardRevision } from "../api/board-revisions.js";
 export { BuildsApi } from "./api.js";
 export { BoardProjectPanel } from "./BoardRevisions.js";
-import { fieldNeed, FieldPack, RecordFormModal, CollectionHeader, ContributedDetailPanels, CustomFieldsPanel, useRecordInPath, headerButton, useToast, useConfirm, usePageTitle, SearchInput, NumberField, QuantityField, editOf, QueryError, NumberInput } from "@cobblr/platform-web";
+export { PartRevisionsPanel } from "./PartRevisions.js";
+import { Changes } from "./Changes.js";
+import { ItemRevisionSheet } from "./ItemRevisionSheet.js";
+import { RevisionBadge, useAct } from "./revisions-shared.js";
+import { fieldNeed, FieldPack, RecordFormModal, CollectionHeader, ContributedDetailPanels, CustomFieldsPanel, useRecordInPath, headerButton, useToast, useConfirm, usePageTitle, useCan, useCloseToOrigin, SearchInput, NumberField, QuantityField, editOf, QueryError, NumberInput } from "@cobblr/platform-web";
 // builds UI — the host mounts <BuildsUI /> at /builds. A grid of builds;
 // clicking one opens a detail MODAL with its bill-of-materials, a live
 // "can I build N right now / limiting component" readout, and a Build button
 // that consumes the components from inventory stock. Modals (not pages) for
 // detail/create; toasts for feedback; destructive deletes confirm. House style.
 
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Link, useMatch } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Hammer, Plus, Trash2, X, Wrench, AlertTriangle, Layers, ListOrdered, Check, Circle, ChevronUp, ChevronDown, Clock, History, GitBranch, Search, CornerDownRight, CalendarClock } from "lucide-react";
-import { BuildsApi, type BuildSummary, type ComponentRow, type PartOption, type OperationRow, type GenealogyNode } from "./api.js";
+import { BuildsApi, type BuildSummary, type ComponentRow, type PartOption, type OperationRow, type GenealogyNode, type StepFloor } from "./api.js";
 import { PickToLight, SegmentedChoice, SubjectLink } from "@cobblr/platform-web";
 import { shortageSentence } from "../shortage.js";
 import { BoardInspection } from "./Inspection.js";
+import { FloorPage } from "./floor/FloorPage.js";
+import { JobPage } from "./floor/JobPage.js";
+import { JobsPage } from "./floor/JobsPage.js";
+export { WorkCentreStation } from "./floor/FloorPage.js";
 import { InspectionRegister } from "./InspectionRegister.js";
 import { useRunAction, offerUndo } from "@cobblr/platform-web";
-import { withArticle } from "@cobblr/platform-contract/plural";
+import { countOf, withArticle } from "@cobblr/platform-contract/plural";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { dayLabel } from "@cobblr/platform-contract/day";
 import { errorSentence } from "@cobblr/platform-web";
@@ -30,11 +38,15 @@ export const navItems = [{ label: "Builds", path: "/builds", icon: Hammer }];
 interface Props {
   orgSlug: string;
   getToken: () => string | null;
+  /** The host's camera sheet, for a badge held up to a phone. */
+  camera?: (onCode: (code: string) => void, onClose: () => void) => ReactNode;
 }
 
-export function BuildsUI({ orgSlug, getToken }: Props) {
+export function BuildsUI({ orgSlug, getToken, camera }: Props) {
+  const job = useMatch("/builds/jobs/:id"), jobs = useMatch("/builds/jobs"), floor = useMatch("/builds/floor");
   const inspection = useMatch("/builds/inspections/:id");
   const register = useMatch("/builds/inspections");
+  const changes = useMatch("/builds/changes/*");
   // PRESS-ARGS: the saved inspection supplies the label target; queuing has no other required inputs.
   const run = useRunAction();
   if (inspection?.params.id) {
@@ -44,7 +56,11 @@ export function BuildsUI({ orgSlug, getToken }: Props) {
       if (!outcome.ok || !result.ok) throw new Error(typeof result.error === "string" ? result.error : "The label could not be queued.");
     }} />;
   }
+  if (job?.params.id) return <JobPage key={job.params.id} api={new BuildsApi(orgSlug, getToken)} slug={orgSlug} id={job.params.id} camera={camera} />;
+  if (jobs) return <JobsPage api={new BuildsApi(orgSlug, getToken)} slug={orgSlug} />;
+  if (floor) return <FloorPage api={new BuildsApi(orgSlug, getToken)} slug={orgSlug} camera={camera} />;
   if (register) return <InspectionRegister api={new BuildsApi(orgSlug, getToken)} slug={orgSlug} />;
+  if (changes) return <Changes api={new BuildsApi(orgSlug, getToken)} slug={orgSlug} />;
   return <BuildsCollectionUI orgSlug={orgSlug} getToken={getToken} />;
 }
 
@@ -55,7 +71,10 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
   const toast = useToast();
   const confirm = useConfirm();
   // A build's address (/builds/<id>) opens it.
-  const [open, setOpen] = useRecordInPath("builds");
+  const [open, setOpen] = useRecordInPath("builds", { reserved: ["inspections", "changes", "revisions"] });
+  const revision = useMatch("/builds/revisions/:id")?.params.id;
+  const closeRevision = useCloseToOrigin("/builds");
+  const [showReplaced, setShowReplaced] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   // What it makes follows the name until the person says otherwise.
@@ -63,6 +82,10 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
   const makesValue = makes ?? newName;
 
   const builds = useQuery({ queryKey: ["builds", orgSlug], queryFn: () => api.listBuilds() });
+
+  const all = builds.data?.items ?? [];
+  const replaced = all.filter((b) => b.rev_status === "obsolete").length;
+  const listed = showReplaced ? all : all.filter((b) => b.rev_status !== "obsolete");
 
   const createBuild = useMutation({
     mutationFn: (v: { name: string; makes: string }) => api.createBuild({ name: v.name, ...(v.makes ? { output_part_name: v.makes } : {}) }),
@@ -91,7 +114,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
       <CollectionHeader
         title="builds"
         kind="builds:build"
-        nav={<Link to="/builds/inspections">Board inspections</Link>}
+        nav={<><Link to="/builds/jobs">Jobs</Link> · <Link to="/builds/floor">Floor</Link> · <Link to="/builds/changes">Changes</Link> · <Link to="/builds/inspections">Board inspections</Link></>}
         actions={
           <button type="button" onClick={() => setCreating(true)} className={headerButton("primary")}>
             <Plus size={14} /> New build
@@ -108,7 +131,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
       )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {builds.data?.items.map((b) => (
+        {listed.map((b) => (
           <BuildCard
             key={b.id}
             build={b}
@@ -128,6 +151,11 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
           />
         ))}
       </div>
+      {replaced > 0 && (
+        <button type="button" className="min-h-11 text-sm text-accent hover:underline" onClick={() => setShowReplaced((s) => !s)}>
+          {showReplaced ? "Hide replaced revisions" : `Show ${countOf(replaced, "replaced revision")}`}
+        </button>
+      )}
 
       {/* Under the builds, not over them: the schedule's answer comes on its
           own, and above the cards its "Loading…" line growing to a plan moved
@@ -184,6 +212,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
         </RecordFormModal>
       )}
 
+      {revision && <ItemRevisionSheet api={api} slug={orgSlug} id={revision} onClose={closeRevision} />}
       {open && <BuildDetailModal orgSlug={orgSlug} buildId={open} api={api} onClose={() => setOpen(null)} />}
     </div>
   );
@@ -194,12 +223,15 @@ function BuildCard({ build, onOpen, onDelete }: { build: BuildSummary; onOpen: (
     <div className="rounded-lg border border-line dark:border-slate-700 p-3 hover:border-cobble-400 transition group">
       <div className="flex items-start justify-between">
         <button type="button" onClick={onOpen} className="text-left">
-          <div className="font-medium text-content dark:text-mortar-100">{build.name}</div>
+          <div className="flex flex-wrap items-center gap-2 font-medium text-content dark:text-mortar-100">
+            {build.name}
+            {build.rev && build.rev_status && <span className="inline-flex items-center gap-1 text-xs text-muted">Rev {build.rev} <RevisionBadge status={build.rev_status} /></span>}
+          </div>
           {build.description && <div className="text-xs text-muted mt-0.5 line-clamp-2">{build.description}</div>}
         </button>
-        <button title="Delete build" type="button" onClick={onDelete} className="text-slate-300 hover:text-red-500 hover-reveal transition" aria-label="Delete build">
+        {(!build.rev_status || build.rev_status === "draft") && <button title="Delete build" type="button" onClick={onDelete} className="text-slate-300 hover:text-red-500 hover-reveal transition" aria-label="Delete build">
           <Trash2 size={15} />
-        </button>
+        </button>}
       </div>
     </div>
   );
@@ -300,8 +332,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
     onError: (e) => toast.error(errorSentence(e)),
   });
   const updateOperation = useMutation({
-    mutationFn: (v: { opId: string; status?: OperationRow["status"]; seq?: number; est_minutes?: number | null }) =>
-      api.updateOperation(buildId, v.opId, { status: v.status, seq: v.seq, est_minutes: v.est_minutes }),
+    mutationFn: ({ opId, ...v }: { opId: string; status?: OperationRow["status"]; seq?: number; est_minutes?: number | null } & Partial<StepFloor>) => api.updateOperation(buildId, opId, v),
     onSuccess: invalidate,
     onError: (e) => toast.error(errorSentence(e)),
   });
@@ -324,17 +355,27 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
   });
 
   const d = detail.data;
+  const rev = d?.item_revision ?? null;
+  const locked = !!rev && rev.status !== "draft";
   const max = d?.buildable.max_buildable ?? 0;
   const short = d ? (d.plan_qty === qty && d.shortage !== undefined ? d.shortage : shortageSentence(d.buildable.components ?? [], qty)) : null;
   const limitingIds = new Set((d?.buildable.limiting ?? []).map((l) => l.part_id));
 
   return (
-    <RecordFormModal open onClose={onClose} title={d?.build.name ?? "Build"}>
+    <RecordFormModal open onClose={onClose} title={d ? (rev ? `${d.build.name} rev ${rev.rev}` : d.build.name) : "Build"}>
       <div className="space-y-4">
         {detail.isLoading && <div className="text-sm text-muted">Loading…</div>}
 
         {d && (
           <>
+            {rev && (
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="build-revision">
+                <RevisionBadge status={rev.status} from={rev.effective_date} />
+                <span>{REVISION_NOTE[rev.status]}</span>
+                <Link className="text-accent hover:underline" to={`/builds/revisions/${rev.id}`}>Revision {rev.rev}</Link>
+                {rev.change_id && <Link className="text-accent hover:underline" to={`/builds/changes/${rev.change_id}`}>Its change</Link>}
+              </div>
+            )}
             <BuildDetails
               key={`${d.build.id}:${d.build.name}:${d.build.description ?? ""}:${d.build.notes ?? ""}`}
               build={d.build}
@@ -349,6 +390,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
               buildName={d.build.name}
               perBuild={Number(d.build.output_qty) || 1}
               pending={setOutput.isPending}
+              fixed={!!rev}
               onSet={(name) => setOutput.mutate(name)}
             />
             {/* A build made with itself builds none until one line goes: said, never run short (#4115). */}
@@ -387,7 +429,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
                 />
                 <button
                   type="button"
-                  disabled={d.components.length === 0 || !!short || doBuild.isPending}
+                  disabled={d.components.length === 0 || !!short || doBuild.isPending || rev?.status === "draft" || rev?.status === "in_review" || rev?.status === "approved"}
                   onClick={() => doBuild.mutate({ n: qty, serial: serial.trim() || undefined })}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded bg-cobble-600 text-white hover:bg-cobble-700 disabled:opacity-50"
                   aria-describedby={short ? "build-short" : undefined}
@@ -410,6 +452,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
                     c={c}
                     limiting={!!c.part_id && limitingIds.has(c.part_id)}
                     choosing={stockChoice.isPending}
+                    locked={locked}
                     onStockChoice={(use_stock) => stockChoice.mutate({ id: c.id, use_stock })}
                     buildName={d.build.name}
                     onComeBackChoice={(recoverable) => c.part_id && comeBackChoice.mutate({ partId: c.part_id, recoverable })}
@@ -419,12 +462,12 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
               </ul>
             </div>
 
-            <AddComponentRow
+            {!locked && <AddComponentRow
               api={api}
               currentBuildId={buildId}
               onAddPart={(part_id, quantity) => addComponent.mutate({ part_id, quantity })}
               onAddSub={(sub_assembly_build_id, quantity) => addSubAssembly.mutate({ sub_assembly_build_id, quantity })}
-            />
+            />}
 
             {/* Yield: every good and scrap counted for this build, from hand
                 logs and judged prints alike, so it is one number. */}
@@ -439,8 +482,10 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
             {/* Routing — the ordered steps to make this build */}
             <OperationsSection
               operations={d.operations}
+              locked={locked}
               onAdd={(name, est_minutes) => addOperation.mutate({ name, est_minutes })}
               onEstimate={(opId, est_minutes) => updateOperation.mutate({ opId, est_minutes })}
+              onFloor={(opId, floor) => updateOperation.mutate({ opId, ...floor })}
               onCycle={(op) => updateOperation.mutate({ opId: op.id, status: nextStatus(op.status) })}
               onMove={(op, dir) => {
                 const sorted = [...d.operations].sort((a, b) => a.seq - b.seq);
@@ -482,6 +527,14 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
     </RecordFormModal>
   );
 }
+
+const REVISION_NOTE = {
+  draft: "Being worked on. Nobody makes it until its change is approved.",
+  in_review: "Sent for approval, so it cannot change until that is decided.",
+  approved: "Approved. It replaces the one in use on its day.",
+  released: "It changes only through a change order.",
+  obsolete: "Kept as it was. Only jobs already planned to it are still made.",
+} as const;
 
 const STATUS_ORDER: OperationRow["status"][] = ["todo", "doing", "done"];
 /** What a Build press adds to stock, said before anything is consumed. A
@@ -541,12 +594,15 @@ function OutputLine({
   buildName,
   perBuild,
   pending,
+  fixed,
   onSet,
 }: {
   output: { part_id: string; name: string | null; qty: number | null } | null;
   buildName: string;
   perBuild: number;
   pending: boolean;
+  /** The recipe of a revision makes the part the revision is of. */
+  fixed?: boolean;
   onSet: (name: string) => void;
 }) {
   const [editing, setEditing] = useState(false);
@@ -560,9 +616,9 @@ function OutputLine({
           {output.name ?? "a part that is no longer in inventory"}
         </span>
         {output.qty !== null && <span className="text-xs text-muted">{output.qty} in stock</span>}
-        <button type="button" className="text-xs text-accent hover:underline" onClick={() => setEditing(true)}>
+        {!fixed && <button type="button" className="text-xs text-accent hover:underline" onClick={() => setEditing(true)}>
           Change
-        </button>
+        </button>}
       </div>
     );
   }
@@ -605,10 +661,15 @@ function nextStatus(s: OperationRow["status"]): OperationRow["status"] {
   return STATUS_ORDER[(i + 1) % STATUS_ORDER.length]!;
 }
 
+/** Where a step is done, its setup and the skill it needs, in a few words. */
+const floorWords = (op: OperationRow) => [op.work_centre, Number(op.setup_minutes) ? `setup ${Number(op.setup_minutes)}m` : null, op.required_skill ? `needs ${op.required_skill}` : null].filter(Boolean).join(" · ");
+
 export function OperationsSection({
   operations,
+  locked,
   onAdd,
   onEstimate,
+  onFloor,
   onCycle,
   onMove,
   onRemove,
@@ -616,9 +677,13 @@ export function OperationsSection({
   onLogQty,
 }: {
   operations: OperationRow[];
+  /** The routing of a released revision: work is logged on it, its steps stay. */
+  locked?: boolean;
   onAdd: (name: string, estMinutes: number | null) => void;
   /** Set a step's estimated minutes; null clears it. What the build's projected finish is made from. */
   onEstimate: (opId: string, estMinutes: number | null) => void;
+  /** Set where a step is done, its setup time and the skill it needs. */
+  onFloor?: (opId: string, floor: StepFloor) => void;
   onCycle: (op: OperationRow) => void;
   onMove: (op: OperationRow, dir: "up" | "down") => void;
   onRemove: (opId: string) => void;
@@ -636,6 +701,7 @@ export function OperationsSection({
   const newEstimateErrorId = useId();
   const estimateError = "Enter zero or a positive number of minutes.";
   const [logging, setLogging] = useState<string | null>(null);
+  const [placing, setPlacing] = useState<string | null>(null);
   const sorted = [...operations].sort((a, b) => a.seq - b.seq);
 
   return (
@@ -672,14 +738,21 @@ export function OperationsSection({
                 <span className="text-xs text-muted tabular-nums w-5">{i + 1}.</span>
                 <span className={`flex-1 min-w-0 [overflow-wrap:anywhere] ${op.status === "done" ? "line-through text-muted" : "text-content dark:text-mortar-100"}`}>
                   {op.name}
-                  <button
+                  {locked && op.est_minutes != null && <span className="ml-1.5 text-[10px] text-muted">est ~{Number(op.est_minutes)}m</span>}
+                  {!locked && <button
                     type="button"
                     onClick={() => { setEditEstimateInvalid(false); setEstimating(estimating === op.id ? null : op.id); setEstEdit(op.est_minutes != null ? String(Number(op.est_minutes)) : ""); }}
                     className="text-[10px] text-muted hover:text-content hover:underline ml-1.5"
                     aria-label={op.est_minutes != null ? `Estimate for ${op.name}: ${Number(op.est_minutes)} minutes. Change` : `Set the estimated minutes for ${op.name}`}
                   >
                     {op.est_minutes != null ? `est ~${Number(op.est_minutes)}m` : "set estimate"}
-                  </button>
+                  </button>}
+                  {locked && onFloor && floorWords(op) && <span className="text-[10px] text-muted ml-1.5">{floorWords(op)}</span>}
+                  {!locked && onFloor && (
+                    <button type="button" onClick={() => setPlacing(placing === op.id ? null : op.id)} aria-expanded={placing === op.id} aria-label={`Work centre, setup and skill for ${op.name}`} className="text-[10px] text-muted hover:text-content hover:underline ml-1.5">
+                      {floorWords(op) || "set work centre"}
+                    </button>
+                  )}
                   {op.status === "skipped" && <span className="text-[10px] text-muted ml-1.5">(skipped)</span>}
                   {hasExec && (
                     <span className="ml-2 inline-flex flex-wrap gap-1 align-middle">
@@ -700,7 +773,7 @@ export function OperationsSection({
                 >
                   Log
                 </button>
-                <div className="flex shrink-0 items-center hover-reveal">
+                {!locked && <div className="flex shrink-0 items-center hover-reveal">
                   <button title="Move up" type="button" onClick={() => onMove(op, "up")} disabled={i === 0} className="text-slate-300 hover:text-content disabled:opacity-30" aria-label="Move up">
                     <ChevronUp size={14} />
                   </button>
@@ -717,7 +790,7 @@ export function OperationsSection({
                   }} className="text-slate-300 hover:text-red-500 ml-1" aria-label="Remove step">
                     <X size={14} />
                   </button>
-                </div>
+                </div>}
               </div>
               {op.description && (
                 <div data-testid="step-instructions" className="px-3 pb-2 pl-14 text-xs text-muted whitespace-pre-wrap">{op.description}</div>
@@ -751,6 +824,7 @@ export function OperationsSection({
                   {editEstimateInvalid && <p id={editEstimateErrorId} role="alert" className="basis-full text-xs text-ember-700 dark:text-ember-300">{estimateError}</p>}
                 </form>
               )}
+              {onFloor && placing === op.id && <StepFloorForm op={op} onSave={(floor) => { onFloor(op.id, floor); setPlacing(null); }} />}
               {logging === op.id && (
                 <OpLogRow
                   onTime={(kind, minutes) => onLogTime(op.id, kind, minutes)}
@@ -762,7 +836,7 @@ export function OperationsSection({
           })}
         </ol>
       )}
-      <form
+      {!locked && <form
         className="flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault();
@@ -799,7 +873,7 @@ export function OperationsSection({
           Add step
         </button>
         {newEstimateInvalid && <p id={newEstimateErrorId} role="alert" className="basis-full text-xs text-ember-700 dark:text-ember-300">{estimateError}</p>}
-      </form>
+      </form>}
     </div>
   );
 }
@@ -907,6 +981,21 @@ export function AddComponentRow({
   );
 }
 
+function StepFloorForm({ op, onSave }: { op: OperationRow; onSave: (floor: StepFloor) => void }) {
+  const [centre, setCentre] = useState(op.work_centre ?? "");
+  const [setup, setSetup] = useState(Number(op.setup_minutes) || 0);
+  const [skill, setSkill] = useState(op.required_skill ?? "");
+  const input = "mt-1 w-full rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-2 py-1.5 text-sm";
+  return (
+    <form className="grid grid-cols-1 gap-2 px-3 pb-3 text-xs text-muted sm:grid-cols-4" onSubmit={(e) => { e.preventDefault(); onSave({ work_centre: centre.trim() || null, setup_minutes: setup || null, required_skill: skill.trim() || null }); }}>
+      <label>Work centre<input value={centre} onChange={(e) => setCentre(e.target.value)} className={input} /></label>
+      <label>Setup, minutes<NumberField label="Setup, minutes" min={0} value={setup} onChange={setSetup} className={input} /></label>
+      <label>Needs the skill<input value={skill} onChange={(e) => setSkill(e.target.value)} className={input} /></label>
+      <button type="submit" className="self-end rounded bg-cobble-600 px-2 py-2 text-white">Save</button>
+    </form>
+  );
+}
+
 function OpLogRow({
   onTime,
   onQty,
@@ -1010,7 +1099,7 @@ function HistorySection({ buildId, api }: { buildId: string; api: BuildsApi }) {
               >
                 <GitBranch size={13} className="text-cobble-500 shrink-0" />
                 <span className="flex-1 text-content dark:text-mortar-100">
-                  Built {Number(r.qty_built)}
+                  Built {Number(r.qty_built)}{r.item_rev ? ` to rev ${r.item_rev}` : ""}
                   {r.serial_code && <span className="ml-2 rounded bg-cobble-50 dark:bg-cobble-900/30 px-1.5 py-0.5 text-[10px] font-mono text-cobble-700 dark:text-cobble-300">{r.serial_code}</span>}
                 </span>
                 <span className="text-[11px] text-muted">{new Date(r.built_at).toLocaleString()}</span>
@@ -1123,6 +1212,7 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
   const toast = useToast();
   const [collapsed, setCollapsed] = useState(false);
   const [adding, setAdding] = useState(false);
+  const mayRelease = useCan("builds:release-job");
   const sched = useQuery({ queryKey: ["builds-schedule"], queryFn: () => api.getSchedule() });
 
   const invalidate = () => void qc.invalidateQueries({ queryKey: ["builds-schedule"] });
@@ -1138,6 +1228,11 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
     onSuccess: invalidate,
     onError: onErr,
   });
+  const release = useMutation({
+    mutationFn: (pid: string) => api.releasePlan(pid),
+    onSuccess: (j) => { toast.success(`${j.job_no} is on the floor.`); invalidate(); void qc.invalidateQueries({ queryKey: ["builds-jobs"] }); void qc.invalidateQueries({ queryKey: ["builds-floor"] }); },
+    onError: onErr,
+  });
   const removePlanned = useMutation({
     mutationFn: (pid: string) => api.removePlanned(pid),
     onSuccess: invalidate,
@@ -1147,7 +1242,15 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
   const lanes = sched.data?.lanes ?? [];
   const totalItems = lanes.reduce((n, l) => n + l.items.length, 0);
   const totalLate = lanes.reduce((n, l) => n + l.late_count, 0);
-  const ordinaryBuilds = builds.filter(b => !b.metadata?.assembly);
+  // Work is planned to the revision in use, or to a part nobody controls.
+  const ordinaryBuilds = builds.filter(b => !b.metadata?.assembly && (!b.rev_status || b.rev_status === "released"));
+  const act = useAct();
+  const mayMove = useCan("builds:use-released-revision");
+  const moveToReleased = useMutation({
+    mutationFn: (v: { build: string; plan: string }) => act("builds:use-released-revision", { kind: "builds:build", id: v.build }, { plan: v.plan }),
+    onSuccess: ({ said }) => toast.success(said),
+    onError: onErr,
+  });
 
   return (
     <div className="rounded-lg border border-line dark:border-slate-700">
@@ -1188,6 +1291,8 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
                     <span className="text-xs text-muted tabular-nums w-5">{i + 1}.</span>
                     <span className="flex-1 text-content dark:text-mortar-100">
                       {it.qty}× {it.build_name}
+                      {it.item_rev && <span className={`ml-2 text-[11px] ${it.rev_replaced ? "text-amber-700 dark:text-amber-400" : "text-muted"}`} data-testid="planned-rev">rev {it.item_rev}{it.rev_replaced ? ", replaced since" : ""}</span>}
+                      {it.rev_replaced && mayMove && !((it.good_qty ?? 0) + (it.scrap_qty ?? 0)) && <button type="button" disabled={moveToReleased.isPending} className="ml-2 text-[11px] text-accent hover:underline" onClick={() => moveToReleased.mutate({ build: it.build_id, plan: it.id })}>Make it to the new revision</button>}
                       {(it.good_qty ?? 0) + (it.scrap_qty ?? 0) > 0 && (
                         <span className="ml-2 text-[11px] text-muted" data-testid="planned-made">
                           {it.good_qty ?? 0} of {it.qty} made{(it.scrap_qty ?? 0) > 0 ? ` · ${it.scrap_qty} scrap` : ""}
@@ -1210,9 +1315,10 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
                         <AlertTriangle size={10} /> late
                       </span>
                     )}
-                    {it.assembly_state ? <Link className="text-accent underline text-xs" to={`/builds/${it.build_id}`}>Assembly kit · {it.assembly_state}</Link> : <div className="flex items-center hover-reveal">
-                      <button disabled={completePlanned.isPending} type="button" onClick={() => completePlanned.mutate(it.id)} className="text-slate-300 hover:text-green-600" title="Mark done" aria-label="Mark done"><Check size={14} /></button>
-                      <button disabled={removePlanned.isPending} type="button" onClick={() => removePlanned.mutate(it.id)} className="text-slate-300 hover:text-red-500 ml-1" title="Remove" aria-label="Remove"><X size={14} /></button>
+                    {it.assembly_state ? <Link className="text-accent underline text-xs" to={`/builds/${it.build_id}`}>Assembly kit · {it.assembly_state}</Link> : it.job_no ? <Link className="text-xs text-accent hover:underline" to={`/builds/jobs/${it.id}`}>{it.job_no}</Link> : <div className="flex items-center">
+                      {mayRelease && <button disabled={release.isPending} type="button" onClick={() => release.mutate(it.id)} className="mr-2 min-h-11 rounded border border-line px-3 text-xs text-content hover:border-accent dark:border-slate-600 dark:text-mortar-100 sm:min-h-8" title="Put it on the floor as a job">Release</button>}
+                      <span className="flex items-center hover-reveal"><button disabled={completePlanned.isPending} type="button" onClick={() => completePlanned.mutate(it.id)} className="text-slate-300 hover:text-green-600" title="Mark done" aria-label="Mark done"><Check size={14} /></button>
+                      <button disabled={removePlanned.isPending} type="button" onClick={() => removePlanned.mutate(it.id)} className="text-slate-300 hover:text-red-500 ml-1" title="Remove" aria-label="Remove"><X size={14} /></button></span>
                     </div>}
                   </li>
                 ))}
@@ -1238,7 +1344,7 @@ function AddPlannedRow({ builds, onAdd, onCancel }: { builds: BuildSummary[]; on
       onSubmit={(e) => { e.preventDefault(); if (buildId) onAdd({ build_id: buildId, qty, due_date: due || null, resource_label: lane.trim() || null }); }}
     >
       <select value={buildId} onChange={(e) => setBuildId(e.target.value)} className={`${inCls} flex-1 min-w-32`} aria-label="Build">
-        {builds.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+        {builds.map((b) => <option key={b.id} value={b.id}>{b.rev ? `${b.name} rev ${b.rev}` : b.name}</option>)}
       </select>
       <NumberField min={1} integer value={qty} onChange={setQty} className={`${inCls} w-14`} label="Quantity" />
       <label className="text-[11px] text-muted">due <input type="date" value={due} onChange={(e) => setDue(e.target.value)} className={`${inCls} ml-1`} aria-label="Due date" /></label>
@@ -1258,7 +1364,7 @@ export { BoardInspection } from "./Inspection.js";
 
 /** One line of a build's bill of materials: what it is, how much each build
  *  takes and where it comes from, and its tools. */
-export function ComponentLine({ c, limiting, choosing, onStockChoice, buildName, onComeBackChoice, onRemove }: {
+export function ComponentLine({ c, limiting, choosing, onStockChoice, buildName, onComeBackChoice, onRemove, locked }: {
   c: ComponentRow;
   limiting: boolean;
   choosing: boolean;
@@ -1268,6 +1374,8 @@ export function ComponentLine({ c, limiting, choosing, onStockChoice, buildName,
   /** A part line: used up by a print (false) or back to stock when it is scrapped (true). */
   onComeBackChoice?: (recoverable: boolean) => void;
   onRemove: () => void;
+  /** A line of a released revision: read, not changed. */
+  locked?: boolean;
 }) {
   const isSub = c.kind === "subassembly";
   const short = !isSub && (c.available ?? 0) < c.per_build;
@@ -1312,7 +1420,7 @@ export function ComponentLine({ c, limiting, choosing, onStockChoice, buildName,
           label={`Where each ${c.name} comes from`}
           value={c.use_stock === false ? "make" : "stock"}
           onChange={(v) => onStockChoice(v === "stock")}
-          disabled={choosing}
+          disabled={choosing || locked}
           options={[
             { value: "stock", label: "Stock first", testId: "sub-from-stock" },
             { value: "make", label: "Always make", testId: "sub-always-make" },
@@ -1326,16 +1434,16 @@ export function ComponentLine({ c, limiting, choosing, onStockChoice, buildName,
           label={`If ${withArticle(buildName ?? "build")} print is scrapped, ${c.name}`}
           value={c.recoverable ? "back" : "used"}
           onChange={(v) => onComeBackChoice(v === "back")}
-          disabled={choosing}
+          disabled={choosing || locked}
           options={[
             { value: "used", label: "Used up", testId: "line-used-up" },
             { value: "back", label: "Back to stock", testId: "line-back-to-stock" },
           ]}
         />
       )}
-      <button title="Remove component" type="button" onClick={onRemove} className="text-slate-300 hover:text-red-500 hover-reveal" aria-label="Remove component">
+      {!locked && <button title="Remove component" type="button" onClick={onRemove} className="text-slate-300 hover:text-red-500 hover-reveal" aria-label="Remove component">
         <X size={14} />
-      </button>
+      </button>}
       </span>
     </li>
   );

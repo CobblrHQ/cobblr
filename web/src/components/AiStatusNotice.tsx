@@ -27,8 +27,10 @@ function useAiStatusQuery() {
     queryKey: aiAvailabilityKeys.status(activeSlug),
     queryFn: () => api.getAiStatus(activeSlug),
     enabled: !!activeSlug && mayRead(`/orgs/${activeSlug}/ai-status`),
-    staleTime: (q) => (q.state.data?.available ? 5 * 60_000 : 0),
-    refetchOnWindowFocus: true,
+    // A no is one answer for a page's whole load (every part that mounts read
+    // it again), and still asked anew on each return to the page.
+    staleTime: (q) => (q.state.data?.available ? 5 * 60_000 : 30_000),
+    refetchOnWindowFocus: (q) => (q.state.data?.available ? true : "always"),
   });
 }
 export function useAiStatus(): AiStatus | null {

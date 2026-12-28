@@ -139,6 +139,9 @@ export interface AccountDestination {
    *  destination rather than as a block of JSX around half the list, so adding
    *  a leaf means answering the question. */
   platformOnly?: boolean;
+  /** Not for the Viewer role: it changes a menu or an assistant a viewer does
+   *  not have, and the server refuses what the page asks. */
+  notForViewers?: boolean;
   /** Shown only where the server offers it (a setting that ships dark until
    *  its terms do). The hub and section pages pass what is offered. */
   onlyWhen?: AccountFeature;
@@ -155,7 +158,7 @@ export type AccountFeature = "photo-consent";
 export const ACCOUNT_DESTINATIONS: AccountDestination[] = [
   { label: "Identity & password", description: "Your display name, the address you sign in with, and your password.", to: "/me/identity", section: "you", icon: UserCog },
   { label: "Appearance", description: "Light or dark, and your desktop layout - for your account and for this device.", to: "/me/appearance", section: "you", icon: Moon },
-  { label: "Menu & surfaces", description: "Choose what your menu shows: hide what you do not use, add what you do.", to: "/me/app-settings", platformOnly: true, section: "you", icon: LayoutList },
+  { label: "Menu & surfaces", description: "Choose what your menu shows: hide what you do not use, add what you do.", to: "/me/app-settings", platformOnly: true, notForViewers: true, section: "you", icon: LayoutList },
   { label: "Photos of things you file", description: `Whether ${productName()} keeps them to improve identification. You can change your mind at any time.`, to: "/me/photos", onlyWhen: "photo-consent", section: "you", icon: Camera },
   // First in Notifications: the page the bell's foot and the Settings tab call
   // Notification settings (#5565), and the name still says Discord, because the
@@ -168,7 +171,7 @@ export const ACCOUNT_DESTINATIONS: AccountDestination[] = [
   // is the only door inside its surface where a Bluetooth printer can be paired
   // (Configuration → Devices is outside it).
   { label: "Label printer", description: "Pair a Bluetooth label printer with this phone or computer, and test it.", to: "/me/printer", section: "connections", icon: Printer },
-  { label: "Browser driving", description: "Let the assistant drive the app you have open. Per workspace, off by default.", to: "/me/drive", platformOnly: true, section: "connections", icon: Monitor },
+  { label: "Browser driving", description: "Let the assistant drive the app you have open. Per workspace, off by default.", to: "/me/drive", platformOnly: true, notForViewers: true, section: "connections", icon: Monitor },
   { label: "Your activity", description: "What you have done, across every workspace you belong to.", to: "/me/activity", platformOnly: true, section: "history", icon: History },
   { label: "Your feedback", description: "What you have reported, and where it got to.", to: "/me/feedback", platformOnly: true, section: "history", icon: MessageSquare },
 ];
@@ -178,7 +181,7 @@ export const ACCOUNT_SECTION_ORDER: AccountSection[] = ["you", "notifications", 
 /** The destinations a given user can see, grouped into their sections, with
  *  empty sections dropped — so a locked managed app shows two cards rather than
  *  four, two of them empty. */
-export function accountSections(opts: { appMode: boolean; offered?: ReadonlySet<AccountFeature> }): Array<{
+export function accountSections(opts: { appMode: boolean; role?: string; offered?: ReadonlySet<AccountFeature> }): Array<{
   id: AccountSection;
   meta: AccountSectionMeta;
   items: AccountDestination[];
@@ -187,7 +190,7 @@ export function accountSections(opts: { appMode: boolean; offered?: ReadonlySet<
     id,
     meta: ACCOUNT_SECTIONS[id],
     items: ACCOUNT_DESTINATIONS.filter(
-      (d) => d.section === id && !(opts.appMode && d.platformOnly) && !(d.onlyWhen && !opts.offered?.has(d.onlyWhen)),
+      (d) => d.section === id && !(opts.appMode && d.platformOnly) && !(opts.role === "viewer" && d.notForViewers) && !(d.onlyWhen && !opts.offered?.has(d.onlyWhen)),
     ),
   })).filter((s) => s.items.length > 0);
 }

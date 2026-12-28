@@ -34,6 +34,10 @@ export interface BackupTable {
   /** Columns that never travel: a serial id the target numbers itself, or a
    *  reference to something a backup does not carry. */
   drop?: string[];
+  /** What happened in the old workspace: its own id is kept where a row names it. */
+  historical?: boolean;
+  /** Bundle ownership is rebound through the archive's lasting bundle names. */
+  bundle?: boolean;
   /** Why a row may be refused on restore without it being a failure. */
   mayRefuse?: string;
 }
@@ -61,7 +65,8 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   entity_pairings: { travels: "backup", id: "id", users: ["created_by"] },
   scan_tag_aliases: { travels: "backup" },
   field_sections: { travels: "backup", id: "id" },
-  native_field_overrides: { travels: "backup", id: "id", drop: ["bundle_id"] },
+  module_field_defs: { travels: "backup", id: "id", bundle: true },
+  native_field_overrides: { travels: "backup", id: "id", bundle: true },
   // How a workspace words its forms per role, and lays out what it prints. A row
   // for a custom role whose id does not travel is simply never read.
   role_field_layouts: { travels: "backup", users: ["updated_by"] },
@@ -101,7 +106,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   ravelry_imports: { travels: "backup" },
   // trace_id dedupes a line still in flight on this server; a restored line
   // is not in flight, and the same backup restored twice must not collide.
-  activity_log: { travels: "backup", users: ["user_id"], drop: ["id", "api_token_id", "trace_id"] },
+  activity_log: { travels: "backup", historical: true, users: ["user_id"], drop: ["id", "api_token_id", "trace_id"] },
   activity_trace_marks: { travels: "never", why: "this server's note of where to look for a History line it has not sent yet; a restored workspace is marked again by its next change" },
   record_move_intents: { travels: "never", why: "a move of records stopped between its two commits on this server, finished or dropped by the move recovery pass within minutes; a restored workspace has no move in flight" },
 
@@ -111,7 +116,6 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   workspace_module_instances: { travels: "blueprint" },
   bundles: { travels: "blueprint" },
   bundle_resource_claims: { travels: "blueprint" },
-  module_field_defs: { travels: "blueprint" },
   entity_action_bindings: { travels: "blueprint" },
 
   // ── Never ─────────────────────────────────────────────────────────────

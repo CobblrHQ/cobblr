@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Services test doors (services.md §16): how the kernel's own tests reach it
 // on a deployment whose job is to be tested, and NEVER on production or
 // canary (testDoorsEnabled decides, the same rule as the camera page's).
@@ -46,7 +47,7 @@ async function hop(conn: TestConnection, req: { method: string; path: string; bo
   const pathAndQuery = `${conn.ref.manifest.api.base_path}${req.path}`;
   const body = req.body === undefined ? undefined : typeof req.body === "string" ? Buffer.from(req.body) : Buffer.from(req.body);
   const headers = { ...(req.headers ?? {}), ...signServiceRequest({ keyId: conn.key.keyId, secret: conn.key.secret, method: req.method, pathAndQuery, ...(body ? { body } : {}) }) };
-  const res = await fetch(new URL(pathAndQuery, conn.baseUrl), { method: req.method, headers, ...(body ? { body } : {}) });
+  const res = await connectedServiceFetch(new URL(pathAndQuery, conn.baseUrl), { method: req.method, headers, ...(body ? { body } : {}) });
   const out: Record<string, string> = {};
   res.headers.forEach((v, k) => (out[k] = v));
   return { status: res.status, headers: out, body: Buffer.from(await res.arrayBuffer()) };
@@ -137,7 +138,7 @@ servicesTestRouter.post("/:slug/services/test-connections", requireAuth, withTen
     return;
   }
   const base = new URL(b.data.base_url);
-  const got = await fetch(new URL("/.well-known/cobblr-service.json", base.origin)).catch(() => null);
+  const got = await connectedServiceFetch(new URL("/.well-known/cobblr-service.json", base.origin)).catch(() => null);
   const parsed = got?.ok ? parseServiceManifest(await got.json()) : null;
   if (!parsed?.ok) {
     res.status(400).json({ error: { code: "bad_manifest", message: parsed ? parsed.errors.map((e) => `${e.path}: ${e.message}`).join("; ") : "no manifest at that address" } });

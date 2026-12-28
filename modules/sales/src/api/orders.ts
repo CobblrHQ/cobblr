@@ -3,12 +3,15 @@ import { startOrderWork, undoStartedOrderWork } from "../start-order-work.js";
 // decrements the sold parts from inventory stock. customer_name is dual-written
 // from a linked customer's name so cross-module readers stay correct.
 
+import { handoverWhenClosing } from "../handover.js";
+import { creditWarningFor } from "../customer-relationship.js";
 import { isActionRefusal } from "@cobblr/platform-contract/action-refusal";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { fieldCurrency } from "@cobblr/platform-contract/money";
 import { orderTotal } from "../invoice.js";
-import { beforeTax, invoiceTaxRates, moneyOfOrders, orderMoney, recordReturn, undoReturn } from "../returns.js";
+import { whatWasSold } from "../owed.js";
+import { moneyOfOrders, orderMoney, recordReturn, undoReturn, invoiceTaxRates, beforeTax } from "../returns.js";
 import { recordPayment, syncPaid, undoPayment } from "../payments.js";
 import { heldByOthers, holdOrder, releaseHold, undoHold } from "../holds.js";
 import { accountingCsv, linesTheFileLeavesOut, MoneyFileRefused, summarise } from "../summary.js";
@@ -22,6 +25,7 @@ import { ORDER_SEARCH } from "../search-columns.js";
 import { instanceOf, sessionUser, tenantContext, tenantDb, type SalesOrderStatus } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { orderAvailability } from "../availability.js";
+import { statusRefusal } from "../on-hold.js";
 import { fulfilOrder } from "../fulfilment.js";
 import { nextOrderNumber, refuseTakenOrderNumber } from "../order-number.js";
 import { orderHappened, readHistory } from "../history.js";
@@ -174,13 +178,13 @@ ordersRouter.get(
       .offset(page.offset)
       .execute();
     // Each order's total, the same sum its own page shows, from one read of the page's lines.
-    const lines = rows.length ? await tenantDb(req).selectFrom("sales_order_items").select(["order_id", "qty", "unit_price", "metadata"]).where("order_id", "in", rows.map((r) => r.id)).execute() : [];
+    const lines = rows.length ? await tenantDb(req).selectFrom("sales_order_items").select(["order_id", "qty", "unit_price", "metadata", "description"]).orderBy("created_at").orderBy("id").where("order_id", "in", rows.map((r) => r.id)).execute() : [];
     const shop = await platform().money.currency(tenantContext(req).org.id);
     const money = await moneyOfOrders(tenantDb(req), rows, shop);
     const withTotals = rows.map((r) => {
       const sum = orderTotal(lines.filter((l) => l.order_id === r.id), fieldCurrency(r.metadata, "total", shop));
       const m = money.get(r.id)!;
-      return { ...r, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, currency: m.currency, net_total: m.net_total, refunded: m.refunded, refund_due: m.refund_due, owed: m.owed, kept: m.kept, impossible_lines: m.impossible_lines };
+      return { ...r, what: whatWasSold(lines.filter((l) => l.order_id === r.id)), total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, currency: m.currency, net_total: m.net_total, refunded: m.refunded, refund_due: m.refund_due, owed: m.owed, kept: m.kept, impossible_lines: m.impossible_lines };
     });
     res.json(pagedAnswer(withTotals, page));
   }),
@@ -283,7 +287,9 @@ ordersRouter.get(
     const parcels = await listParcels(db, order.id);
     const inParcels = await parcelledByLine(db, order.id);
     const parcelledItems = items.map((it) => ({ ...it, qty_in_parcels: inParcels.get(it.id) ?? 0 }));
-    res.json({ ...order, items: parcelledItems, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, work_orders, availability, returns, payments, money, parcels });
+    // Said on a quote before it is confirmed, not only after.
+    const credit_notice = order.status === "draft" ? await creditWarningFor(db, order.customer_id, shop, order.id) : null;
+    res.json({ ...order, credit_notice, items: parcelledItems, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, work_orders, availability, returns, payments, money, parcels });
   }),
 );
 
@@ -326,7 +332,8 @@ ordersRouter.post(
       return row;
     });
     await platform().events.emit("sales.order.created", { orgId: ctx.org.id, orderId: row.id });
-    res.status(201).json(row);
+    const credit_warning = row.status === "draft" ? null : await creditWarningFor(db, row.customer_id, await platform().money.currency(ctx.org.id));
+    res.status(201).json({ ...row, credit_warning });
   }),
 );
 
@@ -341,7 +348,7 @@ ordersRouter.patch(
     const ctx = tenantContext(req);
     const before = await db
       .selectFrom("sales_orders")
-      .select(["status", "auto_closed_at", "order_number"])
+      .select(["status", "auto_closed_at", "order_number", "shipped_at"])
       .where("id", "=", req.params.id!)
       .where("instance", "=", instanceOf(req))
       .executeTakeFirst();
@@ -360,6 +367,15 @@ ordersRouter.patch(
     // be a second way to ship: it would close an order whose parts never left
     // stock. While a tracked part is still owed, the way there is Fulfill.
     const SHIPPED: SalesOrderStatus[] = ["fulfilled", "shipped", "closed"];
+    // The status list is a door out too: what Fulfil and Ship refuse for a hold, it refuses.
+    const alreadyOut = parsed.data.status === "fulfilled" ? SHIPPED.includes(before.status) : before.status === "shipped" || before.status === "closed";
+    if (parsed.data.status && SHIPPED.includes(parsed.data.status) && !alreadyOut) {
+      const held = await statusRefusal(db, ctx.org.id, req.params.id!, parsed.data.status);
+      if (held) {
+        res.status(409).json({ error: { code: "on_hold", message: held } });
+        return;
+      }
+    }
     // Cancelling from the status list is the same cancel as the button: what
     // Fulfill took goes back, and a shipped order is asked whether it came
     // back. The rest of the patch, if any, is applied after.
@@ -424,6 +440,8 @@ ordersRouter.patch(
     }
     // Custom fields MERGE into the live row (withMetadataMerged, #3625).
     const patch: Record<string, unknown> = withMetadataMerged({ ...parsed.data, updated_at: new Date() } as Record<string, unknown>);
+    // Closing straight from ready is a hand-over too: the day it went is written, so the on-time report sees it.
+    if (parsed.data.status === "closed") patch.shipped_at = handoverWhenClosing;
     if (parsed.data.status && parsed.data.status !== before.status) {
       patch.auto_closed_at = null;
       if (before.auto_closed_at) patch.auto_close_undone = true;
@@ -457,7 +475,9 @@ ordersRouter.patch(
       return row;
     });
     for (const publish of afterCommit) await publish();
-    res.json(await db.selectFrom("sales_orders").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow());
+    const confirmed = before.status === "draft" && !!parsed.data.status && parsed.data.status !== "draft" && parsed.data.status !== "cancelled";
+    const credit_warning = confirmed ? await creditWarningFor(db, row.customer_id, await platform().money.currency(ctx.org.id)) : null;
+    res.json({ ...(await db.selectFrom("sales_orders").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow()), credit_warning });
   }),
 );
 
@@ -897,7 +917,7 @@ ordersRouter.post(
     const session = sessionUser(req);
     const order = await db
       .selectFrom("sales_orders")
-      .select(["id"])
+      .select(["id", "status", "customer_id"])
       .where("id", "=", req.params.id!)
       .where("instance", "=", instanceOf(req))
       .executeTakeFirst();
@@ -922,7 +942,8 @@ ordersRouter.post(
       decremented,
       complete: result.complete,
     });
-    res.json({ order: updated, decremented, complete: result.complete, parcel: result.parcel ?? null, ...(told ? { email: told.email, notice: told.notice } : {}) });
+    const credit_warning = order.status === "draft" ? await creditWarningFor(db, order.customer_id, await platform().money.currency(ctx.org.id)) : null;
+    res.json({ order: updated, credit_warning, decremented, complete: result.complete, parcel: result.parcel ?? null, ...(told ? { email: told.email, notice: told.notice } : {}) });
   }),
 );
 

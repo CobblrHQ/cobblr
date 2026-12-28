@@ -137,6 +137,10 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
   // "how fast do I go through this" to cold-start for a record the user only
   // reorganised.
   { table: "core_cadence_events", db: "tenant", kindCol: "entity_kind", idCol: "entity_id" },
+  // The instructions attached to the record, and the drawing revisions it was
+  // released against: both follow it, or a moved job would lose its paperwork.
+  { table: "knowledge_attachments", db: "tenant", kindCol: "target_kind", idCol: "target_id" },
+  { table: "knowledge_pins", db: "tenant", kindCol: "target_kind", idCol: "target_id" },
   // The signal debounce follows the record too: leaving it behind would let the
   // move re-announce "running low" for something the user just reorganised.
   { table: "core_cadence_signals", db: "tenant", kindCol: "entity_kind", idCol: "entity_id" },

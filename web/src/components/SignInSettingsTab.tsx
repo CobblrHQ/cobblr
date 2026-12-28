@@ -78,7 +78,7 @@ export function SignInSettingsTab() {
       refresh();
       toast.success(r.password_signin ? "Password sign-in is on." : "Password sign-in is off. People sign in through your provider.");
     },
-    onError: (e, v) => {
+    onError: (e) => {
       err(e, "Could not change password sign-in.");
     },
   });

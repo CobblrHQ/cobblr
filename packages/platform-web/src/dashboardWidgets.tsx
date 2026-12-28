@@ -216,7 +216,7 @@ export function DashboardTile({
   if (secondary && secondaryTo) {
     return (
       <div className={"relative " + box}>
-        <Link to={to} aria-label={label} className="absolute inset-0 rounded-lg" />
+        <Link to={to} title={label} aria-label={label} className="absolute inset-0 rounded-lg" />
         {facts}
         <Link to={secondaryTo} className={"relative z-10 -my-2 self-start max-w-full py-2 hover:underline " + under}>{secondary}</Link>
       </div>

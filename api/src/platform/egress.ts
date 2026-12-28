@@ -19,6 +19,7 @@
 // undici Agent (so a DNS rebind between our check and the connect can't land on a
 // private address). Mirrors the sandbox HOST_FETCH loop.
 
+import { AddressRefusedError } from "@cobblr/platform-contract/address-refused";
 import { lookup } from "node:dns/promises";
 import net from "node:net";
 import { pinnedRedirectingFetch, type PinnedFetchArgs } from "@cobblr/platform-net";
@@ -64,7 +65,7 @@ async function resolveAll(host: string): Promise<{ address: string; family: numb
   try {
     return await lookup(host, { all: true });
   } catch {
-    throw new Error(`egress: cannot resolve host ${host}`);
+    throw new AddressRefusedError(`egress: cannot resolve host ${host}`);
   }
 }
 
@@ -74,7 +75,7 @@ async function resolveAll(host: string): Promise<{ address: string; family: numb
 async function validateEgressHop(orgId: string, url: URL): Promise<{ address: string; family: number }> {
   const host = url.hostname.replace(/^\[|\]$/g, "");
   const addrs = await resolveAll(host);
-  if (addrs.length === 0) throw new Error(`egress: cannot resolve host ${host}`);
+  if (addrs.length === 0) throw new AddressRefusedError(`egress: cannot resolve host ${host}`);
   const strict = isStrict();
   for (const { address } of addrs) {
     let allowed = false;
@@ -87,7 +88,7 @@ async function validateEgressHop(orgId: string, url: URL): Promise<{ address: st
       }
     }
     const reason = egressBlockReason(address, { strict, allowed });
-    if (reason) throw new Error(`egress: ${reason}`);
+    if (reason) throw new AddressRefusedError(`egress: ${reason}`);
   }
   return addrs[0]!;
 }

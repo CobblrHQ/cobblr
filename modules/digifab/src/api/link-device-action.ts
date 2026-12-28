@@ -5,15 +5,13 @@
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../db.js";
-import type { RemoteDevice } from "../drivers/types.js";
+import { deviceSerial, type RemoteDevice } from "../drivers/types.js";
 import { availableDriverKeys } from "../drivers/registry.js";
 import { findMachine } from "../farm-records.js";
 import { linkFarmDevice } from "../farm-connect.js";
 import { buildDriver } from "./connections.js";
 import { saveDeviceLink } from "./links.js";
 import { withTimeout } from "./fleet-device-cache.js";
-
-const serialOf = (d: RemoteDevice) => (typeof d.raw?.serial === "string" ? d.raw.serial : typeof d.raw?.dev_id === "string" ? d.raw.dev_id : "");
 
 /** The devices a connection lists now, or the sentence for why it cannot say. */
 export async function devicesOf(db: Kysely<DigifabDB>, orgId: string, connectionId: string): Promise<{ ok: true; devices: RemoteDevice[] } | { ok: false; message: string }> {
@@ -37,7 +35,7 @@ export function registerLinkDeviceAction(): void {
         connections: async () => (await platform().devices.connections().list(ctx.orgId)).filter((c) => driveable.has(c.type) && c.enabled !== false).map((c) => ({ id: c.id, label: c.label })),
         devices: async (id) => {
           const seen = await devicesOf(db, ctx.orgId, id);
-          return seen.ok ? { ok: true, devices: seen.devices.map((d) => ({ id: d.id, name: d.name, serial: serialOf(d) })) } : seen;
+          return seen.ok ? { ok: true, devices: seen.devices.map((d) => ({ id: d.id, name: d.name, serial: deviceSerial(d) ?? "" })) } : seen;
         },
         links: () => db.selectFrom("digifab_device_links").select(["connection_id", "remote_device_id", "machine_id"]).execute(),
         save: async (l) => {

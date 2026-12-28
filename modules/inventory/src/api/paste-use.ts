@@ -4,6 +4,7 @@ import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { InventoryDB } from "../db.js";
 import { pasteReadiness, changePasteStorage } from "../paste-lifecycle.js";
 import { recordConsumption } from "./stock-ledger.js";
+import { takeFreeStock } from "./on-hold.js";
 import { stockMoved } from "./stock-moved.js";
 const Use = z.object({ partId: z.string().uuid(), amount_ml: z.number().finite().positive().max(1_000_000), sourceId: z.string().trim().min(1).max(200), lot: z.string().trim().min(1).max(160), revision: z.number().int().nonnegative() });
 export function registerPasteUseActions() {
@@ -29,6 +30,7 @@ export function registerPasteUseActions() {
    if (stored.revision !== p.revision) throw new ActionRefusal("This paste's handling changed. Reload its application before use.");
    const reserved = await trx.selectFrom("inventory_allocations").select(sql<string>`coalesce(sum(qty), 0)`.as("qty")).where("part_id", "=", row.id).where("status", "=", "reserved").executeTakeFirst();
    if (Number(row.qty) - Number(reserved?.qty ?? 0) < p.amount_ml) throw new ActionRefusal("This jar has too little unreserved paste for the application.");
+   await takeFreeStock(trx, ctx.orgId, row, p.amount_ml);
    if (!stored.state.opened_at) await trx.updateTable("inventory_paste_storage").set({ state: changePasteStorage(stored.state, "open", new Date()), revision: stored.revision + 1, updated_at: new Date() }).where("part_id", "=", row.id).execute();
    await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty - ${p.amount_ml}::numeric`, updated_at: new Date() }).where("id", "=", row.id).execute();
    await recordConsumption(trx, { partId: row.id, delta: -p.amount_ml, sourceKind: "assembly-paste", sourceId: p.sourceId, reason, byUser: ctx.userId });

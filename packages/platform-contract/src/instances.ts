@@ -52,7 +52,8 @@ export interface InstanceMoverContract {
    *  `tenants.getDb()` here would run the update on a different connection,
    *  outside the transaction, so a later failure would roll back the reference
    *  rewrites while leaving the records moved. */
-  move(orgId: string, ids: string[], from: string, to: string, db: unknown): Promise<string[]>;
+  move(orgId: string, ids: string[], from: string, to: string, db: unknown, expectedUpdatedAt?: string): Promise<string[]>;
+  versionFor?(orgId: string, id: string): Promise<string | null>;
   /** The entity kind a record answers to in a given instance. Only the module
    *  knows its own default-instance rule (inventory's default is
    *  `inventory:part`; every named instance is `<instance>:item`). */

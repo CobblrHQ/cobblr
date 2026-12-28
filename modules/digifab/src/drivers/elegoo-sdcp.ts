@@ -285,8 +285,7 @@ export class ElegooSdcpDriver implements MachineDriver {
       form.append("File", new Blob([chunk.buffer.slice(chunk.byteOffset, chunk.byteOffset + chunk.byteLength) as ArrayBuffer]), filename);
       const res = await machineFetch(`http://${this.host}:${WS_PORT}/uploadFile/upload`, { method: "POST", body: form, signal: uploadSignal() });
       if (!res.ok) {
-        const detail = await res.text().catch(() => "");
-        throw new Error(`SDCP upload failed at offset ${offset}: HTTP ${res.status} ${detail.slice(0, 200)}`);
+        throw new Error(`SDCP upload failed at offset ${offset}: HTTP ${res.status}. Check its connection in Connections.`);
       }
     }
     return { fileId: filename, filename };

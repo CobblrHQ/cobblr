@@ -5,6 +5,7 @@ import type { InventoryDB } from "../db.js";
 import { checkKitOutput, checkKitReservation, groupKitLines, kitFingerprint } from "../kit-reservation.js";
 import { storageView } from "./storage.js";
 import { recordConsumption } from "./stock-ledger.js";
+import { holdRefusal, keepHeldLots, blocksOnUsedStock } from "./on-hold.js";
 import { stockMoved } from "./stock-moved.js";
 const Request = z.object({
   target_kind: z.string().regex(KindRefRegex), target_id: z.string().uuid(), operation: z.enum(["reserve", "check", "release", "consume"]),
@@ -79,6 +80,12 @@ export function registerKitActions() {
       }
       let problem: string | null = null;
       try { checkKitReservation(wanted, stock); } catch (e) { problem = e instanceof Error ? e.message : "Check the kit stock."; }
+      // Held stock is no kit: refused at Reserve and at Consume, and said on the check. Parts a machine
+      // has already placed are recorded all the same, as with the moisture warning.
+      if (!(p.operation === "consume" && p.confirmed_placed)) for (const line of wanted) {
+        const held = problem ? undefined : parts.find(part => part.id === line.part_id);
+        if (held) problem = await holdRefusal(trx, ctx.orgId, held, line.qty);
+      }
       const statuses = new Set(old.map(r => r.status));
       if (old.length && (statuses.size !== 1 || !statuses.has("reserved"))) {
         if (p.operation === "check") return { changed: false, ready: false, reason: "This kit has already been consumed or released.", lines: old, stock };
@@ -95,6 +102,9 @@ export function registerKitActions() {
       }
       for (const row of old) {
         if (p.operation === "consume") {
+          // Read again: two lines of one kit can draw on the same record.
+          const before = await trx.selectFrom("inventory_parts").select(["id", "name", "qty", "metadata"]).where("id", "=", row.part_id).executeTakeFirst();
+          if (before) await keepHeldLots(trx, before, await blocksOnUsedStock(trx, ctx.orgId, row.part_id), Number(row.qty));
           await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty - ${row.qty}::numeric`, updated_at: new Date() }).where("id", "=", row.part_id).execute();
           await recordConsumption(trx, { partId: row.part_id, delta: -Number(row.qty), reason: stock.find(s => s.id === row.part_id)?.moisture_problem ? "Assembly placement, moisture warning after Start" : "Assembly placement", sourceKind: "allocation", sourceId: row.id });
         }

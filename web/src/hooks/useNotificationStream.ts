@@ -1,3 +1,4 @@
+import { useImpersonation } from "../lib/impersonation";
 // Your notifications, live: a stream the server writes to the moment one
 // arrives or one is read, deleted or cleared in another tab. Every
 // notification query refreshes on it (the bell's count and open list, the
@@ -50,6 +51,8 @@ function open(): () => void {
 
 /** Returns whether the stream is up (so a caller can relax its poll). */
 export function useNotificationStream(enabled = true): boolean {
+  const imp = useImpersonation();
+  enabled = enabled && !imp;
   const qc = useQueryClient();
   const [live, setLive] = useState(false);
   useEffect(() => {

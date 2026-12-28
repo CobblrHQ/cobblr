@@ -1,3 +1,4 @@
+import { ConnectedServiceError, connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Connections of kind `service`: an external service that does work, connected
 // once on Your account -> Connections (docs/design-decisions/services.md §6).
 //
@@ -24,7 +25,7 @@ import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EdgeOffline, EdgeTimeout, platform, type AiConnectionTest, type EdgeFetchInit, type ConnectionProviderDef, type ConnectionTestContext, type PreparedConnection } from "@cobblr/platform-contract";
+import { EdgeOffline, EdgeTimeout, EdgeUnsupported, platform, type AiConnectionTest, type EdgeFetchInit, type ConnectionProviderDef, type ConnectionTestContext, type PreparedConnection } from "@cobblr/platform-contract";
 import { SERVICE_KIND } from "@cobblr/platform-contract/connection-capability";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { edgeChannelKey, edgeRouteKey, edgeTransit } from "@cobblr/platform-contract/edge-channel";
@@ -184,12 +185,12 @@ export async function serviceFetch(
         })
       : // A person's own URL, so the SSRF guard applies. A personal connection
         // has no workspace to widen the policy for, so it reads the instance's.
-        await guardedFetch("", `${route.baseUrl}${req.path}`, {
+        await connectedServiceFetch(`${route.baseUrl}${req.path}`, {
           method: req.method,
           headers,
           ...(payload !== undefined ? { body: payload } : {}),
           signal: AbortSignal.timeout(timeoutMs),
-        });
+        }, (url, init) => guardedFetch("", url, init));
   } finally {
     if (staged) await rm(staged.dir, { recursive: true, force: true }).catch(() => undefined);
   }
@@ -211,15 +212,12 @@ function tryJson(text: string): unknown {
 
 /** Why a hop never answered, in a sentence a person can act on. */
 function unreachable(route: ServiceRoute, err: unknown): string {
-  const msg = (err as Error)?.message ?? String(err);
+  if (err instanceof ConnectedServiceError) return err.message;
+  if (err instanceof EdgeOffline || err instanceof EdgeTimeout || err instanceof EdgeUnsupported) return err.message;
   if (edgeTransit(route.transit).viaBridge) {
-    // EdgeOffline's message already names the bridge and what to do about it.
-    if (err instanceof EdgeOffline) return `${msg} The service on your network is reached through it.`;
-    if (err instanceof EdgeTimeout) return "Your bridge is connected, but the service on your network did not answer it in time.";
-    return `The service could not be reached through your bridge: ${msg}`;
+    return "The service could not be reached through your bridge. Check this connection in Connections.";
   }
-  if (/egress:/.test(msg)) return `This server does not reach that address (${msg.replace(/^egress:\s*/, "")}). A service on your own network is reached through your bridge.`;
-  return `The service did not answer at ${route.baseUrl}: ${msg}`;
+  return "The service did not answer. Check this connection in Connections.";
 }
 
 export type ManifestRead =
@@ -236,7 +234,7 @@ export async function readManifest(route: ServiceRoute): Promise<ManifestRead> {
     return { ok: false, status: 502, code: "service_unreachable", message: unreachable(route, err) };
   }
   if (hop.status === 404) {
-    return { ok: false, status: 400, code: "no_manifest", message: `There is no service at ${route.baseUrl}: it has no ${SERVICE_MANIFEST_PATH}. Check the address, including any path in front of it.` };
+    return { ok: false, status: 400, code: "no_manifest", message: `This connection has no ${SERVICE_MANIFEST_PATH}. Check its address, including any path in front of it.` };
   }
   if (hop.status >= 400) return { ok: false, status: 502, code: "service_error", message: `The service answered ${hop.status} for its manifest.` };
   if (hop.bytes.length > MANIFEST_MAX_BYTES) return { ok: false, status: 400, code: "invalid_manifest", message: "The service's manifest is too large to be one." };

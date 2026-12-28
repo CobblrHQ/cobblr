@@ -14,7 +14,8 @@ import { platform } from "@cobblr/platform-contract";
 import { tenantContext, tenantDb, sessionUser, type CoreMaintenanceDB } from "../db.js";
 import type { Kysely, Selectable } from "kysely";
 import { asyncHandler, badBody } from "./util.js";
-import { counterDefs, dueOf, ensureOccurrence, readCounter, recordDate, renewalState, writeExpiry, rollForward, type ScheduleRow } from "../schedules-store.js";
+import { fitnessOf, lastResults, type LastResult } from "../fit-for-use.js";
+import { serviceTimeZone, counterDefs, dueOf, ensureOccurrence, readCounter, recordDate, renewalState, writeExpiry, rollForward, resultValues, type ScheduleRow } from "../schedules-store.js";
 import { INTERVAL_UNITS, describeRule, hasCalendar, hasCounter, nextRenewalExpiry, nextReminderAt, cancelBy } from "../schedule.js";
 import { sql } from "kysely";
 import { pagedAnswer, readListPage, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
@@ -60,6 +61,8 @@ const Rule = {
   counter_every: z.number().positive().max(10_000_000).nullable().optional(),
   /** When it was last done, if before today: the first due date counts from it. */
   last_done_at: z.string().nullable().optional().refine(doneAtReads, { message: "Give the day it was last done: a real day, not in the future." }),
+  /** The record must not be used while this is undone, failed or overdue. */
+  required_for_use: z.boolean().optional(),
 };
 
 const ScheduleCreate = z
@@ -82,6 +85,7 @@ export const ScheduleUpdateBody = z.object({
   counter_field: Rule.counter_field,
   counter_every: Rule.counter_every,
   last_done_at: Rule.last_done_at,
+  required_for_use: Rule.required_for_use,
   /** The reading the last service was at. Given, it stands instead of the
    *  counter's reading now: a counter change's Undo puts it back with it. */
   last_done_counter: z.number().min(0).max(1e12).nullable().optional(),
@@ -111,14 +115,14 @@ export async function presentEach(orgId: string, rows: readonly ScheduleRow[], t
       if (t.schedule_id && !latestTerms.has(t.schedule_id)) latestTerms.set(t.schedule_id, { id: t.id, term_start: t.term_start, term_end: t.term_end, cost_cents: t.cost_cents, currency: t.currency, quantity: t.quantity });
     }
   }
-  const problems = await schedulesNeedingAttention(orgId, rows);
-  return platform().db.fanOut(orgId, rows, (s) => present(orgId, s, timeZone, { occurrence: occurrences.get(s.id), preferences, latestTerm: latestTerms.get(s.id), needsAttention: problems.get(s.id)?.why ?? null }));
+  const [problems, results] = [await schedulesNeedingAttention(orgId, rows), await lastResults(db, rows.filter((s) => s.required_for_use).map((s) => s.id))];
+  return platform().db.fanOut(orgId, rows, (s) => present(orgId, s, timeZone, { occurrence: occurrences.get(s.id), preferences, latestTerm: latestTerms.get(s.id), lastResult: results.get(s.id), needsAttention: problems.get(s.id)?.why ?? null }));
 }
 
 type Occurrence = { id: string; last_notified_at: Date | null; nag_snoozed_until: Date | null; nag_stopped_at: Date | null };
 type LatestTerm = { id: string; term_start: Date | string | null; term_end: Date | string | null; cost_cents: number | null; currency: string | null; quantity: number | string | null };
 /** What presentEach read for the whole page; a single present reads its own. */
-type PageReads = { occurrence?: Occurrence; preferences?: Selectable<CoreMaintenanceDB["core_maintenance_preferences"]>; latestTerm?: LatestTerm; needsAttention: string | null };
+type PageReads = { occurrence?: Occurrence; preferences?: Selectable<CoreMaintenanceDB["core_maintenance_preferences"]>; latestTerm?: LatestTerm; lastResult?: LastResult; needsAttention: string | null };
 
 /** A schedule as a record page shows it: the rule in words and where it stands. */
 export async function present(orgId: string, s: ScheduleRow, timeZone?: string | null, page?: PageReads) {
@@ -132,6 +136,7 @@ export async function present(orgId: string, s: ScheduleRow, timeZone?: string |
   const latestTerm = page ? page.latestTerm : s.anchor ? await db.selectFrom("core_maintenance_entries").select(["id", "term_start", "term_end", "cost_cents", "currency", "quantity"]).where("schedule_id", "=", s.id).where("is_term", "=", true).orderBy(sql`term_end desc nulls last`).orderBy("performed_at", "desc").orderBy("id").executeTakeFirst() : undefined;
   const nextReminder = !s.ended_at && due.next_due_at ? nextReminderAt(due.next_due_at, s.remind, occurrence?.last_notified_at ?? null, new Date(), { ...occurrence, overdue_every: s.overdue_every ?? preferences?.overdue_every ?? "week" }) : null;
   const record = s.renewal_fields ? await platform().entities.lookup(orgId, `${s.entity_module}:${s.entity_type}`, s.entity_id) : null;
+  const lastResult = page ? page.lastResult : s.required_for_use ? (await lastResults(db, [s.id])).get(s.id) : undefined;
   const visible = { ...record?.fields, ...(record?.fields.metadata as Record<string, unknown> | undefined) };
   const workspaceCurrency = await platform().money.currency(orgId);
   const needsAttention = page ? page.needsAttention : (await schedulesNeedingAttention(orgId, [s])).get(s.id)?.why ?? null;
@@ -148,6 +153,7 @@ export async function present(orgId: string, s: ScheduleRow, timeZone?: string |
     next_reminder_at: nextReminder,
     needs_attention: needsAttention,
     occurrence: occurrence ?? null,
+    fit: s.required_for_use ? fitnessOf(s, due, lastResult, timeZone || await serviceTimeZone(orgId)) : null,
     counter_every: s.counter_every == null ? null : Number(s.counter_every),
     last_done_counter: s.last_done_counter == null ? null : Number(s.last_done_counter),
     anchor: state.anchor,
@@ -220,6 +226,7 @@ export async function createSchedule(
       counter_every: d.counter_field && d.counter_every ? d.counter_every : null,
       last_done_at: when(d.last_done_at),
       last_done_counter: reading,
+      required_for_use: d.required_for_use ?? false,
     })
     .returningAll()
     .executeTakeFirstOrThrow();
@@ -378,11 +385,16 @@ schedulesRouter.patch(
 /** Remove a schedule: its open occurrence goes with it, the history it rolled
  *  stays. The one way, for the record's page and the assistant alike.
  *  Returns the removed schedule's name, or null when there was none. */
-export async function removeSchedule(db: Kysely<CoreMaintenanceDB>, id: string): Promise<{ name: string } | null> {
-  const row = await db.deleteFrom("core_maintenance_schedules").where("id", "=", id).returning(["id", "name"]).executeTakeFirst();
-  if (!row) return null;
-  await db.deleteFrom("core_maintenance_entries").where("schedule_id", "=", id).where("performed_at", "is", null).execute();
-  return { name: row.name };
+export async function removeSchedule(db: Kysely<CoreMaintenanceDB>, orgId: string, userId: string | null, id: string): Promise<{ name: string } | null> {
+  return platform().activity.transaction(orgId, db, async (t, log) => {
+    const trx = t as Kysely<CoreMaintenanceDB>;
+    const row = await trx.deleteFrom("core_maintenance_schedules").where("id", "=", id).returning(["id", "name", "entity_module", "entity_type", "entity_id", "required_for_use"]).executeTakeFirst();
+    if (!row) return null;
+    await trx.deleteFrom("core_maintenance_entries").where("schedule_id", "=", id).where("performed_at", "is", null).execute();
+    // Its record may be used without it from now on, so History says who took it off.
+    if (row.required_for_use) await log({ orgId, userId, action: "schedule_deleted", ref: { module: "core-maintenance", entityType: "schedule", entityId: id }, diff: { name: row.name, subject: { kind: `${row.entity_module}:${row.entity_type}`, id: row.entity_id } } });
+    return { name: row.name };
+  });
 }
 
 // AI-ACTION: core-maintenance:remove-schedule
@@ -390,7 +402,7 @@ schedulesRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
     if (!(await requireCapability(req, res, "core-maintenance:remove-schedule"))) return;
-    const removed = await removeSchedule(tenantDb(req), String(req.params.id ?? ""));
+    const removed = await removeSchedule(tenantDb(req), tenantContext(req).org.id, sessionUser(req).id, String(req.params.id ?? ""));
     if (!removed) {
       res.status(404).json({ error: { code: "not_found", message: "schedule not found" } });
       return;
@@ -417,6 +429,7 @@ export async function updateSchedule(db: Kysely<CoreMaintenanceDB>, orgId: strin
       expiry_field: d.expiry_field !== undefined ? d.expiry_field : before.expiry_field,
       current_expiry: d.current_expiry !== undefined ? when(d.current_expiry ? d.current_expiry + "T12:00:00Z" : null) : before.current_expiry,
       name: d.name ?? before.name,
+      required_for_use: d.required_for_use ?? before.required_for_use,
       every_n: d.every_n !== undefined ? d.every_n : before.every_n,
       every_unit: (d.every_unit !== undefined ? d.every_unit : before.every_unit) as ScheduleRow["every_unit"],
       counter_field: d.counter_field !== undefined ? d.counter_field : before.counter_field,
@@ -493,6 +506,8 @@ export async function renewSchedule(db: Kysely<CoreMaintenanceDB>, orgId: string
       entity_module: current.entity_module, entity_type: current.entity_type, entity_id: current.entity_id,
       name: current.name, schedule_id: current.id, performed_at: d.performed_at ? new Date(d.performed_at) : new Date(),
       ...term, performed_by: userId, notes: d.notes ?? null,
+      // A renewed certificate is the pass a required one asks for.
+      ...(current.required_for_use ? resultValues("passed") : {}),
       scheduled_at: state.current_expiry,
     } as never).returningAll().executeTakeFirstOrThrow();
     const occurrence = await tx.selectFrom("core_maintenance_entries").select(["nag_stopped_at", "nag_snoozed_until", "last_notified_at"]).where("schedule_id", "=", current.id).where("performed_at", "is", null).executeTakeFirst();

@@ -12,6 +12,14 @@
     "why": "A print file is uploaded to and deleted from the library by its own routes; the kind exists so a project task can link to the file it prints."
   },
   {
+    "key": "builds:item-revision",
+    "why": "A revision of a part, drafted inside its change order or when the part goes under revision control, and logged there; the change is the record the person made (change_created)."
+  },
+  {
+    "key": "knowledge:revision",
+    "why": "A revision of a controlled document, drafted by its own action (knowledge:start-revision) and logged on the document (revision_started); the document is the record the person made (entry_created)."
+  },
+  {
     "key": "purchases:order_item",
     "why": "A line inside a purchase order, made and removed as part of editing the order; the order is the record (order_created) and its lines travel with it."
   },

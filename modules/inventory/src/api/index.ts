@@ -121,6 +121,9 @@ platform().instances.registerItemCounter("inventory", async (orgId, instance) =>
 // are the same table. The platform handles everything that referenced the old
 // kind (see api/src/platform/instance-move.ts) and hands us its transaction, so
 // this update must go through `db` rather than a fresh handle.
+// Use of a tool or a roll is written beside the part, so a part's version is both.
+const PART_VERSION = sql`(updated_at::text || '#' || coalesce((select s.revision::text from inventory_stock s where s.part_id = inventory_parts.id), ''))`;
+
 platform().instances.registerMover("inventory", {
   kindFor: (instance) => (instance === "inventory" ? "inventory:part" : `${instance}:item`),
   async metadataFor(orgId, ids) {
@@ -137,7 +140,12 @@ platform().instances.registerMover("inventory", {
     `.execute(db);
     return r.rows.map((x) => x.instance);
   },
-  async move(_orgId, ids, from, to, db) {
+  async versionFor(orgId, id) {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
+    const r = await sql<{ version: string }>`select ${PART_VERSION} as version from inventory_parts where id::text = ${id}`.execute(db);
+    return r.rows[0]?.version ?? null;
+  },
+  async move(_orgId, ids, from, to, db, expectedUpdatedAt) {
     const trx = db as Kysely<unknown>;
     // `in (from, to)` rather than `= from`, so this is IDEMPOTENT. If the
     // platform's second (meta) transaction failed after this one committed,
@@ -149,6 +157,7 @@ platform().instances.registerMover("inventory", {
              updated_at = case when instance = ${to} then updated_at else now() end
        where instance in (${from}, ${to})
          and id::text in (${sql.join(ids.map((i) => sql`${i}`))})
+         and (${expectedUpdatedAt ?? null}::text is null or ${PART_VERSION} = ${expectedUpdatedAt ?? null})
        returning id
     `.execute(trx);
     return r.rows.map((x) => x.id);

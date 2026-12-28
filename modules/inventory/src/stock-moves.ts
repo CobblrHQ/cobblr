@@ -13,3 +13,13 @@ export const STOCK_MOVES: readonly string[] = [
   "inventory:consume-stock",
   "inventory:adjust-stock",
 ];
+
+/** Those that only ever take stock out: off, with the hold's own words, on a
+ *  record that is wholly on hold. */
+export const ISSUES_STOCK: ReadonlySet<string> = new Set([
+  "inventory:use-one",
+  "inventory:use-up",
+  "inventory:split-lot",
+  "inventory:consume-with-loss",
+  "inventory:consume-stock",
+]);

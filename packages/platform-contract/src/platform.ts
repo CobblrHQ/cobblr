@@ -5,6 +5,7 @@ import type { PlatformAddresses } from "@cobblr/platform-contract/overdue-and-ad
 import type { PlatformAppSources } from "@cobblr/platform-contract/app-sources";
 import type { PlatformAi } from "@cobblr/platform-contract/ai";
 import type { PlatformAuth, PlatformQueue } from "@cobblr/platform-contract/queue-and-auth";
+import type { PlatformBlocks } from "@cobblr/platform-contract/blocks";
 import type { PlatformCalendar } from "@cobblr/platform-contract/calendar";
 import type { PlatformCatalogs, PlatformCategoryAxis, PlatformFields, PlatformPairings, PlatformTags } from "@cobblr/platform-contract/fields-tags-catalogs";
 import type { PlatformConnections, PlatformEgress, PlatformSharedCache } from "@cobblr/platform-contract/connections";
@@ -59,6 +60,8 @@ export interface Platform {
   health: PlatformHealth;
   recurrence: PlatformRecurrence;
   calendar: PlatformCalendar;
+  /** What stops a record: a hold, asked before stock leaves, a step starts or goods ship (blocks.ts). */
+  blocks: PlatformBlocks;
   /** Printed forms a shop can lay out (print-form.ts). */
   printForms: PlatformPrintForms;
   addresses: PlatformAddresses;

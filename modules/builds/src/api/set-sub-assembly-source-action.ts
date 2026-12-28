@@ -3,6 +3,7 @@
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "../db.js";
+import { meantByName, refuseIfLocked } from "../revisions.js";
 
 type Args = { build?: unknown; sub_assembly?: unknown; use_stock?: unknown };
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -14,6 +15,8 @@ async function findBuild(db: Kysely<BuildsDB>, said: string, among?: string[]): 
   const rows = await q.execute();
   const hit = rows.filter((r) => r.id === said || r.name.toLowerCase() === said.toLowerCase());
   if (hit.length === 1) return hit[0]!;
+  const meant = await meantByName(db, hit);
+  if (meant) return meant;
   if (hit.length > 1) return `More than one build is called ${said}.`;
   const names = rows.map((r) => r.name).slice(0, 8);
   return among
@@ -29,6 +32,7 @@ export async function setSubAssemblySource(db: Kysely<BuildsDB>, args: Args): Pr
   const lines = await db.selectFrom("builds_components").select(["sub_assembly_build_id"]).where("build_id", "=", build.id).where("sub_assembly_build_id", "is not", null).execute();
   const sub = await findBuild(db, text(args.sub_assembly), lines.map((l) => l.sub_assembly_build_id!));
   if (typeof sub === "string") return { ok: false, error: sub };
+  await refuseIfLocked(db, build.id);
   await db.updateTable("builds_components").set({ use_stock: useStock }).where("build_id", "=", build.id).where("sub_assembly_build_id", "=", sub.id).execute();
   return { ok: true, summary: useStock ? `${build.name} now takes ${sub.name} from stock before making more.` : `${build.name} now always makes ${sub.name} from its parts.` };
 }

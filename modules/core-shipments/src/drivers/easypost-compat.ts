@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // easypost-compat — ANY server speaking EasyPost's tracker wire format.
 //
 // The same shape as core-ai's `openai-compat`, and for the same reason: the
@@ -229,11 +230,11 @@ export const easypostCompatDriver: CarrierDriver = {
           // service on its own LAN is the normal case, not an attack
           // (docs/architecture/platform-spec.md §14.1).
           cfg.userSupplied
-          ? await platform().egress.guardedFetch(route.orgId ?? "", `${base}${path}`, {
+          ? await connectedServiceFetch(`${base}${path}`, {
               headers,
               signal: AbortSignal.timeout(TIMEOUT_MS),
-            })
-          : await fetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
+            }, (url, options) => platform().egress.guardedFetch(route.orgId ?? "", url, options))
+          : await connectedServiceFetch(`${base}${path}`, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) });
     } catch (err) {
       // A bridge on a laptop is allowed to be off. Retryable, never a state.
       throw new CarrierError(`tracking API did not answer: ${(err as Error).message}`, true);

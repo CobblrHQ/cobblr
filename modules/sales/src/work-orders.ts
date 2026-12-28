@@ -3,7 +3,7 @@
 // back how many each has made. Both through builds' actions, never its tables;
 // in a workspace without builds, nothing here appears (the action is unknown).
 
-import { platform } from "@cobblr/platform-contract";
+import { ActionRefusal, platform } from "@cobblr/platform-contract";
 
 export interface WorkOrderView {
   id: string;
@@ -31,11 +31,15 @@ function ctxFor(orgId: string, userId: string | null) {
 }
 
 /** The work orders made for an order; empty when builds is not here. */
-export async function workOrdersFor(orgId: string, orderId: string): Promise<WorkOrderView[]> {
-  const r = (await platform()
-    .actions.invoke("builds:work-orders-for", { ...ctxFor(orgId, null), args: { source_kind: "sales:order", source_id: orderId } })
-    .catch(() => null)) as { ok?: boolean; items?: WorkOrderView[] } | null;
-  return r?.ok && Array.isArray(r.items) ? r.items : [];
+export const workOrdersFor = (orgId: string, orderId: string): Promise<WorkOrderView[]> => readWorkOrders(orgId, orderId).catch(() => []);
+
+/** The same, for a caller that acts on the answer: builds being off is none,
+ *  builds failing to answer throws. */
+export async function readWorkOrders(orgId: string, orderId: string): Promise<WorkOrderView[]> {
+  const r = (await platform().actions.invoke("builds:work-orders-for", { ...ctxFor(orgId, null), args: { source_kind: "sales:order", source_id: orderId } })) as { ok?: boolean; code?: string; items?: WorkOrderView[] } | null;
+  if (r?.ok && Array.isArray(r.items)) return r.items;
+  if (r?.code === "module_not_enabled") return [];
+  throw new ActionRefusal("The jobs making this order could not be read. Try again.");
 }
 
 export type MakeResult =

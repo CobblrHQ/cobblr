@@ -1,3 +1,4 @@
+import { mayCorrectMove } from "./assistant-correction.js";
 // Would this action run for this person? The one answer every door gives
 // (#7922): the invoke route asks it before it runs anything, and the actions
 // list (a record's bar, Cobb, MCP's list_actions) offers only what it allows.
@@ -121,7 +122,8 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
   // undone" (it IS the undo), never past an effect that always needs a person.
   if (asker.aiDoor) {
     const safety = await once(asker, `safety:${actionId}`, () => actionSafety(actionId));
-    const refused = opts.ownUndo && !effectNeedsAPerson(safety?.effect) ? null : actionRefusal(safety);
+    const correction = actionId === "platform:move-records" && !effectNeedsAPerson(safety?.effect) && await mayCorrectMove(asker, args);
+    const refused = correction ? null : opts.ownUndo && !effectNeedsAPerson(safety?.effect) ? null : actionRefusal(safety);
     // The one opening: an action whose manifest says the owner may let a
     // connection start it, for a connection the owner switched on. Anything
     // else that needs a person stays refused, with the switch on or off. The

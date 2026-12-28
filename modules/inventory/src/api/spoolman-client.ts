@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // The one way Cobblr talks to a Spoolman server. Every read and write goes
 // through spoolmanRequest, so another way of carrying the call (a bridge for a
 // hosted Cobblr) has one place to plug into. It goes through the workspace's
@@ -48,10 +49,10 @@ export async function spoolmanRequest(
   const headers: Record<string, string> = {};
   if (conn.apiKey) headers["Authorization"] = `Bearer ${conn.apiKey}`;
   if (init) headers["content-type"] = "application/json";
-  const res = await platform().egress.guardedFetch(orgId, url, {
+  const res = await connectedServiceFetch(url, {
     ...(init ? { method: init.method, body: JSON.stringify(init.body) } : {}),
     headers,
     signal: AbortSignal.timeout(SPOOLMAN_TIMEOUT_MS),
-  });
+  }, (url, options) => platform().egress.guardedFetch(orgId, url, options));
   return { ok: res.ok, status: res.status, text: await readBounded(res) };
 }

@@ -1,3 +1,4 @@
+import { connectedServiceFetch, redactConnectionReply } from "@cobblr/platform-contract/connected-service-fetch";
 // A workspace's own text messages (#6070, slice 3c): the Twilio account the
 // workspace brought, the one way an automation texts someone outside it.
 //
@@ -106,17 +107,19 @@ export async function sendTextFromWorkspace(orgId: string, m: { to: string; text
     return { ok: true, status: "skipped", sid: null };
   }
   try {
-    const res = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.account_sid)}/Messages.json`, {
+    const at = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(cfg.account_sid)}/Messages.json`;
+    const headers = {
+      Authorization: `Basic ${Buffer.from(`${cfg.account_sid}:${cfg.auth_token}`).toString("base64")}`,
+      "Content-Type": "application/x-www-form-urlencoded",
+    };
+    const res = await connectedServiceFetch(at, {
       method: "POST",
-      headers: {
-        Authorization: `Basic ${Buffer.from(`${cfg.account_sid}:${cfg.auth_token}`).toString("base64")}`,
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
+      headers,
       body: new URLSearchParams({ From: cfg.from_number, To: to, Body: m.text.slice(0, 1600) }).toString(),
       signal: AbortSignal.timeout(10_000),
     });
     const body = (await res.json().catch(() => ({}))) as { sid?: string; message?: string };
-    if (!res.ok) return { ok: false, reason: "failed", message: `Twilio said ${res.status}: ${(body.message ?? "no reason given").slice(0, 200)}` };
+    if (!res.ok) return { ok: false, reason: "failed", message: `Twilio said ${res.status}: ${redactConnectionReply(body.message ?? "no reason given", at, headers, [cfg.auth_token]).slice(0, 200)}` };
     return { ok: true, status: "sent", sid: body.sid ?? null };
   } catch (e) {
     return { ok: false, reason: "failed", message: `The text did not send: ${(e as Error).message.slice(0, 200)}` };

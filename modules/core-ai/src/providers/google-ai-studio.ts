@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Google AI Studio — the free tier worth recommending to someone who has no AI
 // subscription and no wish to acquire one.
 //
@@ -116,7 +117,7 @@ async function refreshPinned(credentials: Record<string, unknown>): Promise<void
   if (Date.now() - pinnedAt < PINNED_REFRESH_MS) return;
   pinnedRead ??= (async () => {
     try {
-      const res = await fetch(`${GOOGLE_AI_STUDIO_BASE}/models`, { headers: authHeadersFor(credentials), signal: AbortSignal.timeout(5_000) });
+      const res = await connectedServiceFetch(`${GOOGLE_AI_STUDIO_BASE}/models`, { headers: authHeadersFor(credentials), signal: AbortSignal.timeout(5_000) });
       if (!res.ok) throw new Error(`models list answered ${res.status}`);
       const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
       pinned = pinnedFromModelList((body.data ?? []).map((m) => String(m.id ?? "")));
@@ -187,7 +188,7 @@ function probeKeyOf(credentials: Record<string, unknown>, model: string): string
 /** Ask Google's native API once which model answers `model` for this key:
  *  the `modelVersion` of a one-token reply. Null when it did not say. */
 export async function askServedModel(credentials: Record<string, unknown>, model: string): Promise<string | null> {
-  const res = await fetch(`${GOOGLE_NATIVE_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
+  const res = await connectedServiceFetch(`${GOOGLE_NATIVE_BASE}/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-goog-api-key": String(credentials.api_key ?? "") },
     body: JSON.stringify({ contents: [{ parts: [{ text: "ok" }] }], generationConfig: { maxOutputTokens: 1 } }),

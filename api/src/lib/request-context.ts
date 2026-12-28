@@ -28,6 +28,8 @@ export interface RequestActor {
    *  itself, the door of the request that made the call. A person's own
    *  confirmation is only ever answered with this null (person-door.ts). */
   assistant?: "mcp" | "relay" | "code" | "assistant" | null;
+  /** The person an operator is seeing this workspace as (auth/view-as.ts). */
+  viewing?: { orgId: string; operatorId: string; personId: string };
   /** When the person's own session was signed in (seconds). Null for a token,
    *  an app's token, a chat grant or a borrowed view: none of those is the
    *  person having just proved it is them (secret-handoff.ts). */
@@ -61,6 +63,14 @@ export function runWithActor<T>(actor: RequestActor, fn: () => T): T {
  *  (e.g. a wire firing on a timer, a boot-time backfill). */
 export function currentActor(): RequestActor | null {
   return storage.getStore() ?? null;
+}
+
+/** Whose grants and role decide in this workspace. A change made while viewing
+ *  as somebody carries the operator's name, and may do only what the person
+ *  viewed may do. */
+export function permissionsAre(orgId: string, userId: string): string {
+  const v = storage.getStore()?.viewing;
+  return v && v.orgId === orgId && v.operatorId === userId ? v.personId : userId;
 }
 
 // HOW a write is being made, beside who (#3833). A separate store from the

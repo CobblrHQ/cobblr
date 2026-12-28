@@ -48,7 +48,7 @@ export function ConfirmPasswordHost() {
       >
         <p className="text-sm text-muted">Enter your password to go on. You won't be asked again for 10 minutes.</p>
         {/* Names the account, so a password manager or Face ID fills the right one. */}
-        <input type="text" name="username" autoComplete="username" value={user?.email ?? ""} readOnly hidden />
+        <input type="text" name="username" autoComplete="username" value={user?.email ?? ""} readOnly hidden aria-label="Your account" />
         <PasswordInput autoFocus name="password" autoComplete="current-password" aria-label="Your password" className="min-h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm" value={password} onChange={(e) => setPassword(e.target.value)} />
         {error && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{error}</p>}
         <button type="submit" disabled={!password || busy} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">

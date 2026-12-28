@@ -6,6 +6,7 @@
 import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { Router } from "express";
 import { sql } from "kysely";
+import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { z } from "zod";
 import { pagedAnswer, readListPage, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 import { platform, textSearchWhere, unreadableFieldsOf } from "@cobblr/platform-contract";
@@ -27,6 +28,12 @@ const CustomerCreate = z.object({
   address: z.string().max(2_000).nullable().optional(),
   notes: z.string().max(RECORD_NOTES_MAX).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
+  payment_terms: blankIsNone(120),
+  tax_status: optionalField(z.enum(["taxable", "exempt", "resale", "foreign"])).transform((v) => v ?? undefined),
+  tax_exempt_number: blankIsNone(120),
+  credit_limit: z.number().min(0).max(1e11).nullable().optional(),
+  required_specs: z.string().max(5_000).nullable().optional(),
+  certificate_template: blankIsNone(200),
 });
 const CustomerUpdate = CustomerCreate.partial();
 
@@ -42,6 +49,7 @@ customersRouter.get(
       .where("c.instance", "=", instanceOf(req))
       .select((eb) => [
         "c.id", "c.name", "c.email", "c.phone", "c.address", "c.notes",
+        "c.payment_terms", "c.tax_status", "c.tax_exempt_number", "c.credit_limit", "c.required_specs", "c.certificate_template",
         "c.metadata", "c.created_at", "c.updated_at",
         eb.selectFrom("sales_orders as o").select(eb.fn.countAll().as("n"))
           .whereRef("o.customer_id", "=", "c.id").as("order_count"),
@@ -50,7 +58,7 @@ customersRouter.get(
     if (term) q = q.where((eb) => textSearchWhere(eb, term, { ...CUSTOMER_SEARCH, unreadable: unreadableFieldsOf(req) }));
     const rows = await q.orderBy(byName("c.name")).orderBy("c.id").limit(page.limit).offset(page.offset).execute();
     const answer = pagedAnswer(rows, page);
-    res.json({ ...answer, items: answer.items.map((c) => ({ ...c, order_count: Number(c.order_count ?? 0) })) });
+    res.json({ ...answer, items: answer.items.map((c) => ({ ...c, credit_limit: c.credit_limit === null ? null : Number(c.credit_limit), order_count: Number(c.order_count ?? 0) })) });
   }),
 );
 
@@ -75,7 +83,7 @@ customersRouter.get(
       .where("instance", "=", instanceOf(req))
       .orderBy("order_date", "desc")
       .execute();
-    res.json({ ...customer, orders, order_count: orders.length });
+    res.json({ ...customer, credit_limit: customer.credit_limit === null ? null : Number(customer.credit_limit), orders, order_count: orders.length });
   }),
 );
 

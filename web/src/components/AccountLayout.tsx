@@ -1,3 +1,4 @@
+import { useImpersonation } from "../lib/impersonation";
 // The ONE column every /me page wears.
 //
 // It is applied by the layout and not by the page for the same reason
@@ -11,6 +12,8 @@ import { AccountCrumb, AccountPageHeader } from "./AccountPageHeader";
 
 export function AccountLayout() {
   const { pathname } = useLocation();
+  const imp = useImpersonation();
+  if (imp && /^\/me(?:\/|$)/.test(pathname)) return <p role="status">Not available while viewing as somebody.</p>;
   return (
     <div className={accountColumnFor(pathname)}>
       <AccountCrumb />

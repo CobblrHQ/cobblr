@@ -12,6 +12,8 @@ registerDetailPanel(
   lazy(() => import("../features/builds/boardRevisions").then(m => ({ default: m.BoardProjectPanel }))),
 );
 
+registerDetailPanel("builds:part-revisions", lazy(() => import("../features/builds/partRevisions").then((m) => ({ default: m.PartRevisionsPanel }))));
+
 registerDetailPanel("digifab:kiln", lazy(() => import("../features/digifab/kiln").then(m => ({ default: m.KilnPanel }))));
 registerDetailPanel("digifab:arm", lazy(() => import("../features/digifab/robotArm").then(m => ({ default: m.ArmPanel }))));
 registerDetailPanel("digifab:care", lazy(() => import("../features/digifab/MachineCare").then(m => ({ default: m.MachineCarePanel }))));
@@ -77,6 +79,8 @@ registerDetailPanel(
   lazy(() => import("../features/purchases/receiptLines").then((m) => ({ default: m.ReceiptLinesPanel }))),
 );
 
+registerDetailPanel("quality:checks", lazy(() => import("../features/quality/panel").then((m) => ({ default: m.QualityChecksPanel }))));
+
 // Universal side-cars (target "*"): every entity detail view that renders
 // <ContributedDetailPanels> gets these, including module-owned pages that
 // cannot import the web app's EntityAttachments.
@@ -102,6 +106,11 @@ registerDetailPanel(
 registerDetailPanel(
   "core-files:files",
   lazy(() => import("../features/core-files/panel").then((m) => ({ default: m.FilesPanel }))),
+);
+
+registerDetailPanel(
+  "knowledge:documents",
+  lazy(() => import("../features/knowledge/panel").then((m) => ({ default: m.KnowledgeDocumentsPanel }))),
 );
 
 registerDetailPanel(

@@ -1,3 +1,4 @@
+import { ConnectedServiceError, CONNECTION_NOT_SENT_CODES as NEVER_SENT_CODES } from "@cobblr/platform-contract/connected-service-fetch";
 // What an outbound send does when the other side is briefly down or busy: which
 // failures are worth another try, how long to wait, and how fast one connection
 // may send. Pure, so the rules are tested without a network.
@@ -65,18 +66,10 @@ export function isSafeToRepeat(method: string, headers: Record<string, string>, 
  *  being too many or too slow. Anything else with a 5xx may have been half done. */
 const REFUSED_STATUSES = new Set([429, 408]);
 
-/** Failures that happen before a byte of the request is sent: nothing reached
- *  the remote, so sending again cannot deliver twice. */
-const NEVER_SENT_CODES = new Set([
-  "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT",
-  "ERR_TLS_CERT_ALTNAME_INVALID", "DEPTH_ZERO_SELF_SIGNED_CERT", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
-  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_HAS_EXPIRED", "CERT_NOT_YET_VALID", "ERR_SSL_WRONG_VERSION_NUMBER",
-]);
-
-export function failedSend(label: string, res: { status: number; statusText?: string; headers: { get(name: string): string | null } }, text: string, safeToRepeat = false): OutboundSendError {
+export function failedSend(label: string, res: { status: number; statusText?: string; headers: { get(name: string): string | null } }, _text: string, safeToRepeat = false): OutboundSendError {
   const transient = isRetryableStatus(res.status);
   const retryable = transient && (safeToRepeat || REFUSED_STATUSES.has(res.status));
-  return new OutboundSendError(`${label}: ${res.status} ${res.statusText ?? ""} ${text.slice(0, 200)}`.replace(/\s+/g, " ").trim(), {
+  return new OutboundSendError(`${label}: the service answered ${res.status}. Check this connection in Connections.`, {
     status: res.status,
     retryable,
     needsLook: transient && !retryable,
@@ -88,7 +81,7 @@ export function networkFailure(label: string, err: unknown, safeToRepeat = false
   const e = err as { name?: string; message?: string; cause?: { code?: string } };
   const code = e?.cause?.code;
   const timedOut = e?.name === "TimeoutError" || e?.name === "AbortError";
-  const why = timedOut ? "timed out" : (code ?? e?.message ?? "network error");
+  const why = timedOut ? "timed out" : (code && NEVER_SENT_CODES.has(code) ? code : err instanceof ConnectedServiceError ? err.message : "Check this connection in Connections.");
   const neverSent = !timedOut && !!code && NEVER_SENT_CODES.has(code);
   const retryable = neverSent || safeToRepeat;
   return new OutboundSendError(`${label}: could not reach it (${why})`, { status: null, retryable, needsLook: !retryable });
@@ -102,9 +95,13 @@ export async function sendFetch(label: string, url: string, init: RequestInit, i
   try {
     res = await safeFetch(url, init);
   } catch (err) {
+    if (err instanceof ConnectedServiceError && err.reason === "address") throw err;
     throw networkFailure(label, err, safe);
   }
-  if (!res.ok) throw failedSend(label, res, await res.text().catch(() => ""), safe);
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => undefined);
+    throw failedSend(label, res, "", safe);
+  }
   return res;
 }
 

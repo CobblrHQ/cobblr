@@ -115,7 +115,7 @@ export class BambuCloudDriver implements MachineDriver {
     if (!this.token) return { ok: false, detail: "no cloud token stored", capabilities: { routing: false } };
     try {
       await this.cloud.listDevices(this.token);
-      return { ok: true, capabilities: { routing: false } };
+      return { ok: false, detail: "The Bambu account accepted the key, but no machine answered this test. Test its live bridge connection instead.", capabilities: { routing: false } };
     } catch (e) {
       const cf = e instanceof BambuCloudError && e.cloudflare;
       return { ok: false, detail: cf ? "Blocked by Bambu's Cloudflare protection" : (e as Error).message, capabilities: { routing: false } };

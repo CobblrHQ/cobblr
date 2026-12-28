@@ -4,9 +4,9 @@
   "rows": [
     "kernel-platform-service"
   ],
-  "ms": 890,
+  "ms": 1441,
   "readMB": 21.5,
   "readTreeMB": 80.1,
-  "recorded": "2026-10-05",
-  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+  "recorded": "2026-12-28",
+  "source": "CI typecheck run 71033 (88228b731, status success)"
 }

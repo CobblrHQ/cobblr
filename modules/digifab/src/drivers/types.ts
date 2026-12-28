@@ -11,6 +11,7 @@ export const CORE_STATION_KINDS = ["laser", "print", "cnc", "cutter", "productio
 export type CoreStationKind = (typeof CORE_STATION_KINDS)[number];
 
 export interface RemoteDevice {
+  serial?: string | null;
   /** A core kind, or one a family declares (core/families.ts). */
   station_kind?: CoreStationKind | (string & {});
   camera_available?: boolean;
@@ -41,6 +42,13 @@ export interface RemoteDevice {
   /** OPTIONAL — what the device runs, when its driver can read it (an edge
    *  bridge reports it on each device). */
   versions?: DeviceVersions | null;
+}
+
+export function deviceSerial(device: RemoteDevice): string | null {
+  for (const value of [device.serial, device.raw?.serial, device.raw?.dev_id]) {
+    if (typeof value === "string" && value.trim()) return value.trim();
+  }
+  return null;
 }
 
 /** What one device reports it runs: its firmware, the software or manager on

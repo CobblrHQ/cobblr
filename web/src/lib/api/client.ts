@@ -328,7 +328,7 @@ async function carryingOn<T>(method: string, path: string, body: unknown, extraH
   } catch (e) {
     // It needs their password: ask once, then send the same request again.
     // Only the account's own session can be confirmed, never a View as.
-    if (e instanceof ApiError && e.code === "password_needed" && isMutating(method) && !confirmed && getToken() === accountToken() && !getImpersonationToken()) {
+    if (e instanceof ApiError && e.code === "password_needed" && method !== "GET" && !confirmed && getToken() === accountToken() && !getImpersonationToken()) {
       if (await askForPassword()) return carryingOn<T>(method, path, body, extraHeaders, applied, true);
       throw new ApiError(e.status, "password_not_given", "Nothing was changed. It needs your password.");
     }

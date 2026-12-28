@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // OpenAI's models, as its own /v1/models reports them for a key (#5417).
 //
 // The adapter wrote gpt-4o, gpt-4o-mini and o1-mini into code per job, the
@@ -142,7 +143,7 @@ export const openAiCatalog: AiModelCatalog = declareModelCatalog("openai", {
   async list(credentials) {
     const apiKey = String(credentials.api_key ?? "");
     if (!apiKey) throw new Error("openai: missing api_key");
-    const res = await fetch(OPENAI_MODELS_URL, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(10_000) });
+    const res = await connectedServiceFetch(OPENAI_MODELS_URL, { headers: { authorization: `Bearer ${apiKey}` }, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) throw new Error(`openai: listing models answered ${res.status}`);
     const body = (await res.json()) as { data?: Array<{ id?: unknown }> };
     return (body.data ?? []).flatMap((m) => (typeof m.id === "string" ? [{ id: m.id }] : []));

@@ -739,7 +739,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
       // means. The example now names two things that are plainly lists, and the exclusion
       // says out loud which action owns the other reading.
     description:
-      "Move records that already exist from one list into another (the chamomile in Inventory into the Tea list). The records keep their ids, their photos, their history and their printed labels; only which list they are in changes. This is the ONLY way to move something between lists: creating a record in the new list leaves the original where it was and makes a second copy, and deleting it destroys what was there. NOT for where a thing physically IS: a destination that is a place rather than a list (a room, a shelf, a bin, a pantry) is core-placement:place, and so is any sentence about a thing living, sitting or being kept somewhere. Runs on the workspace, not a record. Read the records first and pass their real ids.",
+      "Move records that already exist from one list into another (the chamomile in Inventory into the Tea list). The records keep their ids, their photos, their history and their printed labels; only which list they are in changes. This is the ONLY way to move something between lists: creating a record in the new list leaves the original where it was and makes a second copy, and deleting it destroys what was there. NOT for where a thing physically IS: a destination that is a place rather than a list (a room, a shelf, a bin, a pantry) is core-placement:place, and so is any sentence about a thing living, sitting or being kept somewhere. Runs on the workspace, not a record. Read the records first and pass their real ids. An assistant may correct one record its connection created within 24 hours, if nobody else touched it. The source list is worked out from the record; use the preview and carry_fields for fields the target lacks. Other moves need a person.",
     icon: "folder-input",
     scope: "workspace",
     invoke_handler: "platform.move-records",
@@ -766,7 +766,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
       from: { label: "The list they are in now (optional; worked out from the records when left blank)", type: "text" },
       carry_fields: { label: "Custom fields to bring along by name, so their values stay labelled in the new list (the move's preview names the ones it lacks)", type: "list" },
     },
-    version: "0.1.0",
+    version: "0.1.1",
   },
   {
     // UI-SCREEN: /assets (and every record page: "No longer mine…" under its actions)

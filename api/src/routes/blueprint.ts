@@ -172,6 +172,8 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
     .selectFrom("org_modules")
     .select("module_name")
     .where("org_id", "=", orgId)
+    // Two snapshots of one workspace compare equal.
+    .orderBy("module_name")
     .execute();
   const partRows = await meta.selectFrom("org_module_parts").select(["module_name", "part", "enabled"]).where("org_id", "=", orgId).execute();
   const modules = moduleRows

@@ -4,12 +4,14 @@
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "../db.js";
-import { findStep, removeStep } from "./build-steps.js";
+import { addedJobStep, findStep, removeStep, takeBackJobStep } from "./build-steps.js";
 
 export function registerRemoveStepAction(): void {
   platform().actions.registerPlanner("builds.remove-step", async (ctx) => {
     const build = requireActionEntity(ctx);
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
+    const onJob = await addedJobStep(db, build.id, ctx.args?.step);
+    if (onJob) return { title: `Remove the step ${onJob.name} from its job`, lines: [] };
     const step = await findStep(db, build.id, ctx.args?.step);
     if ("error" in step) return { error: step.error };
     const [t, q] = await Promise.all([
@@ -22,6 +24,11 @@ export function registerRemoveStepAction(): void {
   platform().actions.registerHandler("builds.remove-step", async (ctx) => {
     const build = requireActionEntity(ctx);
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
+    const onJob = await addedJobStep(db, build.id, ctx.args?.step);
+    if (onJob) {
+      await takeBackJobStep(db, ctx.orgId, ctx.userId, onJob);
+      return { ok: true, summary: `Removed the step ${onJob.name} from its job.`, data: { step: onJob.id } };
+    }
     const step = await findStep(db, build.id, ctx.args?.step);
     if ("error" in step) return { ok: false, error: step.error };
     await removeStep(db, build.id, step.id);

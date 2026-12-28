@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Discord OAuth (`identify` scope) for the discord_dm notification channel.
 // Links a user's Discord identity so the bot can DM them. All env-gated: open
 // core / self-host without a Discord app just doesn't show the option.
@@ -101,7 +102,7 @@ export interface DiscordIdentity {
  *  null on any failure (caller surfaces a friendly error). */
 export async function exchangeCodeForIdentity(code: string): Promise<DiscordIdentity | null> {
   try {
-    const tokenRes = await fetch("https://discord.com/api/oauth2/token", {
+    const tokenRes = await connectedServiceFetch("https://discord.com/api/oauth2/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({
@@ -115,7 +116,7 @@ export async function exchangeCodeForIdentity(code: string): Promise<DiscordIden
     if (!tokenRes.ok) return null;
     const tok = (await tokenRes.json()) as { access_token?: string };
     if (!tok.access_token) return null;
-    const meRes = await fetch("https://discord.com/api/users/@me", {
+    const meRes = await connectedServiceFetch("https://discord.com/api/users/@me", {
       headers: { Authorization: `Bearer ${tok.access_token}` },
     });
     if (!meRes.ok) return null;
@@ -187,7 +188,7 @@ export function discordServerAuthorizeUrl(state: string): string {
 /** The server the bot was just added to, from the code Discord handed back. */
 export async function exchangeCodeForGuild(code: string): Promise<{ id: string; name: string; permissions: string | null } | null> {
   try {
-    const res = await fetch("https://discord.com/api/oauth2/token", {
+    const res = await connectedServiceFetch("https://discord.com/api/oauth2/token", {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body: new URLSearchParams({ client_id: CLIENT_ID, client_secret: CLIENT_SECRET, grant_type: "authorization_code", code, redirect_uri: SERVER_REDIRECT_URI }),

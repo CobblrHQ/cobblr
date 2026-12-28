@@ -1,3 +1,4 @@
+import { redactConnectionReply } from "@cobblr/platform-contract/connected-service-fetch";
 // http — the generic HTTP-out connector (the "escape hatch": one build, infinite
 // reach). Unlike `webhook` (POST JSON only), this exposes a fully configurable
 // request: method, URL (or a path appended to a base URL), custom headers, and
@@ -100,7 +101,7 @@ export function register(): void {
       if (keyHeader && ctx.idempotencyKey && !Object.keys(headers).some((k) => k.toLowerCase() === keyHeader.toLowerCase())) headers[keyHeader] = ctx.idempotencyKey;
       const res = await sendFetch("http", target, { method, headers, body }, keyHeader);
       const text = await res.text().catch(() => "");
-      return { status: res.status, body: text.slice(0, 2000) };
+      return { status: res.status, body: redactConnectionReply(text, target, headers, typeof bearer === "string" ? [bearer] : []).slice(0, 2000) };
     },
     testConnection: async (credentials) => {
       const base = String(credentials.base_url ?? "");

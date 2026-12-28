@@ -23,10 +23,16 @@ export async function launchOrderWork(db: Kysely<BuildsDB>, sourceKind: string, 
     const items: LaunchItem[] = [];
     // Every recipe is locked up front, in one order: two orders that share recipes wait in turn and never on each other.
     const partIds = [...new Set(lines.flatMap(line => line.part_id ? [line.part_id] : []))];
-    const builds = partIds.length ? await trx.selectFrom("builds_builds").select(["id", "name", "metadata", "output_part_id", "updated_at"]).where("output_part_id", "in", partIds).orderBy("id").forNoKeyUpdate().execute() : [];
+    const builds = partIds.length ? await trx.selectFrom("builds_builds").select(["id", "name", "metadata", "output_part_id", "item_revision_id", "updated_at"]).where("output_part_id", "in", partIds).orderBy("id").forNoKeyUpdate().execute() : [];
+    // A part kept by revision is made to the revision in use: never to a draft, however lately somebody edited it.
+    const revisionIds = [...new Set(builds.flatMap(build => build.item_revision_id ? [build.item_revision_id] : []))];
+    const revisions = new Map((revisionIds.length ? await trx.selectFrom("builds_item_revisions").select(["id", "rev", "status"]).where("id", "in", revisionIds).execute() : []).map(r => [r.id, r]));
+    const mayMake = (build: typeof builds[number]) => !build.item_revision_id || revisions.get(build.item_revision_id)?.status === "released";
     const byPart = new Map<string, typeof builds[number]>();
     for (const build of [...builds].sort((a, b) => b.updated_at.getTime() - a.updated_at.getTime() || a.id.localeCompare(b.id))) {
-      if (build.output_part_id && !byPart.has(build.output_part_id)) byPart.set(build.output_part_id, build);
+      // A routing planned for one job is not the part's own recipe.
+      if ((build.metadata as { made_for?: unknown } | null)?.made_for) continue;
+      if (build.output_part_id && mayMake(build) && !byPart.has(build.output_part_id)) byPart.set(build.output_part_id, build);
     }
     const existing = await trx.selectFrom("builds_planned").select(["id", "status", "build_id", "launch_key"]).where("source_kind", "=", sourceKind).where("source_id", "=", sourceId).execute();
     const byKey = new Map(existing.filter(plan => plan.launch_key).map(plan => [plan.launch_key, plan]));
@@ -41,9 +47,12 @@ export async function launchOrderWork(db: Kysely<BuildsDB>, sourceKind: string, 
         items.push(prior.status === "cancelled" ? { line_id: line.id, reason: "This line's work was taken back. Plan a new job explicitly." } : { line_id: line.id, planned_id: prior.id, reused: true });
         continue;
       }
+      const separate = builds.find(b => b.output_part_id === line.part_id && separateBuilds.has(b.id));
+      if (separate) { items.push({ line_id: line.id, reason: `${separate.name} already has work planned separately for this order. Review that job instead of starting it twice.` }); continue; }
       const build = byPart.get(line.part_id);
+      const recipes = builds.filter(b => b.output_part_id === line.part_id && !(b.metadata as { made_for?: unknown } | null)?.made_for);
+      if (!build && recipes.length) { items.push({ line_id: line.id, reason: `No revision of ${recipes[0]!.name} is released, so nothing may be made to it yet.` }); continue; }
       if (!build) { items.push({ line_id: line.id, reason: `Nothing is set up to make ${line.description || "this part"}. Add its recipe first.` }); continue; }
-      if (separateBuilds.has(build.id)) { items.push({ line_id: line.id, reason: `${build.name} already has work planned separately for this order. Review that job instead of starting it twice.` }); continue; }
       if ((build.metadata as { assembly?: unknown } | null)?.assembly) { items.push({ line_id: line.id, reason: `${build.name} needs its assembly work order workflow and reviewed kit.` }); continue; }
       const baseline = baselines.get(build.id)!;
       const plan = await trx.insertInto("builds_planned").values({ build_id: build.id, qty: String(line.qty), due_date: due, source_kind: sourceKind, source_id: sourceId, launch_key: key, launch_receipt: receipt, launch_baseline: baseline }).returning("id").executeTakeFirstOrThrow();

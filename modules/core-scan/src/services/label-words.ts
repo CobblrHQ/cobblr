@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // A photo with no barcode, known by its label's product words (#3769).
 //
 // The identify already reads a product's words off its label into the name,
@@ -80,7 +81,7 @@ export async function matchLabelWords(words: readonly string[]): Promise<LabelMa
   const target = labelTarget();
   if (!target || words.length < 3) return null;
   try {
-    const res = await fetch(target.match, {
+    const res = await connectedServiceFetch(target.match, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.readToken}` },
       body: JSON.stringify({ words }),

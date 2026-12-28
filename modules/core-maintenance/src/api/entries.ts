@@ -12,13 +12,13 @@ import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
-import { completeEntry, rollForward, reconcileSchedules, serviceTimeZone } from "../schedules-store.js";
+import { completeEntry, resultValues, rollForward, reconcileSchedules, serviceTimeZone } from "../schedules-store.js";
 import { presentEach } from "./schedules.js";
 import { MaintenanceRefusal } from "../refusal.js";
 import { calendarDue, serviceDay } from "../schedule.js";
 import { asAddress } from "@cobblr/platform-contract/address";
 import { instantFromInput } from "@cobblr/platform-contract/day";
-import { CompletionBody, CounterReading } from "./completion-input.js";
+import { CompletionBody, CounterReading, ResultFields } from "./completion-input.js";
 
 export const entriesRouter = Router({ mergeParams: true });
 
@@ -59,6 +59,7 @@ const EntryCreate = z
     schedule_id: z.string().uuid().nullable().optional(),
     /** Where the visit happens: an address object or one typed line. */
     address: AddressBody,
+    ...ResultFields,
   })
   .refine(
     (d) => Boolean(d.performed_at) || Boolean(d.scheduled_at),
@@ -78,6 +79,7 @@ const EntryUpdate = z.object({
   notes: z.string().max(4_000).nullable().optional(),
   recurrence_rule: z.string().max(500).nullable().optional(),
   address: AddressBody,
+  ...ResultFields,
 });
 
 const ListQuery = z.object({
@@ -221,6 +223,8 @@ entriesRouter.post(
           recurrence_rule: parsed.data.recurrence_rule ?? null,
           schedule_id: parsed.data.schedule_id ?? null,
           address: parsed.data.address ?? null,
+          reference: parsed.data.reference ?? null,
+          ...(parsed.data.performed_at ? resultValues(parsed.data.result) : {}),
         } as never)
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -274,6 +278,7 @@ entriesRouter.patch(
     if (parsed.data.recurrence_rule !== undefined) {
       patch.recurrence_rule = parsed.data.recurrence_rule;
     }
+    if (parsed.data.reference !== undefined) patch.reference = parsed.data.reference;
     if (parsed.data.address !== undefined) patch.address = parsed.data.address;
 
     // Saying an entry was done is ONE transition, from not done to done: it
@@ -292,6 +297,17 @@ entriesRouter.patch(
       if (before.performed_at && parsed.data.performed_at !== undefined && !patch.performed_at) {
         throw new MaintenanceRefusal("This service is already completed. Reload before editing it, or use Undo to reopen it.", 409);
       }
+      if (before.performed_at && parsed.data.result !== undefined && parsed.data.result !== before.result) {
+        throw new MaintenanceRefusal("A result stays as it was recorded. Record another one instead.", 409);
+      }
+      // Moving a fail back a week would let the pass before it count again. A
+      // form sends the time to the minute, which is not a change.
+      if (before.result && before.performed_at && patch.performed_at instanceof Date) {
+        const minute = (d: Date) => Math.floor(d.getTime() / 60_000);
+        if (minute(patch.performed_at) !== minute(before.performed_at)) throw new MaintenanceRefusal("A result stays on the day it was recorded for. Record another one instead.", 409);
+        delete patch.performed_at;
+      }
+      if (!before.performed_at && patch.performed_at) Object.assign(patch, resultValues(parsed.data.result));
       if (before.schedule_id && !before.performed_at) {
         const dateChanged = parsed.data.scheduled_at !== undefined && (patch.scheduled_at instanceof Date ? patch.scheduled_at.getTime() : undefined) !== (before.scheduled_at ? serviceDay(before.scheduled_at, zone).getTime() : undefined);
         const nameChanged = parsed.data.name !== undefined && parsed.data.name !== before.name;
@@ -337,11 +353,16 @@ entriesRouter.delete(
     }
     const ctx = tenantContext(req);
     const db = tenantDb(req);
+    // Deleting a fail would make a gauge usable again with nothing to show for it.
     const row = await db
       .deleteFrom("core_maintenance_entries")
       .where("id", "=", id)
+      .where("result", "is", null)
       .returning(["id"])
       .executeTakeFirst();
+    if (!row && (await db.selectFrom("core_maintenance_entries").select("id").where("id", "=", id).executeTakeFirst())) {
+      throw new MaintenanceRefusal("A recorded result is kept. Record another one instead.", 409);
+    }
     if (!row) {
       res.status(404).json({ error: { code: "not_found", message: "entry not found" } });
       return;
@@ -376,7 +397,7 @@ entriesRouter.post(
     const ctx = tenantContext(req);
     const db = tenantDb(req);
     const completedAt = instantFromInput(parsed.data.performed_at) ?? new Date();
-    const completed = await completeEntry(db, ctx.org.id, id, session.id, completedAt, parsed.data.counter_reading);
+    const completed = await completeEntry(db, ctx.org.id, id, session.id, completedAt, parsed.data.counter_reading, parsed.data);
     if (!completed) {
       res.status(404).json({ error: { code: "not_found", message: "entry not found" } });
       return;

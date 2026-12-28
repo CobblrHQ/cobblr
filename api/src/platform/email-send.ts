@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Shared email-sending primitives — provider config + per-provider transport.
 //
 // Cobblr hosts NO outbound mail; delivery is always brought by the operator/user
@@ -120,7 +121,7 @@ async function sendSmtp(cfg: ValidConfig, subject: string, text: string, html?: 
 }
 
 async function expectOk(res: Response): Promise<void> {
-  if (!res.ok) throw new Error(`${res.status} ${(await res.text().catch(() => "")).slice(0, 200)}`);
+  if (!res.ok) throw new Error(`The email service answered ${res.status}. Check the email connection.`);
 }
 
 /** The provider's id for the message it accepted, read from its JSON answer
@@ -143,7 +144,7 @@ async function sendMailgun(cfg: ValidConfig, subject: string, text: string, html
     for (const [key, value] of form) multipart.append(key, value);
     for (const a of x.attachments!) multipart.append("attachment", new Blob([new Uint8Array(a.content)], { type: a.contentType }), a.filename);
   }
-  const res = await fetch(`${base}/v3/${encodeURIComponent(cfg.mailgun_domain!)}/messages`, {
+  const res = await connectedServiceFetch(`${base}/v3/${encodeURIComponent(cfg.mailgun_domain!)}/messages`, {
     method: "POST",
     headers: {
       authorization: `Basic ${Buffer.from(`api:${cfg.mailgun_api_key}`).toString("base64")}`,
@@ -160,7 +161,7 @@ async function sendResend(cfg: ValidConfig, subject: string, text: string, html?
   const headers: Record<string, string> = {};
   if (x.inReplyTo) headers["In-Reply-To"] = x.inReplyTo;
   if (x.references) headers["References"] = x.references;
-  const res = await fetch("https://api.resend.com/emails", {
+  const res = await connectedServiceFetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { authorization: `Bearer ${cfg.resend_api_key}`, "content-type": "application/json" },
     body: JSON.stringify({
@@ -183,7 +184,7 @@ async function sendPostmark(cfg: ValidConfig, subject: string, text: string, htm
   const hdrs: Array<{ Name: string; Value: string }> = [];
   if (x.inReplyTo) hdrs.push({ Name: "In-Reply-To", Value: x.inReplyTo });
   if (x.references) hdrs.push({ Name: "References", Value: x.references });
-  const res = await fetch("https://api.postmarkapp.com/email", {
+  const res = await connectedServiceFetch("https://api.postmarkapp.com/email", {
     method: "POST",
     headers: { "x-postmark-server-token": cfg.postmark_token!, "content-type": "application/json" },
     body: JSON.stringify({
@@ -249,7 +250,7 @@ async function sendGmail(cfg: ValidConfig, subject: string, text: string, html?:
   const { refreshGoogleAccess } = await import("./mail-source/google-oauth.js");
   const { GMAIL_API_BASE } = await import("./mail-source/gmail.js");
   const access = await refreshGoogleAccess(cfg.gmail_refresh_token!);
-  const res = await fetch(`${GMAIL_API_BASE.replace(/\/$/, "")}/gmail/v1/users/me/messages/send`, {
+  const res = await connectedServiceFetch(`${GMAIL_API_BASE.replace(/\/$/, "")}/gmail/v1/users/me/messages/send`, {
     method: "POST",
     headers: { authorization: `Bearer ${access}`, "content-type": "application/json" },
     body: JSON.stringify({ raw: gmailRaw({ from: cfg.from, to: cfg.to, subject, text, html, extras: x }) }),

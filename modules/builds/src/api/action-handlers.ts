@@ -7,6 +7,7 @@ import { registerLaunchOrderWorkAction } from "./launch-order-work-action.js";
 // verdict (`builds.credit-output`). The consume math lives in build-engine.ts (shared
 // with the route). Reads inventory ONLY through the platform — no joins.
 
+import { startRefusal } from "../on-hold.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { isActionRefusal, platform } from "@cobblr/platform-contract";
@@ -16,6 +17,8 @@ import { finishRunNow, openRun, reverseRun, reversalOf, reversedSoFar, finishRev
 import { closeFilledWorkOrders, madeByWorkOrder } from "../work-orders.js";
 import { buildUndoStep } from "../build-undo.js";
 import { moveStock, outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
+import { recipesInUse, refuseUnlessInUse } from "../revisions.js";
+import { releaseDue } from "../release-changes.js";
 
 let registered = false;
 
@@ -33,6 +36,7 @@ export function registerBuildsActionHandlers(): void {
   registerLaunchOrderWorkAction();
   registerUndoOrderWorkAction();
 
+  platform().actions.registerRecordCheck("builds:build-one", ({ orgId, entity }) => startRefusal(orgId, entity.id));
   platform().actions.registerHandler("builds.build-one", async (ctx) => {
     const args = (ctx.args as BuildOneArgs | null) ?? {};
     // When fired by a wire (e.g. digifab.job.build_committed on send), the build
@@ -59,6 +63,12 @@ export function registerBuildsActionHandlers(): void {
       .executeTakeFirst();
     if (!build) return { ok: false, skipped: "build not found" };
     if ((build.metadata as { assembly?: unknown } | null)?.assembly) return { ok: false, error: "Use this board revision’s assembly work order to record production." };
+    // A person starts work on the revision in use. A machine says what it made,
+    // whatever was released since its file was cut: the run keeps that revision.
+    if (ctx.event?.trigger_type !== "event") {
+      await releaseDue(db, ctx.orgId);
+      await refuseUnlessInUse(db, buildId);
+    }
     if (build.output_part_id && !deferOutput && !(await outputPartIsHere(ctx.orgId, build.output_part_id))) return { ok: false, error: OUTPUT_PART_GONE };
 
     // Stocked sub-assemblies first, the rest exploded down to leaf parts; consume both.
@@ -69,12 +79,13 @@ export function registerBuildsActionHandlers(): void {
     const outputQty = (Number(build.output_qty) || 1) * qty;
     // Written down before inventory is asked for anything: a restart from here
     // on finds a run that says what was asked, and finishes or releases it.
-    const runId = await openRun(db, buildId, {
-      plan, userId: ctx.userId, at: ctx.event?.timestamp ?? new Date().toISOString(), viaWire: ctx.event?.trigger_type === "event",
-      inputLots: {}, outputSerial: null, outputPartId: build.output_part_id ?? null, outputQty, deferOutput, qty,
-    });
+    let runId: string;
     let done: Awaited<ReturnType<typeof finishRunNow>>;
     try {
+      runId = await openRun(db, ctx.orgId, buildId, {
+        plan, userId: ctx.userId, at: ctx.event?.timestamp ?? new Date().toISOString(), viaWire: ctx.event?.trigger_type === "event",
+        inputLots: {}, outputSerial: null, outputPartId: build.output_part_id ?? null, outputQty, deferOutput, qty,
+      });
       done = await finishRunNow(db, ctx.orgId, runId);
     } catch (e) {
       if (isActionRefusal(e)) return { ok: false, error: e.message };
@@ -197,11 +208,17 @@ export function registerBuildsActionHandlers(): void {
     const qty = Math.floor(Number(a.qty));
     if (!partId || !(qty > 0)) return { ok: false, error: "Name the part and how many to make." };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
+    await releaseDue(db, ctx.orgId);
     const builds = await db
       .selectFrom("builds_builds")
-      .select(["id", "name", "metadata"])
-      .where("output_part_id", "=", partId)
-      .orderBy("updated_at", "desc")
+      .leftJoin("builds_item_revisions as r", "r.id", "builds_builds.item_revision_id")
+      .select(["builds_builds.id as id", "builds_builds.name as name", "builds_builds.metadata as metadata"])
+      .where("builds_builds.output_part_id", "=", partId)
+      // A routing planned for one job is not the part's own recipe.
+      .where(sql<boolean>`builds_builds.metadata -> 'made_for' is null`)
+      // Of a part under revision control, only the revision in use is made.
+      .where((eb) => eb.or([eb("r.id", "is", null), eb("r.status", "=", "released")]))
+      .orderBy("builds_builds.updated_at", "desc")
       .execute();
     if (builds.length === 0) {
       const part = await platform().entities.lookup(ctx.orgId, "inventory:part", partId).catch(() => null);
@@ -215,17 +232,20 @@ export function registerBuildsActionHandlers(): void {
       await sql`select pg_advisory_xact_lock(hashtextextended(${build.id}, 0))`.execute(trx);
       await trx.selectFrom("builds_builds").select("id").where("id", "=", build.id).forNoKeyUpdate().executeTakeFirstOrThrow();
       if (sourceKind && sourceId) {
-        const keyed = await trx.selectFrom("builds_planned").select("id").where("build_id", "=", build.id).where("source_kind", "=", sourceKind).where("source_id", "=", sourceId).where("launch_key", "is not", null).where("status", "!=", "cancelled").executeTakeFirst();
+        const keyed = await trx.selectFrom("builds_planned").innerJoin("builds_builds as b", "b.id", "builds_planned.build_id").select("builds_planned.id").where("b.output_part_id", "=", partId).where("builds_planned.source_kind", "=", sourceKind).where("builds_planned.source_id", "=", sourceId).where("builds_planned.launch_key", "is not", null).where("builds_planned.status", "!=", "cancelled").executeTakeFirst();
         if (keyed) return { error: "This order already has separate jobs for its lines. Adjust those jobs instead of replacing their combined total." };
       }
       const open = sourceKind && sourceId
         ? await trx
             .selectFrom("builds_planned")
-            .select(["id"])
-            .where("build_id", "=", build.id)
-            .where("source_kind", "=", sourceKind)
-            .where("source_id", "=", sourceId)
-            .where("status", "=", "planned")
+            .innerJoin("builds_builds as b", "b.id", "builds_planned.build_id")
+            .select(["builds_planned.id as id", "builds_planned.build_id as build_id"])
+            // By what it makes: a job begun on the last revision is still this record's job.
+            .where("b.output_part_id", "=", partId)
+            .where("builds_planned.source_kind", "=", sourceKind)
+            .where("builds_planned.source_id", "=", sourceId)
+            .where("builds_planned.status", "=", "planned")
+            .orderBy("builds_planned.created_at", "desc")
             .executeTakeFirst()
         : undefined;
       let plannedId: string;
@@ -247,8 +267,8 @@ export function registerBuildsActionHandlers(): void {
     if (!open) void platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId, buildId: build.id, sourceKind, sourceId });
     // Parts already counted may cover it: a work order for 3 when 5 spare were
     // made is done the moment it exists.
-    await closeFilledWorkOrders(db, ctx.orgId, build.id);
-    return { ok: true, plannedId, buildId: build.id, buildName: build.name, reused: !!open };
+    await closeFilledWorkOrders(db, ctx.orgId, open?.build_id ?? build.id);
+    return { ok: true, plannedId, buildId: open?.build_id ?? build.id, buildName: build.name, reused: !!open };
   });
 
   // The work orders made for one record, with how many each has made. What a
@@ -374,7 +394,8 @@ async function recoverableParts(db: Kysely<BuildsDB>, buildId: string): Promise<
     for (const id of next) seen.add(id);
     const lines = await db.selectFrom("builds_components").select(["part_id", "sub_assembly_build_id", "recoverable"]).where("build_id", "in", next).execute();
     for (const l of lines) if (l.part_id && l.recoverable) parts.add(l.part_id);
-    next = lines.flatMap((l) => (l.sub_assembly_build_id ? [l.sub_assembly_build_id] : []));
+    const now = await recipesInUse(db, lines.flatMap((l) => l.sub_assembly_build_id ?? []));
+    next = lines.flatMap((l) => (l.sub_assembly_build_id ? [now.get(l.sub_assembly_build_id) ?? l.sub_assembly_build_id] : []));
   }
   return parts;
 }

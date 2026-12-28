@@ -16,7 +16,7 @@ import { stockTrackerAllows } from "../stock-tracker.js";
 //  module, bricklink-connector — it drives create-items + update-item.)
 
 import { sql, type Kysely, type Transaction } from "kysely";
-import { ActionRefusal, columnSet, isActionRefusal, platform, quantityWithUnit, requireActionEntity, type ActionInvokeContext, type ActivityLogParams } from "@cobblr/platform-contract";
+import { ActionRefusal, columnSet, isActionRefusal, platform, quantityWithUnit, requireActionEntity, wholeBlock, type ActionInvokeContext, type ActivityLogParams, type RecordBlock } from "@cobblr/platform-contract";
 import type { ActionUndoStep } from "@cobblr/platform-contract/action-undo";
 import { statedQuantity } from "@cobblr/platform-contract/stated-quantity";
 import { PICTURE_REFUSED, canBeAPicture } from "@cobblr/platform-contract/image-reference";
@@ -50,6 +50,7 @@ import {
   lotPickOf,
   type LotPick,
   reconcileToQty,
+  sortBatches,
   visibleFrom,
   expiryFor,
   withoutLots,
@@ -62,7 +63,8 @@ import { STALE_DAYS, dayIn, daysUntil } from "@cobblr/platform-contract/day";
 import { stillGoodPatch } from "../still-good.js";
 import { stateWrite, type StateFieldDef } from "../state-write.js";
 import { EDITED_FROM_ARG, staleRefusalCode } from "@cobblr/platform-contract/edited-from";
-import { STOCK_MOVES } from "../stock-moves.js";
+import { ISSUES_STOCK, STOCK_MOVES } from "../stock-moves.js";
+import { assertNotHeld, blocksOnUsedStock, keepHeldLots, setAsideHeldLots, stockBlocks } from "./on-hold.js";
 import { isLineType, lineTypeName } from "../lift-line.js";
 import { inTypeTurn } from "../type-turn.js";
 
@@ -150,6 +152,9 @@ interface AdjustStockPayload {
   /** Of the units arriving, how many carry which lot number, as their
    *  boxes printed it ([{lot, qty}]); the rest arrive with none. */
   lots?: unknown;
+  /** The one lot a negative delta leaves by, by its number: a scrapped lot is
+   *  that lot, never the oldest. Refused when the lot has fewer. */
+  lot?: string;
   timezone?: string;
   // Optional source attribution for the consumption ledger — e.g. the wire
   // fired by digifab.print.completed passes sourceKind:"digifab:job" + the job id.
@@ -309,7 +314,7 @@ export type StockMovement = Record<string, unknown> & { updated?: { id: string; 
 export async function stockDeltaIn(
   trx: Transaction<InventoryDB>,
   orgId: string,
-  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean; byUser?: string | null },
+  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean; byUser?: string | null; alreadyGone?: boolean },
 ): Promise<StockMovement> {
   const { partId, delta, reason } = p;
   // Externally-tracked stock (e.g. a Spoolman spool, metadata.tracked_by): the
@@ -339,9 +344,15 @@ export async function stockDeltaIn(
     return { ok: true, skipped: true, deliverySatisfied: true, reason: `externally tracked by ${ext.tracked_by}` };
   }
 
+  const asItWas = { id: partId, name: ext.name, qty: ext.qty, metadata: ext.metadata };
+  let blocks: RecordBlock[] = [];
   if (delta < 0 && !p.correction) {
     try {
       await assertStorageReady(trx, orgId, partId);
+      // No more than is there can leave (the floor, below), so that is what is asked about.
+      blocks = p.alreadyGone
+        ? await blocksOnUsedStock(trx, orgId, partId)
+        : await assertNotHeld(trx, orgId, asItWas, Math.min(-delta, Math.max(0, Number(ext.qty))));
     } catch (error) {
       if (p.optional && isActionRefusal(error)) return { ok: false, error: error.message };
       throw error;
@@ -373,6 +384,7 @@ export async function stockDeltaIn(
     .returning(["id", "name", "qty", "min_qty"])
     .executeTakeFirst();
   if (!updated) return { ok: false, error: "This item is no longer available to this usage tracker." };
+  if (applied < 0) await keepHeldLots(trx, asItWas, blocks, -applied);
 
   await recordConsumption(trx, { partId: updated.id, delta: applied, reason, sourceKind: p.sourceKind ?? null, sourceId: p.sourceId ?? null, kind: p.correction ? "correction" : null, operationKey: p.operationKey, ...(p.byUser ? { byUser: p.byUser } : {}), ...(p.takesBack ? { takesBack: true } : {}) });
   return { updated, applied, verdict, requested: delta };
@@ -825,7 +837,12 @@ export async function withBatchesIn(
     return { out: { ok: false, error: verdict.error, partId, delta: 0, newQty: Math.max(0, qtyNow), qty: Math.max(0, qtyNow) }, reason };
   }
   const qtyAfter = Math.max(0, qtyNow + verdict.applied);
-  const next = reconcileToQty(mutate(current, { today, shelfLifeDays, qtyBefore: qtyNow }), qtyAfter);
+  // Lots on hold are set aside first, so what leaves is the oldest FREE lot; the
+  // stock write below refuses when what is free does not cover it.
+  const aside = verdict.applied < 0 && !opts.correction ? setAsideHeldLots(current, await stockBlocks(trx, orgId, partId)) : { free: current, held: [] };
+  const heldQty = aside.held.reduce((n, b) => n + b.qty, 0);
+  const moved = reconcileToQty(mutate(aside.free, { today, shelfLifeDays, qtyBefore: qtyNow }), Math.max(0, qtyAfter - heldQty));
+  const next = aside.held.length ? sortBatches([...moved, ...aside.held]) : moved;
   const visible = visibleFrom(next);
 
   // A lot dated today grew: stock arrived. The record's own role fields say
@@ -967,7 +984,12 @@ export function registerInventoryActionHandlers(): void {
   // A record marked gone has nothing on hand: every stock move is off on it,
   // in the bar and at the run, with one sentence (#6153, #7921 class 2).
   for (const actionId of STOCK_MOVES) {
-    platform().actions.registerRecordCheck(actionId, async ({ entity }) => (isGone(entity.fields.metadata) ? goneStockRefusal(typeof entity.fields.name === "string" ? entity.fields.name : null) : null));
+    platform().actions.registerRecordCheck(actionId, async ({ orgId, entity }) => {
+      if (isGone(entity.fields.metadata)) return goneStockRefusal(typeof entity.fields.name === "string" ? entity.fields.name : null);
+      if (!ISSUES_STOCK.has(actionId)) return null;
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
+      return wholeBlock(await stockBlocks(db, orgId, entity.id))?.sentence ?? null;
+    });
   }
 
   // Parts are editable through platform:update-fields (an app's edit form, the
@@ -1138,7 +1160,13 @@ export function registerInventoryActionHandlers(): void {
         // check-off wire's +1 was a bare count and the fresh milk inherited the
         // old lot's dates (fresh-lot.ts). A correction on a stocked record stays
         // a bare count: reconcile files it as an undated lot, as it always did.
-        if (delta > 0 || takeBack) {
+        const fromLot = delta < 0 && !takeBack && typeof args.lot === "string" ? args.lot.trim() : "";
+        const leaveLot = (batches: Batch[]) => {
+          const taken = takeLots(batches, -delta, { lot: fromLot });
+          if ("refused" in taken) throw new ActionRefusal(taken.refused === "no_such_lot" ? NO_SUCH_LOT : `Lot ${fromLot} has only ${taken.have} there.`);
+          return taken.batches;
+        };
+        if (delta > 0 || takeBack || fromLot) {
           // A take-back goes through the lots too: what the cancelled purchase
           // added is the newest stock, so it is the lot that goes, and the
           // item's date goes back to the older lot's (#7877).
@@ -1148,7 +1176,7 @@ export function registerInventoryActionHandlers(): void {
             partId,
             reason,
             delta,
-            takeBack ? (batches) => consumeNewest(batches, -delta) : arrivingLots(delta, restock, arrivingLotsOf(args.lots, delta), args.correction === true),
+            fromLot ? leaveLot : takeBack ? (batches) => consumeNewest(batches, -delta) : arrivingLots(delta, restock, arrivingLotsOf(args.lots, delta), args.correction === true),
             {
               ...(typeof args.timezone === "string" ? { timezone: args.timezone } : {}),
               userId: ctx.userId,
@@ -1171,6 +1199,9 @@ export function registerInventoryActionHandlers(): void {
           sourceId,
           operationId: ev.operationId,
           exact: (args.exact ?? ev.exact) === true,
+          // A wire reports what already happened (a print melted its filament): the
+          // count must follow the shelf, hold or no hold.
+          alreadyGone: !!ctx.wire,
           ...(args.correction === true ? { correction: true } : {}),
           ...(args.takesBack ? { takesBack: true } : {}),
         });
@@ -1358,6 +1389,11 @@ export function registerInventoryActionHandlers(): void {
     // The lot a row named, or the oldest when none was (the record's own buttons).
     const oldest = pick ? lots.find((l) => l.qty > 0 && lotIs(l, pick)) : lots[0];
     if (pick && !oldest) return { ok: false, error: NO_SUCH_LOT };
+    // The lot the row named is on hold: said before anything moves, never "not there".
+    if (pick && oldest?.lot) {
+      const blocks = await stockBlocks(db, orgId, partId);
+      if (setAsideHeldLots([oldest], blocks).held.length) return { ok: false, error: `Lot ${oldest.lot}: ${blocks.find((b) => b.lot === oldest.lot)!.sentence}` };
+    }
 
     let vanished = false;
     const result = await withBatches(

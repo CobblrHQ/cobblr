@@ -73,6 +73,7 @@ export * from "@cobblr/platform-contract/platform-entities";
 export * from "@cobblr/platform-contract/module-actions";
 export * from "@cobblr/platform-contract/wires-and-health";
 export * from "@cobblr/platform-contract/calendar";
+export * from "@cobblr/platform-contract/blocks";
 export * from "@cobblr/platform-contract/overdue-and-addresses";
 export * from "@cobblr/platform-contract/notifications";
 export * from "@cobblr/platform-contract/integrations";

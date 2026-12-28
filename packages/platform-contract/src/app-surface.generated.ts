@@ -25,6 +25,19 @@ export const GENERATED_SURFACE: Capability[] = [
     "module": "core-activity-log"
   },
   {
+    "feature": "Approvals",
+    "does": "What your AI assistants asked you to allow, waiting for your yes or no.",
+    "where": "/approvals",
+    "also": [
+      "approve",
+      "requests",
+      "assistant",
+      "permission",
+      "allow",
+      "waiting"
+    ]
+  },
+  {
     "feature": "Bundles",
     "does": "One-click bundles that ship a set of custom fields and wires. Browse the featured catalog, paste a manifest, or export your own.",
     "where": "/bundles",

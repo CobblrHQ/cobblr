@@ -2,6 +2,7 @@ import { asAddress } from "@cobblr/platform-contract/address";
 import { ensureBoundRenewal, RenewalFields } from "../bound-renewal.js";
 import { ensureUsageSchedule } from "../usage-schedule.js";
 import { z } from "zod";
+import { registerFitForUseAction } from "../fit-for-use.js";
 import { registerNeedsRepairAction } from "./needs-repair-action.js";
 // core-maintenance action handlers — the AI-reachable form of the service log.
 //
@@ -23,7 +24,7 @@ import { registerNeedsRepairAction } from "./needs-repair-action.js";
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { CoreMaintenanceDB } from "../db.js";
-import { serviceTimeZone, completeEntry, rollForward, rolledFromOf, unrollIfCurrent } from "../schedules-store.js";
+import { serviceTimeZone, completeEntry, resultValues, rollForward, rolledFromOf, unrollIfCurrent } from "../schedules-store.js";
 import { createSchedule, refuseUnknownCounter, ScheduleCreateBody, ScheduleUpdateBody, RenewBody, scheduleUndoArgs, updateSchedule, renewSchedule, removeSchedule } from "./schedules.js";
 import { NagBody, CadenceBody, changeNag } from "./reminders.js";
 import { moneyForStorage } from "@cobblr/platform-contract/money";
@@ -34,7 +35,7 @@ import { updateTerm, endRenewal } from "../terms-store.js";
 import { serviceDay } from "../schedule.js";
 import { instantFromInput } from "@cobblr/platform-contract/day";
 import { MaintenanceRefusal } from "../refusal.js";
-import { CompletionBody, CounterReading } from "./completion-input.js";
+import { CompletionBody, CounterReading, ResultFields } from "./completion-input.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
 const str = (v: unknown): string | null =>
@@ -53,6 +54,14 @@ function argValue(k: string, v: unknown): unknown {
   return v instanceof Date ? v.toISOString().slice(0, 10) : (k === "counter_every" || k === "quantity" || k === "cost_cents") && v != null ? Number(v) : v ?? null;
 }
 
+async function unknownFile(orgId: string, fileId: string | null | undefined): Promise<string | null> {
+  return !fileId || (await platform().files.describe(orgId, [fileId]))?.length ? null : "Choose a file in this workspace.";
+}
+
+async function attachCertificate(orgId: string, entryId: string, fileId: string | null | undefined): Promise<void> {
+  if (fileId) await platform().files.attach(orgId, { fileId, source_module: "core-maintenance", source_type: "entry", source_id: entryId, role: "certificate" });
+}
+
 /** A refusal is an answer the person reads, not a failed action. */
 async function refusedInWords<T extends { ok: true }>(run: () => Promise<T>): Promise<T | { ok: false; error: string }> {
   try {
@@ -66,6 +75,7 @@ async function refusedInWords<T extends { ok: true }>(run: () => Promise<T>): Pr
 export function registerMaintenanceHandlers(): void {
   registerUndos();
   registerNeedsRepairAction();
+  registerFitForUseAction();
   platform().actions.registerHandler("core-maintenance.ensure-renewal", async ctx => {
     if (!ctx.entity) return { ok: false, error: "Choose the record that renews." };
     const parsed = RenewalFields.safeParse(ctx.args);
@@ -200,6 +210,10 @@ export function registerMaintenanceHandlers(): void {
 
     const counterReading = CounterReading.safeParse(args.counter_reading);
     if (!counterReading.success) return { ok: false, error: invalidBodyMessage(counterReading.error.issues) };
+    const outcome = z.object({ ...ResultFields, file_id: z.string().uuid().nullish() }).safeParse({ result: str(args.result), reference: str(args.reference), file_id: str(args.file_id) });
+    if (!outcome.success) return { ok: false, error: "Say whether it passed or failed." };
+    const refusedFile = await unknownFile(ctx.orgId, outcome.data.file_id);
+    if (refusedFile) return { ok: false, error: refusedFile };
     const name = str(args.name);
     if (!name) return { ok: false, error: "say what was done, e.g. \"oil change\" or \"replace filter\"" };
 
@@ -237,6 +251,8 @@ export function registerMaintenanceHandlers(): void {
           // Where it happens: the place Cobb found with find_addresses, or the
           // address as the person said it.
           address: asAddress(args.address),
+          reference: outcome.data.reference ?? null,
+          ...(performed ? resultValues(outcome.data.result) : {}),
         } as never)
         .returningAll()
         .executeTakeFirstOrThrow();
@@ -244,6 +260,7 @@ export function registerMaintenanceHandlers(): void {
       const rolled = await rollForward(tx, ctx.orgId, row);
       return { row, rolled };
     });
+    await attachCertificate(ctx.orgId, row.id, outcome.data.file_id);
 
     return {
       ok: true,
@@ -278,6 +295,7 @@ export function registerMaintenanceHandlers(): void {
       counter_field: str(args.counter_field),
       counter_every: numArg(args.counter_every),
       last_done_at: str(args.last_done_at),
+      required_for_use: typeof args.required_for_use === "boolean" ? args.required_for_use : undefined,
       overdue_every: args.overdue_every,
       anchor: args.anchor,
       remind: args.remind,
@@ -300,7 +318,7 @@ export function registerMaintenanceHandlers(): void {
     const id = String((ctx.args as { schedule_id?: unknown } | null)?.schedule_id ?? "").trim();
     if (!id) return { ok: false, error: "missing schedule_id" };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreMaintenanceDB>;
-    const row = await removeSchedule(db, id);
+    const row = await removeSchedule(db, ctx.orgId, ctx.userId, id);
     if (!row) return { ok: true, skipped: true, reason: "already gone" };
     return { ok: true, summary: `Removed the ${row.name} schedule.` };
   });
@@ -331,9 +349,12 @@ export function registerMaintenanceHandlers(): void {
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreMaintenanceDB>;
     const parsed = CompletionBody.safeParse(args);
     if (!parsed.success) return { ok: false, error: invalidBodyMessage(parsed.error.issues) };
+    const fileId = str(args.file_id);
+    const refusedFile = await unknownFile(ctx.orgId, fileId);
+    if (refusedFile) return { ok: false, error: refusedFile };
     let completed;
     try {
-      completed = await completeEntry(db, ctx.orgId, id, ctx.userId, when(parsed.data.performed_at) ?? new Date(), parsed.data.counter_reading);
+      completed = await completeEntry(db, ctx.orgId, id, ctx.userId, when(parsed.data.performed_at) ?? new Date(), parsed.data.counter_reading, parsed.data);
     } catch (error) {
       if (error instanceof MaintenanceRefusal) return { ok: false, error: error.message };
       throw error;
@@ -341,6 +362,7 @@ export function registerMaintenanceHandlers(): void {
     if (!completed) return { ok: false, error: "This service is no longer scheduled." };
     const { row, rolled, before } = completed;
     if (completed.skipped) return { ok: true, skipped: true, summary: "This service was already done." };
+    await attachCertificate(ctx.orgId, row.id, fileId);
     return {
       ok: true,
       result: {
@@ -349,7 +371,7 @@ export function registerMaintenanceHandlers(): void {
         performed_at: row.performed_at,
         ...(rolled ? { next_due_at: rolled.next?.scheduled_at ?? null, schedule_was: rolled.was } : {}),
       },
-      was: { performed_at: before?.performed_at ?? null, performed_by: before?.performed_by ?? null, counter_reading: before.counter_reading == null ? null : Number(before.counter_reading) },
+      was: { performed_at: before?.performed_at ?? null, performed_by: before?.performed_by ?? null, counter_reading: before.counter_reading == null ? null : Number(before.counter_reading), reference: before.reference ?? null },
     };
   });
 }
@@ -376,7 +398,7 @@ function registerUndos(): void {
     return { ok: true, summary: `Removed the ${row.name} entry.`, removed: row.id };
   });
   platform().actions.registerHandler("core-maintenance.reopen-entry", async (ctx) => {
-    const a = (ctx.args as { entry_id?: unknown; performed_at?: unknown; performed_by?: unknown; counter_reading?: unknown; schedule_was?: unknown } | null) ?? {};
+    const a = (ctx.args as { entry_id?: unknown; performed_at?: unknown; performed_by?: unknown; counter_reading?: unknown; reference?: unknown; schedule_was?: unknown } | null) ?? {};
     const id = String(a.entry_id ?? "").trim();
     if (!id) return { ok: false, error: "missing entry_id" };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<CoreMaintenanceDB>;
@@ -389,6 +411,9 @@ function registerUndos(): void {
         .set({
           performed_at: instantFromInput(a.performed_at),
           counter_reading: CounterReading.parse(a.counter_reading) ?? null,
+          reference: str(a.reference),
+          // Put back to not done, it came out neither way.
+          ...(a.performed_at ? {} : { result: null, result_at: null }),
           performed_by: typeof a.performed_by === "string" && a.performed_by ? a.performed_by : null,
         } as never)
         .where("id", "=", id)
@@ -415,10 +440,10 @@ function registerUndos(): void {
     };
   });
   const reopen = (result: unknown) => {
-    const r = result as { ok?: unknown; result?: { id?: unknown; schedule_was?: unknown }; was?: { performed_at?: unknown; performed_by?: unknown; counter_reading?: unknown } } | null;
+    const r = result as { ok?: unknown; result?: { id?: unknown; schedule_was?: unknown }; was?: { performed_at?: unknown; performed_by?: unknown; counter_reading?: unknown; reference?: unknown } } | null;
     if (r?.ok !== true || typeof r.result?.id !== "string" || !r.was) return null;
     const at = r.was.performed_at instanceof Date ? r.was.performed_at.toISOString() : typeof r.was.performed_at === "string" ? r.was.performed_at : null;
-    return { action_id: "core-maintenance:reopen-entry", args: { entry_id: r.result.id, performed_at: at, performed_by: r.was.performed_by ?? null, counter_reading: r.was.counter_reading ?? null, ...(r.result.schedule_was ? { schedule_was: r.result.schedule_was } : {}) } };
+    return { action_id: "core-maintenance:reopen-entry", args: { entry_id: r.result.id, performed_at: at, performed_by: r.was.performed_by ?? null, counter_reading: r.was.counter_reading ?? null, ...(r.was.reference ? { reference: r.was.reference } : {}), ...(r.result.schedule_was ? { schedule_was: r.result.schedule_was } : {}) } };
   };
   platform().actions.registerUndo("core-maintenance.complete", reopen);
   platform().actions.registerUndo("core-maintenance.reopen-entry", reopen);

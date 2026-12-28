@@ -99,7 +99,7 @@ export class FdmMonsterDriver implements MachineDriver {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ username: this.cfg.username, password: this.cfg.password }),
     });
-    if (!res.ok) throw new Error(`login → ${res.status}: ${(await res.text()).slice(0, 160)}`);
+    if (!res.ok) throw new Error(`The printer connection login answered ${res.status}. Check it in Connections.`);
     const body = (await res.json()) as Record<string, unknown>;
     this.token = String(pick(body, "token", "access_token", "accessToken") ?? "");
     if (!this.token) throw new Error("login succeeded but returned no token");
@@ -135,7 +135,7 @@ export class FdmMonsterDriver implements MachineDriver {
   private async json(path: string, init?: RequestInit): Promise<unknown> {
     const res = await this.req(path, init);
     if (!res.ok) {
-      throw new Error(`FDM Monster ${init?.method ?? "GET"} ${path} → ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      throw new Error(`FDM Monster answered ${res.status}. Check its connection in Connections.`);
     }
     return res.status === 204 ? null : res.json().catch(() => null);
   }
@@ -143,7 +143,7 @@ export class FdmMonsterDriver implements MachineDriver {
   async testConnection(): Promise<ConnectionResult> {
     try {
       await this.json(EP.printers);
-      return { ok: true, capabilities: { routing: await this.probeRouting() } };
+      return { ok: false, detail: "The manager answered, but no machine answered this test. Test the machine connection instead.", capabilities: { routing: await this.probeRouting() } };
     } catch (e) {
       return { ok: false, detail: (e as Error).message, capabilities: { routing: false } };
     }

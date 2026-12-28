@@ -1,3 +1,4 @@
+import { applyViewAs } from "./view-as.js";
 import { guardViewer } from "./viewer.js";
 // Auth middleware. Reads Bearer <jwt>, verifies, looks up the user,
 // and attaches a typed `req.session` to the request.
@@ -638,6 +639,7 @@ export async function requireAuth(
         doorHeader: req.headers[DOOR_HEADER],
       }),
     };
+    if (!(await applyViewAs(req, res))) return;
     // Wrap the rest of the request chain in actor context so any
     // deeply-nested activity.log() call automatically picks up
     // user id + auth method + token id.
@@ -673,9 +675,10 @@ export async function requireAuth(
     }
     runWithActor(
       {
-        userId: user.id, authMethod, apiTokenId, titlePref: user.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
-        signedInAt: authMethod === "session" && !appScope && mcpReadSlug === null && mcpWriteSlug === null && shareViewSid === null ? signedInAt : null,
-        door: apiTokenId ? `token:${apiTokenId}` : appScope ? `app:${appScope}` : mcpReadSlug !== null || mcpWriteSlug !== null ? "relay" : assistant ? `assistant:${assistant}` : "person",
+        userId: user.id, authMethod, apiTokenId, titlePref: req.session.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
+        signedInAt: authMethod === "session" && !req.impersonation && !appScope && mcpReadSlug === null && mcpWriteSlug === null && shareViewSid === null ? signedInAt : null,
+        door: req.impersonation ? `view-as:${req.impersonation.operatorId}` : apiTokenId ? `token:${apiTokenId}` : appScope ? `app:${appScope}` : mcpReadSlug !== null || mcpWriteSlug !== null ? "relay" : assistant ? `assistant:${assistant}` : "person",
+        ...(req.impersonation ? { viewing: { orgId: req.impersonation.orgId, operatorId: req.impersonation.operatorId, personId: req.impersonation.targetId } } : {}),
       },
       () => (via ? runVia(via, () => next()) : next()),
     );

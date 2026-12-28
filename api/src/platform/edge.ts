@@ -1,3 +1,4 @@
+import { connectedServiceFetch, connectedServiceRedirectError } from "@cobblr/platform-contract/connected-service-fetch";
 // Edge channel registry + relay mechanics — the open-core side of the
 // edge-bridge seam.
 //
@@ -162,8 +163,36 @@ const RECONNECT_GRACE_MS = 1_500;
  *  module (it used to be private in the AI and the shipments transits, each
  *  retrying on a text match of an error message). */
 export async function fetchViaEdge(key: string, init: EdgeFetchInit): Promise<Response> {
+  let transportFailure: unknown;
+  try {
+    return await connectedServiceFetch(`${init.baseUrl.replace(/\/+$/, "")}${init.path}`, {
+      method: init.method ?? (init.bodyFile ? "PUT" : "GET"),
+      headers: init.headers,
+      ...(init.body !== undefined && init.body !== null ? { body: typeof init.body === "string" ? init.body : JSON.stringify(init.body) } : {}),
+    }, async (address, options) => {
+      const url = new URL(address);
+      try {
+        return await fetchViaEdgeHop(key, { ...init, baseUrl: url.origin, path: url.pathname + url.search,
+          method: options.method as EdgeMethod,
+          headers: Object.fromEntries(new Headers(options.headers).entries()),
+          body: options.body === undefined ? undefined : init.body,
+          ...(["GET", "HEAD"].includes(options.method ?? "GET") ? { bodyFile: undefined } : {}),
+        });
+      } catch (error) {
+        transportFailure = error;
+        throw error;
+      }
+    });
+  } catch (error) {
+    if (transportFailure instanceof EdgeOffline || transportFailure instanceof EdgeTimeout || transportFailure instanceof EdgeUnsupported) throw transportFailure;
+    throw error;
+  }
+}
+
+async function fetchViaEdgeHop(key: string, init: EdgeFetchInit): Promise<Response> {
+  if (!(await hasChannel(key))) throw new EdgeOffline(key, await offlineReason(key));
   if (init.privacy === "personal" && (init.bodyFile || init.download)) throw privateTransitUnavailable(key);
-  for (const feature of init.requiredFeatures ?? []) await requireFeature(key, feature);
+  for (const feature of new Set([...(init.privacy === "personal" ? ["no-redirects"] : []), ...(init.requiredFeatures ?? [])])) await requireFeature(key, feature);
   const moving = !!init.bodyFile || !!init.download;
   if (init.download) await requireFeature(key, "blobs");
   // A body file is offered by send(); only a download is set up here.
@@ -195,6 +224,11 @@ export async function fetchViaEdge(key: string, init: EdgeFetchInit): Promise<Re
   } catch (err) {
     if (blob) await blobRelease(blob.id).catch(() => {});
     throw err;
+  }
+  if ((res.body as { error?: { code?: unknown } } | null)?.error?.code === "bridge_redirect_refused"
+    || moving && [301, 302, 303, 307, 308].includes(res.status)) {
+    if (blob) await blobRelease(blob.id).catch(() => {});
+    throw connectedServiceRedirectError(init.baseUrl);
   }
   if (blob?.direction === "up") {
     const said = (res.body as { __blob?: { id?: string; sha256?: string; size?: number } } | null)?.__blob;
@@ -332,7 +366,7 @@ async function requireFeature(key: string, feature: string): Promise<void> {
   if (!has) {
     const w = await workspaceBridge(key).catch(() => null);
     const who = w?.last_seen ? `Your bridge “${bridgeDisplayName(w)}”` : "Your edge bridge";
-    const reason = feature === "no-redirects" ? "cannot safely read personal documents yet" : "is too old to carry files";
+    const reason = feature === "no-redirects" ? "needs an update before it can call connected services" : "is too old to carry files";
     throw new EdgeUnsupported(key, feature, `${who} ${reason}. Bridges update themselves within about half an hour; try again after that.`);
   }
 }

@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Bambu Cloud HTTP client — login, 2FA / email-verify, and printer discovery.
 // Plain HTTPS (no MQTT), so it lives in core and powers the "Bambu Lab" connect
 // wizard: the user logs in with their Bambu account, we list their printers and
@@ -125,7 +126,7 @@ async function bambuPost(url: string, body: unknown, auth?: string): Promise<Res
   if (auth) headers.Authorization = `Bearer ${auth}`;
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: requestSignal() });
+    res = await connectedServiceFetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: requestSignal() });
   } catch (e) {
     throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`, false, undefined, true);
   }
@@ -139,7 +140,7 @@ async function bambuPost(url: string, body: unknown, auth?: string): Promise<Res
 async function bambuGet(url: string, auth: string): Promise<Response> {
   let res: Response;
   try {
-    res = await fetch(url, { method: "GET", headers: { "User-Agent": AGENT_UA, Accept: "application/json", Authorization: `Bearer ${auth}` }, signal: requestSignal() });
+    res = await connectedServiceFetch(url, { method: "GET", headers: { "User-Agent": AGENT_UA, Accept: "application/json", Authorization: `Bearer ${auth}` }, signal: requestSignal() });
   } catch (e) {
     throw new BambuCloudError(`Bambu Cloud unreachable: ${(e as Error).message}`, false, undefined, true);
   }

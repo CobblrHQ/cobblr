@@ -10,6 +10,7 @@ import { activityPresentation } from "@cobblr/platform-contract/activity-summary
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
 import { apiTokensStillWorkingAfterChange } from "../platform/api-tokens-after-password.js";
 import { endApiTokensRouter } from "./me/end-api-tokens.js";
+import { confirmPasswordRouter } from "./me/confirm-password.js";
 import { nameActivityRows } from "../platform/activity-subjects.js";
 import { describeChanges } from "../platform/history-describe.js";
 import { historyBag } from "../platform/record-history.js";
@@ -81,6 +82,7 @@ import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 export const meRouter = Router();
 meRouter.use(endApiTokensRouter);
+meRouter.use(confirmPasswordRouter);
 
 meRouter.get("/me", requireAuth, async (req, res) => {
   const userId = req.session!.id;
@@ -94,7 +96,8 @@ meRouter.get("/me", requireAuth, async (req, res) => {
   // person whose eyes it lends keeps everything else of theirs (their address,
   // their other workspaces) to themselves.
   const view = req.session!.share_view ?? null;
-  const orgs = view ? memberships.filter((o) => o.id === view.org_id) : memberships;
+  const scope = view?.org_id ?? req.session!.token_org_id;
+  const orgs = scope ? memberships.filter((o) => o.id === scope) : memberships;
   const user = view ? { ...loaded, email: "" } : loaded;
   return res.json({
     share_view: view ? { viewer_name: view.viewer_name, expires_at: view.expires_at, slug: view.slug } : null,
@@ -480,32 +483,6 @@ meRouter.post("/me/email", requireAuth, async (req, res, next) => {
       return;
     }
     res.status(202).json({ pending: out.pending, expires_at: out.expires_at, emailed: out.emailed, ...(out.devToken ? { dev_token: out.devToken } : {}) });
-  } catch (err) {
-    next(err);
-  }
-});
-
-// "It's you" for the next ten minutes: the right password re-mints this session
-// with now as its signed-in time, so several things that ask for proof ask once.
-// AI-REACH: exempt: the person's own proof of who they are; an assistant that could give it would be proving itself.
-// REPLAY: moves this session's signed-in time to now; a repeat moves it again
-meRouter.post("/me/confirm-password", requireAuth, async (req, res, next) => {
-  try {
-    const parsed = z.object({ current_password: z.string().min(1).max(1000) }).safeParse(req.body);
-    if (!parsed.success) {
-      // The body holds a password: it is never echoed back.
-      res.status(400).json({ error: { code: "invalid_body", message: "Give your password." } });
-      return;
-    }
-    const user = await meta.selectFrom("users").select("password_hash").where("id", "=", req.session!.id).executeTakeFirstOrThrow();
-    const refused = user.password_hash
-      ? await checkCurrentPassword(req.session!.id, user.password_hash, parsed.data.current_password, req.ip)
-      : { status: 403, code: "sign_in_again", message: "Sign out, sign in again, then do this within 10 minutes." };
-    if (refused) {
-      res.status(refused.status).json({ error: { code: refused.code, message: refused.message } });
-      return;
-    }
-    res.json({ token: await signSignInSession(req.session!.id) });
   } catch (err) {
     next(err);
   }

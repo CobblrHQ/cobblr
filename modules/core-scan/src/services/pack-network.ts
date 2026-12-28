@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // What a store's mixed pack holds, learned centrally (#3769, #5764). When
 // every part of a split pack is filed with a colour, the pack's contents go to
 // the barcode network as store facts: the store, the product, the options that
@@ -52,12 +53,12 @@ export async function askPackNetwork(key: PackKey, fetchImpl: typeof fetch = fet
   const target = packTarget();
   if (!target) return null;
   try {
-    const res = await fetchImpl(target.match, {
+    const res = await connectedServiceFetch(target.match, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.readToken}` },
       body: JSON.stringify(key),
       signal: AbortSignal.timeout(3_000),
-    });
+    }, fetchImpl);
     if (!res.ok) return null;
     const d = (await res.json()) as { found?: boolean; units?: unknown; confidence?: unknown };
     if (!d.found || !Array.isArray(d.units) || d.units.length < 2) return null;
@@ -79,12 +80,12 @@ export async function reportPack(key: PackKey, units: readonly BoxChoice[], orig
   const actor = opaqueUserActor(userId, process.env.JWT_SECRET);
   if (!actor || units.length < 2) return false;
   try {
-    const res = await fetchImpl(target.confirm, {
+    const res = await connectedServiceFetch(target.confirm, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.writeToken}` },
       body: JSON.stringify({ ...key, units: units.map((u) => ({ colour: u.colour, ...(u.label_colour ? { label_colour: u.label_colour } : {}), ...(u.sku ? { sku: u.sku } : {}) })), origin, corrected_by: actor }),
       signal: AbortSignal.timeout(8_000),
-    });
+    }, fetchImpl);
     return res.ok;
   } catch {
     return false;

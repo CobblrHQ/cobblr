@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - the accepted trial source, the OAuth broker and Google's token endpoint are the operator's settings or written in the code
 import { forgetHealSettled } from "../platform/heal-shim-log.js";
 import { withArticle } from "@cobblr/platform-contract/plural";
@@ -26,6 +27,8 @@ import { captureBackupSecrets, rebindBackupSecrets } from "../platform/secret-ba
 //
 // Mounted at /api/v1/orgs/:slug/backup. Owner/admin only.
 
+import { premigrateModules } from "../modules/enable.js";
+import { listEntries } from "../modules/registry.js";
 import { advanceRestoredSequences } from "./backup-sequences.js";
 import { leaveOut } from "../platform/take-provenance.js";
 import { uploadMiddleware } from "../platform/uploads.js";
@@ -38,6 +41,7 @@ import { z } from "zod";
 import { SignJWT, jwtVerify } from "jose";
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
+import { isPersonalDocumentRefused } from "@cobblr/platform-contract/personal-documents";
 import { requireAuth } from "../auth/middleware.js";
 import { requireRole } from "../auth/capability.js";
 import { withTenant } from "../middleware/tenant.js";
@@ -67,12 +71,13 @@ import * as activity from "../platform/activity.js";
 import { captureBlueprint, applyBlueprint } from "./blueprint.js";
 import { BackupTooLargeError } from "./backup-limits.js";
 import { DamagedBackupError } from "./backup-entry-bytes.js";
-import { parseBackupZip, type DataIndexFile, type DataIndexTable, type ParsedBackup } from "./backup-archive.js";
+import { BackupIndexError, validateBackupIndex, parseBackupZip, type DataIndexFile, type DataIndexTable, type ParsedBackup } from "./backup-archive.js";
 import { pickWorkspaceSettings, WORKSPACE_SETTING_COLUMNS, WORKSPACE_SETTINGS } from "./backup-workspace-settings.js";
 import { readServerDump } from "../platform/server-dump.js";
 import { isLate } from "../platform/backup-schedule.js";
 import { backupBudget, BackupBusyError, BACKUP_BUSY_RETRY_SEC } from "./backup-heavy-slot.js";
-import { capturePlatformRows, platformIdMap, restorePlatformRows, swapIds } from "../platform/backup-platform-rows.js";
+import { capturePlatformRows, platformIdMap, restorePlatformRows, restoreBinaryValue, swapIds } from "../platform/backup-platform-rows.js";
+import { prepareFileDetails, restoreFileDetails } from "./backup-file-details.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 
 // Tables the generic dump/restore must never touch:
@@ -105,7 +110,7 @@ function refuseArchive(res: Response, err: unknown): void {
     res.status(413).json({ error: { code: err.code, message: err.message } });
     return;
   }
-  res.status(400).json({ error: { code: "bad_archive", message: err instanceof DamagedBackupError ? DAMAGED_BACKUP_MESSAGE : UNREADABLE_BACKUP_MESSAGE } });
+  res.status(400).json({ error: { code: "bad_archive", message: err instanceof BackupIndexError ? err.message : err instanceof DamagedBackupError ? DAMAGED_BACKUP_MESSAGE : UNREADABLE_BACKUP_MESSAGE } });
 }
 
 const upload = uploadMiddleware({ maxBytes: UPLOAD_CEILING_BYTES, noun: "backup" });
@@ -184,7 +189,7 @@ export function isDerivedTable(table: string): boolean {
 /** A table's rows as JSON lines, read a page at a time through a cursor.
  *  Kept as lines and never joined: one table past V8's longest string (about
  *  512 MB) threw "Invalid string length" and the whole backup failed (#7704). */
-async function tableLines(tdb: Kysely<unknown>, table: string, budget: ReturnType<typeof backupBudget>): Promise<string[]> {
+export async function tableLines(tdb: Kysely<unknown>, table: string, budget: ReturnType<typeof backupBudget>): Promise<string[]> {
   return tdb.transaction().execute(async (trx) => {
     await sql`declare backup_rows no scroll cursor for select * from ${sql.ref(table)}`.execute(trx);
     const lines: string[] = [];
@@ -279,7 +284,7 @@ async function buildWithin(
   const hasFiles = allTables.includes(FILES_TABLE);
   const tables = allTables.filter((t) => t !== FILES_TABLE);
 
-  const dataFiles: Array<{ file: string; lines: string[]; index: DataIndexTable }> = [];
+  const dataFiles: Array<{ file: string; lines: string[]; index: DataIndexTable & { row_count: number } }> = [];
   for (const table of tables) {
     const lines = await tableLines(tdb as unknown as Kysely<unknown>, table, budget);
     dataFiles.push({
@@ -339,6 +344,7 @@ async function buildWithin(
   // UTC-DAY OK: the manifest's capture stamp, not a claim about anybody's calendar.
   const day = new Date().toISOString().slice(0, 10);
   const workspace = await workspaceSettingsOf(orgId);
+  const bundleOwners = await meta.selectFrom("bundles").select(["id", "external_id"]).where("org_id", "=", orgId).execute();
   const manifest = {
     ...blueprint,
     workspace,
@@ -346,6 +352,8 @@ async function buildWithin(
     description: `Everything in ${orgName} on ${day}: its setup, every record and every file. Restore it into a workspace to get it all back.`,
     kind: "cobblr.backup" as const,
     data_index: {
+      source_org_id: orgId,
+      bundles: bundleOwners,
       tables: dataFiles.map((d) => d.index),
       files: fileBlobs.map((b) => b.index),
       platform: platformFiles.map((p) => p.index),
@@ -395,17 +403,18 @@ backupRouter.get("/export", requireAuth, withTenant, async (req, res, next) => {
 
 // ── Restore ──────────────────────────────────────────────────────────
 
-interface ColumnInfo {
+export interface ColumnInfo {
   /** Every REAL column of the table (from information_schema). A row key that
    *  isn't in here never names a real column, so it must never be spliced into
    *  the INSERT — see safeInsertColumns. */
   all: Set<string>;
   jsonb: Set<string>;
+  binary: Set<string>;
   /** GENERATED ALWAYS columns (e.g. tsvector search_blob) — cannot be inserted
    *  into; Postgres recomputes them. We skip them on restore. */
   generated: Set<string>;
 }
-async function columnInfo(tdb: Kysely<unknown>, table: string): Promise<ColumnInfo> {
+export async function columnInfo(tdb: Kysely<unknown>, table: string): Promise<ColumnInfo> {
   const r = await sql<{ column_name: string; data_type: string; is_generated: string }>`
     select column_name, data_type, is_generated from information_schema.columns
     where table_schema = 'public' and table_name = ${table}
@@ -413,6 +422,7 @@ async function columnInfo(tdb: Kysely<unknown>, table: string): Promise<ColumnIn
   return {
     all: new Set(r.rows.map((c) => c.column_name)),
     jsonb: new Set(r.rows.filter((c) => c.data_type === "jsonb" || c.data_type === "json").map((c) => c.column_name)),
+    binary: new Set(r.rows.filter((c) => c.data_type === "bytea").map((c) => c.column_name)),
     generated: new Set(r.rows.filter((c) => c.is_generated === "ALWAYS").map((c) => c.column_name)),
   };
 }
@@ -435,6 +445,50 @@ export function safeInsertColumns(
   generatedCols: Set<string>,
 ): string[] {
   return rowKeys.filter((c) => knownCols.has(c) && !generatedCols.has(c));
+}
+
+/** Every restored table emptied and filled with the backup's rows, columns as they were dumped, then its counters
+ *  moved past them. Tested over every tenant migration with a row in every table. Returns how many rows went in. */
+export async function loadRestoredRows(
+  client: Pick<Client, "query">,
+  restorable: string[],
+  tables: ReadonlyMap<string, Record<string, unknown>[]>,
+  tableMeta: ReadonlyMap<string, ColumnInfo>,
+  asHere: (raw: Record<string, unknown>, table: string) => Record<string, unknown>,
+  refused: Array<{ table: string; count: number; why: string }> = [],
+): Promise<number> {
+  let restored = 0;
+  for (const t of restorable) await client.query(`DELETE FROM "${t}"`);
+  for (const t of restorable) {
+    const rows = tables.get(t) ?? [];
+    const info = tableMeta.get(t) ?? { all: new Set<string>(), jsonb: new Set<string>(), binary: new Set<string>(), generated: new Set<string>() };
+    for (const raw of rows) {
+      const row = asHere(raw, t);
+      // Only real, insertable columns reach the INSERT: drop any key that
+      // isn't a known column (superuser identifier-injection guard) and skip
+      // GENERATED columns (Postgres recomputes them). See safeInsertColumns.
+      const cols = safeInsertColumns(Object.keys(row), info.all, info.generated);
+      if (cols.length === 0) {
+        const entry = refused.find((item) => item.table === t);
+        if (entry) entry.count++;
+        else refused.push({ table: t, count: 1, why: "the target has no writable columns for this row" });
+        continue;
+      }
+      // MONEY-OK: SQL placeholders ($1, $2), not money.
+      const placeholders = cols.map((c, i) => (info.jsonb.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`));
+      const params = cols.map((c) => {
+        const v = row[c];
+        if (v === null || v === undefined) return null;
+        if (info.binary.has(c)) return restoreBinaryValue(v);
+        return info.jsonb.has(c) ? JSON.stringify(v) : v;
+      });
+      const colList = cols.map((c) => `"${c}"`).join(", ");
+      await client.query(`INSERT INTO "${t}" (${colList}) OVERRIDING SYSTEM VALUE VALUES (${placeholders.join(", ")})`, params);
+      restored++;
+    }
+  }
+  await advanceRestoredSequences(client, restorable);
+  return restored;
 }
 
 /** Put a parsed backup into a workspace: its blueprint, then every file,
@@ -460,31 +514,24 @@ export async function restoreBackupInto(orgId: string, sess: Parameters<typeof a
   }
 }
 
-async function restoreFileRow(tdb: Kysely<unknown>, orgId: string, newId: string, idx: DataIndexFile): Promise<void> {
-  const set: Record<string, unknown> = {};
-  if (idx.folder_id) set.folder_id = idx.folder_id;
-  if (idx.metadata && Object.keys(idx.metadata).length > 0) set.metadata = sql`${JSON.stringify(idx.metadata)}::jsonb`;
-  if (idx.created_at && !Number.isNaN(Date.parse(idx.created_at))) set.created_at = new Date(idx.created_at);
-  // An owner only if they are a member here: an id from another server names nobody.
-  if (idx.owner_user_id) {
-    const member = await meta.selectFrom("org_memberships").select("user_id").where("org_id", "=", orgId).where("user_id", "=", idx.owner_user_id).executeTakeFirst();
-    if (member) set.owner_user_id = idx.owner_user_id;
-  }
-  if (Object.keys(set).length === 0) return;
-  await (tdb as Kysely<BackupTenantDB>).updateTable(FILES_TABLE).set(set as never).where("id", "=", newId).execute();
-}
-
 async function restoreWhileHolding(
   orgId: string,
   sess: Parameters<typeof applyBlueprint>[1],
   parsed: ParsedBackup,
 ) {
+  validateBackupIndex(parsed);
   const { manifest, tables, platform: sharedRows, files } = parsed;
+  const preparedFiles = prepareFileDetails(parsed);
   const tdb = (await getTenantDb(orgId)) as unknown as Kysely<unknown>;
   // Where the pictures now live: a path names its workspace (file-paths.ts).
   const slug = (await meta.selectFrom("orgs").select("slug").where("id", "=", orgId).executeTakeFirstOrThrow()).slug;
-  // 1. Apply the blueprint — enables modules so every module table EXISTS
-  //    (the data tables don't exist in a fresh workspace until now).
+  // 1. Provision schemas even for modules switched off before backup, then
+  //    apply only the enabled module choices from the blueprint.
+  const schemaModules = listEntries().filter((entry) => {
+    const prefix = entry.manifest.schema?.tablePrefix;
+    return prefix && [...tables.keys()].some((table) => table.startsWith(prefix));
+  });
+  await premigrateModules(orgId, schemaModules.map((entry) => entry.manifest.name));
   const blueprintApplied = await applyBlueprint(orgId, sess, manifest);
   await applyWorkspaceSettings(orgId, (manifest as { workspace?: unknown }).workspace);
 
@@ -502,26 +549,47 @@ async function restoreWhileHolding(
   //    variants + owns the core_files_files row). File ids in rows are value-swapped.
   const fileMap = new Map<string, string>();
   let filesRestored = 0;
-  const indexByOld = new Map((manifest.data_index?.files ?? []).map((f) => [f.file_id, f]));
+  const filesRefused: string[] = [];
+  const fileRowsToRestore: Array<{ id: string; index: DataIndexFile }> = [];
+  const indexByOld = new Map(preparedFiles.map((f) => [f.index.file_id, f]));
+  let filesWithoutFolder = 0;
   for (const [oldId, bytes] of files) {
-    const idx = indexByOld.get(oldId);
+    const detail = indexByOld.get(oldId);
+    const idx = detail?.index;
+    // The archive came from outside, so each file is checked as an upload is.
+    // One that is refused is left out by name; it never stops the restore.
     const w = await platform().files.write(orgId, bytes, {
       filename: idx?.name ?? oldId,
       mimeType: idx?.mime ?? "application/octet-stream",
+    }).catch((err: unknown) => {
+      if (!isPersonalDocumentRefused(err)) throw err;
+      filesRefused.push(idx?.name ?? oldId);
+      return null;
     });
     if (w?.fileId) {
       fileMap.set(oldId, w.fileId);
       filesRestored++;
       // The row keeps what the bytes do not: its folder, custom fields, owner
       // and upload date. A file already stored with the same bytes keeps its own.
-      if (!w.existed && idx) await restoreFileRow(tdb, orgId, w.fileId, idx);
+      if (!w.existed && idx) {
+        fileRowsToRestore.push({ id: w.fileId, index: idx });
+        if (detail?.missingFolder) filesWithoutFolder++;
+      }
     }
   }
 
   // Ids the shared-table rows will take, known before any write so the
   // workspace's own rows can point at them (a person field) in one swap.
   const platformIds = sharedRows ? platformIdMap(sharedRows) : new Map<string, string>();
-  const idSwap = new Map([...fileMap, ...platformIds]);
+  const installedBundles = await meta.selectFrom("bundles").select(["id", "external_id"]).where("org_id", "=", orgId).orderBy("installed_at", "asc").execute();
+  const bundlesByName = new Map(installedBundles.map((bundle) => [bundle.external_id, bundle.id]));
+  const bundleIds = new Map<string, string>();
+  for (const source of manifest.data_index?.bundles ?? []) {
+    const destination = bundlesByName.get(source.external_id);
+    if (destination) bundleIds.set(source.id, destination);
+  }
+  const idSwap = new Map([...fileMap, ...platformIds, ...bundleIds]);
+  if (manifest.data_index?.source_org_id) idSwap.set(manifest.data_index.source_org_id, orgId);
 
   // 4. Bulk-load rows in ONE transaction so SET LOCAL session_replication_role
   //    pins to this connection: FK triggers off (ids preserved → references
@@ -530,10 +598,13 @@ async function restoreWhileHolding(
   const tableMeta = new Map<string, ColumnInfo>();
   for (const t of restorable) tableMeta.set(t, await columnInfo(tdb, t));
 
+  const memberIds = new Set((await meta.selectFrom("org_memberships").select("user_id").where("org_id", "=", orgId).execute()).map((member) => member.user_id));
   const dbName = (await meta.selectFrom("orgs").select("db_name").where("id", "=", orgId).executeTakeFirstOrThrow()).db_name;
   const client = superuserTenantClient(dbName);
   await client.connect();
   let rowsRestored = 0;
+  const refused: Array<{ table: string; count: number; why: string }> = [];
+  if (filesWithoutFolder) refused.push({ table: FILES_TABLE, count: filesWithoutFolder, why: "the file's folder is not in this backup; the file was restored without a folder" });
   const reenter: Array<{ table: string; field: string }> = [];
   let platformResult: Awaited<ReturnType<typeof restorePlatformRows>> | null = null;
   try {
@@ -543,35 +614,18 @@ async function restoreWhileHolding(
     // dedicated connection (the per-tenant role can't set it). Atomic.
     await client.query("SET session_replication_role = replica");
     await client.query("BEGIN");
-    for (const t of restorable) await client.query(`DELETE FROM "${t}"`);
-    for (const t of restorable) {
-      const rows = tables.get(t) ?? [];
-      const info = tableMeta.get(t) ?? { all: new Set<string>(), jsonb: new Set<string>(), generated: new Set<string>() };
-      for (const raw of rows) {
-        const unopened: string[] = [];
-        const row = rebindBackupSecrets(orgId, repathFiles(swapIds(raw, idSwap), slug, fileMap), unopened) as Record<string, unknown>;
-        for (const field of unopened) reenter.push({ table: t, field });
-        // Only real, insertable columns reach the INSERT: drop any key that
-        // isn't a known column (superuser identifier-injection guard) and skip
-        // GENERATED columns (Postgres recomputes them). See safeInsertColumns.
-        const cols = safeInsertColumns(Object.keys(row), info.all, info.generated);
-        if (cols.length === 0) continue;
-        // MONEY-OK: SQL placeholders ($1, $2), not money.
-        const placeholders = cols.map((c, i) => (info.jsonb.has(c) ? `$${i + 1}::jsonb` : `$${i + 1}`));
-        const params = cols.map((c) => {
-          const v = row[c];
-          if (v === null || v === undefined) return null;
-          return info.jsonb.has(c) ? JSON.stringify(v) : (v as unknown);
-        });
-        const colList = cols.map((c) => `"${c}"`).join(", ");
-        await client.query(`INSERT INTO "${t}" (${colList}) VALUES (${placeholders.join(", ")})`, params);
-        rowsRestored++;
-      }
+    rowsRestored = await loadRestoredRows(client, restorable, tables, tableMeta, (raw, table) => {
+      const unopened: string[] = [];
+      const row = rebindBackupSecrets(orgId, repathFiles(swapIds(raw, idSwap), slug, fileMap), unopened) as Record<string, unknown>;
+      for (const field of unopened) reenter.push({ table, field });
+      return row;
+    }, refused);
+    for (const file of fileRowsToRestore) {
+      await restoreFileDetails(client, file.id, repathFiles(swapIds(file.index, idSwap), slug, fileMap) as DataIndexFile, memberIds);
     }
-    await advanceRestoredSequences(client, restorable);
     // The shared rows land in their own transaction just before this one
     // commits: if they fail, the workspace's own rows roll back with them.
-    if (sharedRows) platformResult = await restorePlatformRows(orgId, sharedRows, platformIds);
+    if (sharedRows) platformResult = await restorePlatformRows(orgId, sharedRows, idSwap);
     await client.query("COMMIT");
   } catch (err) {
     try {
@@ -592,7 +646,11 @@ async function restoreWhileHolding(
     rows: rowsRestored,
     files: filesRestored,
     workspace_rows: platformResult?.rows ?? 0,
-    refused: platformResult?.refused ?? [],
+    refused: [
+      ...refused,
+      ...(platformResult?.refused ?? []),
+      ...(filesRefused.length ? [{ table: FILES_TABLE, count: filesRefused.length, why: `shared Files does not keep what reads as a personal document (${filesRefused.slice(0, 5).join(", ")}${filesRefused.length > 5 ? ` and ${filesRefused.length - 5} more` : ""})` }] : []),
+    ],
     not_restored: notRestored,
     reenter: [...reenter, ...(platformResult?.reenter ?? [])],
   };
@@ -718,7 +776,7 @@ backupRouter.post("/restore-from-link", requireAuth, withTenant, async (req, res
       res.status(400).json({ error: { code: "not_a_backup_link", message: `That is not a link to ${withArticle(productName())} sandbox's file. Paste the link from the email, or upload the file instead.` } });
       return;
     }
-    const got = await fetch(`${source}${parsedUrl.pathname}`, { redirect: "error" }).catch(() => null);
+    const got = await connectedServiceFetch(`${source}${parsedUrl.pathname}`, { redirect: "error" }).catch(() => null);
     if (!got || !got.ok) {
       const gone = got?.status === 410;
       res.status(gone ? 410 : 502).json({
@@ -1071,7 +1129,7 @@ function googleConsentUrl(state: string, redirectUri: string): string {
   return url.toString();
 }
 async function exchangeCode(code: string, redirectUri: string): Promise<string | null> {
-  const r = await fetch(GOOGLE_TOKEN_URL(), {
+  const r = await connectedServiceFetch(GOOGLE_TOKEN_URL(), {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -1134,7 +1192,7 @@ backupRouter.post("/destinations/google/connect", requireAuth, withTenant, async
     // HOST-OK: the broker returns this caller's own browser here, to the address it came from.
     const base = (req.protocol + "://" + req.get("host")) as string;
     const returnUrl = `${base}/api/v1/backup/google/broker/return`;
-    const br = await fetch(`${env.BACKUP_OAUTH_BROKER_URL}/api/v1/backup/google/broker/start`, {
+    const br = await connectedServiceFetch(`${env.BACKUP_OAUTH_BROKER_URL}/api/v1/backup/google/broker/start`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-broker-secret": env.BACKUP_BROKER_SHARED_SECRET! },
       body: JSON.stringify({ return_url: returnUrl, client_state: clientState }),
@@ -1282,7 +1340,7 @@ backupGoogleCallbackRouter.get("/backup/google/broker/return", async (req, res, 
       res.status(400).send("Invalid state.");
       return;
     }
-    const rr = await fetch(`${env.BACKUP_OAUTH_BROKER_URL}/api/v1/backup/google/broker/redeem`, {
+    const rr = await connectedServiceFetch(`${env.BACKUP_OAUTH_BROKER_URL}/api/v1/backup/google/broker/redeem`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-broker-secret": env.BACKUP_BROKER_SHARED_SECRET! },
       body: JSON.stringify({ link_code: linkCode }),

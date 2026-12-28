@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Feed scan-triage corrections back to the shared Barcode Intelligence DB.
 //
 // When a barcode item is renamed away from what the resolver returned, the
@@ -185,7 +186,7 @@ export async function reportBarcodeCorrection(opts: {
   // it to have changed; a photo/triage correction must be a real change.
   if (!opts.confirm && !opts.commitSignal && !meaningfullyChanged(opts.was, now)) return;
   try {
-    await fetch(target.endpoint, {
+    await connectedServiceFetch(target.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.token}` },
       body: JSON.stringify({
@@ -231,7 +232,7 @@ export async function reportBarcodeReject(opts: {
   const actor = opaqueOrgActor(opts.orgId);
   if (!actor) return; // an anonymous vote can never form consensus — don't bother
   try {
-    await fetch(target.endpoint, {
+    await connectedServiceFetch(target.endpoint, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.token}` },
       body: JSON.stringify({
@@ -282,7 +283,7 @@ export async function reportLabelConfirm(opts: {
   const actor = opaqueActor(opts.userId);
   if (!actor) return;
   try {
-    await fetch(target.confirm, {
+    await connectedServiceFetch(target.confirm, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${target.writeToken}` },
       body: JSON.stringify({

@@ -8,6 +8,14 @@
 import type { ResolvedEntity } from "@cobblr/platform-contract";
 import { describeUnreadableBody, noteWorkspaceWrite, uploadJson, workspaceFetch, type Edit } from "@cobblr/platform-web";
 
+import type { FloorQueue, Job, JobEvent, JobOperation, QueueRow, ReadyToRelease, Reported } from "../jobs.js";
+import type { JobStop } from "../on-hold.js";
+import type { FloorPolicy } from "../job-flow.js";
+import type { OwnPlan } from "../own-plan.js";
+export type { OwnPlan };
+export type { FloorPolicy, FloorQueue, Job, JobOperation, JobStop, QueueRow, ReadyToRelease };
+export interface FloorWorker { id: string; name: string; crew: string | null; /** Null while they are not on the clock. */ clocked_in_at?: string | null }
+
 export interface BuildSummary {
   id: string;
   name: string;
@@ -17,7 +25,74 @@ export interface BuildSummary {
   notes: string | null;
   /** A bundle's custom fields on the build, by field name. */
   metadata?: Record<string, unknown>;
+  /** The revision of the part this is the recipe of, for a part under revision control. */
+  rev?: string | null;
+  rev_status?: RevisionStatus | null;
   created_at: string;
+}
+
+export type RevisionStatus = "draft" | "in_review" | "approved" | "released" | "obsolete";
+export type ChangeStatus = "requested" | "in_work" | "in_review" | "approved" | "released" | "declined";
+export interface RecipeRef {
+  id: string;
+  name: string;
+}
+export interface ItemRevision {
+  id: string;
+  part_id: string;
+  part_name: string;
+  rev: string;
+  status: RevisionStatus;
+  effective_date: string | null;
+  notes: string | null;
+  links: Array<{ label: string; url: string }>;
+  change_id: string | null;
+  released_at: string | null;
+  metadata?: Record<string, unknown>;
+}
+export interface ItemRevisionView extends ItemRevision {
+  part_url: string | null;
+  recipes: RecipeRef[];
+  change: { id: string; name: string } | null;
+}
+export interface ChangeSummary {
+  id: string;
+  number: number;
+  name: string;
+  title: string;
+  reason: string | null;
+  status: ChangeStatus;
+  effective_date: string | null;
+  open_jobs: "finish" | "move";
+  stock_note: string | null;
+  decision_note: string | null;
+  submitted_at: string | null;
+  released_at: string | null;
+  created_at: string;
+  requested_by_name: string | null;
+  accepted_by_name: string | null;
+  submitted_by_name: string | null;
+  approved_by_name: string | null;
+  metadata?: Record<string, unknown>;
+}
+export interface ChangePart {
+  part_id: string;
+  part_name: string;
+  part_url: string | null;
+  on_hand: number | null;
+  from: { id: string; rev: string; recipes: RecipeRef[] } | null;
+  to: (ItemRevision & { recipes: RecipeRef[] }) | null;
+  open_jobs: number;
+  movable_jobs: number;
+}
+export interface ChangeView extends ChangeSummary {
+  asked_name: string | null;
+  parts: ChangePart[];
+  today: string;
+}
+export interface PartRevisions {
+  revisions: Array<ItemRevision & { recipes: RecipeRef[] }>;
+  changes: Array<Pick<ChangeSummary, "id" | "name" | "status" | "effective_date">>;
 }
 
 // A first-level component line: either a leaf inventory part or a sub-assembly.
@@ -54,6 +129,9 @@ export interface OperationRow {
   description: string | null;
   status: "todo" | "doing" | "done" | "skipped";
   est_minutes: string | null;
+  setup_minutes?: string | null;
+  work_centre?: string | null;
+  required_skill?: string | null;
   resource_module: string | null;
   resource_type: string | null;
   resource_id: string | null;
@@ -61,6 +139,13 @@ export interface OperationRow {
   // Shop-floor execution rollup (rung 6) — attached by the detail endpoint.
   rollup?: OpRollup;
 }
+
+/** What a person types on a job. */
+export type JobWords = Pick<Job, "customer" | "customer_po" | "due_date" | "spec" | "notes">;
+export type JobFields = { metadata: Record<string, unknown> };
+
+/** Where a step is done, what it takes to set up and who may do it. */
+export interface StepFloor { setup_minutes: number | null; work_centre: string | null; required_skill: string | null }
 
 export interface OpRollup {
   actual_minutes: number;
@@ -80,6 +165,8 @@ export interface Buildable {
 
 export interface BuildDetail {
   build: BuildSummary;
+  /** The revision this recipe belongs to; null for a part nobody controls. */
+  item_revision?: ItemRevision | null;
   components: ComponentRow[];
   buildable: Buildable;
   operations: OperationRow[];
@@ -113,6 +200,7 @@ export interface RunSummary {
   qty_built: string;
   built_at: string;
   serial_code: string | null;
+  item_rev?: string | null;
 }
 /** A record named by the platform's record namer: its title and where it opens. */
 export interface RecordSubject {
@@ -143,9 +231,14 @@ export interface TraceResult {
 // Scheduling (rung 7)
 export interface ScheduledItem {
   id: string;
+  /** Released to the floor: the schedule links to the job. */
+  job_no?: string | null;
   assembly_state?: string | null;
   build_id: string;
   build_name: string;
+  /** The revision the job is made to, and whether another has replaced it. */
+  item_rev?: string | null;
+  rev_replaced?: boolean;
   qty: number;
   due_date: string | null;
   priority: number;
@@ -218,6 +311,11 @@ export class BuildsApi {
   assemblyOrder(id: string) { return this.req<import("../api/assembly-orders.js").AssemblyOrderView>("GET", `/assembly-orders/${id}`); }
   constructor(private readonly slug: string, private readonly getToken: () => string | null) {}
 
+  /** The signed-in token, for keeping a half-typed form under its owner. */
+  token(): string | null {
+    return this.getToken();
+  }
+
   private headers(json = false): Record<string, string> {
     const h: Record<string, string> = {};
     if (json) h["Content-Type"] = "application/json";
@@ -268,6 +366,26 @@ export class BuildsApi {
     const form = new FormData();
     form.append("file", file);
     return uploadJson<{ id: string }>(`/api/v1/orgs/${this.slug}/modules/core-files/files`, form, { token: this.getToken(), file });
+  }
+
+  changes(o: { status?: "open"; q?: string; offset?: number }) {
+    const params = new URLSearchParams({ limit: "50", offset: String(o.offset ?? 0), ...(o.status ? { status: o.status } : {}), ...(o.q ? { q: o.q } : {}) });
+    return this.req<{ items: Array<ChangeSummary & { parts: string[] }>; total: number | null; complete: boolean }>("GET", `/changes?${params}`);
+  }
+  change(id: string) {
+    return this.req<ChangeView>("GET", `/changes/${id}`);
+  }
+  updateChange(id: string, edit: Edit<Partial<Pick<ChangeSummary, "title" | "reason" | "effective_date" | "open_jobs" | "stock_note">> & { metadata?: Record<string, unknown> }>) {
+    return this.req<ChangeSummary>("PATCH", `/changes/${id}`, edit.body, edit.headers);
+  }
+  itemRevision(id: string) {
+    return this.req<ItemRevisionView>("GET", `/item-revisions/${id}`);
+  }
+  updateItemRevision(id: string, edit: Edit<Partial<Pick<ItemRevision, "rev" | "notes" | "links">> & { metadata?: Record<string, unknown> }>) {
+    return this.req<ItemRevision>("PATCH", `/item-revisions/${id}`, edit.body, edit.headers);
+  }
+  partRevisions(partId: string) {
+    return this.req<PartRevisions>("GET", `/parts/${partId}/revisions`);
   }
 
   listBuilds() {
@@ -328,11 +446,51 @@ export class BuildsApi {
   addOperation(buildId: string, body: { name: string; est_minutes?: number | null }) {
     return this.req<OperationRow>("POST", `/builds/${buildId}/operations`, body);
   }
-  updateOperation(buildId: string, opId: string, body: Partial<{ name: string; status: OperationRow["status"]; seq: number; est_minutes: number | null }>) {
+  updateOperation(buildId: string, opId: string, body: Partial<{ name: string; status: OperationRow["status"]; seq: number; est_minutes: number | null } & StepFloor>) {
     return this.req<OperationRow>("PATCH", `/builds/${buildId}/operations/${opId}`, body);
   }
   removeOperation(buildId: string, opId: string) {
     return this.req<void>("DELETE", `/builds/${buildId}/operations/${opId}`);
+  }
+
+  // ─── jobs on the floor ───
+  listJobs(f: { status?: "open" | "closed" | "all"; q?: string; offset?: number }) {
+    return this.req<{ items: Job[]; total: number | null; complete: boolean; ready_to_release?: ReadyToRelease[] }>("GET", `/jobs?${new URLSearchParams({ status: f.status ?? "open", q: f.q ?? "", offset: String(f.offset ?? 0), limit: "50" })}`);
+  }
+  job(id: string) { return this.req<Job>("GET", `/jobs/${id}`); }
+  jobHistory(id: string) { return this.req<{ items: Array<Omit<JobEvent, "at"> & { at: string }> }>("GET", `/jobs/${id}/history`); }
+  createJob(body: Record<string, unknown>) { return this.req<{ job: Job; created: boolean }>("POST", "/jobs", body); }
+  editJob(id: string, edit: Edit<JobWords | JobFields>) { return this.req<Job>("PATCH", `/jobs/${id}`, edit.body, edit.headers); }
+  releasePlan(plannedId: string) { return this.req<Job>("POST", `/planned/${plannedId}/release`, {}); }
+  startOperation(job: string, op: string, body: { worker_id?: string; kind?: "labor" | "setup" }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/start`, body); }
+  pauseOperation(job: string, op: string, body: { worker_id?: string; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/pause`, body); }
+  reportOperation(job: string, op: string, body: { worker_id?: string; good: number; scrap: number; rework: number; reason?: string; request_key: string }) { return this.req<Reported>("POST", `/jobs/${job}/operations/${op}/report`, body); }
+  changeOperation(job: string, op: string, body: { worker_id?: string; change: "block" | "unblock" | "skip" | "reopen"; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/change`, body); }
+  splitJob(job: string, body: { worker_id?: string; operation: string; qty: number; reason?: string; back_to?: string; rework_step?: string }) { return this.req<{ job: Job; portion: Job }>("POST", `/jobs/${job}/split`, body); }
+  closeJobShort(job: string, body: { worker_id?: string; reason: string }) { return this.req<Job>("POST", `/jobs/${job}/close-short`, body); }
+  floorQueue(f: { work_centre?: string; waiting?: boolean; worker_id?: string; mine?: boolean } = {}) {
+    return this.req<FloorQueue>("GET", `/floor/queue?${new URLSearchParams({ ...(f.work_centre ? { work_centre: f.work_centre } : {}), ...(f.waiting ? { waiting: "1" } : {}), ...(f.worker_id ? { worker_id: f.worker_id } : {}), ...(f.mine ? { mine: "1" } : {}) })}`);
+  }
+  floorRules() { return this.req<FloorPolicy & { workers: boolean }>("GET", "/floor/rules"); }
+  saveFloorRules(body: Partial<FloorPolicy>) { return this.req<FloorPolicy>("PATCH", "/floor/rules", body); }
+  printTraveler(job: string) { return this.req<{ job_no: string; printer: string; ready: boolean }>("POST", `/jobs/${job}/traveler/print`, {}); }
+  async traveler(job: string): Promise<Blob> {
+    const res = await workspaceFetch(`/api/v1/orgs/${this.slug}/modules/builds/jobs/${job}/traveler.pdf`, { headers: this.headers() });
+    return res.ok ? res.blob() : this.parse<Blob>(res);
+  }
+  /** Who is standing here, from a badge, or an employee number and PIN. */
+  async identify(body: { badge?: string; employee_no?: string; pin?: string }): Promise<FloorWorker> {
+    const res = await workspaceFetch(`/api/v1/orgs/${this.slug}/modules/workforce/identify`, { method: "POST", headers: this.headers(true), body: JSON.stringify(body) });
+    return (await this.parse<{ data: { worker: FloorWorker } }>(res)).data.worker;
+  }
+
+  /** On or off the clock, for the worker signed in at this screen. */
+  async clock(way: "in" | "out", worker_id: string): Promise<{ summary?: string }> {
+    const url = `/api/v1/orgs/${this.slug}/modules/workforce/clock-${way}`;
+    const res = await workspaceFetch(url, { method: "POST", headers: this.headers(true), body: JSON.stringify({ worker_id, source: "station" }) });
+    const out = await this.parse<{ summary?: string }>(res);
+    noteWorkspaceWrite(url, res);
+    return out;
   }
 
   // ─── shop-floor execution log (rung 6) ───

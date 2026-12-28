@@ -84,7 +84,7 @@ export function ImpersonationBanner() {
         reserveTop
         yields={false}
         className={`z-[2001] flex items-center gap-2 px-3 ${accent} text-white text-[13px] font-medium shadow`}
-        style={{ height: BAR_H }}
+        style={{ minHeight: BAR_H }}
       >
         <ShieldAlert size={15} className="shrink-0" />
         <span className="truncate">
@@ -97,7 +97,7 @@ export function ImpersonationBanner() {
           <button
             onClick={() => setMode("read")}
             disabled={busy}
-            className="inline-flex items-center gap-1 rounded bg-white/15 hover:bg-white/25 px-2 py-0.5 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-white/15 hover:bg-white/25 px-2 py-0.5 disabled:opacity-50"
           >
             <Eye size={13} /> Back to read-only
           </button>
@@ -105,7 +105,7 @@ export function ImpersonationBanner() {
           <button
             onClick={() => setConfirmWrite(true)}
             disabled={busy}
-            className="inline-flex items-center gap-1 rounded bg-white/15 hover:bg-white/25 px-2 py-0.5 disabled:opacity-50"
+            className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-white/15 hover:bg-white/25 px-2 py-0.5 disabled:opacity-50"
           >
             <Pencil size={13} /> Enable editing
           </button>
@@ -113,7 +113,7 @@ export function ImpersonationBanner() {
         <button
           onClick={exit}
           disabled={busy}
-          className="inline-flex items-center gap-1 rounded bg-black/25 hover:bg-black/40 px-2 py-0.5 disabled:opacity-50"
+          className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded bg-black/25 hover:bg-black/40 px-2 py-0.5 disabled:opacity-50"
         >
           <X size={13} /> Exit
         </button>

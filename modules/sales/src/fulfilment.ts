@@ -19,6 +19,7 @@ import { withOrderLock } from "./order-lock.js";
 import { drawStock } from "./stock-draw.js";
 import { orderHappened } from "./history.js";
 import { heldByOthers, releaseHoldUnderLock } from "./holds.js";
+import { heldParts, shipRefusal } from "./on-hold.js";
 import { recordParcelUnderLock, type ParcelResult } from "./parcels.js";
 
 export interface FulfilLine {
@@ -58,7 +59,7 @@ export type FulfilResult =
       /** The parcel "ship what is on hand" recorded for what left (#9505); absent for a plain fulfil. */
       parcel?: Extract<ParcelResult, { ok: true }>;
     }
-  | { ok: false; code: "not_enough_stock" | "nothing_to_ship" | "already_fulfilled" | "cancelled" | "not_found"; message: string; shortages: Shortage[]; doors: FulfilDoor[] };
+  | { ok: false; code: "not_enough_stock" | "nothing_to_ship" | "on_hold" | "already_fulfilled" | "cancelled" | "not_found"; message: string; shortages: Shortage[]; doors: FulfilDoor[] };
 
 const FULFILMENT_REFUSAL = {
   draft: null,
@@ -108,13 +109,16 @@ export async function planFulfilment(
   orgId: string,
   lines: FulfilLine[],
   heldForOthers: ReadonlyMap<string, number> = new Map(),
+  /** Answers how many of each part may not leave at all, of what is on the shelf. */
+  stopped: (onHand: ReadonlyMap<string, number>) => Promise<ReadonlyMap<string, { qty: number }>> = async () => new Map(),
 ): Promise<{ take: Map<string, number>; shortages: Shortage[]; onHand: Map<string, OnHand | null> }> {
   const stocked = lines.filter((l) => l.part_id && remaining(l) > 0);
   const partIds = [...new Set(lines.filter((l) => l.part_id).map((l) => l.part_id!))];
   const shelf = await readOnHand(orgId, partIds);
   // Stock another order holds is not free to ship here (#8838).
   const onHand = new Map<string, OnHand | null>();
-  for (const [id, info] of shelf) onHand.set(id, info ? { ...info, on_hand: Math.max(0, info.on_hand - (heldForOthers.get(id) ?? 0)) } : null);
+  const off = await stopped(new Map([...shelf].flatMap(([id, info]) => (info ? [[id, info.on_hand] as const] : []))));
+  for (const [id, info] of shelf) onHand.set(id, info ? { ...info, on_hand: Math.max(0, info.on_hand - (heldForOthers.get(id) ?? 0) - (off.get(id)?.qty ?? 0)) } : null);
   const left = new Map(partIds.map((id) => [id, onHand.get(id)?.on_hand ?? 0]));
   const take = new Map<string, number>();
   const needed = new Map<string, number>();
@@ -200,6 +204,8 @@ export async function fulfilOrderUnderLock(db: Kysely<SalesDB>, orgId: string, u
   if (refusal) {
     return { ok: false, code: refusal, message: refusal === "cancelled" ? "A cancelled order does not fulfil." : `This order is already ${order.status}.`, shortages: [], doors: [] };
   }
+  const stop = await shipRefusal(db, orgId, orderId, "sales:order");
+  if (stop) return { ok: false, code: "on_hold", message: stop, shortages: [], doors: [] };
   const rows = await db
     .selectFrom("sales_order_items")
     .select(["id", "part_id", "description", "qty", "qty_fulfilled"])
@@ -215,8 +221,14 @@ export async function fulfilOrderUnderLock(db: Kysely<SalesDB>, orgId: string, u
   }));
 
   const others = await heldByOthers(db, lines.flatMap((l) => (l.part_id ? [l.part_id] : [])), orderId);
-  const { take, shortages } = await planFulfilment(orgId, lines, others);
+  let onHold: Awaited<ReturnType<typeof heldParts>> = new Map();
+  const { take, shortages } = await planFulfilment(orgId, lines, others, async (onHand) => (onHold = await heldParts(db, orgId, onHand)));
   const shippable = [...take.values()].reduce((a, b) => a + b, 0);
+  // Short because of a hold: said as the hold, not as an empty shelf.
+  const stopped = shortages.find((s) => onHold.has(s.part_id));
+  if (stopped && (mode === "all" || shippable === 0)) {
+    return { ok: false, code: "on_hold", message: `${stopped.name}: ${onHold.get(stopped.part_id)!.sentence}`, shortages, doors: shippable > 0 ? doorsFor([], shippable) : [] };
+  }
   if (shortages.length > 0 && mode === "all") {
     return { ok: false, code: "not_enough_stock", message: shortageSentence(shortages), shortages, doors: doorsFor(shortages, shippable) };
   }

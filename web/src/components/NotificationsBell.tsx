@@ -1,3 +1,4 @@
+import { useImpersonation } from "../lib/impersonation";
 // Bell icon in the header — badge with unread count, click opens the inbox.
 // Cross-workspace inbox: every notification for the user is visible regardless
 // of which workspace they're currently viewing. Each row shows the workspace
@@ -41,7 +42,12 @@ const MODE_KEY = "cobblr.notif.mode";
  *  link (reported 2026-08-01). */
 const NO_NAVIGATE = new Set(["platform.feedback.replied"]);
 
-export function NotificationsBell({ panelOnly = false, asRow = false }: { panelOnly?: boolean; asRow?: boolean } = {}) {
+export function NotificationsBell(props: { panelOnly?: boolean; asRow?: boolean } = {}) {
+  const imp = useImpersonation();
+  return imp ? null : <PersonalNotificationsBell {...props} />;
+}
+
+function PersonalNotificationsBell({ panelOnly = false, asRow = false }: { panelOnly?: boolean; asRow?: boolean } = {}) {
   const [open, setOpen] = useState(false);
   const [storedMode, setMode] = useState<Mode>(() =>
     (typeof localStorage !== "undefined" && localStorage.getItem(MODE_KEY)) === "sidebar" ? "sidebar" : "dropdown",

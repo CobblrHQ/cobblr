@@ -24,7 +24,7 @@ export function LinkedSignInsSection() {
   const link = useMutation({
     mutationFn: (v: { slug: string }) => api.linkOidc(v.slug),
     onSuccess: (r) => window.location.assign(r.url),
-    onError: (e, v) => {
+    onError: (e) => {
       toast.error(errorSentence(e, "Could not start linking."));
     },
   });

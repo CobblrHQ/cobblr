@@ -1,4 +1,4 @@
-import { platform, requireActionEntity } from "@cobblr/platform-contract";
+import { platform, readJsonArg, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { SalesDB } from "../db.js";
 import { prepareDocument } from "../documents.js";
@@ -8,7 +8,8 @@ export function registerPrepareDocumentAction(): void {
     const record = requireActionEntity(ctx);
     const db = await platform().tenants.getDb(ctx.orgId) as Kysely<SalesDB>;
     try {
-      const result = await prepareDocument(db, ctx.orgId, ctx.userId, record.id, ctx.args);
+      const args = (ctx.args ?? {}) as Record<string, unknown>;
+      const result = await prepareDocument(db, ctx.orgId, ctx.userId, record.id, args.price_breaks === undefined ? args : { ...args, price_breaks: readJsonArg(args, "price_breaks") });
       const workspace = await platform().orgs.get(ctx.orgId);
       const order = await db.selectFrom("sales_orders").select("customer_id").where("id", "=", record.id).executeTakeFirst();
       const recipient = order?.customer_id ? await db.selectFrom("sales_customers").select("email").where("id", "=", order.customer_id).where("instance", "=", result.document.instance).executeTakeFirst() : null;

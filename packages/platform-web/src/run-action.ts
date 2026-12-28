@@ -30,7 +30,7 @@ import { errorSentence } from "./MutationError";
 import { useCallback, useContext } from "react";
 import { useQueryClient, type Query, type QueryClient } from "@tanstack/react-query";
 import { PlatformWebContext, usePlatformWeb } from "./context";
-import { useToast } from "./ToastContext";
+import { CLOCK_WAITS_AT_MOST_MS, useToast } from "./ToastContext";
 import type { PlatformWebApi } from "./types";
 import type { ActionUndoStep } from "@cobblr/platform-contract/action-undo";
 import { verdictOf } from "./action-outcome-compose";
@@ -146,13 +146,30 @@ export interface RunOptions {
 export async function runUndoSteps(runBack: (body: ActionBody) => Promise<ActionRun>, steps: readonly UndoStep[]): Promise<void> {
   // Issued inverses are authorized with their own target, which may be
   // absent or differ from the record that started the action.
-  for (const step of steps) await runBack({
+  const shown: Array<Promise<void> | undefined> = [];
+  for (const step of steps) shown.push(shownOf(await runBack({
     actionId: step.action_id,
     ...(step.entity_kind !== undefined ? { entityKind: step.entity_kind } : {}),
     ...(step.entity_id !== undefined ? { entityId: step.entity_id } : {}),
     ...(step.undo_id ? { undo_id: step.undo_id } : {}),
     args: step.args ?? {},
-  });
+  })));
+  await untilShown(shown);
+}
+
+/** Every caller says "Undone." when this returns, so the page shows it by
+ *  then: said at the server's answer, Edit opened on the values just taken
+ *  back, and Save wrote them again. A hung read holds it no longer than it
+ *  holds a toast's time, and a failed one not at all. */
+async function untilShown(shown: ReadonlyArray<Promise<void> | undefined>): Promise<void> {
+  const waits = shown.filter((p): p is Promise<void> => !!p);
+  if (!waits.length) return;
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([
+    Promise.allSettled(waits),
+    new Promise((r) => { cap = setTimeout(r, CLOCK_WAITS_AT_MOST_MS); }),
+  ]);
+  clearTimeout(cap);
 }
 
 /** What an Undo says when it was refused without words. */

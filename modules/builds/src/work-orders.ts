@@ -7,10 +7,15 @@
 // first order needs spills into the next, and a re-delivered verdict (which the
 // quality record already refuses to count twice) cannot count twice here
 // either. An order is done when what it has been handed reaches its qty.
+//
+// A planned build released to the floor (jobs.ts) counts its own: what came out
+// good of its last operation, portions split off it included. It takes nothing
+// from the shared pool and gives nothing to it.
 
-import { type Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
+import { madeByJobs } from "./jobs.js";
 
 export interface WorkOrderMade {
   id: string;
@@ -21,6 +26,8 @@ export interface WorkOrderMade {
   source_kind: string | null;
   source_id: string | null;
   created_at: Date;
+  /** On the floor as a job: it closes through its operations, never by a count here. */
+  job?: boolean;
 }
 
 /**
@@ -35,27 +42,39 @@ export async function madeByWorkOrder(db: Kysely<BuildsDB>, buildIds: string[]):
   if (buildIds.length === 0) return out;
   const plans = await db
     .selectFrom("builds_planned")
-    .select(["id", "build_id", "qty", "status", "source_kind", "source_id", "created_at"])
+    .select(["id", "build_id", "qty", "status", "source_kind", "source_id", "created_at", "released_at"])
     .where("build_id", "in", buildIds)
     .where("status", "!=", "cancelled")
     .where("assembly", "is", null)
     .orderBy("created_at", "asc")
     .orderBy("id", "asc")
     .execute();
+  const jobs = plans.filter((p) => p.released_at);
+  const madeByJob = await madeByJobs(db, jobs.map((p) => p.id));
+  for (const p of jobs) {
+    out.set(p.id, { id: p.id, build_id: p.build_id, qty: Number(p.qty) || 0, made: madeByJob.get(p.id)?.made ?? 0, status: p.status, source_kind: p.source_kind, source_id: p.source_id, created_at: p.created_at, job: true });
+  }
   const byBuild = new Map<string, typeof plans>();
-  for (const p of plans) (byBuild.get(p.build_id) ?? byBuild.set(p.build_id, []).get(p.build_id)!).push(p);
-  const earliest = plans.reduce<Date | null>((min, p) => !min || p.created_at < min ? p.created_at : min, null);
+  const lines = plans.filter((p) => !p.released_at);
+  for (const p of lines) (byBuild.get(p.build_id) ?? byBuild.set(p.build_id, []).get(p.build_id)!).push(p);
+  const ownRouting = new Set((await db.selectFrom("builds_builds").select("id").where("id", "in", buildIds).where(sql<boolean>`metadata -> 'made_for' is not null`).execute()).map((b) => b.id));
+  const earliest = lines.reduce<Date | null>((min, p) => !min || p.created_at < min ? p.created_at : min, null);
   const goodRows = earliest ? await db.selectFrom("builds_op_qty")
-    .select(["build_id", "quantity", "logged_at"])
-    .where("build_id", "in", buildIds).where("kind", "=", "good")
-    .where("logged_at", ">=", earliest).execute() : [];
-  const pools = new Map<string, number>();
+    .leftJoin("builds_operations", "builds_operations.id", "builds_op_qty.operation_id")
+    .select(["builds_op_qty.build_id", "builds_op_qty.quantity", "builds_op_qty.logged_at", "builds_operations.seq"])
+    .where("builds_op_qty.build_id", "in", [...byBuild.keys()]).where("builds_op_qty.kind", "=", "good")
+    .where("builds_op_qty.planned_id", "is", null)
+    .where("builds_op_qty.logged_at", ">=", earliest).execute() : [];
+  const goodByBuild = new Map<string, typeof goodRows>();
   for (const row of goodRows) {
     const since = byBuild.get(row.build_id)?.[0]?.created_at;
-    if (since && row.logged_at >= since) pools.set(row.build_id, (pools.get(row.build_id) ?? 0) + (Number(row.quantity) || 0));
+    if (since && row.logged_at >= since) (goodByBuild.get(row.build_id) ?? goodByBuild.set(row.build_id, []).get(row.build_id)!).push(row);
   }
   for (const [buildId, list] of byBuild) {
-    let pool = pools.get(buildId) ?? 0;
+    const good = goodByBuild.get(buildId) ?? [];
+    // A routing's pieces are counted again at each step they pass: what is made is what came through the last one counted.
+    const last = ownRouting.has(buildId) ? Math.max(...good.map((r) => Number(r.seq ?? 0))) : null;
+    let pool = good.filter((r) => last === null || Number(r.seq ?? 0) === last).reduce((a, r) => a + (Number(r.quantity) || 0), 0);
     for (const p of list) {
       const qty = Number(p.qty) || 0;
       const made = Math.min(qty, pool);
@@ -81,7 +100,7 @@ export async function closeFilledWorkOrders(db: Kysely<BuildsDB>, orgId: string,
   const made = await madeByWorkOrder(db, [buildId]);
   const closed: string[] = [];
   for (const w of made.values()) {
-    if (w.status !== "planned" || w.qty <= 0 || w.made < w.qty) continue;
+    if (w.job || w.status !== "planned" || w.qty <= 0 || w.made < w.qty) continue;
     const r = await db
       .updateTable("builds_planned")
       .set({ status: "done", updated_at: new Date() })

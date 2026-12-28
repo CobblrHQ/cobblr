@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Gmail as a MailSource: the four calls a read-only mailbox needs, and the
 // MIME walk that turns Google's message JSON into the shape the receipt
 // pipeline reads.
@@ -64,9 +65,9 @@ export class GmailSource implements MailSource {
   }
 
   private async get<T>(path: string): Promise<T | null> {
-    const r = await this.fetchImpl(`${this.base}/gmail/v1/users/me${path}`, {
+    const r = await connectedServiceFetch(`${this.base}/gmail/v1/users/me${path}`, {
       headers: { Authorization: `Bearer ${this.token}` },
-    });
+    }, (url, init) => this.fetchImpl(url, init));
     if (r.status === 404) return null;
     if (r.status === 401) throw new MailSourceGrantError("access token refused");
     if (!r.ok) throw new Error(`gmail ${path.split("?")[0]}: HTTP ${r.status}`);

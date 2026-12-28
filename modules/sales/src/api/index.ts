@@ -9,6 +9,10 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { ordersRouter } from "./orders.js";
 import { customersRouter } from "./customers.js";
+import { customerRelationshipRouter } from "./customer-relationship.js";
+import { reportsRouter } from "./reports.js";
+import { registerCustomerRelationshipActions } from "./customer-relationship-actions.js";
+import { registerFollowUpSweep } from "../customer-follow-up.js";
 import { registerSalesResolvers } from "./resolvers.js";
 import { registerSalesActionHandlers } from "./action-handlers.js";
 import { followParcelsRouter } from "./follow-parcels.js";
@@ -29,6 +33,8 @@ registerDueSweep();
 registerIntakeServices();
 registerIntakeSweep();
 registerDeliveryCloseHeal();
+registerCustomerRelationshipActions();
+registerFollowUpSweep();
 
 // Per-instance item count (orders are the primary entity) — lets the nav hide
 // an empty auto-created default instance once named ones exist.
@@ -41,6 +47,8 @@ platform().instances.registerItemCounter("sales", async (orgId, instance) => {
 const router = Router({ mergeParams: true });
 router.use("/intake", intakeRouter);
 router.use("/orders", ordersRouter);
+router.use("/reports", reportsRouter);
+router.use("/customers", customerRelationshipRouter);
 router.use("/customers", customersRouter);
 router.use("/follow-parcels", followParcelsRouter);
 
@@ -70,6 +78,9 @@ import { registerReleaseHoldAction } from "./release-hold-action.js";
 import { registerHoldSweep } from "../holds.js";
 import { registerSalesDashboardReads } from "../dashboard-reads.js";
 import { registerAddParcelAction } from "./add-parcel-action.js";
+import { registerConfirmOrderAction } from "./confirm-order-action.js";
+
+registerConfirmOrderAction();
 import { registerSetAsideIntakeOrderAction } from "./set-aside-intake-order-action.js";
 import { registerRestoreIntakeOrderAction } from "./restore-intake-order-action.js";
 

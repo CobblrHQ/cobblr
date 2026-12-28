@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: vendor-fixed - called only with the provider API addresses written in its callers (anthropic.ts, openai.ts)
 //
 // The model call for an adapter that talks to a vendor's fixed address with
@@ -55,7 +56,7 @@ export async function aiFetch(
   const whole = setTimeout(() => giveUp(wholeMs, "answer"), wholeMs);
   let firstByte = firstByteMs ? setTimeout(() => giveUp(firstByteMs, "start answering"), firstByteMs) : undefined;
   try {
-    const res = await fetch(url, { method: init.method ?? "GET", headers: init.headers, body: init.body, signal: abort.signal });
+    const res = await connectedServiceFetch(url, { method: init.method ?? "GET", headers: init.headers, body: init.body, signal: abort.signal });
     const decoder = new TextDecoder();
     let data = "";
     if (res.body) {

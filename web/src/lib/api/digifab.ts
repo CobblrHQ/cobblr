@@ -304,6 +304,7 @@ export interface DigifabPlannedPrint {
 }
 
 export interface DigifabFleetDevice {
+  serial?: string | null;
   /** Its manager stopped answering (#7902): state, temperatures and progress
    *  are the last reading, taken at `last_contact`; `error` says why. */
   out_of_contact?: { last_contact: string; error: string } | null;

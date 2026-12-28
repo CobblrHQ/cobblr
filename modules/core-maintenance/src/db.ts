@@ -34,11 +34,16 @@ export interface CoreMaintenanceEntriesTable {
   nag_stopped_at: Date | null;
   /** The schedule this entry is an occurrence of, or the one it rolled forward. */
   schedule_id: string | null;
+  /** How it came out, for a service its schedule requires before use. */
+  result: Generated<"passed" | "failed" | null>;
+  result_at: Generated<Date | null>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
 
 export interface CoreMaintenanceSchedulesTable {
+  /** Its record must not be used while this is undone, failed or overdue. */
+  required_for_use: Generated<boolean>;
   renewal_fields: Generated<import("./bound-renewal.js").RenewalFieldBinding | null>;
   cancel_notice_days: Generated<number | null>;
   ended_at: Generated<Date | null>;

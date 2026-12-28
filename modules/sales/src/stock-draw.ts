@@ -34,9 +34,13 @@ function movedBy(res: { ok?: boolean; delta?: number; skipped?: boolean; reason?
   return Math.abs(Number(res.delta ?? 0));
 }
 
-async function finishDraw(db: Kysely<SalesDB>, orgId: string, userId: string | null, draw: Draw): Promise<number> {
+/** `refused` is inventory's own reason when it said no (the lot is on hold). */
+interface Moved { moved: number; refused: Error | null }
+
+async function finishDraw(db: Kysely<SalesDB>, orgId: string, userId: string | null, draw: Draw): Promise<Moved> {
   const qty = Number(draw.qty);
   const putsBack = PUTS_BACK.has(draw.kind);
+  let refused: Error | null = null;
   let res: { ok?: boolean; delta?: number; skipped?: boolean; reason?: string } | null;
   try {
     res = await stockWrite({
@@ -54,13 +58,14 @@ async function finishDraw(db: Kysely<SalesDB>, orgId: string, userId: string | n
   } catch (error) {
     // A refusal says no and moved nothing; anything else leaves the receipt for the next press.
     if (!isActionRefusal(error)) throw error;
+    refused = error;
     res = { ok: false };
   }
   const answered = movedBy(res, qty);
   if (answered === null && draw.kind === "unreturn") {
     // Refused before anything moved: there is nothing to finish, and the receipt is not owed.
     await db.deleteFrom("sales_stock_draws").where("id", "=", draw.id).execute();
-    return 0;
+    return { moved: 0, refused };
   }
   const moved = answered ?? 0;
   const before = Number(draw.qty_before);
@@ -95,7 +100,7 @@ async function finishDraw(db: Kysely<SalesDB>, orgId: string, userId: string | n
     }, afterCommit, log);
   });
   for (const publish of afterCommit) await publish();
-  return moved;
+  return { moved, refused };
 }
 
 export async function recoverStockDraws(db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string): Promise<void> {
@@ -110,13 +115,16 @@ export async function recoverStockDraws(db: Kysely<SalesDB>, orgId: string, user
 export async function moveWithReceipt(
   db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string,
   line: { id: string; part_id: string }, kind: StockMoveKind, qty: number, qtyBefore: number, ask: ReturnAsk = {},
-): Promise<{ moved: number; id: string }> {
+): Promise<Moved & { id: string }> {
   const draw: Draw = { id: randomUUID(), order_id: orderId, line_id: line.id, part_id: line.part_id, qty_before: String(qtyBefore), qty: String(qty), completed: false, kind, ask };
   // Persist the key before crossing the module boundary.
   await db.insertInto("sales_stock_draws").values({ ...draw, ask: sql`${JSON.stringify(ask)}::jsonb` as never }).execute();
-  return { moved: await finishDraw(db, orgId, userId, draw), id: draw.id };
+  return { ...(await finishDraw(db, orgId, userId, draw)), id: draw.id };
 }
 
 export async function drawStock(db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string, line: { id: string; part_id: string; qty_fulfilled: number }, qty: number): Promise<number> {
-  return (await moveWithReceipt(db, orgId, userId, orderId, line, "draw", qty, line.qty_fulfilled)).moved;
+  const { moved, refused } = await moveWithReceipt(db, orgId, userId, orderId, line, "draw", qty, line.qty_fulfilled);
+  // The receipt is closed at zero by now, so the next press on the order starts clean.
+  if (refused) throw refused;
+  return moved;
 }

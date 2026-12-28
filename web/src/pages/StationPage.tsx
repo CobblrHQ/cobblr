@@ -1,4 +1,4 @@
-import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
+import { ADMIN_TIER, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { useRoleAtLeast } from "../lib/can";
 // /station/:slug/:address — a Station: a tablet or counter screen that a
 // barcode scanner drives (#4640, docs/modules/station-screen.md).
@@ -394,12 +394,12 @@ function WhoIsWorking({ slug, address, kiosk, crew, onPicked }: { slug: string; 
 }
 
 /** No device token: a signed-in member opens it as themselves; anyone else
- *  (signed out, another workspace's person, or a guest, whom a station's own
- *  routes refuse) sees the approval code without asking for the station. */
+ *  (signed out, another workspace's person, or a guest or a viewer, whom a
+ *  station's own routes refuse) sees the approval code without asking for the station. */
 function PersonOrApproval({ slug, address, kiosk, personToken, fromQr, qrKey, onQrClaimed, onApproved }: { slug: string; address: string; kiosk: boolean; personToken: string | null; fromQr: boolean; qrKey: string | null; onQrClaimed: (token: string) => void; onApproved: (token: string) => void }) {
   const me = useQuery({ queryKey: ["station-me", !!personToken], queryFn: () => api.me(), enabled: !!personToken, retry: false, staleTime: 60_000 });
   const role = me.data?.orgs.find((o) => o.slug === slug)?.role ?? null;
-  const mayUse = !!role && role !== "guest";
+  const mayUse = roleSatisfies(role, ["member"]);
   const asPerson = useQuery({
     queryKey: ["station-person", slug, address, !!personToken],
     queryFn: () => api.stationScreen(slug, address),

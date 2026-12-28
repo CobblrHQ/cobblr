@@ -1,3 +1,4 @@
+import { useImpersonation } from "./impersonation";
 // This device and Web Push (#5267, #5565): what it can do, whether it is on,
 // and the two taps that change that. One hook, so the open bell's row and the
 // notification settings card turn it on the same way and agree about it.
@@ -12,12 +13,13 @@ import { errorSentence } from "@cobblr/platform-web";
 export const PUSH_QUERY_KEY = ["me-push"] as const;
 
 export function usePushHere() {
+  const imp = useImpersonation();
   const qc = useQueryClient();
   const toast = useToast();
   const [route] = useState(() => installRoute(readInstallEnv()));
   const [env, setEnv] = useState(() => readPushEnv(route));
   const [mine, setMine] = useState(() => thisDeviceId());
-  const q = useQuery({ queryKey: PUSH_QUERY_KEY, queryFn: () => api.mePush() });
+  const q = useQuery({ queryKey: PUSH_QUERY_KEY, enabled: !imp, queryFn: () => api.mePush() });
   const refresh = () => void qc.invalidateQueries({ queryKey: PUSH_QUERY_KEY });
   const devices = q.data?.devices ?? [];
   const here = devices.find((d) => d.id === mine) ?? null;

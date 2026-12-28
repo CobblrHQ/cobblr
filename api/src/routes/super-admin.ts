@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - an operator-only console: the barcode resolver is the operator's setting and an image is held to Discord's CDN by the line above its fetch
 import { productName } from "../platform/product-name.js";
 import { DESIGN_OUTPUT_SCHEMA } from "@cobblr/platform-contract/ai-output-schemas";
@@ -449,7 +450,7 @@ superAdminRouter.get("/barcode-resolver-stats", async (_req, res) => {
       res.status(503).json({ error: { code: "not_configured", message: "No barcode resolver on this instance." } });
       return;
     }
-    const r = await fetch(`${base}/stats`, {
+    const r = await connectedServiceFetch(`${base}/stats`, {
       headers: { authorization: `Bearer ${process.env.COBBLR_BARCODE_RESOLVER_TOKEN ?? ""}` },
       signal: AbortSignal.timeout(5000),
     });
@@ -481,7 +482,7 @@ async function resolverReview(
     return;
   }
   try {
-    const r = await fetch(`${base}${pathAndQuery}`, {
+    const r = await connectedServiceFetch(`${base}${pathAndQuery}`, {
       method,
       headers: { authorization: `Bearer ${tok}`, ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -1869,7 +1870,7 @@ superAdminRouter.post("/feedback/ingest", replayAccountWrite, async (req, res, n
           // as the DM path.
           if (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//i.test(img.url)) continue;
           try {
-            const r = await fetch(img.url);
+            const r = await connectedServiceFetch(img.url);
             if (!r.ok) continue;
             const ct = r.headers.get("content-type") || "image/png";
             if (!ct.startsWith("image/")) continue;
@@ -2108,7 +2109,7 @@ superAdminRouter.post("/feedback/append-dm", replayAccountWrite, async (req, res
           // SSRF guard: only ever fetch Discord's own CDN, never an arbitrary url.
           if (!/^https:\/\/(cdn|media)\.discordapp\.(com|net)\//i.test(img.url)) continue;
           try {
-            const r = await fetch(img.url);
+            const r = await connectedServiceFetch(img.url);
             if (!r.ok) continue;
             const ct = r.headers.get("content-type") || "image/png";
             if (!ct.startsWith("image/")) continue;

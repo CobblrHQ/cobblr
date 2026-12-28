@@ -1,9 +1,9 @@
 {
   "lint": "lint:workstation-tmp-per-run",
   "run": "node scripts/lint-workstation-tmp-per-run.ts",
-  "ms": 3640,
-  "recorded": "2026-09-22",
-  "source": "scaffolded by new-lint.sh: twice a quiet dev-box time (2026-09-22), replaced from its first CI run",
+  "ms": 106,
   "readMB": 0.5,
-  "readTreeMB": 44.1
+  "readTreeMB": 44.1,
+  "recorded": "2026-12-28",
+  "source": "CI typecheck run 71033 (88228b731, status success)"
 }

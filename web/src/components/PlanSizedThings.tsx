@@ -225,6 +225,7 @@ export function SizedThingBox({
   // A finger has no hover: its first tap shows the whole name, the next opens.
   const pointer = useRef("mouse");
   const [peek, setPeek] = useState(false);
+  const peekAtPress = useRef(false);
   const box = useRef<HTMLButtonElement>(null);
   const pxW = planPx > 0 ? (r.w_mm / bound.w_mm) * planPx : 100;
   const pxH = planPx > 0 ? (r.d_mm / bound.w_mm) * planPx : 100;
@@ -267,6 +268,7 @@ export function SizedThingBox({
 
   const onPointerDown = (e: React.PointerEvent) => {
     pointer.current = e.pointerType;
+    peekAtPress.current = peek;
     if (!canDrag || !shelf || !planEl) return;
     e.preventDefault();
     e.stopPropagation();
@@ -307,7 +309,7 @@ export function SizedThingBox({
       onClick={(e) => {
         e.stopPropagation();
         if (moved.current) return;
-        if (pointer.current === "touch" && !peek) {
+        if (pointer.current === "touch" && !peekAtPress.current) {
           setPeek(true);
           return;
         }

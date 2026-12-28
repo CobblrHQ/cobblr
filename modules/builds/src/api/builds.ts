@@ -13,6 +13,7 @@ import { sql } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { madeByWorkOrder } from "../work-orders.js";
+import { jobLoads } from "../jobs.js";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import {
   readComponentStock,
@@ -32,8 +33,10 @@ import { addComponent, addStep, changePlan, changeStep, logStepCount, logStepTim
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { shortageSentence } from "../shortage.js";
 import { buildUndoStep } from "../build-undo.js";
-import { finishRunNow, openRun } from "../run-receipts.js";
 import { outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
+import { refuseIfLocked, refuseUnlessInUse, revisionForRecipe, revisionOf } from "../revisions.js";
+import { releaseDue } from "../release-changes.js";
+import { finishRunNow, openRun } from "../run-receipts.js";
 import { byName } from "@cobblr/platform-contract/name-order";
 
 export const buildsRouter = Router({ mergeParams: true });
@@ -73,9 +76,15 @@ const OperationCreate = z.object({
   name: z.string().trim().min(1).max(200),
   description: z.string().max(8_000).nullable().optional(),
   est_minutes: z.number().nonnegative().nullable().optional(),
+  setup_minutes: z.number().nonnegative().nullable().optional(),
+  work_centre: z.string().max(120).nullable().optional(),
+  required_skill: z.string().max(120).nullable().optional(),
   resource_module: z.string().max(64).nullable().optional(),
   resource_type: z.string().max(64).nullable().optional(),
   resource_id: z.string().max(200).nullable().optional(),
+  /** Only for this job of the build, by its number or id: the recipe stays as it is. */
+  job: z.string().trim().max(100).nullable().optional(),
+  rework: z.boolean().optional(), // none-refused-ok: said or not said, there is nothing to clear
 });
 const OperationUpdate = z.object({
   name: z.string().trim().min(1).max(200).optional(), // none-refused-ok: an operation always has a name
@@ -83,6 +92,9 @@ const OperationUpdate = z.object({
   status: z.enum(["todo", "doing", "done", "skipped"]).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   seq: z.number().int().optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   est_minutes: z.number().nonnegative().nullable().optional(),
+  setup_minutes: z.number().nonnegative().nullable().optional(),
+  work_centre: z.string().max(120).nullable().optional(),
+  required_skill: z.string().max(120).nullable().optional(),
   resource_module: z.string().max(64).nullable().optional(),
   resource_type: z.string().max(64).nullable().optional(),
   resource_id: z.string().max(200).nullable().optional(),
@@ -113,6 +125,7 @@ buildsRouter.post(
       }
       outputPartId = out.partId;
     }
+    const itemRevisionId = await revisionForRecipe(db, outputPartId);
     const row = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       const row = await trx
         .insertInto("builds_builds")
@@ -120,6 +133,7 @@ buildsRouter.post(
           name: parsed.data.name.trim(),
           description: parsed.data.description ?? null,
           output_part_id: outputPartId,
+          item_revision_id: itemRevisionId,
           output_qty: String(parsed.data.output_qty ?? 1),
           notes: parsed.data.notes ?? null,
           ...(parsed.data.metadata ? { metadata: sql`${JSON.stringify(parsed.data.metadata)}::jsonb` } : {}),
@@ -150,7 +164,15 @@ buildsRouter.get(
       res.json(pagedAnswer(rows, page));
       return;
     }
-    const items = await db.selectFrom("builds_builds").selectAll().orderBy(byName("name")).execute();
+    await releaseDue(db, tenantContext(req).org.id);
+    const items = await db
+      .selectFrom("builds_builds")
+      .leftJoin("builds_item_revisions as r", "r.id", "builds_builds.item_revision_id")
+      .selectAll("builds_builds")
+      .select(["r.rev as rev", "r.status as rev_status"])
+      .orderBy(byName("builds_builds.name"))
+      .orderBy("r.seq", "desc")
+      .execute();
     res.json({ items });
   }),
 );
@@ -160,6 +182,7 @@ buildsRouter.get(
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
     const ctx = tenantContext(req);
+    await releaseDue(db, ctx.org.id);
     const build = await db
       .selectFrom("builds_builds")
       .selectAll()
@@ -169,6 +192,7 @@ buildsRouter.get(
       res.status(404).json({ error: { code: "not_found", message: "build not found" } });
       return;
     }
+    const itemRevision = await revisionOf(db, build.id);
 
     const componentRows = await db
       .selectFrom("builds_components")
@@ -224,6 +248,7 @@ buildsRouter.get(
       .selectFrom("builds_operations")
       .selectAll()
       .where("build_id", "=", build.id)
+      .where("planned_id", "is", null)
       .orderBy("seq", "asc")
       .orderBy("created_at", "asc")
       .execute();
@@ -231,8 +256,8 @@ buildsRouter.get(
     // Execution log (rung 6): batch-load time + quantity entries for the whole
     // build, group by operation, and attach each operation's rollup.
     const [timeRows, qtyRows] = await Promise.all([
-      db.selectFrom("builds_op_time").select(["operation_id", "kind", "minutes"]).where("build_id", "=", build.id).execute(),
-      db.selectFrom("builds_op_qty").select(["operation_id", "kind", "quantity"]).where("build_id", "=", build.id).execute(),
+      db.selectFrom("builds_op_time").select(["operation_id", "kind", "minutes"]).where("build_id", "=", build.id).where("planned_id", "is", null).execute(),
+      db.selectFrom("builds_op_qty").select(["operation_id", "kind", "quantity"]).where("build_id", "=", build.id).where("planned_id", "is", null).execute(),
     ]);
     const timeByOp = new Map<string, Array<{ kind: string; minutes: number }>>();
     for (const t of timeRows) {
@@ -264,7 +289,7 @@ buildsRouter.get(
     // What is short to make the quantity asked about, after stocked sub-assemblies are taken.
     const planStock = await readComponentStock(ctx.org.id, [...plan.from_stock, ...plan.leaves]);
     const shortage = shortageSentence(planStock.map((c) => ({ ...c, per_build: c.quantity })), 1);
-    res.json({ build, components, buildable, operations, quality, output, plan_qty: planQty, shortage, plan: planLines(plan), ...(buildable.loop ? { loop: { builds: buildable.loop, sentence: loopSentence(buildable.loop) } } : {}) });
+    res.json({ build, item_revision: itemRevision, components, buildable, operations, quality, output, plan_qty: planQty, shortage, plan: planLines(plan), ...(buildable.loop ? { loop: { builds: buildable.loop, sentence: loopSentence(buildable.loop) } } : {}) });
   }),
 );
 
@@ -299,6 +324,15 @@ buildsRouter.patch(
     const set = withMetadataMerged(parsed.data.metadata !== undefined ? { ...patch, metadata: parsed.data.metadata } : patch);
     // The row as it was: the record's history says what this edit changed (#4517).
     const before = await db.selectFrom("builds_builds").selectAll().where("id", "=", req.params.id!).executeTakeFirst();
+    if (before) {
+      const partTo = patch.output_part_id === undefined ? before.output_part_id : (patch.output_part_id as string | null);
+      if (partTo !== before.output_part_id || (patch.output_qty !== undefined && Number(patch.output_qty) !== Number(before.output_qty))) await refuseIfLocked(db, before.id);
+      if (partTo !== before.output_part_id) {
+        if (before.item_revision_id) throw new ActionRefusal("This recipe belongs to a revision of the part it makes, so it cannot make another part.");
+        const revisionId = await revisionForRecipe(db, partTo);
+        if (revisionId) (set as Record<string, unknown>).item_revision_id = revisionId;
+      }
+    }
     const row = await platform().activity.transaction(tenantContext(req).org.id, db, async (trx, log) => {
       const row = await trx
         .updateTable("builds_builds")
@@ -333,6 +367,9 @@ buildsRouter.delete(
     const db = tenantDb(req);
     const order = await db.selectFrom("builds_planned").select("id").where("build_id", "=", req.params.id!).where("assembly", "is not", null).executeTakeFirst();
     if (order) throw new ActionRefusal("This revision has assembly work order history. Keep it for traceability.");
+    const job = await db.selectFrom("builds_planned").select("job_no").where("build_id", "=", req.params.id!).where("released_at", "is not", null).orderBy("released_at", "desc").executeTakeFirst();
+    if (job) throw new ActionRefusal(`${job.job_no} was made on the floor from this build. Its history stays with it, so it cannot be deleted.`);
+    await refuseIfLocked(db, req.params.id!);
     // The line that uses it would go with it, and the build above would go on
     // pressing with one thing fewer on its list, without a word.
     const usedBy = await db
@@ -374,6 +411,7 @@ buildsRouter.patch(
     if (!(await requireCapability(req, res, "builds:set-sub-assembly-source"))) return;
     const parsed = ComponentUpdate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
+    await refuseIfLocked(tenantDb(req), req.params.id!);
     const row = await tenantDb(req)
       .updateTable("builds_components")
       .set({ use_stock: parsed.data.use_stock })
@@ -407,6 +445,7 @@ buildsRouter.get(
       .selectFrom("builds_operations")
       .selectAll()
       .where("build_id", "=", req.params.id!)
+      .where("planned_id", "is", null)
       .orderBy("seq", "asc")
       .orderBy("created_at", "asc")
       .execute();
@@ -421,7 +460,7 @@ buildsRouter.post(
     if (!(await requireCapability(req, res, "builds:add-step"))) return;
     const parsed = OperationCreate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    res.status(201).json(await addStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, parsed.data));
+    res.status(201).json(await addStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, parsed.data, { job: parsed.data.job, rework: parsed.data.rework }, sessionUser(req)?.id ?? null));
   }),
 );
 
@@ -467,6 +506,7 @@ async function operationOfBuild(db: ReturnType<typeof tenantDb>, buildId: string
     .select(["id", "name"])
     .where("id", "=", opId)
     .where("build_id", "=", buildId)
+    .where("planned_id", "is", null)
     .executeTakeFirst();
 }
 
@@ -570,13 +610,15 @@ buildsRouter.post(
       return;
     }
     if ((build.metadata as { assembly?: unknown }).assembly) throw new ActionRefusal("Use an assembly work order to place, reflow and inspect this board revision.");
+    await releaseDue(db, ctx.org.id);
+    await refuseUnlessInUse(db, build.id);
     if (build.output_part_id && !(await outputPartIsHere(ctx.org.id, build.output_part_id))) throw new ActionRefusal(OUTPUT_PART_GONE);
     // Stocked sub-assemblies first, the rest exploded to leaf parts; consume both.
     const plan = await planBuild(ctx.org.id, build.id, qty);
     // Written down before inventory is asked for stock, so a restart finishes
     // or releases it (run-receipts.ts) and pressing Build again is never what
     // fixes it.
-    const runId = await openRun(db, build.id, {
+    const runId = await openRun(db, ctx.org.id, build.id, {
       plan, userId: session?.id ?? null, at: new Date().toISOString(), viaWire: false,
       inputLots: parsed.data.input_lots ?? {}, outputSerial: parsed.data.output_serial?.trim() || null,
       outputPartId: build.output_part_id ?? null, outputQty: (Number(build.output_qty) || 1) * qty, deferOutput: false, qty,
@@ -608,6 +650,7 @@ buildsRouter.get(
         "builds_runs.id as id",
         "builds_runs.qty_built as qty_built",
         "builds_runs.built_at as built_at",
+        "builds_runs.item_rev as item_rev",
         "builds_run_outputs.serial_code as serial_code",
       ])
       .where("builds_runs.build_id", "=", req.params.id!)
@@ -733,7 +776,7 @@ buildsRouter.patch(
     if (!(await requireCapability(req, res, "builds:change-plan"))) return;
     const parsed = PlannedUpdate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    const out = await changePlan(tenantDb(req), tenantContext(req).org.id, req.params.pid!, parsed.data);
+    const out = await changePlan(tenantDb(req), tenantContext(req).org.id, req.params.pid!, parsed.data, sessionUser(req)?.id ?? null);
     if (!out) return void res.status(404).json({ error: { code: "not_found", message: "planned item not found" } });
     res.json(out.row);
   }),
@@ -758,6 +801,7 @@ buildsRouter.get(
     const rows = await db
       .selectFrom("builds_planned")
       .innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id")
+      .leftJoin("builds_item_revisions as r", "r.id", "builds_planned.item_revision_id")
       .select([
         "builds_planned.id as id",
         "builds_planned.build_id as build_id",
@@ -768,6 +812,9 @@ buildsRouter.get(
         "builds_planned.resource_label as resource_label",
         "builds_planned.created_at as created_at",
         "builds_planned.assembly as assembly",
+        "builds_planned.job_no as job_no",
+        "builds_planned.item_rev as item_rev",
+        "r.status as rev_status",
       ])
       .where("builds_planned.status", "=", "planned")
       .execute();
@@ -780,6 +827,7 @@ buildsRouter.get(
         .selectFrom("builds_operations")
         .select(["build_id", "est_minutes"])
         .where("build_id", "in", buildIds)
+        .where("planned_id", "is", null)
         .execute();
       for (const o of ops) {
         estByBuild.set(o.build_id, (estByBuild.get(o.build_id) ?? 0) + (Number(o.est_minutes) || 0));
@@ -797,6 +845,7 @@ buildsRouter.get(
         .select(["build_id", "kind", "quantity", "logged_at"])
         .where("build_id", "in", buildIds)
         .where("logged_at", ">=", earliest)
+        .where("planned_id", "is", null)
         .execute();
       for (const r of rows) {
         const since = new Date(r.created_at);
@@ -819,10 +868,14 @@ buildsRouter.get(
       const ent = await platform().entities.lookup(ctx.org.id, w.source_kind, w.source_id).catch(() => null);
       if (ent) forTitle.set(w.id, { title: ent.title, url: ent.detailUrl ?? null });
     }
+    const jobs = await jobLoads(db, rows.filter((r) => r.job_no).map((r) => r.id));
     const items: PlannedItem[] = rows.map((r) => ({
+      ...(r.job_no ? { job_no: r.job_no, minutes_left: jobs.get(r.id)?.minutes_left ?? 0 } : {}),
       id: r.id,
       build_id: r.build_id,
       build_name: r.build_name,
+      item_rev: r.item_rev,
+      rev_replaced: r.rev_status === "obsolete",
       assembly_state: r.assembly?.state ?? null,
       qty: Number(r.qty) || 1,
       due_date: r.due_date,
@@ -834,7 +887,7 @@ buildsRouter.get(
       source_id: fifo.get(r.id)?.source_id ?? null,
       for_title: forTitle.get(r.id)?.title ?? null,
       for_url: forTitle.get(r.id)?.url ?? null,
-      scrap_qty: madeByPlan.get(r.id)?.scrap ?? 0,
+      scrap_qty: r.job_no ? (jobs.get(r.id)?.scrap ?? 0) : (madeByPlan.get(r.id)?.scrap ?? 0),
     }));
 
     res.json(scheduleEDD(items, new Date().toISOString()));

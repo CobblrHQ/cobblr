@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // FedEx, via the Track API.
 //
 // Free to call: FedEx gates its label and shipping APIs and gives tracking
@@ -44,7 +45,7 @@ async function accessToken(): Promise<string> {
   if (cached && cached.expiresAt > now) return cached.token;
 
   const { key, secret, host } = config();
-  const res = await fetch(`${host}/oauth/token`, {
+  const res = await connectedServiceFetch(`${host}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -196,7 +197,7 @@ export const fedexDriver: CarrierDriver = {
     const { host } = config();
     const token = await accessToken();
 
-    const res = await fetch(`${host}/track/v1/trackingnumbers`, {
+    const res = await connectedServiceFetch(`${host}/track/v1/trackingnumbers`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",

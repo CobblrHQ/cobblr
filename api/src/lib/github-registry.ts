@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Shared GitHub-registry fetch helpers.
 //
 // Centralizes the auth/Accept logic for fetching Cobblr's registry repos —
@@ -20,6 +21,7 @@
 
 // EGRESS-FILE: operator-configured - the module registry's address is the operator's setting
 import { assertSafeUrl } from "../sandbox/ssrf.js";
+import { releaseAssetFetch } from "./release-asset-fetch.js";
 
 /** Auth + Accept headers for fetching from GitHub. Token from
  *  COBBLR_REGISTRY_TOKEN (or GITHUB_TOKEN). */
@@ -40,22 +42,20 @@ export function githubRegistryHeaders(url: string): Record<string, string> {
  *  token, and a public file is reached whatever token the environment
  *  carries. A private index uses the contents API, which is never retried
  *  bare. `auth` says which request the answer came from. */
-async function githubFetch(url: string, headers: Record<string, string>): Promise<{ res: Response; auth: "token" | "none" }> {
-  const res = await fetch(url, { headers });
+async function githubFetch(url: string, headers: Record<string, string>, releaseAsset = false): Promise<{ res: Response; auth: "token" | "none" }> {
+  const request = releaseAsset ? releaseAssetFetch : connectedServiceFetch;
+  const res = await request(url, { headers });
   const auth = headers.Authorization ? "token" : "none";
   if (res.status !== 404 || auth === "none" || !/^https:\/\/([^/]*\.)?githubusercontent\.com\b/.test(url)) return { res, auth };
   const { Authorization: _refused, ...bare } = headers;
-  const again = await fetch(url, { headers: bare });
-  if (again.ok) console.warn(`[registry] ${url} answered 404 to the configured token and 200 without it: the token has no access to it`);
+  const again = await request(url, { headers: bare });
+  if (again.ok) console.warn("[registry] The registry answered 404 with the configured token and 200 without it. Check the registry connection.");
   return again.ok ? { res: again, auth: "none" } : { res, auth };
 }
 
-/** A failed fetch, said with what names its cause: the walk saw a 404 from a
- *  public registry that answered 200 to every later read, with or without the
- *  token (#9106). The status, which credentials it went with (never their
- *  value) and GitHub's own request id travel in the error and the log. */
-function fetchFailed(url: string, got: { res: Response; auth: "token" | "none" }): Error {
-  const said = `fetch ${url} → ${got.res.status} ${got.res.statusText} (auth: ${got.auth}, github request: ${got.res.headers.get("x-github-request-id") ?? "none"})`;
+/** A registry refusal keeps its status and credential mode. */
+function fetchFailed(got: { res: Response; auth: "token" | "none" }): Error {
+  const said = `Registry connection answered ${got.res.status} (auth: ${got.auth}). Check this connection in Connections.`;
   console.warn(`[registry] ${said}`);
   return new Error(said);
 }
@@ -64,7 +64,7 @@ function fetchFailed(url: string, got: { res: Response; auth: "token" | "none" }
 export async function fetchGithubText(url: string): Promise<string> {
   await assertSafeUrl(url);
   const got = await githubFetch(url, githubRegistryHeaders(url));
-  if (!got.res.ok) throw fetchFailed(url, got);
+  if (!got.res.ok) throw fetchFailed(got);
   return got.res.text();
 }
 
@@ -77,7 +77,7 @@ export async function fetchGithubJson<T = unknown>(url: string): Promise<T> {
  *  Forces `Accept: octet-stream` so GitHub serves the blob, not metadata. */
 export async function fetchGithubBuffer(url: string): Promise<Buffer> {
   await assertSafeUrl(url);
-  const got = await githubFetch(url, { ...githubRegistryHeaders(url), Accept: "application/octet-stream" });
-  if (!got.res.ok) throw fetchFailed(url, got);
+  const got = await githubFetch(url, { ...githubRegistryHeaders(url), Accept: "application/octet-stream" }, true);
+  if (!got.res.ok) throw fetchFailed(got);
   return Buffer.from(await got.res.arrayBuffer());
 }

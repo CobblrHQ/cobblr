@@ -1,3 +1,4 @@
+import { refuseOrderStop } from "../production-stops.js";
 import { z } from "zod";
 import type { Kysely } from "kysely";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
@@ -10,6 +11,8 @@ export function registerAssemblyPasteActions() {
  platform().actions.registerHandler("builds.apply-assembly-paste", async ctx => platform().exclusive.serial(`builds:paste:${ctx.orgId}:${String(ctx.args?.order_id)}`, async () => {
   await operator(ctx);
   const p = Apply.parse(ctx.args), db = await platform().tenants.getDb(ctx.orgId) as Kysely<BuildsDB>;
+  const saved = await db.selectFrom("builds_planned").select("assembly").where("id", "=", p.order_id).executeTakeFirst();
+  if (!saved?.assembly?.paste_intent) await refuseOrderStop(db, ctx.orgId, p.order_id);
   await assemblyPreflight(db, p.order_id, async (row, { spec }) => {
    const a = row.assembly;
    if (!row || !a || !["released", "pasted"].includes(a.state)) throw new ActionRefusal("Release this kit before recording paste application.");

@@ -17,6 +17,7 @@ import type { SalesDB, SalesOrderStatus } from "./db.js";
 import { fulfilOrderUnderLock, orderStockComplete, type FulfilDoor, type Shortage } from "./fulfilment.js";
 import { withOrderLock } from "./order-lock.js";
 import { orderHappened } from "./history.js";
+import { shipRefusal } from "./on-hold.js";
 import { everyLineInParcels, recordParcelUnderLock, unparcelled } from "./parcels.js";
 
 export interface Lookup {
@@ -221,6 +222,8 @@ export async function shipOrder(
     if (order.status === "cancelled") {
       return { ok: false, code: "cancelled", message: "A cancelled order does not ship.", shortages: [], doors: [] };
     }
+    const stop = await shipRefusal(db, orgId, order.id);
+    if (stop) return { ok: false, code: "on_hold", message: stop, shortages: [], doors: [] };
     if (order.status !== "fulfilled") {
       const f = await fulfilOrderUnderLock(db, orgId, args.userId, order.id, "all", false);
       if (!f.ok) {

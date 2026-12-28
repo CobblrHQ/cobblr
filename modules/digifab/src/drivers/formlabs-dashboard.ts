@@ -51,7 +51,7 @@ export class FormlabsDashboardDriver implements MachineDriver {
     return this.pending;
   }
   async testConnection() {
-    try { const printers = await this.printers(); return { ok: true, detail: `${printers.length} Formlabs printer${printers.length === 1 ? "" : "s"}. Dashboard monitoring only.`, capabilities: { routing: false } }; }
+    try { const printers = await this.printers(); return { ok: false, detail: `${printers.length} Formlabs printer${printers.length === 1 ? "" : "s"} listed. Dashboard monitoring only; no machine answered this test.`, capabilities: { routing: false } }; }
     catch (error) { return { ok: false, detail: error instanceof Error ? error.message : "Formlabs Dashboard is unavailable.", capabilities: { routing: false } }; }
   }
   async listDevices(): Promise<RemoteDevice[]> {

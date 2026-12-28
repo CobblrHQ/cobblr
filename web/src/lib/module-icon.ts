@@ -7,6 +7,7 @@
 
 import {
   Album,
+  BadgeCheck,
   Bell,
   Bot,
   BookOpen,
@@ -14,6 +15,7 @@ import {
   Boxes,
   Calendar,
   CalendarCheck,
+  Calculator,
   Camera,
   CopyPlus,
   Cpu,
@@ -24,6 +26,7 @@ import {
   Files,
   Globe,
   Hammer,
+  HardHat,
   HeartPulse,
   History,
   Image,
@@ -57,6 +60,7 @@ import {
 
 export const ICON_NAMES: Record<string, LucideIcon> = {
   album: Album,
+  "badge-check": BadgeCheck,
   bell: Bell,
   bot: Bot,
   "book-open": BookOpen,
@@ -64,6 +68,7 @@ export const ICON_NAMES: Record<string, LucideIcon> = {
   boxes: Boxes,
   calendar: Calendar,
   "calendar-check": CalendarCheck,
+  calculator: Calculator,
   camera: Camera,
   "copy-plus": CopyPlus,
   cpu: Cpu,
@@ -74,6 +79,7 @@ export const ICON_NAMES: Record<string, LucideIcon> = {
   files: Files,
   globe: Globe,
   hammer: Hammer,
+  "hard-hat": HardHat,
   "heart-pulse": HeartPulse,
   history: History,
   image: Image,

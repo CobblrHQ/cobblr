@@ -22,7 +22,8 @@ assistantConnectionsRouter.get(
     try {
       // ROLE: owner only (the switch is the owner's)
       if (!requireRole(req, res, "owner")) return;
-      res.json({ items: await connectionsWithSwitch(req.tenant!.org.id, req.session!.id) });
+      const items = await connectionsWithSwitch(req.tenant!.org.id, req.session!.id);
+      res.json({ items: req.impersonation ? items.map(item => ({ ...item, last_used_at: null })) : items });
     } catch (err) {
       next(err);
     }

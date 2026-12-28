@@ -42,6 +42,7 @@ COPY modules/inventory/package.json ./modules/inventory/
 COPY modules/labels/package.json ./modules/labels/
 COPY modules/projects/package.json ./modules/projects/
 COPY modules/purchases/package.json ./modules/purchases/
+COPY modules/quality/package.json ./modules/quality/
 COPY modules/machines/package.json ./modules/machines/
 COPY modules/assets/package.json ./modules/assets/
 COPY modules/records/package.json ./modules/records/
@@ -75,7 +76,9 @@ COPY modules/core-authoring/package.json ./modules/core-authoring/
 COPY modules/lists/package.json ./modules/lists/
 COPY modules/builds/package.json ./modules/builds/
 COPY modules/sales/package.json ./modules/sales/
+COPY modules/estimates/package.json ./modules/estimates/
 COPY modules/tracking/package.json ./modules/tracking/
+COPY modules/workforce/package.json ./modules/workforce/
 COPY modules/digifab/package.json ./modules/digifab/
 COPY modules/core-devices/package.json ./modules/core-devices/
 COPY modules/core-mobility/package.json ./modules/core-mobility/

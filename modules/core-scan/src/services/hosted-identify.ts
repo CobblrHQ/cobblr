@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // The hosted identify client — core's door to BIdb's POST /v1/identify
 // (business-models doc 25; the endpoint's contract is barcode-intelligence
 // docs/identify.md).
@@ -265,7 +266,7 @@ export async function hostedIdentifyWhy(opts: {
   }
   try {
     const key = process.env.COBBLR_IDENTIFY_KEY?.trim();
-    const res = await fetch(`${url.replace(/\/+$/, "")}/v1/identify`, {
+    const res = await connectedServiceFetch(`${url.replace(/\/+$/, "")}/v1/identify`, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -337,7 +338,7 @@ export async function hostedIdentifyJob(jobId: string): Promise<HostedJobState> 
   if (!url) return { state: "unreachable" };
   try {
     const key = process.env.COBBLR_IDENTIFY_KEY?.trim();
-    const res = await fetch(`${url.replace(/\/+$/, "")}/v1/identify/jobs/${encodeURIComponent(jobId)}`, {
+    const res = await connectedServiceFetch(`${url.replace(/\/+$/, "")}/v1/identify/jobs/${encodeURIComponent(jobId)}`, {
       headers: key ? { authorization: `Bearer ${key}` } : {},
       signal: AbortSignal.timeout(15_000),
     });

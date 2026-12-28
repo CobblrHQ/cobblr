@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - the trigger address is set in the environment
 // Fire-and-forget poke to the host-side feedback-triage analyzer. The analyzer
 // (a `claude -p` daemon on the box; operator infra, source in the private cloud
@@ -15,7 +16,7 @@ export function pokeTriage(feedbackId: string): void {
   if (!TRIGGER_URL) return;
   void (async () => {
     try {
-      await fetch(TRIGGER_URL, {
+      await connectedServiceFetch(TRIGGER_URL, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ feedback_id: feedbackId }),

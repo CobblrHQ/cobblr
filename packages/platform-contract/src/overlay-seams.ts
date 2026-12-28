@@ -98,6 +98,13 @@ export interface PlatformAccounts {
   /** A member's own entry on the People list (made if missing): what "mine"
    *  means for a record whose `person` field names who it is for. */
   personForUser(orgId: string, userId: string): Promise<string | null>;
+  /** The workspace's People list, for a module whose own records are people (a worker who clocks in):
+   *  it points at an entry here and reads the name from it, so one person is one entry everywhere. */
+  listPeople(orgId: string): Promise<Array<{ id: string; name: string; user_id: string | null; member: boolean }>>;
+  /** How these entries read now, by id; an id that is not an entry is absent. A rename shows at once. */
+  personNames(orgId: string, personIds: readonly string[]): Promise<Record<string, string>>;
+  /** Add somebody to the People list by name; returns the entry. */
+  addPerson(orgId: string, name: string): Promise<{ id: string; name: string; user_id: string | null }>;
   /** The person this request acts for, or null outside one (a wire on a
    *  timer, a boot pass, a sync). The same actor the activity log records,
    *  so a module that writes its own history names the same person. */

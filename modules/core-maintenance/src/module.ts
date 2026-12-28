@@ -13,7 +13,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-maintenance",
-  version: "0.2.31",
+  version: "0.3.0",
   displayName: "Maintenance",
   description:
     "Remember when things need servicing: log what was done and get a reminder when the next one is due.",
@@ -122,7 +122,7 @@ export default defineModule({
         // along with the warranty fields; eligibility (physical, unique) stands.
         face: "maintained",
         description:
-          "Record maintenance on this record: what was done and when, or schedule the next one. Pass `name` (what was done, e.g. \"oil change\"), and optionally `performed_at`, `scheduled_at`, `notes`, `cost` (what it cost, as an amount: 45 or \"$45.50\"), `recurrence_rule`, `address` (where it happens: a place from find_addresses, or the address as said; it becomes the calendar event's Where). For a past service on a mileage or use schedule, pass `counter_reading` at service, not today's reading. With neither date it logs as done now. Reading the history is list_maintenance.",
+          "Record maintenance on this record: what was done and when, or schedule the next one. Pass `name` (what was done, e.g. \"oil change\"), and optionally `performed_at`, `scheduled_at`, `notes`, `cost` (what it cost, as an amount: 45 or \"$45.50\"), `recurrence_rule`, `address` (where it happens: a place from find_addresses, or the address as said; it becomes the calendar event's Where). For a past service on a mileage or use schedule, pass `counter_reading` at service, not today's reading. With neither date it logs as done now. A calibration or check that is required before use needs `result` (passed or failed); a fail leaves it due. Reading the history is list_maintenance.",
         icon: "wrench",
         // Anything a workspace OWNS can need servicing: a mower, a printer, a
         // vehicle, a water filter, a lease. That is physical + unique. It was
@@ -144,7 +144,18 @@ export default defineModule({
           cost: { label: "What it cost", type: "text", money: true },
           schedule_id: { label: "The schedule it belongs to (optional; matched by name otherwise)", type: "text" },
           address: { label: "Where it happens", type: "json", address: true },
+          result: { label: "Passed or failed, for a calibration or check the record needs before use", type: "text", choices: [{ value: "passed", label: "Passed" }, { value: "failed", label: "Failed" }] },
+          reference: { label: "Certificate number", type: "text" },
+          file_id: { label: "Certificate file", type: "text" },
         },
+      },
+      { // ACTION-TEMPLATE: its handler sits with the rule it reads, in fit-for-use.ts; api/tests/an-overdue-gauge-cannot-record-an-inspection.test.ts runs it
+        // UI-SCREEN: /maintenance
+        group: "service", id: "core-maintenance:fit-for-use", label: "What must not be used", changes: "records", effect: "none", runBy: "member",
+        examples: ["which gauges are out of calibration", "can I use this micrometer"],
+        description: "Say whether records may be used: each calibration or check marked required before use, whether it is in date, and why not. Pass `records` as a list of {kind, id}, or nothing for every one in the workspace. `stopped` lists what must not be used.",
+        icon: "gauge", scope: "workspace", invokeHandler: "core-maintenance.fit-for-use",
+        argsSchema: { records: { label: "The records asked about", type: "json" } },
       },
       {
         // UI-REACH: the scan card's and the camera sheet's Broken mark (#6889); on a record, Log service already writes any entry.
@@ -164,12 +175,12 @@ export default defineModule({
         id: "core-maintenance:schedule",
         changes: "records",
         runBy: "member",
-        examples: ["change the oil every 3 months", "service the printer every 200 print hours"],
+        examples: ["change the oil every 3 months", "service the printer every 200 print hours", "this caliper has to be calibrated every year before it can be used"],
         undoable: true,
         label: "Set a service schedule",
         face: "maintained",
         description:
-          "Set when this record needs servicing. For a renewal pass anchor (MM-DD or {month, last_day: true}), current_expiry, optional expiry_field, and remind ({before, unit} or {on: month_start}). Otherwise say how often this record wants servicing, by the calendar (`every_n` + `every_unit`: day, week, month, year) or by a usage counter the record keeps (`counter_every` + `counter_field`, e.g. 200 print_hours), or both. Its next service is then always scheduled, logging the service rolls it forward, and it is flagged when due.",
+          "Set when this record needs servicing. For a renewal pass anchor (MM-DD or {month, last_day: true}), current_expiry, optional expiry_field, and remind ({before, unit} or {on: month_start}). Otherwise say how often this record wants servicing, by the calendar (`every_n` + `every_unit`: day, week, month, year) or by a usage counter the record keeps (`counter_every` + `counter_field`, e.g. 200 print_hours), or both. Its next service is then always scheduled, logging the service rolls it forward, and it is flagged when due. For a gauge's calibration, or a tool that must not be used past its life, pass `required_for_use` true: until it is done, passed and in date the record cannot be used for an inspection.",
         icon: "calendar-clock",
         appliesTo: { traits: ["physical", "unique"] },
         invokeHandler: "core-maintenance.schedule",
@@ -195,6 +206,7 @@ export default defineModule({
           counter_every: { label: "Or by use: every", type: "number", oneOf: "interval", with: "counter_field" },
           counter_field: { label: "Of what", type: "text", with: "counter_every", choicesFrom: "counters" },
           last_done_at: { label: "When it was last done", type: "date", ask: true },
+          required_for_use: { label: "Not to be used unless this is in date", type: "boolean" },
         },
       },
       {
@@ -267,6 +279,7 @@ export default defineModule({
           overdue_every: { label: "Overdue cadence: day, week, month or off", type: "text" },
           anchor: { label: "Anchor", type: "json" }, remind: { label: "Reminder", type: "json" },
           current_expiry: { label: "Expiry", type: "date" },
+          required_for_use: { label: "Not to be used unless this is in date", type: "boolean" },
         },
       },
       {
@@ -326,6 +339,7 @@ export default defineModule({
           performed_at: { label: "When it said it was done, or blank", type: "text" },
           performed_by: { label: "Who it said did it, or blank", type: "text" },
           counter_reading: { label: "Previous counter reading at service", type: "number" },
+          reference: { label: "Previous certificate number", type: "text" },
           schedule_was: { label: "Previous service schedule", type: "json" },
         },
       },
@@ -339,7 +353,7 @@ export default defineModule({
         undoable: true,
         label: "Mark service done",
         description:
-          "Mark a SCHEDULED maintenance entry as done. Pass `entry_id` (list_maintenance returns ids) and optionally `performed_at`; it defaults to now. For a past service by mileage or use, pass `counter_reading` at service.",
+          "Mark a SCHEDULED maintenance entry as done. Pass `entry_id` (list_maintenance returns ids) and optionally `performed_at`; it defaults to now. For a past service by mileage or use, pass `counter_reading` at service. One that is required before use needs `result`, passed or failed.",
         icon: "check",
         scope: "workspace" as const,
         invokeHandler: "core-maintenance.complete",
@@ -347,6 +361,10 @@ export default defineModule({
           entry_id: { label: "The scheduled entry's id", type: "text", required: true },
           performed_at: { label: "When it was done", type: "date", ask: true },
           counter_reading: { label: "Counter reading at service (required for past service by mileage or use)", type: "number", ask: true },
+          result: { label: "Passed or failed, for a calibration or check the record needs before use", type: "text", choices: [{ value: "passed", label: "Passed" }, { value: "failed", label: "Failed" }] },
+          reference: { label: "Certificate number", type: "text" },
+          file_id: { label: "Certificate file", type: "text" },
+          notes: { label: "Notes", type: "text" },
         },
       },
       {
@@ -450,6 +468,8 @@ export default defineModule({
       registerRenewalContext();
       const { registerMaintenanceCalendarSource } = await import("./calendar-source.js");
       registerMaintenanceCalendarSource();
+      const { registerMeasureBlocks } = await import("./fit-for-use.js");
+      registerMeasureBlocks();
       const { registerVisitAddresses } = await import("./visit-addresses.js");
       registerVisitAddresses();
     },

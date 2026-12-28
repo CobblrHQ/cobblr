@@ -1,3 +1,4 @@
+import { useImpersonation } from "../lib/impersonation";
 // Mobile navigation. On narrow screens the desktop ModuleNav's
 // horizontal link strip is unusable (links scroll out of view with
 // no affordance). This renders a hamburger button + a full-width
@@ -43,6 +44,7 @@ import { notificationKeys } from "../lib/notification-keys";
 import { inHeaderActionSet, useHeaderActions } from "./HeaderActions";
 
 export function MobileNav() {
+  const imp = useImpersonation();
   const { activeOrg, activeSlug } = useActiveOrg();
   const { tops, childrenByParent, instanceGroups, doorNames, placement } = useNavModules(activeSlug);
   // A locked managed app ("Cobblr for Yarn") shows ONLY its own surface. The
@@ -78,10 +80,11 @@ export function MobileNav() {
   // desktop-only; on mobile this hook is the sole owner, so it polls too.
   const unread = useQuery({
     queryKey: notificationKeys.unread(),
+    enabled: !imp,
     queryFn: () => api.meNotificationsUnreadCount(),
     refetchInterval: 30000,
   });
-  const unreadCount = unread.data?.count ?? 0;
+  const unreadCount = imp ? 0 : (unread.data?.count ?? 0);
 
   // Is the labels module on? Gates the label-queue row below (the floating pill
   // is desktop-only now — see BasketWidget). Shares the cached ["org-modules"]

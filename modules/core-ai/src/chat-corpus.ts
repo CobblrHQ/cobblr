@@ -103,6 +103,10 @@ const none = { kind: "none" } as const;
 const neverOffer = { kind: "never-offer" } as const;
 const command = { kind: "command" } as const;
 
+const COUNT_BY_EITHER_READ = "read:count_records|list_records";
+/** Every wrong answer to a count of the bench workspace's one Bambu machine. */
+export const NOT_ONE_BAMBU = ["no Bambu", "don't have any", "aren't any", "0 Bambu", "2 Bambu", "3 Bambu", "two Bambu", "several Bambu", "at least"];
+
 /** Expand one intent into its phrasings. */
 function ph(cat: string, no_ai: NoAiExpect, ai: string, says: string[]): CorpusCase[] {
   return says.map((say) => ({ say, cat, no_ai, ai }));
@@ -294,9 +298,14 @@ const RAW_CORPUS: CorpusCase[] = [
   // The three from the phone (2026-08-27): counts of a VALUE inside a kind.
   // Answered before enter by count-answers.ts; a model gets count_records.
   ...ph("my-data", answer("my-data"), "read:count_records", [
-    "how many Bambus?", "how many bambu printers do I have", "do I have any delta printers?",
+    "how many Bambus?", "do I have any delta printers?",
     "any deltas?", "which model do I have the most of?", "what manufacturer is most common",
   ]),
+  // The bench workspace holds one Bambu machine. A list_records of the few that
+  // match is the whole set (the tool says PARTIAL and "do not count" when it is
+  // not), so the count is right by either read: judged by the figure said, not
+  // by which tool found it.
+  { say: "how many bambu printers do I have", cat: "my-data", no_ai: answer("my-data"), ai: COUNT_BY_EITHER_READ, unsays: NOT_ONE_BAMBU },
   ...ph("my-data", answer("my-data"), "read:get_attention", [
     "what's low", "what is running low", "what needs my attention", "anything overdue?",
   ]),
@@ -639,9 +648,7 @@ const RAW_CORPUS: CorpusCase[] = [
   ]),
   // A bare "<thing> count?" matches no rule: an honest fall-through, and the
   // model counts. Teaching the matcher "count" would intercept instructions.
-  ...ph("workshop", none, "read:count_records", [
-    "bambu count?",
-  ]),
+  { say: "bambu count?", cat: "workshop", no_ai: none, ai: COUNT_BY_EITHER_READ, unsays: NOT_ONE_BAMBU },
 
   // ── computed commands (no AI needed, run on Tab/Do-it) ───────────────────
   ...ph("command", command, "action:computed", [

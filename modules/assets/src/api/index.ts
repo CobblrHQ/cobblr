@@ -64,7 +64,12 @@ platform().instances.registerMover("assets", {
     `.execute(db);
     return r.rows.map((x) => x.metadata ?? {});
   },
-  async move(_orgId, ids, from, to, db) {
+  async versionFor(orgId, id) {
+    const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
+    const r = await sql<{ version: string }>`select updated_at::text as version from assets_assets where id::text = ${id}`.execute(db);
+    return r.rows[0]?.version ?? null;
+  },
+  async move(_orgId, ids, from, to, db, expectedUpdatedAt) {
     const trx = db as Kysely<unknown>;
     // `in (from, to)` rather than `= from`, so this is IDEMPOTENT. If the
     // platform's second (meta) transaction failed after this one committed,
@@ -76,6 +81,7 @@ platform().instances.registerMover("assets", {
              updated_at = case when instance = ${to} then updated_at else now() end
        where instance in (${from}, ${to})
          and id::text in (${sql.join(ids.map((i) => sql`${i}`))})
+         and (${expectedUpdatedAt ?? null}::text is null or updated_at::text = ${expectedUpdatedAt ?? null})
        returning id
     `.execute(trx);
     return r.rows.map((x) => x.id);

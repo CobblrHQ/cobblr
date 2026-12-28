@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Server-side signup captcha. Provider-agnostic; Cloudflare Turnstile today.
 //
 // Enforced ONLY when a provider + secret are configured
@@ -91,7 +92,7 @@ export async function captchaVerdict(token: string | undefined, req?: CaptchaReq
   try {
     const body = new URLSearchParams({ secret: process.env.COBBLR_CAPTCHA_SECRET!.trim(), response: token });
     if (ip) body.set("remoteip", ip);
-    const r = await fetch(url, {
+    const r = await connectedServiceFetch(url, {
       method: "POST",
       headers: { "content-type": "application/x-www-form-urlencoded" },
       body,

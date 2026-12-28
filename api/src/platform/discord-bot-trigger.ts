@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Fire-and-forget poke to the Discord support bot when a discord-origin ticket
 // is resolved → the bot posts the reply into the ticket's thread and marks it
 // done. No-op when COBBLR_DISCORD_BOT_URL is unset (the bot isn't running). The
@@ -29,7 +30,7 @@ export interface DiscordResolvePoke {
 export async function pokeDiscordResolved(ref: DiscordResolvePoke): Promise<boolean> {
   if (!BOT_URL) return false;
   try {
-    const r = await fetch(`${BOT_URL.replace(/\/+$/, "")}/resolved`, {
+    const r = await connectedServiceFetch(`${BOT_URL.replace(/\/+$/, "")}/resolved`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(ref),
@@ -94,7 +95,7 @@ export async function sendDiscordDm(args: {
   // judge deliverability, so this is transient, never "blocked".
   if (!BOT_URL) return { ok: false, deliverable: false, transient: true };
   try {
-    const r = await fetch(`${BOT_URL.replace(/\/+$/, "")}/dm`, {
+    const r = await connectedServiceFetch(`${BOT_URL.replace(/\/+$/, "")}/dm`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ ...args, summary: dmSummaryPlain(args.summary, args.text, args.fallback_text) }),
@@ -121,7 +122,7 @@ export async function sendDiscordDm(args: {
 export async function discordCommunityMember(discordUserId: string): Promise<boolean | null> {
   if (!BOT_URL) return null;
   try {
-    const r = await fetch(`${BOT_URL.replace(/\/+$/, "")}/member`, {
+    const r = await connectedServiceFetch(`${BOT_URL.replace(/\/+$/, "")}/member`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ discord_user_id: discordUserId }),
@@ -167,7 +168,7 @@ export function pokeDiscordWaitlistCard(card: DiscordWaitlistCardPoke): void {
   if (!BOT_URL) return;
   void (async () => {
     try {
-      await fetch(`${BOT_URL.replace(/\/+$/, "")}/waitlist-card`, {
+      await connectedServiceFetch(`${BOT_URL.replace(/\/+$/, "")}/waitlist-card`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(card),
@@ -201,7 +202,7 @@ export function pokeDiscordFeedbackStage(poke: FeedbackStagePoke): void {
   if (!BOT_URL) return;
   void (async () => {
     try {
-      await fetch(`${BOT_URL.replace(/\/+$/, "")}/feedback-stage`, {
+      await connectedServiceFetch(`${BOT_URL.replace(/\/+$/, "")}/feedback-stage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(poke),

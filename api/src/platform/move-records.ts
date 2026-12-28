@@ -1,3 +1,6 @@
+import * as activity from "./activity.js";
+import { mayCorrectRecord } from "./assistant-correction.js";
+import { currentActor } from "../lib/request-context.js";
 // Move records between instances of one module.
 //
 // The row never moves and its uuid never changes: a module flips one column
@@ -21,7 +24,8 @@ export interface InstanceMover {
   /** Flip the instance column for these ids. MUST be a plain update: never
    *  insert, never delete, never mint an id. Returns the ids actually moved,
    *  so the platform rewrites references for exactly those and no others. */
-  move(orgId: string, ids: string[], from: string, to: string, db: unknown): Promise<string[]>;
+  move(orgId: string, ids: string[], from: string, to: string, db: unknown, expectedUpdatedAt?: string): Promise<string[]>;
+  versionFor?(orgId: string, id: string): Promise<string | null>;
   /** The kind string this module's records answer to in a given instance.
    *  Only the module knows its own default-instance rule (inventory's default
    *  is `inventory:part`, every named one is `<instance>:item`). */
@@ -241,6 +245,19 @@ export async function moveRecords(
 
   const fromKind = mover.kindFor(from);
   const toKind = mover.kindFor(to);
+  const actor = currentActor();
+  let expectedUpdatedAt: string | undefined;
+  const checkCorrection = async () => {
+    if (!actor?.assistant) return;
+    const version = ids.length === 1 ? await mover.versionFor?.(orgId, ids[0]!) : null;
+    if (!version) throw new MoveError("This kind of record cannot be corrected by an assistant.", "needs_a_person");
+    expectedUpdatedAt = version;
+    if (!(await mayCorrectRecord(orgId, actor.userId, actor.apiTokenId, fromKind, ids))) throw new MoveError("Only a record this connection made in the last 24 hours and nobody else touched can be moved by the assistant. A person moves other records.", "needs_a_person");
+    const plan = await planMove(orgId, moduleName, ids, from, to, await mover.metadataFor(orgId, ids));
+    const missing = plan.fieldsToCarry.filter(f => !opts.carryFields?.includes(f.name));
+    if (missing.length) throw new MoveError(`The new list has no home for: ${missing.map(f => f.display_label).join(", ")}. Read the preview and pass carry_fields with their names to keep them.`, "fields_need_a_home");
+  };
+  await checkCorrection().catch(async err => { await forgetIntent(); throw err; });
   const tenantDb = await getTenantDb(orgId);
 
   let moved: string[] = [];
@@ -252,7 +269,8 @@ export async function moveRecords(
   await tenantDb.transaction().execute(async (trx) => {
     // The module writes through OUR transaction handle, not its own pool
     // connection, or its update would sit outside this transaction.
-    moved = await mover.move(orgId, ids, from, to, trx);
+    moved = await mover.move(orgId, ids, from, to, trx, expectedUpdatedAt);
+    if (expectedUpdatedAt && moved.length !== ids.length) throw new MoveError("This record changed while it was being moved. A person moves it now.", "needs_a_person");
     if (moved.length === 0) return;
     const t = trx as unknown as Kysely<never>;
     const tenantRefs = SATELLITE_TABLES.filter((r) => r.db === "tenant");
@@ -314,6 +332,10 @@ export async function moveRecords(
     await trx.deleteFrom("record_move_intents").where("id", "=", intentId).execute();
   });
 
+  for (const id of moved) {
+    const [module, entityType] = toKind.split(":");
+    await activity.log({ orgId, action: "moved", ref: { module: module!, entityType: entityType!, entityId: id }, diff: { from, to } });
+  }
   return { moved, fieldsCarried: carried, satellitesRewritten: rewritten };
 }
 

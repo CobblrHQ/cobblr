@@ -201,9 +201,11 @@ export async function undoReturn(db: Kysely<SalesDB>, orgId: string, userId: str
     if (put > 0 && line?.part_id) {
       // Takes back exactly what went on the shelf, or nothing; the receipt
       // finishes the line and deletes the return in one write.
-      const { moved } = await moveWithReceipt(db, orgId, userId, orderId, { id: line.id, part_id: line.part_id }, "unreturn", put, Number(line.qty_returned) || 0, { return_id: returnId, return_qty: Number(r.qty) || 0 });
+      const { moved, refused } = await moveWithReceipt(db, orgId, userId, orderId, { id: line.id, part_id: line.part_id }, "unreturn", put, Number(line.qty_returned) || 0, { return_id: returnId, return_qty: Number(r.qty) || 0 });
       if (moved < put) {
         const have = Math.min(put, Number((await platform().entities.lookup(orgId, "inventory:part", line.part_id).catch(() => null))?.fields?.qty ?? 0) || 0);
+        // All of it is there and it still may not leave (it is on hold): inventory's reason, not a count.
+        if (refused && have >= put) return { ok: false, code: "not_on_shelf", message: `${refused.message} So this can't be undone, and nothing was changed.` };
         return { ok: false, code: "not_on_shelf", message: `Only ${have} of the ${put} that went back on the shelf are still there, so this can't be undone. Nothing was changed.` };
       }
     } else {
@@ -223,6 +225,12 @@ export async function moneyOfOrders(
 ): Promise<Map<string, OrderMoney>> {
   const out = new Map<string, OrderMoney>();
   if (!orders.length) return out;
+  if (orders.length > 1000) {
+    for (let offset = 0; offset < orders.length; offset += 1000) {
+      for (const [id, money] of await moneyOfOrders(db, orders.slice(offset, offset + 1000), shopCurrency)) out.set(id, money);
+    }
+    return out;
+  }
   const ids = orders.map((o) => o.id);
   const lines = await db.selectFrom("sales_order_items").select(["order_id", "description", "qty", "unit_price", "qty_returned", "metadata"]).where("order_id", "in", ids).execute();
   const refunds = await db.selectFrom("sales_returns").select(["order_id", "refund_amount"]).where("order_id", "in", ids).where("refund_amount", "is not", null).execute();

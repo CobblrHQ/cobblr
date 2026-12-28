@@ -5,6 +5,8 @@ import { reflowRouter, registerReflowActions } from "./reflow.js";
 import { registerAssemblyPasteActions } from "./assembly-paste.js";
 import { placementRouter, registerPlacementActions } from "./placement.js";
 import { assemblyOrdersRouter, registerAssemblyOrderActions } from "./assembly-orders.js";
+import { changesRouter } from "./changes.js";
+import { registerChangeActions } from "./change-actions.js";
 import { boardRevisionsRouter, registerBoardRevisionActions } from "./board-revisions.js";
 // builds router. Mounted at /api/v1/orgs/:slug/modules/builds/.
 // Registers entity resolvers + action handlers at load time.
@@ -26,6 +28,10 @@ import { registerLogStepCountAction } from "./log-step-count-action.js";
 import { registerPlanBuildAction } from "./plan-build-action.js";
 import { registerChangePlanAction } from "./change-plan-action.js";
 import { registerRemovePlanAction } from "./remove-plan-action.js";
+import { registerJobActions } from "./job-actions.js";
+import { jobsRouter } from "./jobs.js";
+
+registerJobActions();
 
 import { TRAVELER_FORM } from "../print-forms.js";
 
@@ -50,6 +56,8 @@ registerRemoveComponentAction();
 
 registerAddComponentAction();
 import { registerSetSubAssemblySourceAction } from "./set-sub-assembly-source-action.js";
+import { registerPlanRoutingAction } from "./plan-routing-action.js";
+import { registerRoutingActualsAction } from "./routing-actuals-action.js";
 import { registerSetLineRecoverableAction } from "./set-line-recoverable-action.js";
 
 registerSetLineRecoverableAction();
@@ -62,6 +70,9 @@ registerPlacementActions();
 registerReflowActions();
 registerInspectionActions();
 registerAssemblyPasteActions();
+registerPlanRoutingAction();
+registerRoutingActualsAction();
+registerChangeActions();
 registerBuildsResolvers();
 registerBuildsActionHandlers();
 
@@ -77,6 +88,8 @@ router.use("/", assemblyOrdersRouter);
 router.use("/", placementRouter);
 router.use("/", reflowRouter);
 router.use("/", inspectionRouter);
+router.use("/", jobsRouter);
+router.use("/", changesRouter);
 router.use("/", buildsRouter);
 
 // What a build can use as a component, across every collection that keeps stock (#5892).

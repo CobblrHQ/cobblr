@@ -12,5 +12,6 @@ export function scheduleAsOpened(s: MaintenanceSchedule): Record<string, unknown
     every_unit: s.every_unit ?? null,
     counter_field: s.counter_field ?? null,
     counter_every: s.counter_every ?? null,
+    required_for_use: s.required_for_use ?? false,
   };
 }

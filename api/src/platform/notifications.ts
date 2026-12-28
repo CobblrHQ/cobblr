@@ -35,9 +35,8 @@ import { hasAuthEmailSender, sendAuthEmail } from "./hosted-seams.js";
 import { sendDiscordDm, dmOutcome, dmResultUnverifies } from "./discord-bot-trigger.js";
 import { canDeliverDiscordDm, discordConnectionState } from "./discord-connection.js";
 import type { DeliveryOutcomes } from "@cobblr/platform-contract/delivery-outcome";
-import { arrivedEverywhere, type AttentionDeclaration, type AttentionSubject, type NotificationDestination } from "@cobblr/platform-contract";
-import { groupByClaimKey, narrowToWhatIsNew, subjectsUnder } from "./attention-subject.js";
-import { randomUUID } from "node:crypto";
+import { type AttentionDeclaration, type NotificationDestination } from "@cobblr/platform-contract";
+import { deliverInboxChannels, saveInboxNotice } from "./notification-inbox.js";
 import { linkForAskingNotice } from "./asking-notice-link.js";
 import { defaultEnabled, tierOf, type PrefChannel } from "./notification-catalog.js";
 import { storedPictureId } from "./notification-picture.js";
@@ -87,6 +86,7 @@ function meetsThreshold(
 
 export type DispatchParams = NotificationDestination & AttentionDeclaration & {
   idempotencyKey?: string;
+  retryIncomplete?: boolean;
   orgId: string;
   userId: string;
   eventType: string;
@@ -120,6 +120,7 @@ export interface DispatchResult {
 }
 
 export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
+  if (p.retryIncomplete && !p.idempotencyKey) throw new Error("Retryable delivery needs an idempotency key");
   const priority: NotificationPriority = p.priority ?? "normal";
 
   // 0. A dispatch() notification is WORKSPACE-scoped (it is filed under a
@@ -158,17 +159,6 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   // that answers it, never the dashboard (#9995, asking-notice-link.ts).
   const questionLink = linkForAskingNotice(p);
   if (questionLink) p = { ...p, link_url: questionLink, no_link_reason: undefined } as DispatchParams;
-  // What this person was already told today is not said again, by whoever is
-  // asking: a subject is claimed once, before the notice is written, so two
-  // producers at once cannot both win. All claimed -> nothing to say; some
-  // claimed -> the notice says only what is new (one message, each thing once).
-  const notificationId = randomUUID();
-  if (p.subjects?.length) {
-    const day = p.subjectDay ?? arrivedEverywhere(new Date());
-    const claimed = await claimSubjects(p.orgId, p.userId, day, p.subjects, notificationId);
-    if (claimed.fresh.length === 0) return { notificationId: claimed.toldIn ?? "", deliveredVia: [] };
-    if (claimed.fresh.length < p.subjects.length) p = narrowToWhatIsNew(p, claimed.fresh);
-  }
   // 2. Resolve which subscriptions to fire. We pull both exact-match
   //    (event_type = eventType) and wildcard ('*') rows. Then:
   //      a. drop disabled rows
@@ -303,8 +293,9 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //    DB even if every channel fails. delivered_via starts empty. It is written
   //    once the subscriptions are known (below), because a kind the person
   //    turned off for the in-app inbox must not arrive in it (#7843).
-  const inserted = await meta
-    .insertInto("notifications")
+  const saved = await saveInboxNotice(meta, p, async (trx, notice, notificationId) => {
+    p = notice;
+    return trx.insertInto("notifications")
     .values({
       id: notificationId,
       dedupe_key: p.idempotencyKey ?? null,
@@ -336,17 +327,18 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
       // channel's buttons and held sends read it) but raises no unread dot.
       read_at: inAppMuted ? new Date() : null,
     })
-    .onConflict((oc) => oc.columns(["org_id", "user_id", "dedupe_key"]).doNothing())
-    .returning("id")
-    .executeTakeFirst();
-  if (!inserted) {
-    const existing = await meta.selectFrom("notifications").select("id")
-      .where("org_id", "=", p.orgId).where("user_id", "=", p.userId)
-      .where("dedupe_key", "=", p.idempotencyKey!).executeTakeFirstOrThrow();
-    return { notificationId: existing.id, deliveredVia: [] };
+    .returning(["id", "delivered_via"])
+    .executeTakeFirstOrThrow();
+  });
+  if (!saved.row) return { notificationId: saved.toldIn ?? "", deliveredVia: [] };
+  const inserted = saved.row;
+  if (!saved.fresh && !p.retryIncomplete) return { notificationId: inserted.id, deliveredVia: [] };
+  if (saved.replay) p = { ...p, message: saved.replay.message, card: saved.replay.card ?? undefined, actions: saved.replay.actions ?? undefined };
+  const completed = new Set(inserted.delivered_via);
+  if (saved.fresh) {
+    sometimesPrune(p.userId);
+    announceNotificationChange(p.userId, { kind: "new", id: inserted.id });
   }
-  sometimesPrune(p.userId);
-  announceNotificationChange(p.userId, { kind: "new", id: inserted.id });
 
   // 2b. Split the channels into "now" and "with the rest".
   //
@@ -358,10 +350,14 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     The notification row is already written (step 1), unconditionally, so
   //     the bell and the history never change shape because of a window. Only
   //     the push channels defer.
-  const fanOut = async (chosen: typeof effective): Promise<{ delivered: NotificationChannel[]; phoneTook: boolean }> => {
+  /** Channels still owed after this try; `retryIncomplete` asks for them again. */
+  const owed = new Set<NotificationChannel>();
+  const fanOut = async (chosen: typeof effective): Promise<void> => {
   const deferredChannels: string[] = [];
   const liveChannels: typeof effective = [];
   for (const e of chosen) {
+    // An earlier try got this one out.
+    if (completed.has(e.channel)) continue;
     if (shouldDefer(windows.get(e.channel), priority, e.channel, triggeredBy))
       deferredChannels.push(e.channel);
     // Quiet hours hold every push but urgent until they end; the sweeper sends
@@ -372,19 +368,23 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   }
   for (const channel of deferredChannels) {
     try {
-      await enqueueDeferred(meta as never, {
-        user_id: p.userId,
-        channel,
-        notification_id: inserted.id,
-        org_id: p.orgId,
-        event_type: p.eventType,
-        // A held push is sent later with no payload to say it was private, so
-        // a private one waits with only the line it may show.
-        message: channel === "browser_push" && p.private ? privatePushLine(p.eventType) : p.message,
-        link_url: p.link_url ?? null,
-        priority,
-        triggered_by: triggeredBy,
+      await meta.transaction().execute(async (trx) => {
+        await enqueueDeferred(trx as never, {
+          user_id: p.userId,
+          channel,
+          notification_id: inserted.id,
+          org_id: p.orgId,
+          event_type: p.eventType,
+          // A held push is sent later with no payload to say it was private, so
+          // a private one waits with only the line it may show.
+          message: channel === "browser_push" && p.private ? privatePushLine(p.eventType) : p.message,
+          link_url: p.link_url ?? null,
+          priority,
+          triggered_by: triggeredBy,
+        });
+        await trx.updateTable("notifications").set({ delivered_via: [...completed, channel as NotificationChannel] }).where("id", "=", inserted.id).execute();
       });
+      completed.add(channel as NotificationChannel);
     } catch (err) {
       // A bucket that cannot be written must not swallow the notification: fall
       // back to sending it now. Late and noisy beats lost.
@@ -397,7 +397,6 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     the rest for its next digest, and the bell says so once. The bell is
   //     never capped. Counted per send, atomically, so a burst cannot race past.
   const sendNow: typeof liveChannels = [];
-  const held = new Set<string>();
   for (const e of liveChannels) {
     if (!isCapped(e.channel)) {
       sendNow.push(e);
@@ -408,22 +407,26 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
       sendNow.push(e);
       continue;
     }
-    held.add(e.channel);
     try {
-      await enqueueDeferred(meta as never, {
-        user_id: p.userId,
-        channel: e.channel,
-        notification_id: inserted.id,
-        org_id: p.orgId,
-        event_type: p.eventType,
-        message: e.channel === "browser_push" && p.private ? privatePushLine(p.eventType) : p.message,
-        link_url: p.link_url ?? null,
-        priority,
-        triggered_by: triggeredBy,
+      await meta.transaction().execute(async (trx) => {
+        await enqueueDeferred(trx as never, {
+          user_id: p.userId,
+          channel: e.channel,
+          notification_id: inserted.id,
+          org_id: p.orgId,
+          event_type: p.eventType,
+          message: e.channel === "browser_push" && p.private ? privatePushLine(p.eventType) : p.message,
+          link_url: p.link_url ?? null,
+          priority,
+          triggered_by: triggeredBy,
+        });
+        await trx.updateTable("notifications").set({ delivered_via: [...completed, e.channel] }).where("id", "=", inserted.id).execute();
       });
+      completed.add(e.channel);
       if (slot.firstOver) await notePaused({ orgId: p.orgId, userId: p.userId, channel: e.channel, slot });
     } catch (err) {
       console.error(`[notify] holding over-cap ${e.channel} failed:`, err);
+      owed.add(e.channel);
     }
   }
   liveChannels.splice(0, liveChannels.length, ...sendNow);
@@ -431,37 +434,28 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   // 3. Fan out in parallel. A failing channel doesn't take the others
   //    down with it. Channels not in the registry (or stubbed out)
   //    won't appear in delivered_via.
-  const results = await Promise.all(
-    liveChannels.map(async ({ channel: name, config }) => {
-      const channel = REGISTRY[name];
-      if (!channel) return { name, ok: false };
-      try {
-        const ok = await channel.deliver({
-          notificationId: inserted.id,
-          orgId: p.orgId,
-          userId: p.userId,
-          eventType: p.eventType,
-          message: p.message,
-          link_url: p.link_url ?? null,
-          priority,
-          subscriptionConfig: config,
-          payload: p.payload,
-          actions: p.actions ?? null,
-          card: p.card ?? null,
-          picture: picture ? { fileId: picture.file_id, alt: picture.alt } : null,
-          private: p.private === true,
-        });
-        return { name, ok };
-      } catch (err) {
-        console.error(`[notify] channel ${name} threw:`, err);
-        return { name, ok: false };
-      }
-    }),
-  );
+  const results = await deliverInboxChannels(meta, inserted.id, liveChannels.map((e) => e.channel), async (name) => {
+    const channel = REGISTRY[name];
+    if (!channel) return false;
+    const config = liveChannels.find((e) => e.channel === name)?.config;
+    return channel.deliver({
+      notificationId: inserted.id,
+      orgId: p.orgId,
+      userId: p.userId,
+      eventType: p.eventType,
+      message: p.message,
+      link_url: p.link_url ?? null,
+      priority,
+      subscriptionConfig: config,
+      payload: p.payload,
+      actions: p.actions ?? null,
+      card: p.card ?? null,
+      picture: picture ? { fileId: picture.file_id, alt: picture.alt } : null,
+      private: p.private === true,
+    });
+  });
 
-  const delivered = results.filter((r) => r.ok).map((r) => r.name);
-  // Held counts as taken: it will buzz the phone when quiet hours, the window or the cap let it.
-  return { delivered, phoneTook: delivered.includes("browser_push") || deferredChannels.includes("browser_push") || held.has("browser_push") };
+  for (const r of results) (r.ok ? completed : owed).add(r.name);
   };
 
   // What goes to somebody as a Discord message goes to their registered phone too, and no more, unless they
@@ -480,16 +474,14 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   let phoneFirst = effective.some((e) => e.channel === "browser_push") && effective.some((e) => e.channel === "discord_dm")
     && !kindChoice?.includes("discord_dm") && winningByChannel.get("discord_dm")?.enabled !== true;
   if (phoneFirst) phoneFirst = (pushSettings ??= await pushSettingsFor(p.userId)).discord_too !== true;
-  const first = await fanOut(phoneFirst ? effective.filter((e) => e.channel !== "discord_dm") : effective);
-  const deliveredVia = first.delivered;
-  if (phoneFirst && !first.phoneTook) deliveredVia.push(...(await fanOut(effective.filter((e) => e.channel === "discord_dm"))).delivered);
-  if (deliveredVia.length > 0) {
-    await meta
-      .updateTable("notifications")
-      .set({ delivered_via: deliveredVia })
-      .where("id", "=", inserted.id)
-      .execute();
-  }
+  // Held counts as taken: it buzzes the phone when quiet hours, the window or the cap let it. Told on one of
+  // the two is told: a later try for another channel does not repeat it on the other.
+  const told = () => completed.has("browser_push") || completed.has("discord_dm");
+  await fanOut(phoneFirst ? effective.filter((e) => e.channel !== "discord_dm" && (e.channel !== "browser_push" || !told())) : effective);
+  if (phoneFirst && !told()) await fanOut(effective.filter((e) => e.channel === "discord_dm"));
+  if (phoneFirst && told()) { owed.delete("browser_push"); owed.delete("discord_dm"); }
+  if (p.retryIncomplete && owed.size > 0) throw new Error("Notification delivery remains pending");
+  const deliveredVia = [...completed];
   return { notificationId: inserted.id, deliveredVia };
 }
 
@@ -1067,36 +1059,6 @@ export async function pruneRead(userId: string): Promise<number> {
     .returning("id")
     .execute();
   return gone.length;
-}
-
-/** Claim each subject for this person on this day. `fresh` are the subjects
- *  nobody had claimed (this notice is now the one that says them); `toldIn` is
- *  the notice that already said the rest. */
-async function claimSubjects(
-  orgId: string,
-  userId: string,
-  day: string,
-  subjects: readonly AttentionSubject[],
-  notificationId: string,
-): Promise<{ fresh: AttentionSubject[]; toldIn: string | null }> {
-  const byKey = groupByClaimKey(subjects);
-  const won = await meta
-    .insertInto("notification_subject_claims")
-    .values([...byKey.keys()].map((subject) => ({ org_id: orgId, user_id: userId, day, subject, notification_id: notificationId })))
-    .onConflict((oc) => oc.columns(["org_id", "user_id", "day", "subject"]).doNothing())
-    .returning("subject")
-    .execute();
-  const wonKeys = new Set(won.map((r) => r.subject));
-  const fresh = subjectsUnder(byKey, wonKeys);
-  if (wonKeys.size === byKey.size) return { fresh, toldIn: null };
-  const told = await meta
-    .selectFrom("notification_subject_claims")
-    .select("notification_id")
-    .where("org_id", "=", orgId).where("user_id", "=", userId).where("day", "=", day)
-    .where("subject", "in", [...byKey.keys()].filter((k) => !wonKeys.has(k)))
-    .limit(1)
-    .executeTakeFirst();
-  return { fresh, toldIn: told?.notification_id ?? null };
 }
 
 function sometimesPrune(userId: string): void {

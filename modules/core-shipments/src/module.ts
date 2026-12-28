@@ -21,7 +21,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-shipments",
-  version: "0.7.0",
+  version: "0.7.1",
   maturity: "beta",
   displayName: "Shipments",
   description:

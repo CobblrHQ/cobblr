@@ -18,7 +18,7 @@
 //   node scripts/run-lints.mjs --only isolation,docs
 //   COBBLR_LINT_CONCURRENCY=4 pnpm run lint:all
 
-import { lintLane, readPathMs, readQuietMs, readRecordedReadMB, readRecordedReadTreeMB, readRegistry, writeQuietMs } from "./lib/lint-durations.mjs";
+import { guessedTimeNote, lintLane, readPathMs, readQuietMs, readRecordedReadMB, readRecordedReadTreeMB, readRegistry, writeQuietMs } from "./lib/lint-durations.mjs";
 import { treeTextMB } from "./lib/tree-size.mjs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
@@ -457,7 +457,7 @@ async function main() {
       const shown = record ? overCeiling : over;
       console.error(
         `\n[lints] ✗ ${shown.length} lint(s) over budget:\n` +
-          shown.map((r) => `    ${r.name}  ${(r.ms / 1000).toFixed(1)}s — ${r.why}`).join("\n") +
+          shown.map((r) => `    ${r.name}  ${(r.ms / 1000).toFixed(1)}s — ${r.why}${guessedTimeNote(r.name)}`).join("\n") +
           `\n\n  A single lint this slow becomes the whole CI job. Make it cheaper — the usual\n` +
           `  cause is scanning the tree the expensive way (prefer \`git grep -F\` over a regex\n` +
           `  that starts matching at every byte, and scope the pathspec). If the cost is\n` +

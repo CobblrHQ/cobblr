@@ -2,6 +2,7 @@
 // refused it, or nothing was heard (a timeout, a dropped connection, a 5xx). Only a refusal may give the bed back as Clear;
 // no answer keeps it Printing, because the part may be on the plate by now.
 import { EdgeOffline, EdgeTimeout } from "@cobblr/platform-contract";
+import { failureText } from "@cobblr/platform-contract/connected-service-fetch";
 import { hasNoStartBehindIt } from "./drivers/before-start.js";
 import { ReviewRequired } from "./drivers/job-review.js";
 import { DriverSaid } from "./job-truth.js";
@@ -31,9 +32,7 @@ export function answerOfStartError(e: unknown): StartAnswer {
   if (e instanceof EdgeOffline) return "refused";
   if (e instanceof ReviewRequired) return "refused";
   if (e instanceof DriverSaid) return answerOfStatus(e.status);
-  const raw = e instanceof Error ? e.message : String(e ?? "");
-  const cause = e instanceof Error && e.cause instanceof Error ? e.cause.message : "";
-  const text = `${raw} ${cause}`;
+  const text = failureText(e);
   if (/abort|timeout|timed out|ECONNRESET|socket hang up/i.test(text) || (e as { name?: string })?.name === "TimeoutError") return "unknown";
   if (NEVER_CONNECTED.test(text)) return "refused";
   const http = /(?:→|->|status)\s*(\d{3})\b/.exec(text)?.[1];

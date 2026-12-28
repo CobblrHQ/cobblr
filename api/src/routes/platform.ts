@@ -58,6 +58,7 @@ import { clearComputedDefsCache } from "../platform/computed-fields.js";
 import { issueUndos, judgeUndo, returnIssuedUndo, spendIssuedUndo } from "../platform/issued-undos.js";
 import { fromAPage } from "../platform/stale-edit.js";
 import { START_CALL_HOW, START_REQUIRED_FIELDS, WORDS_CALL_HOW, WORDS_REQUIRED_FIELDS } from "@cobblr/platform-contract/assistant-start";
+import { leaveRunRequest } from "../platform/assistant-setting-requests.js";
 import { leaveStartRequest, refusalWithRequest } from "../platform/assistant-start-requests.js";
 import { runOneStart, startContextOf, type StartContext } from "../platform/assistant-start.js";
 import { runOneWords, wordsContextOf, type WordsContext } from "../platform/assistant-owner-words.js";
@@ -981,6 +982,9 @@ platformOrgRouter.post(
             }
           }
         }
+        // Any other action refused for want of its person (#10228): asked of
+        // them when the call carries their words, or the refusal says how.
+        if (door.status === 403 && !door.body.error.request_id && !parsed.data.dry_run && !ownUndo) await leaveRunRequest(asker, door, parsed.data);
         res.status(door.status).json(door.body);
         return;
       }

@@ -14,6 +14,7 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { SalesDB, SalesOrderStatus } from "./db.js";
 import { orderHappened } from "./history.js";
+import { shipRefusal } from "./on-hold.js";
 import { withOrderLock } from "./order-lock.js";
 
 export interface ParcelLine {
@@ -91,7 +92,7 @@ export async function everyLineInParcels(db: Kysely<SalesDB>, orderId: string): 
 
 export type ParcelResult =
   | { ok: true; parcel_id: string; created: boolean; shipped: boolean; status: SalesOrderStatus; lines: Array<{ description: string | null; qty: number }>; carrier: string | null; tracking_number: string | null }
-  | { ok: false; code: "not_found" | "cancelled" | "nothing_to_put_in_a_parcel" | "more_than_taken"; message: string };
+  | { ok: false; code: "not_found" | "cancelled" | "on_hold" | "nothing_to_put_in_a_parcel" | "more_than_taken"; message: string };
 
 export interface ParcelArgs {
   /** The lines and counts this box carries; default every line's stock that is not in a box yet. */
@@ -158,7 +159,10 @@ export async function recordParcelUnderLock(db: Kysely<SalesDB>, orgId: string, 
 
 /** The same, taking the order's lock (the action and the route). */
 export async function recordParcel(db: Kysely<SalesDB>, orgId: string, orderId: string, args: ParcelArgs): Promise<ParcelResult> {
-  return withOrderLock(db, orgId, args.userId, orderId, () => recordParcelUnderLock(db, orgId, orderId, args));
+  return withOrderLock(db, orgId, args.userId, orderId, async () => {
+    const stop = await shipRefusal(db, orgId, orderId);
+    return stop ? { ok: false, code: "on_hold", message: stop } : recordParcelUnderLock(db, orgId, orderId, args);
+  });
 }
 
 /** Give a parcel the tracking number (and carrier) a person has now. Refuses a number another parcel of this order already has. */

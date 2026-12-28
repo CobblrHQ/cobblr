@@ -16,6 +16,7 @@
 // sibling (the exports map is the only door).
 
 import { ownAddressSentence } from "@cobblr/platform-contract/address-reach";
+import { failureText } from "@cobblr/platform-contract/connected-service-fetch";
 
 export const PROVIDER_REASONS = [
   /** The provider rejected the credential itself. */
@@ -121,7 +122,7 @@ export function reasonFromTransportError(err: unknown): ProviderReason {
   const known = providerReasonOf(err);
   if (known) return known;
   if (err instanceof Error && err.name === "SlowAnswerError") return "slow";
-  const msg = err instanceof Error ? `${err.name} ${err.message}` : String(err ?? "");
+  const msg = err instanceof Error ? `${err.name} ${failureText(err)}` : String(err ?? "");
   if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|fetch failed|socket hang up|aborted|timeout|timed out|did not answer within|network/i.test(msg)) return "unreachable";
   return "unknown";
 }

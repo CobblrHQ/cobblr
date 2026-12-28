@@ -17,6 +17,7 @@ import { sql, type Kysely } from "kysely";
 import { ActionRefusal, isActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
 import { consumePlan, type BuildPlan } from "./build-engine.js";
+import { assertMayStart } from "./on-hold.js";
 import { moveStock } from "./api/stock-moves.js";
 
 export class RunPending extends ActionRefusal {
@@ -45,8 +46,12 @@ export interface RunDone {
   outputNotAdded?: string;
 }
 
-/** Write the run down before anything asks inventory for stock. */
-export async function openRun(db: Kysely<BuildsDB>, buildId: string, ask: RunAsk): Promise<string> {
+/** Write the run down before anything asks inventory for stock. What is on hold
+ *  is asked first, and only here: a run on record was let through, and its parts
+ *  may already be off the shelf, so refusing it later would forget they left. */
+export async function openRun(db: Kysely<BuildsDB>, orgId: string, buildId: string, ask: RunAsk): Promise<string> {
+  // A machine says what it already made: its start was asked before it was sent.
+  if (!ask.viaWire) await assertMayStart(orgId, buildId);
   const run = await db.insertInto("builds_runs").values({
     build_id: buildId,
     qty_built: String(ask.qty),

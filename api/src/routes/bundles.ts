@@ -1,3 +1,4 @@
+import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // EGRESS-FILE: operator-configured - the catalogue resolver address is the operator's setting
 import { entryDeclarationProblems, LinkEntriesSchema } from "@cobblr/platform-contract/link-entries";
 import { FACT_SCOPES } from "@cobblr/platform-contract/fact-scope";
@@ -2461,7 +2462,7 @@ async function applyValidatedBundleUnlocked(
       const hostedDatasets: string[] = [];
       if (catResolver) {
         try {
-          const dres = await fetch(`${catResolver}/datasets`, {
+          const dres = await connectedServiceFetch(`${catResolver}/datasets`, {
             headers: { Authorization: `Bearer ${process.env.COBBLR_CATALOG_RESOLVER_TOKEN ?? ""}` },
           });
           if (dres.ok) {

@@ -224,6 +224,9 @@ importers:
       '@types/node':
         specifier: ^22.10.5
         version: 22.19.19
+      '@types/qrcode':
+        specifier: ^1.5.6
+        version: 1.5.6
       express:
         specifier: ^4.21.2
         version: 4.22.2
@@ -233,6 +236,12 @@ importers:
       kysely:
         specifier: ^0.27.5
         version: 0.27.6
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
+      qrcode:
+        specifier: ^1.5.4
+        version: 1.5.4
       zod:
         specifier: ^3.24.1
         version: 3.25.76
@@ -1062,6 +1071,46 @@ importers:
         specifier: ^2.1.8
         version: 2.1.9(@types/node@22.19.19)(jsdom@30.0.1(@noble/hashes@2.0.1))
 
+  modules/estimates:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@cobblr/platform-web':
+        specifier: workspace:*
+        version: link:../../packages/platform-web
+      '@tanstack/react-query':
+        specifier: ^5.62.7
+        version: 5.100.10(react@19.2.6)
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      '@types/react':
+        specifier: ^19.0.2
+        version: 19.2.14
+      lucide-react:
+        specifier: ^0.469.0
+        version: 0.469.0(react@19.2.6)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.6
+      react-router-dom:
+        specifier: ^7.1.1
+        version: 7.15.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   modules/inventory:
     dependencies:
       '@cobblr/platform-contract':
@@ -1345,6 +1394,49 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  modules/quality:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@cobblr/platform-web':
+        specifier: workspace:*
+        version: link:../../packages/platform-web
+      '@tanstack/react-query':
+        specifier: ^5.62.7
+        version: 5.100.10(react@19.2.6)
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      '@types/react':
+        specifier: ^19.0.2
+        version: 19.2.14
+      lucide-react:
+        specifier: ^0.469.0
+        version: 0.469.0(react@19.2.6)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.6
+      react-router-dom:
+        specifier: ^7.1.1
+        version: 7.15.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   modules/records:
     dependencies:
       '@cobblr/platform-contract':
@@ -1449,6 +1541,52 @@ importers:
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
+
+  modules/workforce:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      '@types/node':
+        specifier: ^22.10.5
+        version: 22.19.19
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@cobblr/platform-web':
+        specifier: workspace:*
+        version: link:../../packages/platform-web
+      '@tanstack/react-query':
+        specifier: ^5.62.7
+        version: 5.100.10(react@19.2.6)
+      '@types/react':
+        specifier: ^19.0.2
+        version: 19.2.14
+      lucide-react:
+        specifier: ^0.469.0
+        version: 0.469.0(react@19.2.6)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.6
+      react-router-dom:
+        specifier: ^7.1.1
+        version: 7.15.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+      vitest:
+        specifier: ^2.1.8
+        version: 2.1.9(@types/node@22.19.19)(jsdom@30.0.1(@noble/hashes@2.0.1))
 
   ops-console:
     dependencies:
@@ -1756,6 +1894,9 @@ importers:
       '@cobblr/core-file-preview':
         specifier: workspace:*
         version: link:../modules/core-file-preview
+      '@cobblr/estimates':
+        specifier: workspace:*
+        version: link:../modules/estimates
       '@cobblr/inventory':
         specifier: workspace:*
         version: link:../modules/inventory
@@ -1777,6 +1918,9 @@ importers:
       '@cobblr/projects':
         specifier: workspace:*
         version: link:../modules/projects
+      '@cobblr/quality':
+        specifier: workspace:*
+        version: link:../modules/quality
       '@cobblr/sales':
         specifier: workspace:*
         version: link:../modules/sales
@@ -1786,6 +1930,9 @@ importers:
       '@cobblr/tracking':
         specifier: workspace:*
         version: link:../modules/tracking
+      '@cobblr/workforce':
+        specifier: workspace:*
+        version: link:../modules/workforce
       '@dnd-kit/core':
         specifier: ^6.3.1
         version: 6.3.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)

@@ -1,6 +1,6 @@
 import { api } from "../../lib/api";
 
-export type LinkableMachine = { id: string; name: string; instLabel: string | null; image: string | null };
+export type LinkableMachine = { id: string; name: string; instLabel: string | null; image: string | null; serial_number?: string | null };
 
 /** Every linkable machine across the machines module's instances (+ the
  *  default), tagged with its instance for clarity in pickers. */
@@ -16,11 +16,16 @@ export async function fetchAllMachines(slug: string): Promise<{ items: LinkableM
     : [{ name: undefined, label: null }];
   const lists = await Promise.all(
     sources.map((s) =>
-      api.listMachines(slug, s.name).then((r) => r.items.map((m) => ({ id: m.id, name: m.name, instLabel: s.label, image: m.image_path ?? null }))).catch(() => [] as LinkableMachine[]),
+      api.listMachines(slug, s.name).then((r) => r.items.map((m) => ({ id: m.id, name: m.name, instLabel: s.label, image: m.image_path ?? null, serial_number: m.serial_number }))).catch(() => [] as LinkableMachine[]),
     ),
   );
   const seen = new Set<string>();
   const items: LinkableMachine[] = [];
   for (const m of lists.flat()) if (!seen.has(m.id)) { seen.add(m.id); items.push(m); }
   return { items };
+}
+
+export function machinesWithSerial(machines: readonly LinkableMachine[], serial: string): LinkableMachine[] {
+  const wanted = serial.trim().toLowerCase();
+  return wanted ? machines.filter(m => m.serial_number?.trim().toLowerCase() === wanted) : [];
 }

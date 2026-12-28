@@ -23,8 +23,11 @@ export function registerChangeStepAction(): void {
     if (str(a.name)) change.name = str(a.name).slice(0, 200);
     if (num(a.position) != null) change.seq = Math.round(num(a.position)!);
     if (a.est_minutes !== undefined) change.est_minutes = num(a.est_minutes) ?? null;
+    if (a.setup_minutes !== undefined) change.setup_minutes = num(a.setup_minutes) ?? null;
+    if (a.work_centre !== undefined) change.work_centre = str(a.work_centre) || null;
+    if (a.required_skill !== undefined) change.required_skill = str(a.required_skill) || null;
     if (a.notes !== undefined) change.notes = str(a.notes) || null;
-    if (!Object.keys(change).length) return { ok: false, error: "Say what to change: status, name, position, minutes or notes." };
+    if (!Object.keys(change).length) return { ok: false, error: "Say what to change: status, name, position, minutes, work centre, skill or notes." };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
     const step = await findStep(db, build.id, a.step);
     if ("error" in step) return { ok: false, error: step.error };
@@ -34,7 +37,7 @@ export function registerChangeStepAction(): void {
     return {
       ok: true,
       summary: change.status ? `${out.row.name} is ${out.row.status}.` : `Changed the step ${out.row.name}.`,
-      data: { step: step.id, before: { status: b.status, name: b.name, position: b.seq, est_minutes: b.est_minutes == null ? null : Number(b.est_minutes), notes: b.notes ?? "" } },
+      data: { step: step.id, before: { status: b.status, name: b.name, position: b.seq, est_minutes: b.est_minutes == null ? null : Number(b.est_minutes), notes: b.notes ?? "", setup_minutes: b.setup_minutes == null ? null : Number(b.setup_minutes), work_centre: b.work_centre ?? "", required_skill: b.required_skill ?? "" } },
     };
   });
   platform().actions.registerUndo("builds.change-step", (result, uctx) => {

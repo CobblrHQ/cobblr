@@ -27,7 +27,7 @@
 // (FK triggers off) so preserved ids load in any order — same trick as the
 // in-app restore.
 
-import { advanceRestoredSequences } from "../src/routes/backup-sequences.js";
+import { advanceRestoredSequences, storedBytes } from "../src/routes/backup-sequences.js";
 import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import unzipper from "unzipper";
@@ -120,12 +120,12 @@ async function main() {
         await client.query(`truncate table "${t}" cascade`);
       }
       // Column intersection: dumped rows may carry columns a newer/older
-      // schema lacks — load what fits, report what didn't. data_type drives
+      // schema lacks, and one Postgres computes itself refuses a value: load what fits. data_type drives
       // encoding: json/jsonb columns need JSON text even for SCALAR values
       // (a bare string fails "invalid input syntax for type json"); ARRAY
       // columns take the JS array as-is (the pg driver encodes it).
       const { rows: colRows } = await client.query<{ column_name: string; data_type: string }>(
-        "select column_name, data_type from information_schema.columns where table_schema='public' and table_name=$1",
+        "select column_name, data_type from information_schema.columns where table_schema='public' and table_name=$1 and is_generated='NEVER'",
         [t],
       );
       const colType = new Map(colRows.map((c) => [c.column_name, c.data_type]));
@@ -140,10 +140,11 @@ async function main() {
           const dt = colType.get(k);
           if (dt === "json" || dt === "jsonb") return JSON.stringify(v);
           if (dt === "ARRAY") return Array.isArray(v) ? v : [v];
-          return typeof v === "object" ? JSON.stringify(v) : v;
+          const bytes = storedBytes(v);
+          return typeof v === "object" && bytes === v ? JSON.stringify(v) : bytes;
         });
         await client.query(
-          `insert into "${t}" (${keys.map((k) => `"${k}"`).join(", ")}) values (${placeholders})`,
+          `insert into "${t}" (${keys.map((k) => `"${k}"`).join(", ")}) overriding system value values (${placeholders})`,
           values,
         );
         loaded++;

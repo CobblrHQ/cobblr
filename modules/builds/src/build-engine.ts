@@ -7,6 +7,7 @@ import { type Kysely } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
 import { shortageSentence } from "./shortage.js";
+import { recipesInUse } from "./revisions.js";
 import { freeFor, holdTarget } from "@cobblr/platform-contract/stock-free";
 import { stockWrite } from "@cobblr/platform-contract/stock-write";
 
@@ -232,15 +233,17 @@ const componentRows = (db: Kysely<BuildsDB>) => (bid: string) =>
     .where("build_id", "=", bid)
     .orderBy("created_at", "asc")
     .execute()
-    .then((rows) =>
-      rows.map((r) => ({
+    .then(async (rows) => {
+      const now = await recipesInUse(db, rows.flatMap((r) => r.sub_assembly_build_id ?? []));
+      return rows.map((r) => ({
         part_id: r.part_id,
-        sub_assembly_build_id: r.sub_assembly_build_id,
+        // A line naming a replaced recipe takes the one in use (revisions.ts).
+        sub_assembly_build_id: r.sub_assembly_build_id && (now.get(r.sub_assembly_build_id) ?? r.sub_assembly_build_id),
         quantity: Number(r.quantity) || 0,
         optional: r.optional,
         use_stock: r.use_stock,
-      })),
-    );
+      }));
+    });
 
 /** Explode a build's bill-of-materials all the way down to aggregated leaf
  *  inventory-part requirements per build, every sub-assembly made. What a

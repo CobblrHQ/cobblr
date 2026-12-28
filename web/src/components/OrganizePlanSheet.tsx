@@ -887,7 +887,7 @@ export function SortingPlanView({
                     const item = itemsById.get(id);
                     const isSplit = splitOut.get(g.id)?.has(id) ?? false;
                     return (
-                      <li key={id} className="flex flex-wrap items-center text-sm text-content">
+                      <li key={id} className="flex flex-wrap items-center gap-2 text-sm text-content">
                         <div
                           role={renderItemCard && item ? "button" : undefined}
                           tabIndex={renderItemCard && item ? 0 : undefined}
@@ -911,7 +911,7 @@ export function SortingPlanView({
                               ? "Expand to fix a wrong name, photo, or identification (right here, no new window)"
                               : undefined
                           }
-                          className={`min-w-0 flex-1 flex items-center gap-2 rounded px-1 -mx-1 py-0.5 ${
+                          className={`min-w-0 flex-1 flex items-center gap-2 rounded px-1 py-0.5 ${
                             renderItemCard && item
                               ? "cursor-pointer hover:bg-subtle dark:hover:bg-slate-800/60 transition"
                               : ""
@@ -948,7 +948,7 @@ export function SortingPlanView({
                                 })
                               }
                               title="Put it back in the group"
-                              className="inline-flex items-center gap-1 text-xs text-muted hover:text-content transition shrink-0"
+                              className="min-h-11 inline-flex items-center gap-1 text-xs text-muted hover:text-content transition shrink-0"
                             >
                               <RotateCcw className="h-3 w-3" /> undo
                             </button>
@@ -965,7 +965,7 @@ export function SortingPlanView({
                                 })
                               }
                               title="Split it out: not related, it stays in the inbox"
-                              className="text-faint hover:text-content transition shrink-0"
+                              className="min-h-11 min-w-11 inline-flex items-center justify-center text-faint hover:text-content transition shrink-0"
                               aria-label="Split this item out of the group"
                             >
                               <X className="h-3.5 w-3.5" />

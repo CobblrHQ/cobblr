@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { StickyBottomBar, usePageTitle, formatQuantity, PhoneRecordList } from "@cobblr/platform-web";
 import { useQuery } from "@tanstack/react-query";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
@@ -119,7 +120,7 @@ export function ViewerWorkspace({ activeSlug }: { activeSlug: string }) {
           })}{pages.map(page => <NavLink end key={page.path} to={page.path} className="rounded px-3 py-2 text-accent hover:bg-subtle">{page.title}</NavLink>)}</div>
       </nav>
       <main id={MAIN_ID} tabIndex={-1} aria-busy={result.isLoading} className="min-w-0 flex-1 p-4 space-y-4">
-        {account ? <Outlet /> : !allowed ? <><p>This account can only look round the shop.</p><Link to="/" className="text-accent underline">Back to Shop overview</Link></> : <>
+        {account ? <Suspense fallback={<p role="status">Loading…</p>}><Outlet /></Suspense> : !allowed ? <><p>This account can only look round the shop.</p><Link to="/" className="text-accent underline">Back to Shop overview</Link></> : <>
           <h1 className="text-xl font-semibold">{title}</h1>
           {pathname === "/" && <p>You can look round the shop. This account cannot change anything.</p>}
           {modules.isLoading && <p role="status">Loading shop pages…</p>}

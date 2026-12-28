@@ -62,7 +62,7 @@ import { notePassFailure } from "./pass-failures.js";
 // triggers in step 4. NOTE for step 4: the DELETE branch below is the ONLY
 // place entity-deletion placement cleanup happens today — it must move into
 // the entity delete paths before the triggers go.
-const TRIGGER_FUNCTION_SQL = `
+export const TRIGGER_FUNCTION_SQL = `
 create table if not exists core_placement_sync_drift (
   id bigserial primary key,
   tg_op text not null,
@@ -160,7 +160,7 @@ const PLACEMENT_SYNC_DDL_LOCK = 0x504c4143n; // "PLAC"
 // Per located table: ins/del fire always; update fires only when location_id
 // actually changes (so unrelated updates don't churn placed_at). Idempotent —
 // drop-if-exists + create. Table/kind are hardcoded constants, not user input.
-function triggerSql(table: string, kind: string): string {
+export function triggerSql(table: string, kind: string): string {
   return `
 drop trigger if exists ${table}_placement_sync on ${table};
 create trigger ${table}_placement_sync
