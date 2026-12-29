@@ -31,10 +31,12 @@ export interface OpenQuestion {
   color: string | null;
   changedAt: Date;
   askedAt: Date | null;
+  chainId?: string | null;
+  cardId?: string | null;
 }
 
-const toOpen = (r: { id: string; machine_id: string; slot: string; reading_type: string | null; reading_color: string | null; changed_at: Date; asked_at: Date | null }): OpenQuestion => ({
-  id: r.id, machineId: r.machine_id, slot: r.slot, type: r.reading_type, color: r.reading_color, changedAt: r.changed_at, askedAt: r.asked_at,
+const toOpen = (r: { id: string; machine_id: string; slot: string; reading_type: string | null; reading_color: string | null; changed_at: Date; asked_at: Date | null; chain_id: string | null; card_id: string | null }): OpenQuestion => ({
+  cardId: r.card_id, chainId: r.chain_id, id: r.id, machineId: r.machine_id, slot: r.slot, type: r.reading_type, color: r.reading_color, changedAt: r.changed_at, askedAt: r.asked_at,
 });
 
 /** What the printer's own tray last said for a slot of this machine. */
@@ -56,11 +58,12 @@ export async function openFor(db: Kysely<DigifabDB>, machineId: string, slot: st
 
 /** A question for this slot and reading: the open one is moved to the new
  *  reading (and its settle time with it), never doubled. */
-export async function askAbout(db: Kysely<DigifabDB>, machineId: string, slot: string, reading: SlotReading, quiet = false): Promise<OpenQuestion> {
+export async function askAbout(db: Kysely<DigifabDB>, machineId: string, slot: string, reading: SlotReading, quiet = false, chainId?: string): Promise<OpenQuestion> {
   const row = await db.insertInto("digifab_slot_questions")
-    .values({ machine_id: machineId, slot, reading_type: reading.type, reading_color: reading.color, quiet })
+    .values({ machine_id: machineId, slot, reading_type: reading.type, reading_color: reading.color, quiet, chain_id: chainId ?? null })
     .onConflict((oc) => oc.columns(["machine_id", "slot"]).where("closed_at", "is", null).doUpdateSet({
       reading_type: reading.type, reading_color: reading.color,
+      ...(chainId ? { chain_id: sql<string>`coalesce(digifab_slot_questions.chain_id, ${chainId})` } : {}),
       quiet: sql<boolean>`digifab_slot_questions.quiet and ${quiet}`,
       changed_at: sql<Date>`case when digifab_slot_questions.reading_type is not distinct from ${reading.type} and digifab_slot_questions.reading_color is not distinct from ${reading.color} then digifab_slot_questions.changed_at else now() end`,
     }))
@@ -130,13 +133,16 @@ export async function isAmsSlot(db: Kysely<DigifabDB>, machineId: string, slot: 
 /** Every open question of the workspace nobody was told about, once there is one worth telling and no more are
  *  coming. The quiet ones ride along: one message for all of them. Claimed as they are read, so of two servers
  *  only one sends. `waits`: something is still gathering. */
+export const QUESTION_CLAIM_MS = 10 * 60_000;
+
 export async function claimUnsent(db: Kysely<DigifabDB>, now: Date = new Date()): Promise<{ questions: OpenQuestion[]; waits: boolean }> {
-  const open = await db.selectFrom("digifab_slot_questions").select(["quiet", "changed_at"]).where("closed_at", "is", null).where("asked_at", "is", null).execute();
+  const open = await db.selectFrom("digifab_slot_questions").select(["quiet", "changed_at", "asking_at"]).where("closed_at", "is", null).where("asked_at", "is", null).execute();
   const news = open.filter((q) => !q.quiet).map((q) => new Date(q.changed_at).getTime());
   if (!news.length) return { questions: [], waits: false };
   if (now.getTime() - Math.max(...news) < GATHER_MS && now.getTime() - Math.min(...news) < GATHER_MAX_MS) return { questions: [], waits: true };
-  const rows = await db.updateTable("digifab_slot_questions").set({ asked_at: now }).where("closed_at", "is", null).where("asked_at", "is", null).returningAll().execute();
-  return { questions: rows.map(toOpen).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime()), waits: false };
+  const rows = await db.updateTable("digifab_slot_questions").set({ asking_at: now }).where("closed_at", "is", null).where("asked_at", "is", null)
+    .where(({ or, eb }) => or([eb("asking_at", "is", null), eb("asking_at", "<", new Date(now.getTime() - QUESTION_CLAIM_MS))])).returningAll().execute();
+  return { questions: rows.map(toOpen).sort((a, b) => a.changedAt.getTime() - b.changedAt.getTime()), waits: rows.length < open.length };
 }
 
 /** A print used a slot nobody named a spool for: now the answer matters, so a quiet question is worth a message. */

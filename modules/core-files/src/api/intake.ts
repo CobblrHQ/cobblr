@@ -89,6 +89,7 @@ export async function intakeFile(db: Kysely<CoreFilesDB>, orgId: string, userId:
     // plan limits / billing. No-op in open core.
     platform().metering.record({ orgId, kind: "files.bytes_stored", quantity: stored.size_bytes, meta: { fileId: row.id, kind: stored.kind } });
     const insertedAt = performance.now();
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     await platform().events.emit("core-files.file.uploaded", { orgId, fileId: row.id, kind: stored.kind, size_bytes: stored.size_bytes });
     const emittedAt = performance.now();
     // capability-except activity:a-change-and-its-history-line-commit-together: not yet moved onto platform().activity.transaction (#9035): a crash between its write and its line still loses the line

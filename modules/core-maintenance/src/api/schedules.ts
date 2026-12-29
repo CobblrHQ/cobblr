@@ -356,6 +356,7 @@ schedulesRouter.post(
     const kind = `${parsed.data.entity_module}:${parsed.data.entity_type}`;
     if (!(await platform().entities.lookup(ctx.org.id, kind, parsed.data.entity_id))) throw new MaintenanceRefusal(`There is no record here with the id ${parsed.data.entity_id}, so there is nothing to service.`);
     const row = await createSchedule(tenantDb(req), ctx.org.id, parsed.data);
+    // event-loss-ok: The saved obligation remains visible in Needs you; this is an optional automation notice, separate from the human reminder dispatcher.
     void platform().events.emit("core-maintenance.schedule.created", { orgId: ctx.org.id, scheduleId: row.id, entityId: row.entity_id });
     res.status(201).json(await present(ctx.org.id, row));
   }),

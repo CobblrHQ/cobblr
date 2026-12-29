@@ -9,6 +9,8 @@
 //
 // A digifab_device_attention row with a print-* reason IS how Needs clearing looks: this table carries its
 // detail (how the print ended, the sub-status), never a second verdict. A printer with no row is Clear.
+import { isPlatformSet, platform } from "@cobblr/platform-contract/platform-runtime";
+import type { ExplainedLine } from "@cobblr/platform-contract/story";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { refusalOf, refusedStart, type RefusedStart } from "./start-outcome.js";
@@ -91,10 +93,40 @@ async function inTx<T>(db: Db, work: (trx: Db) => Promise<T>): Promise<T> {
 const json = (v: unknown) => JSON.stringify(v) as never;
 
 async function note(trx: Db, key: BedKey, e: { event: string; applied: boolean; from: BedState | null; to: BedState | null; printRef?: string | null; actor?: string | null; detail?: Record<string, unknown> }): Promise<void> {
-  await trx.insertInto("digifab_bed_history").values({
-    connection_id: key.connectionId, remote_device_id: key.deviceId, event: e.event, applied: e.applied,
-    from_state: e.from, to_state: e.to, print_ref: e.printRef ?? null, actor: e.actor ?? null, detail: json(e.detail ?? {}),
-  }).execute();
+  const context = isPlatformSet() ? platform().activity?.context?.() : null;
+  const persist = async (line?: ExplainedLine): Promise<void> => {
+    const detail = { ...e.detail, ...(line ? { because: line.because, chain_id: line.chainId } : {}) };
+    if (line && !e.applied) {
+      const last = await trx.selectFrom("digifab_bed_history").selectAll().where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId)
+        .orderBy("at", "desc").limit(1).executeTakeFirst();
+      if (last && !last.applied && last.event === e.event && last.print_ref === (e.printRef ?? null) && last.from_state === e.from && last.to_state === e.to) {
+        const old = (last.detail ?? {}) as { because?: { rule?: string; times?: number } };
+        if (old.because?.rule === line.because.rule) {
+          await trx.updateTable("digifab_bed_history")
+            .set({ at: new Date(), detail: json({ ...detail, because: { ...line.because, times: (old.because.times ?? 1) + 1, lastAt: new Date().toISOString() } }) })
+            .where("id", "=", last.id).execute();
+          return;
+        }
+      }
+    }
+    await trx.insertInto("digifab_bed_history").values({
+      connection_id: key.connectionId, remote_device_id: key.deviceId, event: e.event, applied: e.applied,
+      from_state: e.from, to_state: e.to, print_ref: e.printRef ?? null, actor: e.actor ?? null, detail: json(detail),
+    }).execute();
+  };
+  if (!context?.orgId) return persist();
+  const why = typeof e.detail?.why === "string" ? e.detail.why
+    : e.event === "camera_unsure" ? "The camera could not confidently establish a clear bed, so the bed remains unchanged."
+    : e.event === "start" ? "A clear bed was claimed for this print before sending; another start cannot claim it."
+    : e.event === "start_withdrawn" ? "The start was withdrawn before a print took the bed."
+    : e.event === "sub_status" ? "The printer reported a new stage of the current print."
+    : "The saved bed-state rule accepted this observation.";
+  // This history belongs to the bed transaction; the explanation queue can outlive it.
+  await persist({ orgId: context.orgId, chainId: context.chainId ?? randomUUID(), ref: { module: "digifab", entityType: "bed", entityId: `${key.connectionId}:${key.deviceId}` },
+    said: e.applied ? "The printer's bed state changed." : "The printer's bed was left as it was.",
+    because: { rule: why, saw: { before: { state: e.from }, after: { state: e.to } }, leftAlone: !e.applied, subject: `bed:${e.event}`,
+      ledTo: [e.applied ? "The recorded decision was applied." : "This work was left waiting or held back."] },
+  });
 }
 
 /** The printer's row, locked for this transaction, with the attention row folded in. Creates the row on first sight

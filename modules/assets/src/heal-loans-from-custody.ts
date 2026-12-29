@@ -45,8 +45,10 @@ export async function healLoansFromCustody(orgId: string, db: Kysely<AssetsDB>, 
 }
 
 export function registerLoansFromCustodyHeal(): void {
+  // SAYS-WHY: actions.ts and the platform loan writer carry the custody repair rule on the existing loan line.
   registerHealPass({
     name: "assets.loans-from-custody",
+    why: "The saved custodian already holds this asset; its platform loan must show the same custody.",
     since: "2026-10-14T06:49:45Z",
     shim: "modules/assets/src/heal-loans-from-custody.ts",
     module: "assets",

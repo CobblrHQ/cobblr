@@ -58,6 +58,7 @@ export function registerSyncInboundHandler(): void {
       } catch (e) {
         return { status: 500, body: { error: (e as Error).message } };
       }
+      // event-loss-ok: The approved import has already applied its native record writes; this is an optional sync receipt, not the work that updates stock or money.
       await ctx.emit("core-integrations.sync.received", {
         entityType: hit.entityType,
         externalId: hit.externalId,

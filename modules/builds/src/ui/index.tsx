@@ -1,5 +1,6 @@
 export { AssemblyStation } from "./AssemblyStation.js";
 import { BoardRevisionCard } from "./BoardRevisions.js";
+import { StopPanel } from "./StopPanel.js";
 import type { BoardRevision } from "../api/board-revisions.js";
 export { BuildsApi } from "./api.js";
 export { BoardProjectPanel } from "./BoardRevisions.js";
@@ -245,7 +246,11 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
   // Planned for the quantity being built: stocked sub-assemblies cover the first few, the rest are made.
   const detail = useQuery({ queryKey: ["builds-detail", buildId, qty], queryFn: () => api.getBuild(buildId, qty), placeholderData: (prev) => prev });
 
+  const stopQ = useQuery({ queryKey: ["builds-stop", buildId], queryFn: () => api.jobStop(buildId) });
+  const stopped = stopQ.data?.stopped ?? null;
+
   const invalidate = () => {
+    void qc.invalidateQueries({ queryKey: ["builds-stop", buildId] });
     void qc.invalidateQueries({ queryKey: ["builds-detail", buildId] });
     void qc.invalidateQueries({ queryKey: ["builds"] });
   };
@@ -382,6 +387,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
               pending={setDetails.isPending}
               onSave={(v) => setDetails.mutate(v)}
             />
+            <StopPanel api={api} buildId={buildId} stopped={stopped} onChanged={invalidate} />
             {d.build.metadata?.assembly
               ? <BoardRevisionCard slug={orgSlug} id={buildId} spec={d.build.metadata.assembly as BoardRevision} api={api} />
               : <>
@@ -429,7 +435,8 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
                 />
                 <button
                   type="button"
-                  disabled={d.components.length === 0 || !!short || doBuild.isPending || rev?.status === "draft" || rev?.status === "in_review" || rev?.status === "approved"}
+                  disabled={d.components.length === 0 || !!short || doBuild.isPending || rev?.status === "draft" || rev?.status === "in_review" || rev?.status === "approved" || !!stopped}
+                  title={stopped ? stopped.sentence : undefined}
                   onClick={() => doBuild.mutate({ n: qty, serial: serial.trim() || undefined })}
                   className="inline-flex items-center gap-1.5 px-3 py-2 text-sm rounded bg-cobble-600 text-white hover:bg-cobble-700 disabled:opacity-50"
                   aria-describedby={short ? "build-short" : undefined}
@@ -661,9 +668,6 @@ function nextStatus(s: OperationRow["status"]): OperationRow["status"] {
   return STATUS_ORDER[(i + 1) % STATUS_ORDER.length]!;
 }
 
-/** Where a step is done, its setup and the skill it needs, in a few words. */
-const floorWords = (op: OperationRow) => [op.work_centre, Number(op.setup_minutes) ? `setup ${Number(op.setup_minutes)}m` : null, op.required_skill ? `needs ${op.required_skill}` : null].filter(Boolean).join(" · ");
-
 export function OperationsSection({
   operations,
   locked,
@@ -747,10 +751,9 @@ export function OperationsSection({
                   >
                     {op.est_minutes != null ? `est ~${Number(op.est_minutes)}m` : "set estimate"}
                   </button>}
-                  {locked && onFloor && floorWords(op) && <span className="text-[10px] text-muted ml-1.5">{floorWords(op)}</span>}
-                  {!locked && onFloor && (
+                  {onFloor && !locked && (
                     <button type="button" onClick={() => setPlacing(placing === op.id ? null : op.id)} aria-expanded={placing === op.id} aria-label={`Work centre, setup and skill for ${op.name}`} className="text-[10px] text-muted hover:text-content hover:underline ml-1.5">
-                      {floorWords(op) || "set work centre"}
+                      {[op.work_centre, Number(op.setup_minutes) ? `setup ${Number(op.setup_minutes)}m` : null, op.required_skill ? `needs ${op.required_skill}` : null].filter(Boolean).join(" · ") || "set work centre"}
                     </button>
                   )}
                   {op.status === "skipped" && <span className="text-[10px] text-muted ml-1.5">(skipped)</span>}

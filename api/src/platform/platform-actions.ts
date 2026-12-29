@@ -1,4 +1,5 @@
 import { productName } from "./product-name.js";
+import { PERSON_SETTING_ACTIONS } from "@cobblr/platform-contract/person-settings";
 import type { ActionGroupId } from "@cobblr/platform-contract/action-groups";
 // The KERNEL's own actions — workspace configuration the platform owns.
 //
@@ -113,9 +114,86 @@ export interface PlatformActionDecl {
 
 export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
   {
+    // UI-SCREEN: /configuration/tokens
+    id: "platform:make-api-token", label: "Make an API token", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask for a token with an explicit name, access or exact workspace-bound scopes, and expiry. It reaches only this workspace. The owner reviews it on an Approvals card and either sees its value once, or approves an encrypted hand-off to an already registered recipient named with a reason. Machine tokens are never shown and are revoked if uncollected within ten minutes. Assistants ask through platform:request-setting-change with steps and the owner's quoted words.",
+    icon: "key", invoke_handler: "platform.make-api-token", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:make-api-token"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/tokens
+    id: "platform:revoke-api-token", label: "Revoke an API token", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to revoke one of the owner's tokens in this workspace, including every token derived from it. Opens an Approvals card showing its current name and reach. Only the owner's own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "key", invoke_handler: "platform.revoke-api-token", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:revoke-api-token"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/backup
+    id: "platform:set-up-backup", label: "Set up a backup", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to set up a backup destination with its public settings, schedule and retention. The owner enters credentials privately on the Approvals card. Only their own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "archive", invoke_handler: "platform.set-up-backup", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:set-up-backup"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/backup
+    id: "platform:run-backup", label: "Run a backup", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to run one backup to the destination shown on the Approvals card. A changed destination needs a new ask. Only the owner's own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "archive", invoke_handler: "platform.run-backup", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:run-backup"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/backup
+    id: "platform:restore-backup-to-new-workspace", label: "Restore a backup to a new workspace", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to restore a backup identified by SHA-256 into a new workspace with the shown name. The owner supplies the matching file on the Approvals card. Never replaces an existing workspace. Only their own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "archive", invoke_handler: "platform.restore-backup-to-new-workspace", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:restore-backup-to-new-workspace"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/ai
+    id: "platform:add-ai-key", label: "Add an AI key", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to add an AI connection with its provider, name and explicit enabled state. The owner types the key privately on the Approvals card. Only their own sign-in approves; assistants ask with platform:request-setting-change and steps. Never give a key in the ask.",
+    icon: "key", invoke_handler: "platform.add-ai-key", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:add-ai-key"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/ai
+    id: "platform:replace-ai-key", label: "Replace an AI key", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to replace the key on the AI connection shown. The owner types the replacement privately on the Approvals card; a changed connection needs a new ask. Only their own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "key", invoke_handler: "platform.replace-ai-key", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:replace-ai-key"].fields, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/ai
+    id: "platform:remove-ai-key", label: "Remove an AI key", group: "more", changes: "setup", scope: "workspace", min_role: "owner", run_by: "owner",
+    description: "Ask to remove the AI connection shown on the Approvals card. A changed connection needs a new ask. Only the owner's own sign-in approves; assistants ask with platform:request-setting-change and steps.",
+    icon: "key", invoke_handler: "platform.remove-ai-key", user_invokable: true, undoable: false,
+    args_schema: PERSON_SETTING_ACTIONS["platform:remove-ai-key"].fields, version: "0.1.0",
+  },
+  {
     // UI-SCREEN: /configuration/permissions (Viewer privacy)
     id: "platform:set-viewer-visibility", changes: "setup", group: "more", label: "Choose what viewers may see", description: "The owner may open money or personal details to shop viewers. They remain unable to write or run actions.", icon: "eye", scope: "workspace", min_role: "owner", invoke_handler: "platform.set-viewer-visibility", user_invokable: true, undoable: false, examples: ["hide money from viewers", "let the shop viewers see prices"], args_schema: { money: { label: "Show money", type: "boolean", required: true }, personal: { label: "Show personal details", type: "boolean", required: true } }, version: "0.1.0",
   },
+  {
+    // UI-SCREEN: /configuration/automations
+    group: "organise", id: "platform:resolve-wire-delivery", changes: "setup",
+    min_role: "admin", label: "Retry or dismiss an automation delivery",
+    description: "Resolve a delivery listed by platform:list-wire-deliveries. Retry may repeat an action that may have run: check its result first. Dismiss stops delivery without undoing its work.",
+    icon: "workflow", scope: "workspace", invoke_handler: "platform.resolve-wire-delivery",
+    user_invokable: true, undoable: false,
+    args_schema: {
+      delivery_id: { label: "Delivery id", type: "text", required: true },
+      decision: { label: "retry or dismiss", type: "text", required: true },
+    }, version: "0.1.0",
+  },
+  {
+    // UI-SCREEN: /configuration/automations
+    group: "organise", id: "platform:list-wire-deliveries", changes: "data", effect: "none",
+    min_role: "admin", label: "Read automation delivery failures",
+    description: "List the newest fifty unresolved automation deliveries, with ids, failure reasons and may-have-run warnings. Resolving an entry reveals the next.",
+    icon: "workflow", scope: "workspace", invoke_handler: "platform.list-wire-deliveries",
+    user_invokable: true, undoable: false, args_schema: { limit: { label: "Maximum deliveries (1 to 50)", type: "number" } }, version: "0.1.1",
+  },
+
   {
     // UI-SCREEN: /configuration/record-actions
     id: "platform:edit-record-actions", changes: "setup", group: "organise", label: "Arrange record actions", description: "Rename or reorder action groups, move actions, hide them or choose primaries on a kind of record. Changes can be undone.", icon: "sliders", scope: "workspace", min_role: "admin", invoke_handler: "platform.edit-record-actions", user_invokable: true, undoable: true,
@@ -178,6 +256,16 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     description: "Bring a record from Recently deleted back with its original id and contents. Deleted records are kept for 30 days. Args: kind and entity_id.",
     scope: "workspace", min_role: "member", invoke_handler: "platform.restore-deleted-record", user_invokable: true, undoable: false,
     args_schema: { kind: { label: "Record kind", type: "text", required: true }, entity_id: { label: "Record id", type: "text", required: true } },
+    version: "0.1.0",
+  },
+  {
+    // UI-REACH: Delete on the record's page, which needs no card from a person
+    group: "lifecycle",
+    id: "platform:take-back-my-creation", changes: "data", run_by: "member", label: "Take back what you just made", icon: "undo-2",
+    description: "Undo your own creation when it was wrong, without asking the person: the record, its scan item and picture. One empty record at a time: only one this same connection made under 24 hours ago that nobody has changed, with nothing inside it or depending on it. Records inside it are taken back first, one by one; anything else is left and says why. Recoverable for 30 days. To move it to the right list instead, use move. Args: kind, ids (one or more), why.",
+    examples: ["no, that was wrong, take it back", "you filed it in the wrong list, undo it"],
+    scope: "workspace", min_role: "member", invoke_handler: "platform.take-back-my-creation", user_invokable: true, undoable: true,
+    args_schema: { kind: { label: "Record kind", type: "text", required: true }, ids: { label: "Record ids, comma separated", type: "text", required: true }, why: { label: "What was wrong", type: "text", required: true } },
     version: "0.1.0",
   },
   {
@@ -2268,7 +2356,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     min_role: "member",
     label: "Ask the owner to change a setting",
     description:
-      "Ask the workspace owner to allow something for this assistant connection, when the owner has told you to do something it is not yet allowed to do. Today: may-start-prints (starting a print on the owner's quoted words); secret-recipient (let something outside this server receive stored secrets the owner approves one by one: give `recipient` and `public_key`; it switches the hand-off on if it is off); notification-channels (send one kind of the owner's notifications only by the channels they named, e.g. assistant print starts to the bell and their phone but not Discord: give `kind`, the event type or a family like platform.assistant.*, and `channels`, from browser_push and discord_dm, or none for the bell alone). To change the notifications of the person you act for, platform:set-notification-delivery does it directly, with Undo. Quote the owner's words in `words`; without them nothing is asked. Several settings in one call go to the owner together. The owner is sent a notification to approve or decline; nothing changes until they do. Read how it went with platform:read-assistant-requests.",
+      "Ask the workspace owner for a setting they told you to change. Quote their words in `words`; without them nothing is asked. Give `settings` for may-start-prints, secret-recipient (recipient and public_key; also switches hand-offs on if needed), or notification-channels (kind and channels, from browser_push and discord_dm, or none for the bell alone). Or omit settings and give `steps`: an ordered array of one to ten {action_id, action_args} on one card. Settings actions: platform:make-api-token (name, access look/change/full OR exact workspace-bound scopes, expires_at; optionally recipient and reason for an encrypted hand-off to an already registered machine), platform:revoke-api-token (token_id), platform:set-up-backup (driver, label, config containing public settings only, schedule off/daily/weekly, retention 1 to 365), platform:run-backup (destination_id), platform:restore-backup-to-new-workspace (name, archive_sha256), platform:add-ai-key (provider_id, label, enabled), platform:replace-ai-key and platform:remove-ai-key (provider_row_id). Ordinary askable actions may join the list, with entity_kind and entity_id when needed. An invitation never may. Every step shows its exact values and is checked again at approval. The owner's one yes runs them once in order, stops at a failure and says which ran. They enter any credentials or matching backup file privately on Approvals and confirm with a recent sign-in or current password. Never send a secret in the ask. A token reaches only this workspace and its value is shown once to the owner or handed over encrypted, never to you; an uncollected hand-off token is revoked after ten minutes. Read the safe outcome and any hand-off id with platform:read-assistant-requests, then collect encrypted text once with platform:collect-secret-handoff. To change your person's notification delivery directly, use platform:set-notification-delivery, with Undo.",
     examples: ["ask the owner to let me start prints"],
     icon: "bell",
     scope: "workspace",
@@ -2276,7 +2364,8 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     user_invokable: true,
     undoable: false,
     args_schema: {
-      settings: { label: "Settings to ask for, separated by commas (may-start-prints, notification-channels, secret-recipient)", type: "text", required: true },
+      settings: { label: "Settings to ask for, separated by commas (may-start-prints, notification-channels, secret-recipient)", type: "text", oneOf: "request" },
+      steps: { label: "Ordered actions: [{action_id, action_args}]. Public values only; private input is entered by the owner on the card. Failed steps stop the rest.", type: "json", oneOf: "request" },
       kind: { label: "notification-channels only: the kind, an event type like platform.assistant.print_started or a family like platform.assistant.*", type: "text" },
       channels: { label: "notification-channels only: the channels besides the bell, from browser_push and discord_dm, separated by commas; none for the bell alone", type: "text" },
       recipient: { label: "secret-recipient only: a name for what is to receive secrets", type: "text" },
@@ -2284,7 +2373,7 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
       words: { label: "The owner's words, quoted", type: "text", required: true },
       request_id: { label: "Your own id for this ask, so a repeat is the same ask", type: "text" },
     },
-    version: "0.1.0",
+    version: "0.1.1",
   },
   {
     // UI-SCREEN: /approvals   what an assistant asked for and how it went

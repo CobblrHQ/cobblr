@@ -41,7 +41,8 @@ async function partNamed(db: Kysely<InventoryDB>, title: string): Promise<string
 
 export function registerListRestock(): void {
   // Lists decides whether this line carries shopping intent before linking.
-  platform().events.on("lists.item.added", "inventory", async (raw) => {
+  // SAYS-WHY: Each change invokes the owning list or stock action; actions.ts and stock-write.ts keep its event rule on the native line.
+  platform().events.on("lists.item.added", "inventory", async (raw, delivery) => {
     const ev = raw as { orgId?: string; itemId?: string; viaWire?: boolean };
     if (!ev.orgId || !ev.itemId || ev.viaWire) return;
     try {
@@ -60,10 +61,12 @@ export function registerListRestock(): void {
         args: { item_id: ev.itemId, kind, id: part },
         event: { name: "lists.item.added", payload: raw as Record<string, unknown>, actor: { user_id: null, display_name: null, auth_method: "system" }, timestamp: new Date().toISOString(), trigger_type: "event" },
       });
+      if (!actionActed(linked) && delivery && (linked as { skipped?: unknown })?.skipped !== true) throw new Error("The saved line could not be linked to its stock record.");
       if (!actionActed(linked)) console.info(`[inventory] a typed line was not linked: ${JSON.stringify(linked).slice(0, 200)}`);
     } catch (err) {
       platform().health.notePassFailure("inventory.list-link-typed-line", ev.orgId, err);
       console.error("[inventory] a typed line was not linked to the item it names:", (err as Error).message);
+      if (delivery) throw err;
     }
   });
 
@@ -72,7 +75,8 @@ export function registerListRestock(): void {
   // that was not bought (#7866). The line follows its new words: the one item
   // they name, or no item, never the old one. A correction that still names
   // the record it points at (a capital, a stray space) is left alone.
-  platform().events.on("lists.item.renamed", "inventory", async (raw) => {
+  // SAYS-WHY: Each change invokes the owning list or stock action; actions.ts and stock-write.ts keep its event rule on the native line.
+  platform().events.on("lists.item.renamed", "inventory", async (raw, delivery) => {
     const ev = raw as { orgId?: string; itemId?: string; to?: string; sourceRef?: { kind?: string; id?: string } };
     if (!ev.orgId || !ev.itemId) return;
     try {
@@ -97,17 +101,20 @@ export function registerListRestock(): void {
         args: part ? { item_id: ev.itemId, kind, id: part, relink: true } : { item_id: ev.itemId, unlink: true },
         event: { name: "lists.item.renamed", payload: raw as Record<string, unknown>, actor: { user_id: null, display_name: null, auth_method: "system" }, timestamp: new Date().toISOString(), trigger_type: "event" },
       });
+      if (!actionActed(moved) && delivery && (moved as { skipped?: unknown })?.skipped !== true) throw new Error("The renamed line could not follow its new stock record.");
       if (!actionActed(moved)) console.info(`[inventory] a corrected line was not re-pointed: ${JSON.stringify(moved).slice(0, 200)}`);
     } catch (err) {
       platform().health.notePassFailure("inventory.list-relink-corrected-line", ev.orgId, err);
       console.error("[inventory] a corrected line was not re-pointed at the item it now names:", (err as Error).message);
+      if (delivery) throw err;
     }
   });
 
   // Taking a tick back takes the restock back: the shelf is as it was before
   // the line was ticked, however the restock was made (a wire or the line's own
   // consent). Ticking again starts a fresh purchase.
-  platform().events.on("lists.item.unchecked", "inventory", async (raw) => {
+  // SAYS-WHY: Each change invokes the owning list or stock action; actions.ts and stock-write.ts keep its event rule on the native line.
+  platform().events.on("lists.item.unchecked", "inventory", async (raw, delivery) => {
     const ev = raw as CheckedPayload;
     if (!ev.orgId || !ev.partId || !ev.itemId) return;
     try {
@@ -129,14 +136,16 @@ export function registerListRestock(): void {
         },
       });
       // Nothing to take back (a line that never restocked) is declined, not a miss.
-      if (!actionActed(r) && (r as { skipped?: unknown }).skipped !== true) console.info(`[inventory] an unticked line was not taken back off the stock: ${JSON.stringify(r).slice(0, 200)}`);
+      if (!actionActed(r) && (r as { skipped?: unknown }).skipped !== true) { if (delivery) throw new Error("The unticked line did not take back its stock."); console.info(`[inventory] an unticked line was not taken back off the stock: ${JSON.stringify(r).slice(0, 200)}`); }
     } catch (err) {
       platform().health.notePassFailure("inventory.list-unrestock", ev.orgId, err);
       console.error("[inventory] an unticked line was not taken back off the stock:", (err as Error).message);
+      if (delivery) throw err;
     }
   });
 
-  platform().events.on("lists.item.checked", "inventory", async (raw) => {
+  // SAYS-WHY: Each change invokes the owning list or stock action; actions.ts and stock-write.ts keep its event rule on the native line.
+  platform().events.on("lists.item.checked", "inventory", async (raw, delivery) => {
     const ev = raw as CheckedPayload;
     if (!ev.orgId || !ev.checked || ev.restocks !== true || !ev.partId || !ev.itemId) return;
     const kind = ev.sourceRef?.kind ?? "inventory:part";
@@ -171,10 +180,14 @@ export function registerListRestock(): void {
       });
       // A re-check of the same line is declined on purpose (once per line);
       // anything else that did not restock is said, not taken as done.
-      if (!actionActed(r)) console.info(`[inventory] a checked-off line was not restocked: ${JSON.stringify(r).slice(0, 200)}`);
+      if (!actionActed(r) && (r as { skipped?: unknown }).skipped !== true) {
+        if (delivery) throw new Error("The checked line did not restock.");
+        console.info(`[inventory] a checked-off line was not restocked: ${JSON.stringify(r).slice(0, 200)}`);
+      }
     } catch (err) {
       platform().health.notePassFailure("inventory.list-restock", ev.orgId, err);
       console.error("[inventory] a checked-off line did not restock:", (err as Error).message);
+      if (delivery) throw err;
     }
   });
 }

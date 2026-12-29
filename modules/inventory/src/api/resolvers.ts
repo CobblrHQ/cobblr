@@ -336,6 +336,9 @@ export function toResolvedPart(row: {
   archived?: boolean;
   state?: string;
   category_id?: string | null;
+  owner_kind?: string | null;
+  owner_id?: string | null;
+  owner_name?: string | null;
 }, categoryName: string | null = null, locationName: string | null = null, remaining: Remaining | null = null): ResolvedEntity {
   const qty = Number(row.qty);
   // A skinned instance's items live at /instances/<name>/items/:id; the default
@@ -368,7 +371,7 @@ export function toResolvedPart(row: {
       // What a part says only when it says it: a serial, a model, a warranty
       // or "insured" nobody set is no value, so a send never offers to map an
       // unset Lifetime warranty and an export's blank cell matches (#8710).
-      ...held({ serial_number: row.serial_number, model_number: row.model_number, assigned_to: row.assigned_to, warranty_expires: row.warranty_expires, lifetime_warranty: row.lifetime_warranty, warranty_details: row.warranty_details, insured: row.insured, archived: row.archived }),
+      ...held({ serial_number: row.serial_number, model_number: row.model_number, assigned_to: row.assigned_to, warranty_expires: row.warranty_expires, lifetime_warranty: row.lifetime_warranty, warranty_details: row.warranty_details, insured: row.insured, archived: row.archived, owner_name: row.owner_name, owner_kind: row.owner_kind, owner_id: row.owner_id }),
       name: row.name,
       state: row.state ?? "active",
       description: row.description,

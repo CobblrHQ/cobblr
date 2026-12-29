@@ -71,6 +71,7 @@ export async function updateProjectFields(ctx: EntityUpdateContext): Promise<Ent
       before,
     });
   });
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   platform().events.emit("projects.project.updated", { orgId: ctx.orgId, projectId: ctx.id });
   if (parsed.data.status === "done" || parsed.data.status === "abandoned") {
     await settlePattern(ctx.orgId, ctx.userId ?? "", ctx.id, parsed.data.status);

@@ -1,10 +1,11 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { z } from "zod";
 import { sql, type Kysely } from "kysely";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
 import type { InventoryDB } from "../db.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { takeFreeStock } from "./on-hold.js";
-import { stockMoved } from "./stock-moved.js";
+import { stageStockMoved } from "./stock-moved.js";
 const Request = z.object({ source_id: z.string().uuid(), source_kind: z.literal("builds:work-order"), input_kind: z.string().min(3), input_id: z.string().uuid(), output_kind: z.string().min(3), output_id: z.string().uuid(), accepted: z.number().int().min(0).max(1_000_000) });
 export function registerAssemblyFinish() {
  platform().actions.registerHandler("inventory.finish-assembly-stock", async (ctx: ActionInvokeContext) => {
@@ -29,9 +30,11 @@ export function registerAssemblyFinish() {
    await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty + ${p.accepted}::numeric`, updated_at: new Date() }).where("id", "=", p.output_id).execute();
    await recordConsumption(trx, { partId: p.input_id, delta: -p.accepted, reason: "Boards passed inspection", sourceKind: "assembly-finish-input", sourceId: source, byUser: ctx.userId });
    await recordConsumption(trx, { partId: p.output_id, delta: p.accepted, reason: "Assembled and tested boards", sourceKind: "assembly-output", sourceId: source, byUser: ctx.userId });
+   await stageStockMoved(trx, ctx.orgId, { partId: input.id, delta: -p.accepted, newQty: Number(input.qty) - p.accepted, minQty: input.min_qty == null ? null : Number(input.min_qty), reason: "assembly_tested", ledger: false });
+   await stageStockMoved(trx, ctx.orgId, { partId: output.id, delta: p.accepted, newQty: Number(output.qty) + p.accepted, minQty: output.min_qty == null ? null : Number(output.min_qty), reason: "assembly_tested", ledger: false });
    return true;
   });
-  if (changed) for (const [partId, delta] of [[p.input_id, -p.accepted], [p.output_id, p.accepted]] as const) { const row = await db.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", partId).executeTakeFirstOrThrow(); await stockMoved(db, ctx.orgId, { partId, delta, newQty: Number(row.qty), minQty: row.min_qty == null ? null : Number(row.min_qty), reason: "assembly_tested", ledger: false }); }
+  if (changed) await deliverKeptEvents(ctx.orgId, db, [`inventory:${p.input_id}`, `inventory:${p.output_id}`]);
   return { ok: true, changed, data: { accepted: p.accepted, output_id: p.output_id } };
  });
 }

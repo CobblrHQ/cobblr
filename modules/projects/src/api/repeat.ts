@@ -80,6 +80,7 @@ export async function makeNextOccurrence(orgId: string, db: Kysely<ProjectsDB>, 
   }));
   if (!made) return null;
   if ("moved" in made) return makeNextOccurrence(orgId, db, taskId);
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   if (made.created) platform().events.emit("projects.task.created", { orgId, taskId: made.id, repeatOf: made.from });
   return made.id;
 }

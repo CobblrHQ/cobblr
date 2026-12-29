@@ -11,6 +11,7 @@
 // the destination to reach this instance; an `embed` ref is self-contained (works
 // LAN-only / air-gapped) at the cost of size. `none` → the resolver returns null.
 
+import { hideFiledToken } from "./hide-filed-token.js";
 import { csvCell } from "@cobblr/platform-contract/csv";
 import { rowPictures } from "@cobblr/platform-contract/scan-pictures";
 
@@ -203,6 +204,8 @@ export function rowToItem(
   resolve: PhotoResolver,
   locationName?: (id: string) => string | null,
 ): ExportItem {
+  // The token a row was filed through leaves with no export.
+  row = { ...row, suggested_metadata: hideFiledToken(row.suggested_metadata) as ScanRowForExport["suggested_metadata"] };
   const meta = metaObj(row);
   const sourceStates = (meta.source_states ?? {}) as Record<string, unknown>;
   const cat = (meta.hint_category ?? {}) as { domain?: unknown; sub?: unknown };

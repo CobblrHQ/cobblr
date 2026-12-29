@@ -254,6 +254,7 @@ export function tenantDrawPorts(db: Kysely<DigifabDB>, orgId: string, connId: st
     },
     async take(partId, grams, reason, key) {
       const result = normaliseActionResult(await stockWrite({
+        why: "The print’s measured extrusion or recorded file consumption is drawn once from its linked spool; the source receipt prevents a second draw.",
         orgId, userId: null, entity: { kind: THING_KIND, id: partId },
         args: { partId, delta: -grams, unit: "g", reason },
         key: { once: true, sourceKind: PRINT_SOURCE, sourceId: `${connId}:${serial}:${key}` },
@@ -283,6 +284,7 @@ export async function settlePending(db: Kysely<DigifabDB>, orgId: string): Promi
 // PERMANENT RECONCILE: a print's grams may land after it ends (the cloud history
 // is a little late) or a stock write may have failed; each visit settles what waits.
 export function registerPrintDrawRecovery(): void {
+  // SAYS-WHY: draws use keyed stockWrite with the file’s measured consumption rule. Draw markers acknowledge those receipts; unchanged progress adds no history line.
   platform().sweeps.register(narrowSweep({
     name: "digifab.print-draws", module: "digifab", everyMs: 30_000, firstAfterMs: 15_000,
     visit: async ({ orgId, db }) => settlePending(db as Kysely<DigifabDB>, orgId),

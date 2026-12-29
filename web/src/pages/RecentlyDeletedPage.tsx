@@ -1,7 +1,7 @@
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
+import { SearchInput, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api } from "../lib/api";
 import { errorSentence } from "@cobblr/platform-web";
@@ -14,13 +14,14 @@ export function RecentlyDeletedPage() {
   const { activeSlug } = useActiveOrg();
   const [params, setParams] = useSearchParams();
   const kind = params.get("kind");
+  const search = params.get("q") ?? "";
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
   const [busy, setBusy] = useState<string | null>(null);
   const query = useInfiniteQuery({
-    queryKey: ["recently-deleted", activeSlug, kind], initialPageParam: 0,
-    queryFn: ({ pageParam }) => api.request<Page>("GET", `/orgs/${activeSlug}/deleted-records?offset=${pageParam}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`),
+    queryKey: ["recently-deleted", activeSlug, kind, search], initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.request<Page>("GET", `/orgs/${activeSlug}/deleted-records?offset=${pageParam}&q=${encodeURIComponent(search)}${kind ? `&kind=${encodeURIComponent(kind)}` : ""}`),
     getNextPageParam: (last, pages) => last.hasMore ? pages.length * 100 : undefined, enabled: !!activeSlug,
   });
   const change = async (row: Deleted, forever: boolean) => {
@@ -36,8 +37,9 @@ export function RecentlyDeletedPage() {
   const rows = (query.data?.pages.flatMap((p) => p.items) ?? []);
   return <div className="space-y-4">
     <p className="text-sm text-muted">Deleted records stay here for 30 days. Restore brings them back with their original details and contents.</p>
-    {kind && <button type="button" className="text-sm underline" onClick={() => setParams({})}>Show all deleted records</button>}
-    {query.isPending ? <p role="status">Loading deleted records…</p> : query.isError ? <p role="alert">{query.error.message}</p> : rows.length === 0 ? <p>No recently deleted records.</p> : <ul className="space-y-3">
+    <label className="block text-sm">Search deleted records<SearchInput aria-label="Search deleted records" wrapperClassName="mt-1" value={search} maxLength={200} onChange={value => setParams(previous => { const next = new URLSearchParams(previous); if (value) next.set("q", value); else next.delete("q"); return next; }, { replace: true })} /></label>
+    {kind && <button type="button" className="text-sm underline" onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.delete("kind"); return next; })}>Show all deleted records</button>}
+    {query.isLoading ? <p role="status">Loading deleted records…</p> : query.isError ? <p role="alert">{query.error.message}</p> : rows.length === 0 ? <p>No recently deleted records.</p> : <ul className="space-y-3">
       {rows.map((row) => {
         const days = Math.max(0, Math.ceil((Date.parse(row.purge_after) - Date.now()) / 86_400_000));
         return <li key={row.id} className="rounded-xl border border-line bg-surface p-4 flex flex-wrap items-center justify-between gap-3">

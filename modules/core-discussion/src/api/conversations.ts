@@ -447,6 +447,7 @@ discussionRouter.post(
       return;
     }
     if (parsed.data.resolved) {
+      // event-loss-ok: Resolving stores the conversation state and sends no reply; this optional resolution notice may be missed.
       await platform().events.emit("core-discussion.conversation.resolved", {
         orgId: ctx.org.id,
         conversation_id: conv.id,

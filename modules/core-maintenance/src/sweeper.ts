@@ -33,6 +33,7 @@ export function startMaintenanceSweeper(): void {
   // The walk is the kernel's (platform().sweeps, #3036): this registers the
   // per-workspace visit and its cadence and owns no timer, so the pass shares
   // one walk and one connection budget with every other pass.
+  // SAYS-WHY: schedules-store.ts explains changed due occurrences; the loan hold explains withheld reminders, and notifications.dispatch retains their own delivery decisions.
   platform().sweeps.register(narrowSweep({
     name: MAINTENANCE_PASS,
     everyMs: TICK_MS,
@@ -168,10 +169,15 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
       const record = await platform().entities.lookup(org.id, `${row.entity_module}:${row.entity_type}`, row.entity_id);
       // Lent out: its reminders are paused, not spent. Left un-notified, the
       // entry speaks up on the first sweep after it is back.
-      if (loanOfFields(record?.fields)) continue;
+      if (loanOfFields(record?.fields)) {
+        await platform().activity.explain({ orgId, ref: { module: row.entity_module, entityType: row.entity_type, entityId: row.entity_id },
+          said: "A maintenance reminder was held back.", because: { rule: "Reminders stay paused while this record is lent out.", leftAlone: true, subject: `maintenance:${row.id}`, about: ["loan"] } });
+        continue;
+      }
       const message = row.cancel_notice_days != null ? `Cancel ${record?.title ?? row.name} by ${cancelBy(new Date(row.scheduled_at), row.cancel_notice_days).toLocaleDateString("en-US", { timeZone: "UTC", month: "short", day: "numeric" })} or it renews` : `${row.name}${record?.title ? ` on ${record.title}` : ""}: ${(row.schedule_id && reasons.get(row.schedule_id)) || tone}`;
 
       // Event for user-authored wires.
+      // event-loss-ok: The saved obligation remains visible in Needs you; this is an optional automation notice, separate from the human reminder dispatcher.
       void platform().events.emit("core-maintenance.entry.due-soon", {
         orgId: org.id,
         entryId: row.id,

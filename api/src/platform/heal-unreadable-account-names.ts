@@ -13,6 +13,7 @@
 import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { hasSomethingToRead } from "@cobblr/platform-contract/readable-text";
 import { sql } from "kysely";
+import { explain } from "./explain.js";
 import { meta } from "../db/meta.js";
 
 export const NO_WORKSPACE_NAME = "Unnamed workspace";
@@ -34,6 +35,7 @@ export async function healUnreadableAccountNames(orgId: string, since: Date): Pr
     .executeTakeFirst();
   if (workspace && !hasSomethingToRead(workspace.name)) {
     await meta.updateTable("orgs").set({ name: NO_WORKSPACE_NAME }).where("id", "=", orgId).execute();
+    await explain({ orgId, ref: { module: null, entityType: "org", entityId: orgId }, said: "The workspace had no readable name, so it was named so it can be selected and renamed.", because: { rule: "A workspace needs a readable name.", saw: { before: { name: workspace.name }, after: { name: NO_WORKSPACE_NAME } } } });
     healed++;
   }
   const people = await meta
@@ -47,6 +49,7 @@ export async function healUnreadableAccountNames(orgId: string, since: Date): Pr
   for (const person of people) {
     if (hasSomethingToRead(person.display_name)) continue;
     await meta.updateTable("users").set({ display_name: nameFromAddress(person.email) }).where("id", "=", person.id).execute();
+    await explain({ orgId, ref: { module: null, entityType: "user", entityId: person.id }, said: "An unreadable account name was repaired.", because: { rule: "A member needs a readable name; the account retains the repaired name." } });
     healed++;
   }
   return healed;

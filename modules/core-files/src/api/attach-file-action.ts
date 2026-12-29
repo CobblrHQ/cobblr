@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Attach a file (core-files:attach-file): the handler its manifest entry names. Wired in ./index.ts.
 // The assistant's form of POST /attachments, for a file already in Files.
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
@@ -33,22 +34,24 @@ export function registerAttachFileAction(): void {
         .where("role", "is", null)
         .executeTakeFirst();
       if (had) return null;
-      return trx
+      const made = await trx
         .insertInto("core_files_attachments")
         .values({ file_id: file.id, source_module: sourceModule!, source_type: sourceType!, source_id: entity.id, role: null, sort_order: 0 })
         .returningAll()
         .executeTakeFirstOrThrow();
+      await keepEvent(trx, `core-files:${made.id}`, "core-files.attachment.created", {
+      orgId: ctx.orgId,
+      attachmentId: made.id,
+      fileId: made.file_id,
+      source_module: made.source_module,
+      source_type: made.source_type,
+      source_id: made.source_id,
+      role: made.role,
+    });
+      return made;
     });
     if (!row) return { ok: true, skipped: true, summary: `${file.filename} is already on it.` };
-    await platform().events.emit("core-files.attachment.created", {
-      orgId: ctx.orgId,
-      attachmentId: row.id,
-      fileId: row.file_id,
-      source_module: row.source_module,
-      source_type: row.source_type,
-      source_id: row.source_id,
-      role: row.role,
-    });
+    await deliverKeptEvents(ctx.orgId, db, [`core-files:${row.id}`]);
     return { ok: true, summary: `Attached ${file.filename}.`, data: { file_id: file.id, filename: file.filename } };
   });
   platform().actions.registerUndo("core-files.attach-file", (result, uctx) => {

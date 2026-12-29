@@ -1,3 +1,4 @@
+import { costOfTime } from "./cost-rates.js";
 // A routing made for one record in another module (a shop job): a build of its
 // own with the steps that record planned, one planned run of it, and what the
 // floor logged against it since. The other module never touches these tables;
@@ -107,7 +108,9 @@ export async function planRouting(db: Kysely<BuildsDB>, orgId: string, userId: s
   });
   if (made.refused !== undefined) return { ok: false, error: made.refused };
   if (!made.reused) {
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     if (made.madeBuild) await platform().events.emit("builds.build.created", { orgId, buildId: made.buildId });
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     await platform().events.emit("builds.planned.created", { orgId, plannedId: made.plannedId, buildId: made.buildId, sourceKind: a.source_kind, sourceId: a.source_id });
   }
   return { ok: true, buildId: made.buildId, plannedId: made.plannedId, reused: made.reused };
@@ -129,6 +132,7 @@ async function plannedMadeFor(db: Kysely<BuildsDB>, kind: string, id: string): P
 }
 
 export interface RoutingStepActual {
+  costs?: { labour: number; burden: number } | null;
   /** The operation people worked: the job's own once it is on the floor, the recipe's step before that. */
   id: string;
   /** The caller's key for the step; null for one the plan did not have (a rework step). */
@@ -146,6 +150,7 @@ export interface RoutingStepActual {
 }
 
 export interface OperationRow {
+  cost_rate?: import("./cost-rates.js").CostRate | null;
   id: string;
   /** Null: a step of the recipe. Else the job or the portion it belongs to. */
   planned_id: string | null;
@@ -194,7 +199,7 @@ export function stepsWorked(rows: readonly OperationRow[], cancelled: ReadonlySe
     const status = !live.length ? root.status
       : !open.length ? (live.every((m) => m.status === "skipped") ? "skipped" : "done")
       : ["doing", "blocked", "paused", "ready"].find((s) => open.some((m) => m.status === s)) ?? open[0]!.status;
-    return { step: worked[0] ?? root, ref: refOf(root), status, members };
+    return { step: worked[0] ?? root, ref: refOf(root), status, members: worked.length ? worked : members };
   });
 }
 
@@ -215,31 +220,32 @@ export interface RoutingActuals {
 export async function routingActuals(db: Kysely<BuildsDB>, sourceKind: string, sourceId: string): Promise<RoutingActuals | null> {
   const plan = await plannedMadeFor(db, sourceKind, sourceId);
   if (!plan) return null;
-  const [allRows, allTimes, allCounts, allRuns, plans] = await Promise.all([
-    db.selectFrom("builds_operations").select(["id", "planned_id", "source_operation_id", "name", "seq", "status", "work_centre", "metadata", "est_minutes", "setup_minutes"]).where("build_id", "=", plan.build_id).orderBy("seq").orderBy("created_at").execute(),
-    db.selectFrom("builds_op_time").select(["operation_id", "planned_id", "kind", "minutes"]).where("build_id", "=", plan.build_id).execute(),
+  const [allRows, allTimes, allCounts, runs, plans] = await Promise.all([
+    db.selectFrom("builds_operations").select(["id", "planned_id", "source_operation_id", "name", "seq", "status", "work_centre", "metadata", "cost_rate", "est_minutes", "setup_minutes"]).where("build_id", "=", plan.build_id).orderBy("seq").orderBy("created_at").execute(),
+    db.selectFrom("builds_op_time").select(["operation_id", "kind", "minutes"]).where("build_id", "=", plan.build_id).execute(),
     // A report that was taken back never happened.
-    db.selectFrom("builds_op_qty").select(["operation_id", "planned_id", "kind", "quantity"]).where("build_id", "=", plan.build_id).where("voided_at", "is", null).execute(),
-    db.selectFrom("builds_runs").select(["qty_built", "consumed"]).where("build_id", "=", plan.build_id).execute(),
+    db.selectFrom("builds_op_qty").select(["operation_id", "kind", "quantity"]).where("build_id", "=", plan.build_id).where("voided_at", "is", null).execute(),
+    db.selectFrom("builds_runs").select(["qty_built", "consumed", "planned_id"]).where("build_id", "=", plan.build_id).execute(),
     db.selectFrom("builds_planned").select(["id", "parent_id", "status", "released_at"]).where("build_id", "=", plan.build_id).execute(),
   ]);
-  // A revision's recipe is shared by every job made to it: only this job's own rows, and its portions', are its actuals.
-  const asked = plan.asked_plan;
-  const mineToo = new Set([plan.id]);
-  for (let grew = !!asked; grew; ) {
-    grew = false;
-    for (const p of plans) if (p.parent_id && mineToo.has(p.parent_id) && !mineToo.has(p.id)) { mineToo.add(p.id); grew = true; }
+  const released = plans.some((p) => p.id === plan.id && p.released_at);
+  const family = new Set([plan.id]);
+  for (let more = true; more;) {
+    more = false;
+    for (const p of plans) if (p.parent_id && family.has(p.parent_id) && !family.has(p.id)) { family.add(p.id); more = true; }
   }
-  const own = <T extends { planned_id: string | null }>(r: T) => !asked || (!!r.planned_id && mineToo.has(r.planned_id));
+  // A revision's recipe is shared by every job made to it. The estimate's steps are found in it by name, and until
+  // this job is on the floor nothing logged there is its own.
+  const asked = plan.asked_plan;
   const recipe = allRows.filter((r) => !r.planned_id);
   const refs = asked ? refsByName(asked, recipe) : null;
-  const rows = refs ? [...recipe.map((r) => ({ ...r, status: "todo", metadata: refs.has(r.id) ? { ref: refs.get(r.id) } : {} })), ...allRows.filter(own)] : allRows;
-  const times = allTimes.filter(own), counts = allCounts.filter(own), runs = asked ? [] : allRuns;
-  const released = plans.some((p) => p.id === plan.id && p.released_at);
-  const logged = new Set([...times, ...counts].map((x) => x.operation_id));
-  const steps = stepsWorked(rows, new Set(plans.filter((p) => p.status === "cancelled").map((p) => p.id)))
-    // On the floor, a recipe step no operation came from is not part of the job, unless somebody logged on it.
-    .filter((g) => !released || g.members.some((m) => m.planned_id || logged.has(m.id)));
+  const rows = refs ? allRows.map((r) => (r.planned_id ? r : { ...r, status: "todo", metadata: refs.has(r.id) ? { ref: refs.get(r.id) } : {} })) : allRows;
+  const theirs = !!asked && !released;
+  const times = theirs ? [] : allTimes, counts = theirs ? [] : allCounts;
+  const ownRows = released || asked ? rows.filter((row) => !row.planned_id || family.has(row.planned_id)) : rows;
+  const steps = stepsWorked(ownRows, new Set(plans.filter((p) => p.status === "cancelled").map((p) => p.id)))
+    // On the floor, a recipe step no operation came from is not part of the job, even if somebody logged on the recipe.
+    .filter((g) => !released || g.members.some((m) => m.planned_id));
   return {
     build_id: plan.build_id,
     planned_id: plan.id,
@@ -248,9 +254,17 @@ export async function routingActuals(db: Kysely<BuildsDB>, sourceKind: string, s
     steps: steps.map(({ step, ref, status, members }, i) => {
       const mine = new Set(members.map((m) => m.id));
       const r = rollupOperation(times.filter((t) => mine.has(t.operation_id ?? "")).map((t) => ({ kind: t.kind, minutes: Number(t.minutes) })), counts.filter((c) => mine.has(c.operation_id ?? "")).map((c) => ({ kind: c.kind, quantity: Number(c.quantity) })));
-      return { id: step.id, ref, name: step.name, seq: i + 1, status, work_centre: step.work_centre, labor_minutes: r.time_by_kind.labor, machine_minutes: r.time_by_kind.machine, setup_minutes: r.time_by_kind.setup, good: r.good_qty, scrap: r.scrap_qty, rework: r.rework_qty };
+      let labour = 0, burden = 0;
+      const missing = members.some((m) => !m.cost_rate);
+      for (const m of members) {
+        if (!m.cost_rate) continue;
+        const own = rollupOperation(times.filter((t) => t.operation_id === m.id).map((t) => ({ kind: t.kind, minutes: Number(t.minutes) })), []);
+        const c = costOfTime(m.cost_rate, own.time_by_kind);
+        labour += c.labour; burden += c.burden;
+      }
+      return { ...(released ? { costs: missing ? null : { labour, burden } } : {}), id: step.id, ref, name: step.name, seq: i + 1, status, work_centre: step.work_centre, labor_minutes: r.time_by_kind.labor, machine_minutes: r.time_by_kind.machine, setup_minutes: r.time_by_kind.setup, good: r.good_qty, scrap: r.scrap_qty, rework: r.rework_qty };
     }),
-    materials: usedByRuns(runs),
+    materials: usedByRuns(runs.filter((run) => (!released && !asked) || !!run.planned_id && family.has(run.planned_id))),
     own_plan: asked && plan.item_rev ? comparePlans(asked, plan.item_rev, recipe, Number(plan.qty)) : null,
   };
 }

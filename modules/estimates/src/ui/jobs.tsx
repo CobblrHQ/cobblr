@@ -12,10 +12,11 @@ import type { Comparison, EstimatesApi, Job, JobRow, JobStatus, OwnPlan } from "
 import { amount, day, duration, Field, money, NamePicker, primary, secondary, Section, ShowMore, StatusPill, usePagedList } from "./bits.js";
 
 /** Made or gone, and still open here: nothing about it is late any more, it only wants closing. */
-const finished = (j: JobRow) => j.stage === "made" || j.stage === "shipped";
-const jobWord = (j: JobRow): string => (finished(j) ? `${j.stage}, close it` : j.stage ?? j.status);
+const finished = (j: JobRow) => j.status === "open" && (j.stage === "made" || j.stage === "shipped");
+const jobWord = (j: JobRow): string => (finished(j) ? `${j.stage === "made" ? "Made" : "Shipped"}, close it` : j.stage ?? j.status);
 
-export function JobList({ api, q, status, onOpen }: { api: EstimatesApi; q: string; status: JobStatus | ""; onOpen: (id: string) => void }) {
+export function JobList({ api, q, status, onOpen, onOpenEstimate }: { api: EstimatesApi; q: string; status: JobStatus | ""; onOpen: (id: string) => void; onOpenEstimate: (id: string) => void }) {
+  const [closing, setClosing] = useState<string | null>(null);
   const jobs = usePagedList<JobRow>(["estimate-jobs", api.slug, q, status], (offset) => api.listJobs({ q, status, offset }));
   if (jobs.isError) return <QueryError what="the jobs" onRetry={() => void jobs.refetch()} />;
   if (jobs.isLoading) return <p className="text-sm text-muted">Loading…</p>;
@@ -34,10 +35,12 @@ export function JobList({ api, q, status, onOpen }: { api: EstimatesApi; q: stri
               {j.due_date && j.status === "open" && !finished(j) && <span className={`text-xs ${j.due_date < today ? "font-medium text-red-700 dark:text-red-300" : "text-muted"}`}>{j.due_date < today ? "late, due" : "due"} {day(j.due_date)}</span>}
               <StatusPill status={jobWord(j)} />
             </button>
+            {finished(j) && <button type="button" className={`${secondary} m-2 min-h-11`} onClick={() => setClosing(j.id)}>Close {j.number}</button>}
           </li>
         ))}
       </ul>
       <ShowMore list={jobs} noun="jobs" />
+      {closing && <JobModal api={api} id={closing} onClose={() => setClosing(null)} onOpenEstimate={onOpenEstimate} startClosing />}
     </>
   );
 }
@@ -103,7 +106,7 @@ export function ComparisonView({ c, currency }: { c: Comparison; currency: strin
               <tr key={s.id} className="border-b border-line align-top dark:border-slate-700">
                 <th scope="row" className={head}>{s.name}{s.status && <span className="block text-xs text-muted">{stepWord(s.status)}</span>}</th>
                 <td className={cell}>{s.extra ? <span className="text-muted">not estimated</span> : <>{duration(s.estimated.setup + s.estimated.run)}<span className="block text-xs text-muted">{money(s.estimated.cost, currency)}</span></>}</td>
-                <td className={cell}>{s.actual ? <>{duration(s.actual.setup + s.actual.run)}<span className="block text-xs text-muted">{c.not_priced?.includes(s.name) ? "no rate" : money(s.actual.cost, currency)}</span>{over(s.estimated.cost, s.actual.cost)}</> : <span className="text-muted">{s.status === "skipped" ? "skipped" : "not logged"}</span>}</td>
+                <td className={cell}>{s.actual ? <>{duration(s.actual.setup + s.actual.run)}<span className="block text-xs text-muted">{c.not_priced?.includes(s.name) ? "no rate" : money(s.actual.cost, currency)}</span>{over(s.estimated.cost, s.actual.cost)}</> : <span className="text-muted">{c.not_priced?.includes(s.name) ? "not costed" : s.status === "skipped" ? "skipped" : "not logged"}</span>}</td>
                 <td className={cell}>{s.scrap > 0 ? amount(s.scrap) : ""}</td>
               </tr>
             ))}
@@ -125,23 +128,23 @@ export function ComparisonView({ c, currency }: { c: Comparison; currency: strin
   );
 }
 
-export function JobModal({ api, id, onClose, onOpenEstimate }: { api: EstimatesApi; id: string; onClose: () => void; onOpenEstimate: (id: string) => void }) {
+export function JobModal({ api, id, onClose, onOpenEstimate, startClosing = false }: { api: EstimatesApi; id: string; onClose: () => void; onOpenEstimate: (id: string) => void; startClosing?: boolean }) {
   const job = useQuery({ queryKey: ["estimate-job", api.slug, id], queryFn: () => api.getJob(id) });
   const j = job.data;
   return (
     <Modal open onClose={onClose} size="lg" title={j ? `${j.number} · ${j.part_name}` : "Job"} subtitle={j?.customer_name ?? undefined}>
       {job.isError && (isRecordGone(job.error) ? <RecordGone slug={api.slug} getToken={api.getToken} kind="estimates:job" id={id} noun="job" kept={!!j} /> : <QueryError what="this job" onRetry={() => void job.refetch()} />)}
       {job.isLoading && <p className="text-sm text-muted">Loading…</p>}
-      {j && <JobBody api={api} j={j} onClose={onClose} onOpenEstimate={onOpenEstimate} />}
+      {j && <JobBody startClosing={startClosing} api={api} j={j} onClose={onClose} onOpenEstimate={onOpenEstimate} />}
     </Modal>
   );
 }
 
-function JobBody({ api, j, onClose, onOpenEstimate }: { api: EstimatesApi; j: Job; onClose: () => void; onOpenEstimate: (id: string) => void }) {
+function JobBody({ api, j, onClose, onOpenEstimate, startClosing }: { api: EstimatesApi; j: Job; onClose: () => void; onOpenEstimate: (id: string) => void; startClosing: boolean }) {
   const qc = useQueryClient();
   const toast = useToast();
   const confirm = useConfirm();
-  const [closing, setClosing] = useState(false);
+  const [closing, setClosing] = useState(startClosing);
   const po = useFieldDraft(j.customer_po ?? "");
   const notes = useFieldDraft(j.notes ?? "");
   const refresh = () => { void qc.invalidateQueries({ queryKey: ["estimate-job", api.slug, j.id] }); void qc.invalidateQueries({ queryKey: ["estimate-jobs", api.slug] }); };
@@ -240,7 +243,7 @@ function PlanBesideRevision({ plan }: { plan: OwnPlan }) {
   return (
     <span data-testid="plan-differs" className="my-2 block space-y-2 text-amber-800 dark:text-amber-200">
       <span className="block">This estimate planned other steps than revision {plan.rev}. The job is made to revision {plan.rev}.</span>
-      <span className="grid gap-3 sm:grid-cols-2">{list("This estimate", plan.planned)}{list(`Revision ${plan.rev}`, plan.recipe)}</span>
+      <span className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list("This estimate", plan.planned)}{list(`Revision ${plan.rev}`, plan.recipe)}</span>
     </span>
   );
 }

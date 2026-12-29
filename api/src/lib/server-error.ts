@@ -13,8 +13,13 @@
 import { randomBytes } from "node:crypto";
 import type { Request, Response } from "express";
 import { isConnectionRefusal, isPoolAcquireTimeout } from "../db/connection-budget.js";
+import { RECORD_DELETE_KEPT, RECORD_DELETE_WORDS } from "../platform/record-access-sql.js";
 
 export function answerServerError(err: Error, req: Pick<Request, "method" | "originalUrl">, res: Response, production: boolean, log: (line: string, err?: unknown) => void = console.error): void {
+  if ((err as { code?: string }).code === RECORD_DELETE_KEPT) {
+    res.status(409).json({ error: { code: "record_kept", message: RECORD_DELETE_WORDS } });
+    return;
+  }
   const ref = randomBytes(4).toString("hex");
   if (isConnectionRefusal(err) || isPoolAcquireTimeout(err)) {
     log(`[cobblr-api] busy ref=${ref} ${req.method} ${req.originalUrl}: ${err.message}`);

@@ -21,6 +21,7 @@ export interface CoreCadenceEventsTable {
   /** The announcer's own reference to what caused the row (a scan inbox
    *  item: "core-scan:inbox:<id>"), so that thing's undo can void it. */
   source_ref: string | null;
+  delivery_id: Generated<string | null>;
   created_at: Generated<Date>;
 }
 

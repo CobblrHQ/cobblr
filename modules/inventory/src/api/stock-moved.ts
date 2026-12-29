@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // What follows every change to a part's count, whichever door made it.
 //
 // Five doors change a count: the row's stepper (/stock-adjust), a wire or
@@ -19,7 +20,7 @@
 // (lint:capabilities, row inventory:stock-moved, keeps these emits here.)
 
 import type { Kysely } from "kysely";
-import { platform } from "@cobblr/platform-contract";
+import { type EventDelivery } from "@cobblr/platform-contract";
 import type { InventoryDB } from "../db.js";
 import { recordConsumption, type ConsumptionEntry } from "./stock-ledger.js";
 import { isLowStock, modelIsLow, modelOfUnit, onHandCount, openUnitsFor } from "../on-hand.js";
@@ -43,7 +44,7 @@ export interface StockMove {
 
 /** Answers whether the part now stands at or below its minimum, so a surface
  *  that just took one off can offer the shopping list there and then. */
-export async function stockMoved(db: Kysely<InventoryDB>, orgId: string, m: StockMove): Promise<{ low: boolean }> {
+export async function stockMoved(db: Kysely<InventoryDB>, orgId: string, m: StockMove, saved?: StockNotifications): Promise<{ low: boolean }> {
   if (m.ledger !== false && m.delta !== 0) {
     // Best-effort: a ledger hiccup must never fail a change already made.
     try {
@@ -53,7 +54,21 @@ export async function stockMoved(db: Kysely<InventoryDB>, orgId: string, m: Stoc
     }
   }
 
-  await platform().events.emit("inventory.stock.changed", {
+  const notifications = saved ?? (db.isTransaction
+    ? await stageStockMoved(db, orgId, m)
+    : await db.transaction().execute(trx => stageStockMoved(trx, orgId, m)));
+  if (!db.isTransaction) await deliverKeptEvents(orgId, db, [`inventory:${m.partId}`]);
+  return { low: notifications.low };
+}
+
+export interface StockNotifications {
+  low: boolean;
+  events: Array<{ name: string; payload: Record<string, unknown>; delivery?: EventDelivery }>;
+}
+
+async function stockNotifications(db: Kysely<InventoryDB>, orgId: string, m: StockMove): Promise<StockNotifications> {
+  const events: StockNotifications["events"] = [];
+  events.push({ name: "inventory.stock.changed", payload: {
     orgId,
     partId: m.partId,
     delta: m.delta,
@@ -64,7 +79,7 @@ export async function stockMoved(db: Kysely<InventoryDB>, orgId: string, m: Stoc
     oldQty: m.newQty - m.delta,
     ...(m.minQty != null ? { minQty: m.minQty } : {}),
     reason: m.reason ?? undefined,
-  });
+  } });
 
   // On what is on hand, open units included (on-hand.ts): opening the last
   // skein takes the count to 0 and must not put yarn on the shopping list.
@@ -76,16 +91,22 @@ export async function stockMoved(db: Kysely<InventoryDB>, orgId: string, m: Stoc
   // Back above the minimum from at or below it: what said "running low" is no
   // longer true, so a line a wire put on a shopping list for it can go.
   if (m.delta > 0 && m.minQty != null && m.minQty > 0 && !low && isLowStock({ onHand: onHandCount(m.newQty - m.delta, []), minQty: m.minQty })) {
-    await platform().events.emit("inventory.stock.recovered", { orgId, partId: m.partId, newQty: m.newQty, minQty: m.minQty });
+    events.push({ name: "inventory.stock.recovered", payload: { orgId, partId: m.partId, newQty: m.newQty, minQty: m.minQty } });
   }
-  if (m.delta >= 0 || m.announceLow === false) return { low };
-  if (low) await platform().events.emit("inventory.stock.low", { orgId, partId: m.partId, newQty: m.newQty, minQty: m.minQty });
+  if (m.delta >= 0 || m.announceLow === false) return { low, events };
+  if (low) events.push({ name: "inventory.stock.low", payload: { orgId, partId: m.partId, newQty: m.newQty, minQty: m.minQty } });
   // Taken off an open unit: its model may now be down to its minimum with no
   // write of its own to notice.
   const model = await modelOfUnit(db, m.partId);
   if (model && model.minQty != null && model.minQty > 0) {
     const state = await modelIsLow(db, model);
-    if (state.low) await platform().events.emit("inventory.stock.low", { orgId, partId: model.id, newQty: state.onHand, minQty: model.minQty });
+    if (state.low) events.push({ name: "inventory.stock.low", payload: { orgId, partId: model.id, newQty: state.onHand, minQty: model.minQty } });
   }
-  return { low };
+  return { low, events };
+}
+
+export async function stageStockMoved(db: Kysely<InventoryDB>, orgId: string, m: StockMove): Promise<StockNotifications> {
+  const notifications = await stockNotifications(db, orgId, m);
+  for (const e of notifications.events) await keepEvent(db, `inventory:${m.partId}`, e.name, e.payload);
+  return notifications;
 }

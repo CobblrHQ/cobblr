@@ -152,7 +152,7 @@ export function CreateConnectionModal({
             <div className="grid grid-cols-2 gap-2">
               {([
                 { id: "cloud", title: "Cloud account", note: "Bambu login. Live status, temps, chamber light + pause/resume/stop. Add per-printer LAN later for full control & camera." },
-                { id: "lan", title: "LAN via edge bridge", note: "Developer Mode + your bridge. Full control: send, pause, cancel, jog, camera." },
+                { id: "lan", title: "LAN via edge bridge", note: "Use your configured bridge for supported file transfers, controls and camera." },
               ] as const).map((o) => (
                 <button key={o.id} type="button" onClick={() => setBambuWay(o.id)}
                   className={"text-left rounded border p-2 transition " + (bambuWay === o.id ? "border-cobble-500 bg-cobble-50/40 dark:bg-cobble-900/20" : "border-line dark:border-slate-600 hover:border-accent")}>
@@ -1403,7 +1403,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       void qc.invalidateQueries({ queryKey: ["digifab-jobs", slug] });
       return;
     }
-    if (await confirmDrop({ title: `Print "${item.name}" on ${d.name}?`, message: "Uploads the file and starts the print on this machine now.", confirmLabel: "Print here", destructive: true })) {
+    if (await confirmDrop({ title: `Print "${item.name}" on ${d.name}?`, message: "Uploads the file and starts the print on this machine now. A Bambu print with no sources chosen uses the external holder; a file with several filaments must be queued with a source for each first.", confirmLabel: "Print here", destructive: true })) {
       dropSend.mutate(item);
     }
   };
@@ -2018,7 +2018,7 @@ export function ControlsPanel({ slug, connId, deviceId, name, telemetry, lanActi
                     {cs.map((c) =>
                       c.input === "card-file" ? (!mayStart ? null :
                         <span key={c.id} className="inline-flex max-w-full flex-wrap items-center gap-1.5 text-xs">
-                          <span className="text-muted dark:text-slate-400">{c.label}</span>
+                          <span className="text-muted dark:text-slate-400">{c.label}. With no sources chosen, uses the external holder.</span>
                           <input value={cardFile} onChange={(e) => setCardFile(e.target.value)} placeholder="name.3mf" aria-label="File name on the printer's card" className="input !py-0.5 text-xs !w-40 max-w-full" />
                           <button type="button" onClick={doStartCard} disabled={startCard.isPending || !cardFile.trim() || (mayHoldAPart && !bedClearTicked)} className={btn}>Start</button>
                           {mayHoldAPart && (
@@ -2504,11 +2504,10 @@ function LanAccessPanel({ slug, connId, deviceId, lan }: { slug: string; connId:
   const MODES: { key: "cloud" | "prefer_lan" | "lan_only"; label: string; desc: string }[] = [
     { key: "cloud", label: "All cloud", desc: "Status, control & history via Bambu's cloud. Works anywhere; no bridge." },
     { key: "prefer_lan", label: "Prefer LAN", desc: "Status, control & file-push over your LAN/bridge; cloud fills in print-history names. Cloud is the fallback." },
-    { key: "lan_only", label: "LAN only", desc: "Everything local, cloud off: no internet needed, max privacy. You lose cloud-only print-history names/covers." },
   ];
   if (!lan?.applicable || !setsUp) return null;
   const field = "px-2 py-1 text-sm border border-line dark:border-slate-600 rounded bg-surface dark:bg-slate-900";
-  const modeLabel = MODES.find((m) => m.key === (lan.mode ?? "cloud"))?.label ?? "All cloud";
+  const modeLabel = lan.mode === "lan_only" ? "Local connection (saved setting)" : MODES.find((m) => m.key === (lan.mode ?? "cloud"))?.label ?? "All cloud";
 
   return (
     <>

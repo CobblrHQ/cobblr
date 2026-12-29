@@ -24,7 +24,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-public-surfaces",
-  version: "0.6.2",
+  version: "0.7.1",
   displayName: "Public Surfaces",
   description:
     "Share a list or a single thing through a private link, without anyone needing an account.",
@@ -41,10 +41,6 @@ export default defineModule({
 
   dependencies: [],
 
-  // AI-REACH: no kinds/actions by design. A public link exposes workspace data to
-  // people OUTSIDE it, so minting one is deliberately a human decision with the
-  // sharing consequences on screen, not something an agent proposes.
-
   provides: { entityKinds: [] },
 
   exposes: {
@@ -54,7 +50,39 @@ export default defineModule({
       "core-public-surfaces.surface.revoked",
       "core-public-surfaces.surface.viewed",
     ],
-    actions: [],
+    actions: [{
+      // UI-SCREEN: /configuration/sharing
+      id: "core-public-surfaces:review-fields",
+      label: "Review public page fields",
+      description: "List public pages, shared surfaces, the guest portal and calendar subscription, with field publication status. Use this before proposing publish-fields; it gives each target, page id, kind and field name. Reads settings only and never publishes.",
+      examples: ["which fields are not on my public pages?"],
+      icon: "globe", group: "share", scope: "workspace", changes: "workspace",
+      // ADMIN-ONLY: disclosure settings are workspace governance.
+      runBy: "admin", effect: "none", undoable: false,
+      invokeHandler: "core-public-surfaces.review-fields",
+      argsSchema: {},
+    }, {
+      // UI-SCREEN: /configuration/sharing
+      id: "core-public-surfaces:publish-fields",
+      label: "Publish fields on a public page",
+      description: "Publish selected fields for a public page, shared surface, guest portal or calendar feed. This exposes data to people outside the workspace and always needs the person's confirmation. Use fields * for all current fields of the named kind. New fields added later stay private. Visibility rules still apply.",
+      examples: ["publish Colour on the workshop page", "publish all current fields on this shared collection"],
+      icon: "globe",
+      group: "share",
+      scope: "workspace",
+      changes: "workspace",
+      // ADMIN-ONLY: widening public disclosure is workspace governance.
+      runBy: "admin",
+      effect: "writes",
+      undoable: false,
+      invokeHandler: "core-public-surfaces.publish-fields",
+      argsSchema: {
+        target: { label: "pages, surfaces, portal or calendar", type: "text", required: true },
+        page_id: { label: "Public page or surface id; use portal or calendar for workspace doors", type: "text", required: true },
+        kind: { label: "Collection kind", type: "text", required: true },
+        fields: { label: "Field names separated by commas, or * for all current fields", type: "text", required: true },
+      },
+    }],
   },
 
   subscribes: [],

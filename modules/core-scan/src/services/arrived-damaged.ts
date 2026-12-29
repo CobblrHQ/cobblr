@@ -52,6 +52,7 @@ export async function markArrivedDamaged(db: Kysely<CoreScanDB>, orgId: string, 
     return { ok: false, status: 409, ...((now && scanFilingRefusal(now)) ?? { code: "already_resolved", message: "This scan was already filed." }) };
   }
   await appendScanHistory(db, id, { action: "damaged", note: note ? `arrived damaged: ${note}` : "arrived damaged" });
+  // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
   void platform().events.emit("core-scan.scan.arrived-damaged", { orgId, itemId: id, record: damaged.record, note });
   return { ok: true, item: item as unknown as Record<string, unknown>, damaged };
 }

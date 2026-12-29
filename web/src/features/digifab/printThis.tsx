@@ -1,3 +1,4 @@
+import { JobFilamentSources } from "./FilamentSources";
 // Print this, in the page (Services §14.3): the door on a model file and on a
 // Make, and the one confirm card that is the only yes before a machine moves.
 //
@@ -131,6 +132,7 @@ function SinglePrintConfirmCard({ makeId, row }: { makeId: string; row: MakeStep
   const qc = useQueryClient();
   const toast = useToast();
   const [error, setError] = useState<string | null>(null);
+  const [sourcesReady, setSourcesReady] = useState(true);
   const d = row.data as { printer?: string | null; spool?: string | null; slot?: string | null; grams?: number | null; time_s?: number | null; preview_file_id?: string | null; confirm_hash?: string };
   const canStart = roleSatisfies(activeOrg?.role, ["owner", "admin"]);
   // A second press before the first answers is the same yes, not another one.
@@ -147,7 +149,7 @@ function SinglePrintConfirmCard({ makeId, row }: { makeId: string; row: MakeStep
     },
   });
   const press = () => {
-    if (pressed.current) return;
+    if (pressed.current || !sourcesReady) return;
     pressed.current = true;
     setError(null);
     start.mutate();
@@ -174,6 +176,7 @@ function SinglePrintConfirmCard({ makeId, row }: { makeId: string; row: MakeStep
           ))}
         </dl>
       </div>
+      {row.job_id && <JobFilamentSources slug={activeSlug} jobId={row.job_id} readOnly={!canStart} onReadyChange={setSourcesReady} />}
       <p className="text-sm font-medium text-content dark:text-mortar-100">This physically starts the print.</p>
       {error && (
         <p role="alert" className="text-sm text-red-700 dark:text-red-400">
@@ -181,7 +184,7 @@ function SinglePrintConfirmCard({ makeId, row }: { makeId: string; row: MakeStep
         </p>
       )}
       {canStart ? (
-        <button type="button" disabled={start.isPending} onClick={press} className="inline-flex items-center gap-1.5 rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white px-3 py-1.5 text-sm">
+        <button type="button" disabled={start.isPending || !sourcesReady} onClick={press} className="inline-flex items-center gap-1.5 rounded bg-cobble-600 hover:bg-cobble-700 disabled:opacity-50 text-white px-3 py-1.5 text-sm">
           <Printer size={14} /> {start.isPending ? "Starting…" : "Start the print"}
         </button>
       ) : (

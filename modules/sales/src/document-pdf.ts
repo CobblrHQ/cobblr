@@ -32,6 +32,7 @@ export function shopFormText(document: SalesDocument, payment: DocumentPayment, 
 }
 
 export async function documentPdf(document: SalesDocument, payment: DocumentPayment = { paid: false, paid_on: null }, shop: ShopForm | null = null): Promise<Uint8Array> {
+  await platform().recordAccess.assertPaperReadable({ document, payment, shop });
   const pdf = await PDFDocument.create();
   pdf.setTitle(`${document.kind === "quote" ? "Quote" : "Invoice"} ${document.number}`);
   const font = await pdf.embedFont(StandardFonts.Helvetica);

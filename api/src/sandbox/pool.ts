@@ -18,6 +18,7 @@
 //   - Hard pool cap: WORKER_POOL_MAX (default 64). Beyond cap,
 //     least-recently-used worker is evicted to make room.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Worker } from "node:worker_threads";
 import { dirname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -27,6 +28,7 @@ import { meta } from "../db/meta.js";
 import { getTenantPool } from "../db/tenant.js";
 import {
   commaListTables,
+  changesWhoIsAsking,
   containsMultipleStatements,
   forbiddenReadConstruct,
   unquoteIdent,
@@ -163,6 +165,10 @@ export interface InvocationContext {
    *  call doesn't outlive the wasm that started it. Attached per-
    *  invocation in runInvocation. */
   abortSignal?: AbortSignal;
+  /** Runs work as the request that started the invocation. A worker's message
+   *  arrives outside every request, where a read counts as the api's own and
+   *  sees records restricted from the person asking. */
+  inRequest?: <T>(fn: () => T) => T;
 }
 
 export interface InvocationResult {
@@ -358,7 +364,9 @@ async function spawnWorker(
         signalReady(pooled, new Uint8Array(0));
         return;
       }
-      void handleSyncKernelCall(pooled, ctx, m.op ?? 0, m.args);
+      const answer = () => void handleSyncKernelCall(pooled, ctx, m.op ?? 0, m.args);
+      if (ctx.inRequest) ctx.inRequest(answer);
+      else answer();
     }
   });
 
@@ -617,7 +625,7 @@ export async function invoke(ctx: InvocationContext, exportName: string): Promis
     // outbound HTTP so a fetch doesn't outlive the wasm that
     // started it.
     const abortController = new AbortController();
-    const ctxWithAbort: InvocationContext = { ...ctx, abortSignal: abortController.signal };
+    const ctxWithAbort: InvocationContext = { ...ctx, abortSignal: abortController.signal, inRequest: AsyncLocalStorage.snapshot() };
     inflightContext.set(invocationId, ctxWithAbort);
     const startMs = Date.now();
     pooled.invocationStartedAt = startMs;
@@ -763,6 +771,7 @@ async function handleKernelCall(
       const bareEvent = event.startsWith(modPrefix) ? event.slice(modPrefix.length) : event;
       const namespaced = `${ctx.moduleName}.${bareEvent}`;
       const safePayload = { ...payload, orgId: ctx.orgId, __from_sandbox: ctx.moduleName };
+      // event-loss-ok: This bridge accepts a module signal and commits no business write; the module owns any write and its replay policy.
       await platform().events.emit(namespaced, safePayload);
       return;
     }
@@ -978,6 +987,9 @@ async function runTenantQuery(
       error: "multi-statement SQL not allowed: split into separate TENANT_QUERY/TENANT_EXEC calls",
     };
   }
+
+  const asks = changesWhoIsAsking(stripped);
+  if (asks) return { rows: [], rowsAffected: 0, error: asks };
 
   // Lex-pass: find every bare-table identifier and confirm prefix.
   // Covers FROM/JOIN/INTO/UPDATE patterns. Also handles:

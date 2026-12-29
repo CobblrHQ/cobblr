@@ -1,3 +1,4 @@
+import { optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { registerUndoOrderWorkAction } from "./undo-order-work-action.js";
 import { registerLaunchOrderWorkAction } from "./launch-order-work-action.js";
 // builds action handlers. `builds.build-one` is the userInvokable + wire target
@@ -8,21 +9,24 @@ import { registerLaunchOrderWorkAction } from "./launch-order-work-action.js";
 // with the route). Reads inventory ONLY through the platform — no joins.
 
 import { startRefusal } from "../on-hold.js";
+import { refuseProductionStop } from "../production-stops.js";
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "../db.js";
-import { explodeLeafComponents, planBuild, planLines, withoutParts } from "../build-engine.js";
+import { explodeLeafComponents, planBuild, planLines, withoutCost, withoutParts } from "../build-engine.js";
 import { finishRunNow, openRun, reverseRun, reversalOf, reversedSoFar, finishReversalNow, runToReverse } from "../run-receipts.js";
 import { closeFilledWorkOrders, madeByWorkOrder } from "../work-orders.js";
 import { buildUndoStep } from "../build-undo.js";
 import { moveStock, outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
+import { mayStartWork } from "./stops.js";
 import { recipesInUse, refuseUnlessInUse } from "../revisions.js";
 import { releaseDue } from "../release-changes.js";
 
 let registered = false;
 
 interface BuildOneArgs {
+  planned_id?: string;
   build_id?: string;
   qty?: number;
   /** The run an Undo takes back (builds.reverse-one). */
@@ -39,6 +43,8 @@ export function registerBuildsActionHandlers(): void {
   platform().actions.registerRecordCheck("builds:build-one", ({ orgId, entity }) => startRefusal(orgId, entity.id));
   platform().actions.registerHandler("builds.build-one", async (ctx) => {
     const args = (ctx.args as BuildOneArgs | null) ?? {};
+    const planned = optionalUuid().safeParse(args.planned_id);
+    if (!planned.success) return { ok: false, error: "Choose the floor job for this material run." };
     // When fired by a wire (e.g. digifab.job.build_committed on send), the build
     // + qty ride on the event payload — same fallback as machines:record-usage.
     const ev = (ctx.event?.payload ?? {}) as { buildId?: string; qty?: number; outputOnGood?: boolean; measuredParts?: unknown };
@@ -63,6 +69,13 @@ export function registerBuildsActionHandlers(): void {
       .executeTakeFirst();
     if (!build) return { ok: false, skipped: "build not found" };
     if ((build.metadata as { assembly?: unknown } | null)?.assembly) return { ok: false, error: "Use this board revision’s assembly work order to record production." };
+    // A job a person stopped cannot be built from any door: the assistant, an automation, a wire (stops.ts).
+    try {
+      await mayStartWork(ctx.orgId, buildId, { db, what: "built it" });
+    } catch (e) {
+      if (isActionRefusal(e)) return { ok: false, error: e.message };
+      throw e;
+    }
     // A person starts work on the revision in use. A machine says what it made,
     // whatever was released since its file was cut: the run keeps that revision.
     if (ctx.event?.trigger_type !== "event") {
@@ -74,6 +87,7 @@ export function registerBuildsActionHandlers(): void {
     // Stocked sub-assemblies first, the rest exploded down to leaf parts; consume both.
     // A print's measured spool is charged by the print; its recipe line is not charged again (#8757).
     const measured = new Set(Array.isArray(ev.measuredParts) ? ev.measuredParts.filter((p): p is string => typeof p === "string") : []);
+    if (ctx.event?.trigger_type !== "event") await refuseProductionStop(ctx.orgId, [{ kind: "builds:build", id: buildId }]);
     const plan = withoutParts(await planBuild(ctx.orgId, buildId, qty), measured);
 
     const outputQty = (Number(build.output_qty) || 1) * qty;
@@ -84,7 +98,7 @@ export function registerBuildsActionHandlers(): void {
     try {
       runId = await openRun(db, ctx.orgId, buildId, {
         plan, userId: ctx.userId, at: ctx.event?.timestamp ?? new Date().toISOString(), viaWire: ctx.event?.trigger_type === "event",
-        inputLots: {}, outputSerial: null, outputPartId: build.output_part_id ?? null, outputQty, deferOutput, qty,
+        plannedId: planned.data ?? null, inputLots: {}, outputSerial: null, outputPartId: build.output_part_id ?? null, outputQty, deferOutput, qty,
       });
       done = await finishRunNow(db, ctx.orgId, runId);
     } catch (e) {
@@ -98,7 +112,7 @@ export function registerBuildsActionHandlers(): void {
       runId,
       buildId,
       qtyBuilt: qty,
-      consumed,
+      consumed: withoutCost(consumed),
       outputDeferred: deferOutput,
       ...(lines.length ? { summary: `Built ${qty} ${build.name}. ${lines.join("; ")}.` } : {}),
       ...(outputNotAdded ? { outputNotAdded, summary: `Built ${qty} ${build.name}, and what it made was not added to stock: ${outputNotAdded}` } : {}),
@@ -121,6 +135,7 @@ export function registerBuildsActionHandlers(): void {
     // verdict, its sweep): the credit is keyed to the job, and once applied
     // (or found applied) builds says so, which is what stamps the job.
     const jobId = typeof ev.jobId === "string" && ev.jobId ? ev.jobId : undefined;
+    // event-loss-ok: The pending-output sweep asks again until this acknowledgement arrives, and the build credit is deduplicated by job.
     const credited = async (made: number) => { if (jobId) await platform().events.emit("builds.output.credited", { orgId: ctx.orgId, jobId, buildId, made }); };
 
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
@@ -186,6 +201,7 @@ export function registerBuildsActionHandlers(): void {
     if (inserted.some((r) => r.kind === "good")) await closeFilledWorkOrders(db, ctx.orgId, buildId);
     // Only a row that went in speaks: a re-delivered verdict is silent.
     if (inserted.some((r) => r.kind === "scrap")) {
+      // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
       await platform().events.emit("builds.operation.scrapped", {
         orgId: ctx.orgId,
         buildId,
@@ -214,10 +230,10 @@ export function registerBuildsActionHandlers(): void {
       .leftJoin("builds_item_revisions as r", "r.id", "builds_builds.item_revision_id")
       .select(["builds_builds.id as id", "builds_builds.name as name", "builds_builds.metadata as metadata"])
       .where("builds_builds.output_part_id", "=", partId)
-      // A routing planned for one job is not the part's own recipe.
-      .where(sql<boolean>`builds_builds.metadata -> 'made_for' is null`)
       // Of a part under revision control, only the revision in use is made.
       .where((eb) => eb.or([eb("r.id", "is", null), eb("r.status", "=", "released")]))
+      // A routing planned for one job is not the part's own recipe.
+      .where(sql<boolean>`builds_builds.metadata -> 'made_for' is null`)
       .orderBy("builds_builds.updated_at", "desc")
       .execute();
     if (builds.length === 0) {
@@ -264,6 +280,7 @@ export function registerBuildsActionHandlers(): void {
     });
     if ("error" in planned) return { ok: false, code: "source_has_line_jobs", error: planned.error };
     const { open, plannedId } = planned;
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     if (!open) void platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId, buildId: build.id, sourceKind, sourceId });
     // Parts already counted may cover it: a work order for 3 when 5 spare were
     // made is done the moment it exists.

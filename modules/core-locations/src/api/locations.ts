@@ -293,6 +293,7 @@ locationsRouter.post(
       res.status(409).json({ error: { code: e.code, message: e.message, existing_id: e.existingId, details: { existing_id: e.existingId } } });
       return;
     }
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     void platform().events.emit("core-locations.location.created", {
       orgId: ctx.org.id,
       locationId: inserted.id,
@@ -426,6 +427,7 @@ locationsRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "location not found" } });
       return;
     }
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     void platform().events.emit("core-locations.location.updated", {
       orgId: ctx.org.id,
       locationId: id,
@@ -472,7 +474,11 @@ locationsRouter.delete(
       if (!(await requireCapability(req, res, "core-locations:delete-with-places-inside"))) return;
       gone = await deletePlace(ctx.org.id, id, sessionUser(req).id);
     }
-    if (gone === "places_inside" || gone === "things_inside" || gone === "held_inside") return;
+    if (gone === "held_inside") {
+      res.status(409).json({ error: { code: "held_inside", message: "This place cannot be deleted." } });
+      return;
+    }
+    if (gone === "places_inside" || gone === "things_inside") return;
     if (!gone) {
       res.status(404).json({ error: { code: "not_found", message: "location not found" } });
       return;

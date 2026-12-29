@@ -76,6 +76,57 @@ export interface VocabularyCapability extends Base {
 export const CAPABILITIES: Capability[] = [
   {
     kind: "owns",
+    id: "crypto:approved-only",
+    what: "md5, sha1, scrypt and bcrypt, which FIPS mode refuses or restricts, are reached through @cobblr/platform-contract/approved-crypto",
+    why: "a new hash written inline works everywhere until an instance turns FIPS mode on, and then fails as a 500 on the one path nobody walked",
+    owner: "packages/platform-contract/src/approved-crypto.ts",
+    scope: ["api/src/**/*.ts", "api/scripts/**/*.ts", "modules/*/src/**/*.ts", "packages/*/src/**/*.ts"],
+    detect: /^(?!\s*(\/\/|\*)).*(create(Hash|Hmac)\(\s*["'`](md5|sha-?1)["'`]|\bscrypt(Sync)?\s*\(|(from|import\()\s*["'`]bcrypt(js)?["'`])/i,
+    use: "identifierSha1 / deviceProtocolMd5 / hashPin / pinMatches from @cobblr/platform-contract/approved-crypto; passwords go through api/src/auth/password.ts",
+    except: {
+      "api/src/auth/password.ts": "the password seam: bcrypt outside FIPS mode, never reached inside it",
+      "modules/digifab/src/families/printers/bambu/a-print-in-the-same-filament-sends-no-purge-in-its-start-gcode.test.ts": "checks the printer file's own checksum independently",
+      "modules/digifab/src/families/printers/bambu/a-printer-with-the-switch-off-is-sent-its-file-untouched.test.ts": "builds a printer file with its checksum",
+      "packages/platform-contract/src/fips-mode-refuses-to-start-without-the-provider.test.ts": "asks a real FIPS process for md5 to see it refused",
+      "api/src/db/sealing.ts": "opens and writes the older scrypt-derived sealed format outside FIPS mode, and refuses it inside",
+    },
+  },
+  {
+    kind: "owns",
+    id: "crypto:sealed-bytes",
+    what: "a new column of sealed bytes is added to the reseal's list, or a key rotation leaves it behind",
+    why: "sealed text is found by its shape, sealed bytes are not: the Vault's documents were not re-encrypted by the rotation script and stopped opening after a key change",
+    owner: "api/src/db/reseal.ts",
+    scope: ["api/src/**/*.ts", "modules/*/src/**/*.ts"],
+    detect: /^(?!\s*(\/\/|\*)).*\bencryptBytes\b/,
+    use: "add the table and column to SEALED_BYTES_COLUMNS in api/src/db/reseal.ts, then name the file in this row's except",
+    except: {
+      "api/src/db/crypto.ts": "where it is defined",
+      "api/src/platform/vault.ts": "vault_files.ciphertext, listed in SEALED_BYTES_COLUMNS",
+    },
+  },
+  {
+    kind: "owns",
+    id: "digifab:device-notices-declare-observation",
+    what: "device notices declare their timing and safety at the sending door",
+    why: "a new sender must choose live or late instead of calling a discovery a new event",
+    owner: "modules/digifab/src/device-notice.ts",
+    scope: ["modules/digifab/src/**/*.ts"],
+    detect: /\.notifications\s*\.dispatch\s*\(/,
+    use: "sendDeviceNotice with timing from noticeTiming or ObservationWatch, and an explicit urgency",
+  },
+  {
+    kind: "owns",
+    id: "digifab:a-device-difference-has-observation-time",
+    what: "classifying a device difference as live or late belongs to noticeTiming",
+    why: "a first reading after a restart can describe a change made while the server was absent",
+    owner: "modules/digifab/src/notice-timing.ts",
+    scope: ["modules/digifab/src/**/*.ts"],
+    detect: /kind:\s*live\s*\?\s*["']live["']\s*:\s*["']late["']/,
+    use: "noticeTiming(live, lastKnownAt, observedAt); device notices carry NoticeTiming",
+  },
+  {
+    kind: "owns",
     id: "clipboard:one-copy-that-tells-the-truth",
     what: "putting text on the clipboard, and saying whether it got there, is copyText",
     why: "navigator.clipboard does not exist on a page opened over http, which is how a home server is opened: forty buttons called it themselves, many said Copied whatever happened, and a token shown once was lost (#10075)",
@@ -475,6 +526,7 @@ export const CAPABILITIES: Capability[] = [
     use: "totalOfLines(lines, currency) with linesTotalWords or linesTotalLabel, so a partial total says how many lines are unpriced",
     except: {
       "modules/sales/src/order-email.ts": "checks a parsed email's lines against its printed subtotal; every parsed line has a price, and a mismatch rejects the read",
+      "modules/sales/src/cutover.ts": "compares loaded orders with the file they came from: both sides leave an unpriced line out and round once at the end, where a per-line rounding would show a difference nobody made",
     },
   },
   {
@@ -775,6 +827,12 @@ export const CAPABILITIES: Capability[] = [
     detect: /core_placement_placements/,
     use: "platform().placement.place / remove / containerOf / contents, never the table",
     except: {
+      "api/src/platform/record-access-sql.ts":
+        "names the table's column in the row policy that hides where a kept record is; it reads and writes no placement",
+      "api/src/platform/a-kept-subject-never-changes-what-you-paid.test.ts":
+        "plants placement rows to prove that policy hides the kept one, on a database with no seam in front of it",
+      "api/src/platform/take-back-rules.ts":
+        "names the table to judge rows a take-back has already found by the record's id, under any kind: it reads, never writes or keys by a kind",
       "api/src/platform/placement-compare.ts":
         "the placement seam's atomic compare-and-write helper, called only after api/src/index.ts canonicalizes both refs",
       "api/src/platform/migrate-location-to-placement.ts":
@@ -1194,6 +1252,30 @@ export const CAPABILITIES: Capability[] = [
   },
   {
     kind: "owns",
+    id: "pdf:leaves-with-its-banner",
+    what: "a PDF drawn from records leaves through platform().recordAccess.pdfLeaves, which puts a sensitivity label's banner on every page and logs it",
+    why: "the insurance list and the production test certificate were each drawn and sent by their own module, so a labelled record left on paper with no banner and no line in the export log",
+    owner: "modules/core-record-access/src/stamp.ts",
+    scope: ["api/src/**/*.ts", "modules/*/src/**/*.ts"],
+    detect: /^(?!\s*(\/\/|\*)).*\bPDFDocument\.create\(/,
+    use: "platform().recordAccess.pdfLeaves(orgId, refs, pdf, { how }) where the bytes are sent or stored, then name the file here with where that is",
+    except: {
+      "modules/core-placement/src/api/insurance-list.ts": "leaves through pdfLeaves in its route, core-placement/src/api/index.ts",
+      "modules/digifab/src/families/production/production-reports.ts": "leaves through pdfLeaves in exportProductionReport",
+      "modules/digifab/src/large-format/document.ts": "leaves through pdfLeaves in createLargePrint",
+      "modules/sales/src/document-pdf.ts": "leaves through pdfLeaves in its download route and in document-send.ts",
+      "modules/labels/src/print/pdf.ts": "a sticker has no room for a strip: its caption opens with the label's name (sensitive-caption.ts), and the print is logged",
+      "modules/accounting/src/bank-files/check-pdf.ts": "a bank reads a check's face, so it carries no banner; printChecks logs a labelled payee's check",
+      "modules/accounting/src/statement-pdf.ts": "leaves through pdfLeaves in its route, accounting/src/api/open-items.ts",
+      "modules/builds/src/traveler.ts": "leaves through pdfLeaves in travelerLeaves, the one way it is sent or printed",
+      "modules/customer-material/src/packing-list.ts": "leaves through pdfLeaves in its route, customer-material/src/api/receipts.ts",
+      "modules/quality/src/certificate-pdf.ts": "leaves through pdfLeaves in its route, quality/src/api/certificates.ts; the copy filed with the order is stamped as Files serves it",
+      "modules/core-record-access/src/every-page-of-a-labelled-pdf-carries-its-banner.test.ts": "draws PDFs to stamp",
+      "modules/digifab/src/large-format/a-pdf-cannot-understate-its-printed-width.test.ts": "draws PDFs to measure",
+    },
+  },
+  {
+    kind: "owns",
     id: "csv:a-spreadsheet-cell",
     what:
       "writing a CSV cell or file (quoting, the formula guard, line ends, the byte order mark): csvCell / toCsv / " +
@@ -1208,6 +1290,7 @@ export const CAPABILITIES: Capability[] = [
     use: 'csvCell(value) / toCsv(header, rows) from "@cobblr/platform-contract/csv"',
     except: {
       "api/src/sandbox/module-role.ts": "quotes a Postgres identifier (a role name), not a spreadsheet cell",
+      "api/src/platform/record-access-sql.ts": "quotes a Postgres identifier (a table or column name), not a spreadsheet cell",
     },
   },
   {
@@ -2405,7 +2488,7 @@ export const CAPABILITIES: Capability[] = [
       "so a count typed down past the minimum never reached the running-low list or a draft order, and a recount left no statement line",
     owner: "modules/inventory/src/api/stock-moved.ts",
     scope: ["modules/inventory/src/**/*.ts"],
-    detect: /emit\(\s*["'`]inventory\.stock\.(changed|low)["'`]/,
+    detect: /(?:emit\(\s*|keepEvent\([^;]*?,\s*)["'`]inventory\.stock\.(changed|low)["'`]/,
     use: "await stockMoved(db, orgId, { partId, delta, newQty, minQty, reason, ledger }) from modules/inventory/src/api/stock-moved.ts.",
     except: {
       "modules/inventory/src/api/target-lines.ts": "a holding moved between places; the count did not change (delta 0), so there is nothing to ledger or check",

@@ -69,7 +69,7 @@ export function EstimatesUI({ orgSlug, getToken }: { orgSlug: string; getToken: 
         actions={tab.id !== "work-centres" || setsRates ? <button type="button" onClick={() => setCreating(true)} className={headerButton("primary")}><Plus size={14} /> {tab.make}</button> : undefined}
       />
       {tab.id === "estimates" && <EstimateList api={api} q={q} status={estimateStatus} onOpen={setEstimate} />}
-      {tab.id === "jobs" && <JobList api={api} q={q} status={jobStatus} onOpen={setJob} />}
+      {tab.id === "jobs" && <JobList api={api} q={q} status={jobStatus} onOpen={setJob} onOpenEstimate={setEstimate} />}
       {tab.id === "work-centres" && <WorkCentreList api={api} q={q} onOpen={setCentre} />}
 
       {creating && tab.id === "estimates" && <NewEstimate api={api} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setEstimate(id); }} />}
@@ -93,7 +93,7 @@ function EstimateList({ api, q, status, onOpen }: { api: EstimatesApi; q: string
         {list.items.map((e) => (
           <li key={e.id}>
             <button type="button" onClick={() => onOpen(e.id)} className="flex min-h-[56px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-subtle dark:hover:bg-slate-800">
-              <span className="min-w-0 flex-1">
+              <span className="min-w-0 flex-1 max-sm:basis-full">
                 <span data-testid="estimate-name" className="block text-sm font-medium text-content [overflow-wrap:anywhere] dark:text-mortar-100">{e.number}{e.version > 1 ? ` v${e.version}` : ""} · {e.part_name}</span>
                 <span className="block truncate text-xs text-muted">{e.customer_name ?? "No customer yet"}{e.missing > 0 ? " · not finished" : ""}</span>
               </span>

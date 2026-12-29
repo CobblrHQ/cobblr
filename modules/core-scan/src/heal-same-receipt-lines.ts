@@ -18,7 +18,7 @@ import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { fieldProvenanceOf } from "@cobblr/platform-contract/acquisition-source";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { KEEP_SEPARATE_KEY } from "@cobblr/platform-contract/scan-triage";
 import type { CoreScanDB } from "./db.js";
 import { traitsHaveUnique, type CombineCandidate } from "./services/combine-merge.js";
@@ -96,6 +96,7 @@ export async function healSameReceiptLinesIn(orgId: string, db: Kysely<CoreScanD
     }
     const inOrder = [...group].sort((a, b) => orderOnReceipt(a) - orderOnReceipt(b));
     await combineInboxRows(db, inOrder, inOrder[0]!.id, { lineFigures: true });
+    await explainRepair(orgId, "core-scan:item", inOrder[0]!.id, "Repeated receipt lines described the same counted item, so they were combined; individually tracked items were kept separate.", null, { receipt_lines_combined: inOrder.length });
     combined++;
   }
   if (combined > 0) console.log(`[core-scan] org ${orgId}: ${combined} repeated receipt line(s) now one row`);

@@ -11,7 +11,12 @@ import { currentActor } from "../lib/request-context.js";
 // cross-module migration the substrate doc forbids.
 
 import { sql, type Kysely } from "kysely";
+import { isAPersonsOwnAnswer, NEEDS_A_PERSON } from "@cobblr/platform-contract/person-door";
+import { forgetPerRequest } from "../lib/request-context.js";
+import { privateListIds } from "./record-access.js";
 import { platform } from "@cobblr/platform-contract";
+import { explain } from "./explain.js";
+import { currentChainId, runChain } from "../lib/request-context.js";
 import { meta } from "../db/meta.js";
 import { getTenantDb } from "../db/tenant.js";
 import { existingTables } from "./existing-tables.js";
@@ -92,6 +97,7 @@ async function validate(orgId: string, moduleName: string, from: string, to: str
   if (a.module_name !== moduleName) {
     throw new MoveError(`"${from}" does not belong to ${moduleName}.`, "wrong_module");
   }
+  return { source: a, target: b };
 }
 
 /** Which of the moved records' custom-field values would lose their label.
@@ -144,7 +150,9 @@ async function rewrite(
   fromKind: string,
   toKind: string,
   ids: string[],
+  orgId: string,
 ): Promise<number> {
+  if (fromKind === toKind || ids.length === 0) return 0;
   if (ref.stableKind) return 0;
   const [fromModule, fromType] = fromKind.split(":");
   const [toModule, toType] = toKind.split(":");
@@ -155,11 +163,25 @@ async function rewrite(
   // as text and let Postgres cast once rather than guessing per table.
   const idList = sql.join(ids.map((i) => sql`${i}`));
 
+  const scope = ref.db === "meta" ? sql`and org_id = ${orgId}` : sql``;
+  if (ref.table === "tidy_suppressions") {
+    await sql`
+      insert into tidy_suppressions (org_id, kind, record_kind, record_id, until_at)
+      select org_id, kind, ${toKind}, record_id, until_at from tidy_suppressions
+      where org_id = ${orgId} and record_kind = ${fromKind} and record_id in (${idList})
+      on conflict (org_id, kind, record_kind, record_id) do update
+      set until_at = case when tidy_suppressions.until_at is null or excluded.until_at is null
+        then null else greatest(tidy_suppressions.until_at, excluded.until_at) end
+    `.execute(db);
+    const removed = await sql`delete from tidy_suppressions
+      where org_id = ${orgId} and record_kind = ${fromKind} and record_id in (${idList})`.execute(db);
+    return Number(removed.numAffectedRows ?? 0);
+  }
   const res = ref.splitKind
     ? await sql`
         update ${t}
            set ${kindCol} = ${toType}, ${sql.ref(ref.moduleCol!)} = ${toModule}
-         where ${idCol}::text in (${idList})
+         where ${idCol}::text in (${idList}) ${scope}
            and ${kindCol} = ${fromType}
            and ${sql.ref(ref.moduleCol!)} = ${fromModule}
       `.execute(db)
@@ -167,13 +189,13 @@ async function rewrite(
       ? await sql`
           update ${t}
              set ${kindCol} = ${toType}, ${sql.ref(ref.moduleCol)} = ${toModule}
-           where ${idCol}::text in (${idList})
+           where ${idCol}::text in (${idList}) ${scope}
              and ${kindCol} = ${fromType}
         `.execute(db)
       : await sql`
           update ${t}
              set ${kindCol} = ${toKind}
-           where ${idCol}::text in (${idList})
+           where ${idCol}::text in (${idList}) ${scope}
              and ${kindCol} = ${fromKind}
         `.execute(db);
   return Number(res.numAffectedRows ?? 0);
@@ -230,7 +252,11 @@ export async function moveRecords(
   to: string,
   opts: { carryFields?: string[]; intentId?: string } = {},
 ): Promise<MoveResult> {
-  await validate(orgId, moduleName, from, to);
+  const { source } = await validate(orgId, moduleName, from, to);
+  if (source && !opts.intentId && (await privateListIds(orgId)).has(source.id) && !(await isAPersonsOwnAnswer({}))) {
+    throw new MoveError(NEEDS_A_PERSON, "needs_a_person");
+  }
+  forgetPerRequest((key) => key.startsWith("record-access:hidden:"));
   const mover = movers.get(moduleName);
   if (!mover) throw new MoveError(`${moduleName} does not support moving records.`, "no_mover");
   if (ids.length === 0) return { moved: [], fieldsCarried: [], satellitesRewritten: 0 };
@@ -238,7 +264,7 @@ export async function moveRecords(
     opts.intentId ??
     (await meta
       .insertInto("record_move_intents")
-      .values({ org_id: orgId, module_name: moduleName, ids, from_instance: from, to_instance: to, carry_fields: opts.carryFields ?? [] })
+      .values({ org_id: orgId, module_name: moduleName, ids, from_instance: from, to_instance: to, carry_fields: opts.carryFields ?? [], chain_id: currentChainId() })
       .returning("id")
       .executeTakeFirstOrThrow()).id;
   const forgetIntent = () => meta.deleteFrom("record_move_intents").where("id", "=", intentId).execute();
@@ -277,7 +303,7 @@ export async function moveRecords(
     const present = await existingTables(t, [...new Set(tenantRefs.map((r) => r.table))]);
     for (const ref of tenantRefs) {
       if (!present.has(ref.table)) continue; // module not enabled here
-      rewritten += await rewrite(t, ref, fromKind, toKind, moved);
+      rewritten += await rewrite(t, ref, fromKind, toKind, moved, orgId);
     }
   }).catch(async (err) => {
     await forgetIntent().catch(() => {});
@@ -298,7 +324,7 @@ export async function moveRecords(
     const presentMeta = await existingTables(m, [...new Set(metaRefs.map((r) => r.table))]);
     for (const ref of metaRefs) {
       if (!presentMeta.has(ref.table)) continue;
-      rewritten += await rewrite(m, ref, fromKind, toKind, moved);
+      rewritten += await rewrite(m, ref, fromKind, toKind, moved, orgId);
     }
     if (opts.carryFields?.length) {
       const defs = await trx
@@ -336,6 +362,8 @@ export async function moveRecords(
     const [module, entityType] = toKind.split(":");
     await activity.log({ orgId, action: "moved", ref: { module: module!, entityType: entityType!, entityId: id }, diff: { from, to } });
   }
+  const [module, entityType] = (await platform().entities.baseKindOf(orgId, toKind).catch(() => toKind)).split(":") as [string, string];
+  for (const entityId of moved) await explain({ orgId, ref: { module, entityType, entityId }, said: "The record’s move between collections was completed.", because: { rule: "A saved move keeps the record’s identity and rewrites its links to its new collection.", saw: { before: { instance: from }, after: { instance: to } }, subject: `collection-move:${intentId}`, about: ["instance"] } });
   return { moved, fieldsCarried: carried, satellitesRewritten: rewritten };
 }
 
@@ -374,7 +402,7 @@ export async function recoverMoves(orgId: string, now = new Date()): Promise<{ f
   for (const intent of stale) {
     const at = await instancesHolding(orgId, intent.module_name, intent.ids).catch(() => null);
     if (at && "instance" in at && at.instance === intent.to_instance) {
-      await moveRecords(orgId, intent.module_name, intent.ids, intent.from_instance, intent.to_instance, { carryFields: intent.carry_fields, intentId: intent.id });
+      await runChain(() => moveRecords(orgId, intent.module_name, intent.ids, intent.from_instance, intent.to_instance, { carryFields: intent.carry_fields, intentId: intent.id }), intent.chain_id ?? undefined);
       finished++;
     } else {
       await meta.deleteFrom("record_move_intents").where("id", "=", intent.id).execute();
@@ -385,6 +413,7 @@ export async function recoverMoves(orgId: string, now = new Date()): Promise<{ f
 }
 
 export function registerMoveRecovery(): void {
+  // SAYS-WHY: moveRecords records the completed move through explain; expired unfinished intents change no record.
   platform().sweeps.register({
     name: "platform.move-recovery",
     everyMs: 10 * 60_000,
@@ -431,4 +460,15 @@ export async function instancesHolding(
     return { error: `those records are in more than one list (${found.join(", ")}) - move one list at a time` };
   }
   return { instance: found[0]! };
+}
+
+/** Repair only the omitted meta references; never move a record during a heal. */
+export async function healMovedRecordReferences(orgId: string, fromKind: string, toKind: string, id: string): Promise<number> {
+  let changed = 0;
+  await meta.transaction().execute(async (trx) => {
+    for (const ref of SATELLITE_TABLES.filter((r) => r.kindCol === "record_kind" && r.db === "meta")) {
+      changed += await rewrite(trx as unknown as Kysely<never>, ref, fromKind, toKind, [id], orgId);
+    }
+  });
+  return changed;
 }

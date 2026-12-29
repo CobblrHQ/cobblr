@@ -23,6 +23,7 @@ export function registerExpiryCalendarSource(): void {
     );
     const [entityModule, entityType] = EXPIRY_KIND.split(":");
     return rows.map<CalendarEvent>((r) => ({
+        publication: r.publication ?? { kind: EXPIRY_KIND, field: "expires_on" },
       id: `expiry:${r.id}:${r.value}`,
       title: `${r.name} expires`,
       date: r.value.slice(0, 10),
@@ -33,5 +34,5 @@ export function registerExpiryCalendarSource(): void {
       entityType: entityType!,
       entityId: r.id,
     }));
-  }, { module: "lists" });
+  }, { module: "lists", publication: { kind: EXPIRY_KIND, fields: ["expires_on"] } });
 }

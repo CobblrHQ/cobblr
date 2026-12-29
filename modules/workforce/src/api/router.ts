@@ -131,14 +131,14 @@ router.get("/today", asyncHandler(async (req, res) => {
   res.json(await whoIsIn(tenantDb(req), tenantContext(req).org.id, { person_id: typeof req.query.person_id === "string" && uuid.safeParse(req.query.person_id).success ? req.query.person_id : null }));
 }));
 // AI-ACTION: workforce:identify
-router.post("/identify", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:identify"); if (!gate) return; const { db, orgId } = gate; send(res, await identify(db, orgId, body(req))); }));
+router.post("/identify", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:identify"); if (!gate) return; const { db, orgId } = gate; send(res, await identify(db, orgId, body(req), sessionUser(req)?.id ?? null)); }));
 // AI-ACTION: workforce:check-skill
 // UI-REACH: builds asks it when an operation is started
 router.post("/check-skill", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:check-skill"); if (!gate) return; const { db, orgId } = gate; send(res, await checkSkill(db, orgId, body(req))); }));
 // AI-ACTION: workforce:clock-in
 router.post("/clock-in", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:clock-in"); if (!gate) return; const { db, actor, orgId } = gate; send(res, await clockIn(db, orgId, body(req), actor)); }));
 // AI-ACTION: workforce:clock-out
-router.post("/clock-out", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:clock-out"); if (!gate) return; const { db, orgId } = gate; send(res, await clockOut(db, orgId, body(req))); }));
+router.post("/clock-out", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:clock-out"); if (!gate) return; const { db, orgId } = gate; send(res, await clockOut(db, orgId, body(req), actorOf(req))); }));
 // AI-ACTION: workforce:correct-clock
 router.patch("/clock-entries/:id", asyncHandler(async (req, res) => { const gate = await gated(req, res, "workforce:correct-clock"); if (!gate) return; const { db, actor, orgId } = gate; send(res, await correctClock(db, orgId, { ...body(req), entry_id: req.params.id }, actor)); }));
 

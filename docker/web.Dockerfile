@@ -41,8 +41,10 @@ COPY modules/assets/package.json ./modules/assets/
 COPY modules/records/package.json ./modules/records/
 COPY modules/lists/package.json ./modules/lists/
 COPY modules/builds/package.json ./modules/builds/
+COPY modules/customer-material/package.json ./modules/customer-material/
 COPY modules/sales/package.json ./modules/sales/
 COPY modules/estimates/package.json ./modules/estimates/
+COPY modules/accounting/package.json ./modules/accounting/
 COPY modules/tracking/package.json ./modules/tracking/
 COPY modules/workforce/package.json ./modules/workforce/
 COPY modules/core-file-preview/package.json ./modules/core-file-preview/
@@ -69,8 +71,10 @@ COPY modules/assets ./modules/assets
 COPY modules/records ./modules/records
 COPY modules/lists ./modules/lists
 COPY modules/builds ./modules/builds
+COPY modules/customer-material ./modules/customer-material
 COPY modules/sales ./modules/sales
 COPY modules/estimates ./modules/estimates
+COPY modules/accounting ./modules/accounting
 COPY modules/tracking ./modules/tracking
 COPY modules/workforce ./modules/workforce
 COPY modules/core-file-preview ./modules/core-file-preview

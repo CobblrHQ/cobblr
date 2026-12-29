@@ -7,6 +7,7 @@ import type { Kysely } from "kysely";
 import type { CoreTagsDB } from "./db.js";
 
 export function registerDeletedTagsHeal(): void {
+  // SAYS-WHY: Migrates already deleted snapshots; no live tag or new deletion decision is changed.
   registerHealPass({ name: "core-tags.deleted-records", since: "2026-10-04T02:41:07Z", shim: "modules/core-tags/src/heal-deleted-records.ts", module: "core-tags", visit: async ({ orgId, db, since }) => {
     const own = db as Kysely<CoreTagsDB>;
     const rows = await own.selectFrom("core_tags_deleted").selectAll().where("deleted_at", "<", since).execute();

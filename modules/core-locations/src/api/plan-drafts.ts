@@ -446,6 +446,7 @@ async function applyDraftHeld(orgId: string, id: string, userId: string | null, 
     .set({ applied_at: new Date(), applied: JSON.stringify(result) as never, updated_at: new Date() } as never)
     .where("id", "=", draft.id)
     .execute();
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   void platform().events.emit("core-locations.location.updated", { orgId, locationId: room.id });
   return result;
   };
@@ -572,6 +573,7 @@ async function undoApplyHeld(
     ref: { module: "core-locations", entityType: "location", entityId: applied.room.id },
     diff: { layout: applied.draft.name, things, places, deleted, left_where_they_are: leftWhereTheyAre },
   });
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   void platform().events.emit("core-locations.location.updated", { orgId, locationId: applied.room.id });
   const note =
     `Put back ${plural(things, "thing", "things")}` +

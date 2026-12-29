@@ -131,6 +131,7 @@ export function registerDiscussionActionHandlers(): void {
     if (!updated) return { ok: false, error: "nothing has been said about this yet" };
 
     if (resolved) {
+      // event-loss-ok: Resolving stores the conversation state and sends no reply; this optional resolution notice may be missed.
       await platform().events.emit("core-discussion.conversation.resolved", {
         orgId: ctx.orgId,
         conversation_id: updated.id,

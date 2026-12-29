@@ -20,6 +20,7 @@ import { z } from "zod";
 import { meta } from "../db/meta.js";
 import { requireAuth, requirePlatformAdmin } from "../auth/middleware.js";
 import { makeIpLimiter, overLimit, rateLimited } from "../platform/ip-limiter.js";
+import { finishConsent, startConsent } from "../platform/consent-binding.js";
 import { linkOrigin } from "../platform/link-origin.js";
 import { createAccount } from "../platform/accounts.js";
 import {
@@ -87,7 +88,7 @@ oidcAuthRouter.get("/oidc/:slug/start", async (req, res) => {
 oidcAuthRouter.get("/oidc/callback", async (req, res) => {
   try {
     const back = (q: Record<string, string>) => `${origin(req)}/sign-in/oidc?${new URLSearchParams(q).toString()}`;
-    const out = await finishLogin(new URL(req.originalUrl, "http://callback.invalid"));
+    const out = await finishLogin(new URL(req.originalUrl, "http://callback.invalid"), (bound) => finishConsent(req, res, "oidc", bound));
     if (out.kind === "refused") return void res.redirect(302, back({ error: out.refusal.code, message: out.refusal.message }));
     if (out.kind === "linked") return void res.redirect(302, `${origin(req)}/me/identity?linked=${encodeURIComponent(out.provider.slug)}`);
     let userId: string;
@@ -178,7 +179,7 @@ oidcMeRouter.post("/me/oidc/:slug/link", requireAuth, async (req, res, next) => 
     if (unproven) return void res.status(unproven.status).json({ error: { code: unproven.code, message: unproven.message } });
     const p = await provider(String(req.params.slug));
     if (!p) return void res.status(404).json({ error: { code: "not_found", message: "That way of signing in is not set up here." } });
-    res.json({ url: await startLogin(p, "link", req.session!.id, redirectUri(req)) });
+    res.json({ url: await startLogin(p, "link", req.session!.id, redirectUri(req), startConsent(req, res, "oidc")) });
   } catch (err) {
     next(err);
   }

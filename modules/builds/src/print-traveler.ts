@@ -4,7 +4,7 @@ import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "./db.js";
 import { readJob } from "./jobs.js";
-import { travelerPdf } from "./traveler.js";
+import { travelerLeaves } from "./traveler.js";
 
 // core-print's queue, known by name and never imported (labels prints the same way).
 const DISPATCH_QUEUE = "core-print.dispatch";
@@ -20,7 +20,7 @@ export async function printTraveler(db: Kysely<BuildsDB>, orgId: string, userId:
     args: { printer: o.printer?.trim() ?? "" },
   }).catch(() => null)) as { ok?: boolean; error?: string; data?: { printer?: string; name?: string; ready?: boolean } } | null;
   if (!answer?.ok || !answer.data?.printer) throw new ActionRefusal(answer?.error ?? "No printer is set up here. Download the traveler and print it from this device, or connect a printer.");
-  const pdf = await travelerPdf(job, o);
+  const pdf = await travelerLeaves(orgId, job, o, "Print");
   const print_job = await platform().queue.enqueue({
     orgId, queue: DISPATCH_QUEUE,
     payload: { printerId: answer.data.printer, documentBase64: Buffer.from(pdf).toString("base64"), filename: `traveler-${job.job_no}.pdf`, contentType: "application/pdf", jobName: `Traveler ${job.job_no}` },

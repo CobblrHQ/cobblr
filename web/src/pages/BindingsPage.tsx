@@ -1,3 +1,4 @@
+import { WireDeliveryFailures } from "../components/WireDeliveryFailures";
 // /bindings — manage wires (the user-configurable layer connecting entity kinds
 // to actions). The create flow is the no-code WireComposer; below it, the
 // existing wires + recent firings.
@@ -82,7 +83,7 @@ export function BindingsPage() {
           them 2,200 px under a finger (#7788). */}
       {asking ? <div className="text-xs text-faint">loading…</div> : <>
       <div>
-        <div className="flex items-center gap-3 mb-2">
+        <div className="flex flex-wrap items-center gap-3 mb-2">
           <div className="text-[10px] uppercase tracking-widest text-accent">existing wires</div>
           <div className="flex items-center gap-0.5 text-[10px] font-mono">
             {(["list", "graph"] as const).map((v) => (
@@ -91,7 +92,7 @@ export function BindingsPage() {
                 type="button"
                 onClick={() => setView(v)}
                 className={
-                  "px-1.5 py-0.5 rounded transition " +
+                  "min-h-11 min-w-11 px-3 py-2 rounded transition " +
                   (view === v
                     ? "bg-cobble-100 text-accent dark:bg-cobble-700 dark:text-mortar-100"
                     : "text-faint hover:text-accent")
@@ -183,6 +184,7 @@ export function BindingsPage() {
         </ul>
       </div>
 
+      <WireDeliveryFailures slug={slug} />
       <WireFiringsPanel slug={slug} />
       </>}
 
@@ -222,8 +224,8 @@ function WireFiringsPanel({ slug }: { slug: string }) {
   });
   const items = log.data?.items ?? [];
   return (
-    <div>
-      <div className="flex items-center gap-3 mb-2">
+    <section aria-label="Recent wire activity" className="min-w-0 [overflow-wrap:anywhere]">
+      <div className="flex flex-wrap items-center gap-3 mb-2">
         <div className="text-[10px] uppercase tracking-widest text-accent">recent wire activity</div>
         <div className="flex items-center gap-1 text-[10px] font-mono">
           {(["all", "failed"] as const).map((f) => (
@@ -232,7 +234,7 @@ function WireFiringsPanel({ slug }: { slug: string }) {
               type="button"
               onClick={() => setFilter(f)}
               className={
-                "px-1.5 py-0.5 rounded transition " +
+                "min-h-11 min-w-11 px-3 py-2 rounded transition " +
                 (filter === f
                   ? "bg-cobble-100 text-accent dark:bg-cobble-700 dark:text-mortar-100"
                   : "text-faint hover:text-accent")
@@ -287,7 +289,7 @@ function WireFiringsPanel({ slug }: { slug: string }) {
           );
         })}
       </ul>
-    </div>
+    </section>
   );
 }
 

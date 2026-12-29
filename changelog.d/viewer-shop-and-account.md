@@ -3,6 +3,7 @@ type: feature
 scope: permissions
 date: 2026-12-26
 docs_target: docs/user-guide/people.md#Shop viewers
+docs_published: 2026-12-29
 ---
 Shop viewers can sign out, switch workspaces and read enabled shop pages and wall apps.
 

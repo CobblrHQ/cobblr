@@ -26,6 +26,8 @@ export async function documentForSend(db: Kysely<SalesDB>, orgId: string, userId
   const customer = order.customer_id ? await db.selectFrom("sales_customers").select("email").where("id", "=", order.customer_id).where("instance", "=", order.instance).executeTakeFirst() : null;
   if (!customer?.email) throw new DocumentSendRefusal(400, "no_email", "The linked customer has no email address.");
   if (customer.email !== parsed.data.to) throw new DocumentSendRefusal(409, "recipient_changed", "The customer's email changed. Check the recipient again before sending.");
+  // Said here too, so the confirm card is never drawn for a send that would be refused.
+  if ((await platform().recordAccess.heldInside(orgId, [order.id])).size) throw new DocumentSendRefusal(409, "kept_inside", "This order is restricted or carries a sensitivity label that keeps it in this workspace, so its documents cannot be emailed.");
   return { order, doc, to: customer.email, userId };
 }
 export async function sendDocument(db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string, input: unknown, instance?: string) {
@@ -35,7 +37,7 @@ export async function sendDocument(db: Kysely<SalesDB>, orgId: string, userId: s
   const result = await platform().outboundEmail.send(orgId, {
     to, subject, text: documentText(doc.snapshot, payment), sentBy: sender, category: "sales_document",
     source: { kind: "sales:order", id: order.id },
-    attachments: [{ filename: `${doc.kind}-${doc.id}.pdf`, contentType: "application/pdf", content: await documentPdf(doc.snapshot, payment, await shopForm(orgId, doc.kind, () => addedLines(orgId, order.instance, order.metadata, { userId: sender, role: "owner" }))) }],
+    attachments: [{ filename: `${doc.kind}-${doc.id}.pdf`, contentType: "application/pdf", content: await platform().recordAccess.pdfLeaves(orgId, [{ kind: "sales:order", id: order.id }], await documentPdf(doc.snapshot, payment, await shopForm(orgId, doc.kind, () => addedLines(orgId, order.instance, order.metadata, { userId: sender, role: "owner" }))), { how: "Email", detail: `${doc.kind} ${doc.number} to ${to}` }) }],
   });
   if (result.logId) await orderHappened(db, orgId, order.id, { kind: "email", by_user: sender, detail: { document: doc.kind, number: doc.number, to, subject, log_id: result.logId, status: result.ok ? result.status : "failed" } });
   if (!result.ok) throw new DocumentSendRefusal(result.reason === "rate_limited" ? 429 : 409, result.reason, result.message);

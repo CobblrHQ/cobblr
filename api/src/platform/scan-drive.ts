@@ -68,6 +68,7 @@ export async function routeScanToDrive(opts: {
   if (tok) {
     const r = await resolveQrToken(tok);
     if (r.ok && r.org_id === opts.orgId) {
+      // event-loss-ok: This is a live scan gesture; replaying it later could light or drive a screen for a selection the person has already left.
       if (r.entity_kind && r.entity_id) await emit("core-scan.label.scanned", { orgId: opts.orgId, entityKind: r.entity_kind, entityId: r.entity_id });
       // Print mode: a QR label already points at a real, labelable entity — so
       // scanning one under `print` reprints/accumulates its label rather than

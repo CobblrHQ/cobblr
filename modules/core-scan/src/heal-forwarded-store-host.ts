@@ -32,7 +32,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreScanDB } from "./db.js";
 import { mergeMeta } from "./services/metadata.js";
 import { storeHostForReceipt } from "./services/store-product.js";
@@ -70,7 +70,8 @@ export async function healForwardedStoreHostIn(
       if (!hostOf.has(batch)) hostOf.set(batch, await storeHostForReceipt(orgId, r.source_file_id ?? null, r.origin_from ?? null));
       const host = hostOf.get(batch);
       if (!host) continue;
-      await db.updateTable("core_scan_inbox_items").set({ suggested_metadata: mergeMeta({ store_host: host }) as never }).where("id", "=", r.id).execute();
+      const repairWrite1 = await db.updateTable("core_scan_inbox_items").set({ suggested_metadata: mergeMeta({ store_host: host }) as never }).where("id", "=", r.id).execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "The forwarded receipt identifies its shop; restored that shop to the receipt and its lines.", r, { suggested_metadata: mergeMeta({ store_host: host }) as never }, repairWrite1);
       const outcome = await storeProductPass({
         db,
         ...(refreshPicture ? { refreshPicture } : {}),
@@ -84,7 +85,8 @@ export async function healForwardedStoreHostIn(
           if (r.suggested_candidates) {
             const partMeta = JSON.parse(String((values as { suggested_metadata?: unknown }).suggested_metadata ?? "{}")) as Record<string, unknown>;
             const carried = partCandidates(r.suggested_candidates, (r.suggested_metadata ?? {}) as Record<string, unknown>, { n: Number((values as { quantity?: unknown }).quantity ?? 1), meta: partMeta });
-            await db.updateTable("core_scan_inbox_items").set({ suggested_candidates: JSON.stringify(carried) as never }).where("id", "=", part.id).execute();
+            const repairWrite2 = await db.updateTable("core_scan_inbox_items").set({ suggested_candidates: JSON.stringify(carried) as never }).where("id", "=", part.id).execute();
+    await explainRepair(orgId, "core-scan:item", part.id, "The forwarded receipt identifies its shop; restored that shop to the receipt and its lines.", part, { suggested_candidates: JSON.stringify(carried) as never }, repairWrite2);
           }
           return part;
         },

@@ -78,6 +78,7 @@ export function gramsByTool(raw: unknown): number[] | null {
 }
 
 type MaterialJob = {
+  filament_source_spools?: import("@cobblr/platform-contract/filament-sources").FilamentSourceSpool[] | null;
   id: string; file_ref: string; material_part_id: string | null; material_grams: string | null;
   material_grams_by_tool: unknown; linked_machine_id: string | null;
   connection_id: string | null; target_device: string | null;
@@ -99,6 +100,21 @@ async function physicsOf(orgId: string, partId: string): Promise<SpoolPhysics> {
 export async function planFirmwareMaterial(db: Kysely<DigifabDB>, orgId: string, job: MaterialJob): Promise<MaterialPlan | null> {
   const lengths = storedExtrusion(job.firmware_extruded_mm);
   if (!lengths) return null;
+  if (job.filament_source_spools?.length) {
+    if (lengths.length === 1 && job.filament_source_spools.length > 1) return null;
+    const draws: Draw[] = [];
+    for (const source of job.filament_source_spools) {
+      const mm = lengths.length === 1 && job.filament_source_spools.length === 1 ? lengths[0] ?? 0 : lengths[source.filament] ?? 0;
+      if (!source.part_id || mm <= 0) continue;
+      const physics = await physicsOf(orgId, source.part_id);
+      const grams = gramsOfLength(mm, physics.density, physics.diameter);
+      if (!grams) return null;
+      const previous = draws.find(draw => draw.part_id === source.part_id && draw.slot === source.slot);
+      if (previous) { previous.grams += grams; previous.used_mm = (previous.used_mm ?? 0) + mm; }
+      else draws.push({ part_id: source.part_id, slot: source.slot, grams, used_mm: mm });
+    }
+    return { draws, unfed: [] };
+  }
   const byTool = gramsByTool(job.material_grams_by_tool);
   const physics = new Map<string, SpoolPhysics>();
   const need = job.material_part_id ? [job.material_part_id] : (await (async () => { const m = await machineOfJob(db, job); return m ? (await loadedOn(orgId, m)).map((l) => l.partId) : []; })());
@@ -117,11 +133,25 @@ export async function planCompletedMaterial(db: Kysely<DigifabDB>, orgId: string
   const measured = await planFirmwareMaterial(db, orgId, job);
   if (measured) return measured;
   const total = job.material_grams != null ? Number(job.material_grams) : null;
+  if (job.filament_source_spools?.length) return planChosenSourceDraw(job.filament_source_spools, gramsByTool(job.material_grams_by_tool), total);
   if (job.material_part_id) return { draws: total && total > 0 ? [{ part_id: job.material_part_id, grams: total, slot: null }] : [], unfed: [] };
   const byTool = gramsByTool(job.material_grams_by_tool);
   if (!byTool && !(total && total > 0)) return { draws: [], unfed: [] };
   const machineId = await machineOfJob(db, job);
   return machineId ? planDraw(await loadedOn(orgId, machineId), byTool, total) : { draws: [], unfed: [] };
+}
+
+export function planChosenSourceDraw(sources: NonNullable<MaterialJob["filament_source_spools"]>, byTool: readonly number[] | null, total: number | null): MaterialPlan {
+  const plan: MaterialPlan = { draws: [], unfed: [] };
+  for (const source of sources) {
+    const grams = byTool?.[source.filament] ?? (sources.length === 1 ? total ?? 0 : 0);
+    if (grams <= 0) continue;
+    if (!source.part_id) { plan.unfed.push({ slot: source.slot ?? `filament-${source.filament}`, grams }); continue; }
+    const previous = plan.draws.find(draw => draw.part_id === source.part_id && draw.slot === source.slot);
+    if (previous) previous.grams += grams;
+    else plan.draws.push({ part_id: source.part_id, slot: source.slot, grams });
+  }
+  return plan;
 }
 
 export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, job: { id: string }): Promise<void> {
@@ -142,6 +172,7 @@ export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, 
       }
       const event = { name: "digifab.print.consumed", payload: { jobId: job.id, slot: next.slot }, actor: { user_id: null, display_name: null, auth_method: "system" as const }, timestamp: new Date().toISOString(), trigger_type: "event" as const };
       const byGrams = async () => normaliseActionResult(await stockWrite({
+        why: "The print’s measured extrusion or recorded file consumption is drawn once from its linked spool; the source receipt prevents a second draw.",
         orgId, userId: null, entity: { kind: THING_KIND, id: next.part_id },
         args: { partId: next.part_id, delta: -next.grams, unit: "g", reason: `Print: ${row.file_ref}` },
         key: { once: true, sourceKind: "digifab:job", sourceId: job.id },
@@ -173,6 +204,7 @@ export async function drawForCompletedJob(db: Kysely<DigifabDB>, orgId: string, 
 // PERMANENT RECONCILE: completion commits pending material with the job;
 // each visit delivers unacknowledged stock operations after crashes or outages.
 export function registerMaterialRecovery(): void {
+  // SAYS-WHY: drawForCompletedJob uses keyed stockWrite after releasing tenant transactions; material markers acknowledge those existing stock receipts.
   platform().sweeps.register(narrowSweep({
     name: "digifab.material-recovery", module: "digifab", everyMs: 30_000, firstAfterMs: 10_000,
     visit: async ({ orgId, db: raw }) => {

@@ -93,8 +93,10 @@ export function kyselyDanglingPlacesStore(orgId: string, db: Kysely<unknown>, si
 
 /** Call from boot. A registered pass: the kernel's walk and budget. */
 export function registerDanglingPlacesHeal(): void {
+  // SAYS-WHY: history-writes.ts and placement.remove retain the deleted-place rule on the existing removal line.
   registerHealPass({
     name: "placement.heal-dangling-places",
+    why: "The named place was deleted, so its surviving contents must be taken out.",
     since: "2026-09-30T13:29:02Z",
     shim: "api/src/platform/heal-dangling-places.ts",
     visit: async ({ orgId, db, since }) => {
@@ -112,8 +114,10 @@ export function registerDanglingPlacesHeal(): void {
  *  record kept before the delete holds where each one was.
  *  BORN WITH: nothing (a workspace with no deleted place has nothing here). */
 export function registerFinishPlaceDeletes(): void {
+  // SAYS-WHY: history-writes.ts and placement.remove retain the deleted-place rule on the existing removal line.
   platform().sweeps.register({
     name: "placement.finish-place-deletes",
+    why: "The named place was deleted, so its surviving contents must be taken out.",
     everyMs: 30 * 60_000,
     // Only a workspace that deleted a place lately can hold a delete that died
     // halfway; the rest cost no connection. A week covers a box that was down.

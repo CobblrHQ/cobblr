@@ -315,7 +315,7 @@ export function WhatToDoPanel({
       // visible card is what Enter selects. Rank order is preserved within
       // each section.
       base = base
-        .map((b) => ({ b, r: rankMatch(q, b.manifest.name, `${b.blurb ?? ""} ${b.manifest.description ?? ""}`) }))
+        .map((b) => ({ b, r: rankMatch(q.length > 3 ? q.replace(/s$/, "") : q, b.manifest.name, `${b.blurb ?? ""} ${b.manifest.description ?? ""} ${(b.manifest.provides_instances ?? []).flatMap(i => [...(i.scan_keywords ?? []), ...(i.field_defs ?? []).flatMap(f => f.choices ?? [])]).join(" ")}`) }))
         .filter((x) => x.r > 0)
         .sort((a, b) => b.r - a.r)
         .map((x) => x.b);

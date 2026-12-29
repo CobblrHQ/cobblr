@@ -217,6 +217,7 @@ export interface SalesParcelView {
 export interface SalesOrderDetail extends SalesOrder {
   items: SalesOrderItem[];
   parcels?: SalesParcelView[];
+  return_invoice_choices?: Array<{ return_id: string; message: string; candidates: Array<{ index: number; description: string; price: number | null }> }>;
   returns?: SalesReturnView[];
   payments?: SalesPaymentView[];
   money?: OrderMoneyView;
@@ -496,6 +497,9 @@ export class SalesApi {
   }
   undoPayment(orderId: string, paymentId: string) {
     return this.req<{ ok: true }>("DELETE", `/orders/${orderId}/payments/${paymentId}`);
+  }
+  chooseReturnInvoiceLine(orderId: string, returnId: string, index: number) {
+    return this.req<{ ok: true }>("POST", `/orders/${orderId}/returns/${returnId}/invoice-line`, { invoice_line_index: index });
   }
   undoReturn(orderId: string, returnId: string) {
     return this.req<{ ok: true }>("DELETE", `/orders/${orderId}/returns/${returnId}`);

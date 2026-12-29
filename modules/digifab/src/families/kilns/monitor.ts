@@ -6,9 +6,11 @@ import { buildDriverById } from "../../jobs-core.js";
 import { finishFiring } from "./store.js";
 import { TelemetrySchema } from "./model.js";
 export function registerKilnMonitor() {
+ // SAYS-WHY: finishes the firing a person already ended, with the outcome and glazes they entered (finish_intent).
  platform().sweeps.register(narrowSweep({ name: "digifab.kiln-finish", module: "digifab", everyMs: 30_000,
   visit: async ({ orgId, db }) => { await recoverKilnFinishes(db as Kysely<DigifabDB>, orgId); },
  }, async ({ db }) => !!await (db as Kysely<DigifabDB>).selectFrom("digifab_firings").select("id").where("ended_at", "is", null).where("finish_intent", "is not", null).limit(1).executeTakeFirst()));
+ // SAYS-WHY: Caches the active firing's measured peak and elapsed time; no control or rule is executed here.
  platform().sweeps.register(narrowSweep({ name: "digifab.kiln-monitor", module: "digifab", everyMs: 15000, firstAfterMs: 10000,
   visit: async ({ orgId, db }) => {
    const tenant = db as Kysely<DigifabDB>;

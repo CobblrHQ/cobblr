@@ -104,6 +104,11 @@ registerDetailPanel(
 );
 
 registerDetailPanel(
+  "core-record-access:access",
+  lazy(() => import("../features/core-record-access/panel").then((m) => ({ default: m.RecordAccessPanel }))),
+);
+
+registerDetailPanel(
   "core-files:files",
   lazy(() => import("../features/core-files/panel").then((m) => ({ default: m.FilesPanel }))),
 );

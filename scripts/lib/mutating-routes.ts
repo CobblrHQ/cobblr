@@ -62,6 +62,14 @@ function walk(dir: string, acc: string[] = []): string[] {
 }
 export { walk as walkTs };
 
+/** The lines above a route, back to the route before it: a neighbour's comment
+ *  names the neighbour. */
+function annotationsAbove(lines: string[], at: number, lookback: number): string {
+  let start = Math.max(0, at - lookback);
+  for (let i = at - 1; i >= start; i--) if (/^\s*\w*[rR]outer\.(?:get|post|put|patch|delete)\(/.test(lines[i]!)) start = i + 1;
+  return lines.slice(start, at).join("\n");
+}
+
 /** `x.post("/p", …)` / `x.patch(\n "/p"` on a variable named *Router. */
 function* routesIn(file: string, lookback: number): Generator<{ line: number; varName: string; verb: WriteVerb; path: string; above: string }> {
   const lines = readOnce(file).split("\n");
@@ -78,7 +86,7 @@ function* routesIn(file: string, lookback: number): Generator<{ line: number; va
       varName: varName!,
       verb: verb!.toUpperCase() as WriteVerb,
       path,
-      above: lines.slice(Math.max(0, i - lookback), i).join("\n"),
+      above: annotationsAbove(lines, i, lookback),
     };
   }
 }

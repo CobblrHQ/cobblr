@@ -18,6 +18,8 @@ export function viewAsRoute(method: string, path: string, mode: string = "read")
   if (clean === "/me" || clean.startsWith("/me/")) {
     return read && VIEW_AS_ACCOUNT_READS.some((route) => route === clean) ? "person" : "refuse";
   }
+  // The public add-on list: nobody's data, and the dashboard reads it. A named source is fetched, so it stays out.
+  if (read && clean === "/registry/index" && !path.includes("?")) return "person";
   if (clean === "/orgs") return read ? "orgs" : "refuse";
   if (!/^\/orgs\/[^/]+(\/|$)/.test(clean)) return "refuse";
   const query = new URLSearchParams(path.split("?")[1] ?? "");

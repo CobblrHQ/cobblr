@@ -238,6 +238,7 @@ export async function loanCalendarEvents(orgId: string, fromISO: string, toISO: 
     due.map(async (l) => {
       const [entityModule, entityType] = l.kind.split(":");
       return {
+        publication: { kind: "platform:loan-calendar", field: "due_back" },
         id: `loans:${l.id}:${l.loan.due_back}`,
         title: `${l.title} due back from ${l.loan.holder}`,
         date: l.loan.due_back!,
@@ -256,5 +257,5 @@ export async function loanCalendarEvents(orgId: string, fromISO: string, toISO: 
 }
 
 export function registerLoanCalendar(): void {
-  registerSource("loans", loanCalendarEvents, { module: PLATFORM_OWNER });
+  registerSource("loans", loanCalendarEvents, { module: PLATFORM_OWNER, publication: { kind: "platform:loan-calendar", fields: ["due_back"] } });
 }

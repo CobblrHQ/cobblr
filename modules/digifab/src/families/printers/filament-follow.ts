@@ -1,10 +1,11 @@
+import { sendDeviceNotice } from "../../device-notice.js";
+import { noticeTiming } from "../../notice-timing.js";
 // The printer keeps its own Loaded filament (#9953).
 //
 // A printer's report says what is in each tray. When a tray CHANGES, the
 // spool Cobblr has placed on the printer follows it: an empty tray sends its
-// spool home; a new type and colour finds the spool that matches it (one
-// candidate: it is loaded; several: the owner is asked, newest opened first;
-// none: the owner is told to add it). The first reading of a slot is only
+// spool home; a changed setting opens a question with recent candidates. A
+// colour or material setting never identifies a physical spool by itself. The first reading of a slot is only
 // remembered, so switching this on never moves anything by itself. A reading
 // that differs waits in tray-settle.ts until it has stood still; what gets
 // here is a change that lasted.
@@ -18,8 +19,9 @@ import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { readTrays, nearColor, type TrayReading } from "./bambu/tray-reading.js";
 import { loadedOn, MACHINE_KIND } from "./loaded-spools.js";
-import { answerHolds, askAbout, claimUnsent, closeOpen, isAmsSlot, lastLoadedHere, lastLoadedSlots, releaseAnswer, standingAnswers, type OpenQuestion } from "./slot-questions.js";
+import { answerHolds, askAbout, claimUnsent, closeOpen, isAmsSlot, lastLoadedHere, lastLoadedSlots, openFor, releaseAnswer, standingAnswers, QUESTION_CLAIM_MS, type OpenQuestion } from "./slot-questions.js";
 import { noteReadings, sameReading, settledReadings, type Settled } from "./tray-settle.js";
+import { noteTrays } from "./tray-story.js";
 import { purgeOnLoad } from "./purge-prime.js";
 import { loadedSpoolsForMachine } from "./api/printing-profiles.js";
 
@@ -76,9 +78,11 @@ export interface FollowPorts {
   unload(partId: string): Promise<void>;
   load(partId: string, slot: string): Promise<void>;
   candidates(type: string, color: string | null): Promise<Candidate[]>;
-  ask(q: Question): Promise<void>;
+  ask(q: Question): Promise<void | Pick<OpenQuestion, "askedAt" | "chainId" | "cardId">>;
   /** The answers a person gave that still stand, by slot. */
   standing?(): Promise<Map<string, { partId: string; material: string | null }>>;
+  /** Why a changed setting keeps the recorded spool instead of asking again. */
+  kept?(slot: string, why: "answer" | "match"): void;
   /** The slot read empty or changed material: its answer binds no more. */
   release?(slot: string): Promise<void>;
   /** The slot's question is moot: it read empty, or one spool fits. */
@@ -91,7 +95,7 @@ export type Move =
   | { kind: "remembered"; slot: string }
   | { kind: "unloaded"; slot: string; partId: string }
   | { kind: "loaded"; slot: string; partId: string }
-  | { kind: "asked"; slot: string; candidates: number };
+  | { kind: "asked"; slot: string; candidates: number; alreadyAsked?: boolean; cardChain?: string };
 
 /** Does a loaded spool (or a candidate) agree with what the tray says? */
 export function agrees(spool: { material: string | null; color: string | null }, tray: { type: string | null; color: string | null }): boolean {
@@ -163,10 +167,10 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
     // In the tray, not yet defined on the printer: a spool is loaded and nothing says which. Not an empty slot.
     if (!r.type && r.present === true) {
       const said = standing.get(r.slot);
-      if (said && answerHolds({ ...said, material: null }, here?.partId, "-")) continue;
+      if (said && answerHolds({ ...said, material: null }, here?.partId, "-")) { ports.kept?.(r.slot, "answer"); continue; }
       const all = await ports.candidates("", null);
-      await ports.ask({ slot: r.slot, type: "", color: null, why: "tray", candidates: rankRecent(all, thisMachine), colorMatched: false, undefinedTray: true });
-      moves.push({ kind: "asked", slot: r.slot, candidates: all.length });
+      const question = await ports.ask({ slot: r.slot, type: "", color: null, why: "tray", candidates: rankRecent(all, thisMachine), colorMatched: false, undefinedTray: true });
+      moves.push({ kind: "asked", slot: r.slot, candidates: all.length, ...(question && question.askedAt ? { alreadyAsked: true } : {}), ...(question && question.chainId ? { cardChain: question.chainId } : {}) });
       continue;
     }
     if (!r.type) {
@@ -182,10 +186,10 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
     const ext = r.source === "ext";
     const said = standing.get(r.slot);
     if (said) {
-      if (!ext && answerHolds(said, here?.partId, r.type)) continue;
+      if (!ext && answerHolds(said, here?.partId, r.type)) { ports.kept?.(r.slot, "answer"); continue; }
       await ports.release?.(r.slot);
     }
-    if (here && agrees(here, r)) { await ports.closeQuestion?.(r.slot, "matched"); continue; }
+    if (here && agrees(here, r)) { await ports.closeQuestion?.(r.slot, "matched"); ports.kept?.(r.slot, "match"); continue; }
     // What was in the slot is not what the tray says now. Colour, material and name are never an identity (two
     // spools can look the same), so nothing is taken off, loaded or purged on a guess: the person is asked, and the
     // spool they chose stays until they answer. (An identity the printer reads from the spool itself, matched to one
@@ -193,8 +197,8 @@ export async function followTrays(readings: readonly TrayReading[], ports: Follo
     const all = await ports.candidates(r.type, r.color);
     const found = rankCandidates({ type: r.type, color: r.color }, all, thisMachine);
     const offered = rankForQuestion({ type: r.type, color: r.color }, all, thisMachine, r.source.startsWith("ams") ? r.slot : null);
-    await ports.ask({ slot: r.slot, type: r.type, color: r.color, why: "tray", candidates: offered, colorMatched: found.length > 0 });
-    moves.push({ kind: "asked", slot: r.slot, candidates: offered.length });
+    const question = await ports.ask({ slot: r.slot, type: r.type, color: r.color, why: "tray", candidates: offered, colorMatched: found.length > 0 });
+    moves.push({ kind: "asked", slot: r.slot, candidates: offered.length, ...(question && question.askedAt ? { alreadyAsked: true } : {}), ...(question && question.chainId ? { cardChain: question.chainId } : {}) });
   }
   await ports.remember([...readings]);
   return moves;
@@ -258,7 +262,7 @@ export async function placeOn(orgId: string, list: Candidate[]): Promise<Candida
 
 const VIA = "followed the printer's own reading";
 
-export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, machineId: string, quiet: ReadonlySet<string> = new Set()): FollowPorts {
+export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string, serial: string, machineId: string, quiet: ReadonlySet<string> = new Set(), chainId?: string): FollowPorts {
   return {
     async previous() {
       const rows = await db.selectFrom("digifab_tray_readings").select(["slot", "tray_type", "tray_color", "present"]).where("connection_id", "=", connId).where("serial", "=", serial).execute();
@@ -266,10 +270,10 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
     },
     async remember(readings) {
       for (const r of readings) {
-        await db.insertInto("digifab_tray_readings").values({ connection_id: connId, serial, slot: r.slot, tray_type: r.type, tray_color: r.color, present: r.present ?? null })
+        await db.insertInto("digifab_tray_readings").values({ connection_id: connId, serial, slot: r.slot, source: r.source, tray_type: r.type, tray_color: r.color, present: r.present ?? null })
           .onConflict((oc) => oc.columns(["connection_id", "serial", "slot"]).doUpdateSet({
-            tray_type: r.type, tray_color: r.color, present: r.present ?? null,
-            pending_type: null, pending_color: null, pending_present: null, pending_since: null, pending_live: null,
+            source: r.source, tray_type: r.type, tray_color: r.color, present: r.present ?? null,
+            pending_type: null, pending_color: null, pending_present: null, pending_since: null, pending_chain_id: null, pending_live: null,
             held_type: r.type ? null : sql<string | null>`coalesce(digifab_tray_readings.tray_type, digifab_tray_readings.held_type)`,
             held_color: r.type ? null : sql<string | null>`case when digifab_tray_readings.tray_type is not null then digifab_tray_readings.tray_color else digifab_tray_readings.held_color end`,
             changed_at: sql<Date>`case when digifab_tray_readings.tray_type is not distinct from ${r.type} and digifab_tray_readings.tray_color is not distinct from ${r.color} and digifab_tray_readings.present is not distinct from ${r.present ?? null} then digifab_tray_readings.changed_at else now() end`,
@@ -295,7 +299,7 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
     async candidates() {
       return placeOn(orgId, await spoolCandidates(orgId));
     },
-    ask: async (q) => { await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color }, quiet.has(q.slot)); },
+    ask: (q) => askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color }, quiet.has(q.slot), chainId),
     standing: () => standingAnswers(db, machineId),
     release: (slot) => releaseAnswer(db, machineId, slot),
     closeQuestion: (slot, how) => closeOpen(db, machineId, slot, how),
@@ -341,24 +345,27 @@ async function offeredFor(db: Kysely<DigifabDB>, orgId: string, machineId: strin
 
 /** Tell the people who hear about this kind, once per question: one card for however many slots wait. It opens the
  *  page that asks, which goes on to the next slot. Its one button is "Not now"; answering anywhere closes every copy. */
-async function sendCard(orgId: string, asked: Array<{ questionId: string; machineId: string; q: Question }>): Promise<void> {
+async function sendCard(orgId: string, asked: Array<{ questionId: string; machineId: string; q: Question }>, cardId: string): Promise<{ recorded: number; unconfirmed: number }> {
   const first = asked[0];
-  if (!first) return;
+  if (!first) return { recorded: 0, unconfirmed: 0 };
   const names = new Map<string, string>();
   for (const { machineId } of asked) if (!names.has(machineId)) names.set(machineId, (await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null))?.title || "A printer");
   const { machineId, q } = first;
   const words = asked.length === 1
     ? questionWords({ printer: names.get(machineId)!, slot: q.slot, type: q.type, color: q.color, colorMatched: q.colorMatched, candidates: q.candidates.length, why: q.why })
     : manyWords(asked.map((a) => ({ printer: names.get(a.machineId)!, slot: a.q.slot, type: a.q.type, color: a.q.color })));
-  const members = await platform().notifications.audienceFor(orgId, "digifab.filament.choose").catch(() => [] as string[]);
+  let members: string[];
+  try { members = await platform().notifications.audienceFor(orgId, "digifab.filament.choose"); }
+  catch { return { recorded: 0, unconfirmed: 1 }; }
   const more = asked.slice(1).map((a) => a.questionId).join(",");
-  await Promise.all(members.map((userId) => platform().notifications.dispatch({
+  const results = await Promise.all(members.map((userId) => sendDeviceNotice({ timing: noticeTiming(true, null, new Date()), urgency: "ordinary",
     orgId, userId, eventType: "digifab.filament.choose", message: words.message, card: { heading: words.heading, body: words.body },
     module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
-    idempotencyKey: `slot-question:${first.questionId}:${userId}`,
+    idempotencyKey: `slot-question:${cardId}:${userId}`,
     link_url: slotQuestionPath(machineId, q.slot),
     actions: [{ id: "not-now", label: "Not now", action: SKIP_ACTION, args: { question_id: first.questionId, machine_id: machineId, slot: q.slot, ...(more ? { more } : {}) }, style: "secondary" as const }],
-  }).catch(() => {})));
+  }).then((result) => ({ recorded: result.notificationId ? 1 : 0, unconfirmed: 0 })).catch(() => ({ recorded: 0, unconfirmed: 1 }))));
+  return results.reduce((sum, result) => ({ recorded: sum.recorded + result.recorded, unconfirmed: sum.unconfirmed + result.unconfirmed }), { recorded: 0, unconfirmed: 0 });
 }
 
 /** Several slots in one message. */
@@ -375,21 +382,73 @@ export const SKIP_ACTION = "digifab:leave-slot-question";
 /** Send what the workspace's slots are waiting to ask, as one card. True while more is still gathering. */
 export async function sendWaitingQuestions(db: Kysely<DigifabDB>, orgId: string, now: Date = new Date()): Promise<{ sent: number; waits: boolean }> {
   const { questions, waits } = await claimUnsent(db, now);
-  const asked: Array<{ questionId: string; machineId: string; q: Question }> = [];
-  for (const d of questions) {
-    const { offered, colorMatched } = await offeredFor(db, orgId, d.machineId, d.type ? { type: d.type, color: d.color } : null, d.slot);
-    asked.push({ questionId: d.id, machineId: d.machineId, q: { slot: d.slot, type: d.type ?? "", color: d.color, why: "tray", candidates: offered, colorMatched, undefinedTray: !d.type } });
+  const groups = new Map<string, OpenQuestion[]>();
+  for (const question of questions) {
+    const key = question.cardId ?? "new";
+    groups.set(key, [...(groups.get(key) ?? []), question]);
   }
-  await sendCard(orgId, asked);
-  return { sent: questions.length, waits };
+  let sent = 0, unconfirmed = false;
+  for (const group of groups.values()) {
+    const asked: Array<{ questionId: string; machineId: string; q: Question }> = [];
+    for (const d of group) {
+      const { offered, colorMatched } = await offeredFor(db, orgId, d.machineId, d.type ? { type: d.type, color: d.color } : null, d.slot);
+      asked.push({ questionId: d.id, machineId: d.machineId, q: { slot: d.slot, type: d.type ?? "", color: d.color, why: "tray", candidates: offered, colorMatched, undefinedTray: !d.type } });
+    }
+    const first = group[0]!;
+    const cardId = first.cardId ?? first.id;
+    const chainId = first.chainId ?? first.id;
+    await db.updateTable("digifab_slot_questions").set({ card_id: cardId, chain_id: chainId }).where("id", "in", group.map((q) => q.id)).execute();
+    await platform().activity.chain(() => platform().activity.decision("Settled slot questions waited for one card and now reach the saved audience and delivery policy.", async () => {
+      const delivery = await sendCard(orgId, asked, cardId);
+      const retry = delivery.unconfirmed > 0;
+      unconfirmed ||= retry;
+      if (!retry) sent += group.length;
+      await db.updateTable("digifab_slot_questions").set({ asking_at: null, asked_at: retry ? null : now }).where("id", "in", group.map((q) => q.id)).execute();
+      const [module, entityType] = MACHINE_KIND.split(":") as [string, string];
+      for (const question of group) await platform().activity.explain({
+        orgId, ref: { module, entityType, entityId: question.machineId },
+        said: `Slot ${question.slot}'s question joined one card with ${group.length} slot question(s).`,
+        because: { rule: "Questions that come together wait for one card, rather than one message per slot.", fromChain: question.chainId ?? undefined,
+          ledTo: [delivery.recorded ? `Recorded the gathered card for ${delivery.recorded} people; each message keeps its channel outcome.${retry ? " Some results could not be confirmed; the same card will be retried." : ""}` : retry ? "The message result could not be confirmed. The same card will be retried without duplicating an existing message." : "No message was recorded: no chosen recipient accepted the card."], leftAlone: delivery.recorded === 0 && !retry, subject: `slot-card:${question.id}` },
+      });
+    }, orgId), chainId);
+  }
+  return { sent, waits: waits || unconfirmed };
 }
 
 /** A print whose file named another filament: asked at once (the print is the
  *  reason, not a tray that might still be changing), still one question per slot. */
 export async function askNow(db: Kysely<DigifabDB>, orgId: string, machineId: string, q: Question): Promise<void> {
-  const open = await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color });
-  const claimed = await db.updateTable("digifab_slot_questions").set({ asked_at: new Date() }).where("id", "=", open.id).where("asked_at", "is", null).returning("id").executeTakeFirst();
-  if (claimed) await sendCard(orgId, [{ questionId: open.id, machineId, q }]);
+  const origin = platform().activity.context().chainId;
+  const previous = await openFor(db, machineId, q.slot);
+  const chainId = previous?.chainId ?? origin ?? undefined;
+  const open = await askAbout(db, machineId, q.slot, { type: q.type || null, color: q.color }, false, chainId);
+  const now = new Date();
+  const claimed = await db.updateTable("digifab_slot_questions").set({ asking_at: now }).where("id", "=", open.id).where("asked_at", "is", null)
+    .where(({ or, eb }) => or([eb("asking_at", "is", null), eb("asking_at", "<", new Date(now.getTime() - QUESTION_CLAIM_MS))])).returning("id").executeTakeFirst();
+  if (!claimed) {
+    const [module, entityType] = MACHINE_KIND.split(":") as [string, string];
+    await platform().activity.chain(() => platform().activity.explain({
+      orgId, ref: { module, entityType, entityId: machineId }, said: `A print needed the answer for slot ${q.slot} now.`,
+      because: { rule: "One open slot question keeps its existing card or active delivery attempt instead of asking twice.",
+        fromChain: origin && origin !== chainId ? origin : undefined, subject: `slot-card:${open.id}`,
+        ledTo: [open.askedAt ? "Kept the question that was already sent; its answer page follows the current setting." : "Another delivery attempt still holds this question. A later pass can retry an expired claim."], leftAlone: true },
+    }), chainId ?? open.id);
+    return;
+  }
+  await platform().activity.chain(async () => {
+    const cardId = open.cardId ?? open.id;
+    await db.updateTable("digifab_slot_questions").set({ card_id: cardId, chain_id: chainId ?? open.id }).where("id", "=", open.id).execute();
+    const result = await sendCard(orgId, [{ questionId: open.id, machineId, q }], cardId);
+    await db.updateTable("digifab_slot_questions").set({ asking_at: null, asked_at: result.unconfirmed ? null : now }).where("id", "=", open.id).execute();
+    const [module, entityType] = MACHINE_KIND.split(":") as [string, string];
+    await platform().activity.explain({
+      orgId, ref: { module, entityType, entityId: machineId }, said: `A print needed the answer for slot ${q.slot} now.`,
+      because: { rule: "A print that used an unnamed or different filament makes the slot question worth asking immediately.",
+        fromChain: origin && origin !== chainId ? origin : undefined, subject: `slot-card:${open.id}`,
+        ledTo: [result.unconfirmed ? "The message result could not be confirmed. The same card will be retried." : result.recorded ? "Recorded the slot question; the message keeps its channel outcome." : "No message was recorded: no chosen recipient accepted the question."], leftAlone: !result.recorded && !result.unconfirmed },
+    });
+  }, chainId ?? open.id);
 }
 
 async function machineOf(db: Kysely<DigifabDB>, connId: string, serial: string): Promise<string | null> {
@@ -410,7 +469,27 @@ export async function followSettled(db: Kysely<DigifabDB>, orgId: string, connId
   const machineId = settled.length ? await machineOf(db, connId, serial) : null;
   if (machineId) {
     const quiet = new Set(settled.filter((s: Settled) => s.quiet).map((s) => s.slot));
-    await followTrays(settled, tenantPorts(db, orgId, connId, serial, machineId, quiet), machineId);
+    const shared = tenantPorts(db, orgId, connId, serial, machineId, quiet);
+    const before = await shared.previous();
+    const loaded = await shared.loaded();
+    const standing = await shared.standing!();
+    await shared.ensureSlots(Math.max(...settled.map((reading) => Number(reading.slot))));
+    let candidates: ReturnType<FollowPorts["candidates"]> | undefined;
+    for (const reading of settled) {
+      await platform().activity.chain(() => platform().activity.decision("A changed slot reading stood still. Empty or changed trays release the old spool, while settings alone only open a question.", async () => {
+        let kept: "answer" | "match" | undefined;
+        const own = tenantPorts(db, orgId, connId, serial, machineId, quiet, reading.chainId);
+        const ports: FollowPorts = {
+          ...own,
+          // A spool that came out is offered to the next slot as free: the list is read again after it.
+          unload: async (partId) => { await own.unload(partId); candidates = undefined; },
+          previous: async () => before, loaded: async () => loaded, standing: async () => standing,
+          ensureSlots: async () => {}, candidates: (type, color) => candidates ??= shared.candidates(type, color),
+          kept: (_slot, why) => { kept = why; } };
+        const moves = await followTrays([reading], ports, machineId);
+        await noteTrays({ orgId, machineId, reading, moves, kept });
+      }, orgId), reading.chainId);
+    }
   }
   return waits;
 }

@@ -15,7 +15,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-discussion",
-  version: "0.7.14",
+  version: "0.7.15",
   maturity: "beta",
   displayName: "Discussion",
   description:
@@ -50,7 +50,7 @@ export default defineModule({
     },
   },
 
-  dependencies: [],
+  dependencies: ["core-activity-log"],
 
   exposes: {
     // The KINDS of workspace notification this module sends, so the

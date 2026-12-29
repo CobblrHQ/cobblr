@@ -30,6 +30,10 @@ export interface DigifabCutterPlansTable {
 export interface DigifabCutterRollClaimsTable { part_id: string; job_id: string }
 
 export interface DigifabJobsTable {
+  filament_sources: ColumnType<import("@cobblr/platform-contract/filament-sources").FilamentSource[], string | undefined, string>;
+  filament_sources_acknowledged: Generated<boolean>;
+  filament_sources_acknowledged_for: Generated<string | null>;
+  filament_source_spools: ColumnType<import("@cobblr/platform-contract/filament-sources").FilamentSourceSpool[] | null, string | undefined, string>;
   cnc_setup: Generated<CncUseSnapshot | null>;
   cnc_tool_seconds: Generated<Record<string,number>>;
   cnc_usage_report: Generated<CncStockUse[] | null>;
@@ -418,6 +422,12 @@ export interface DigifabLaserPlansTable {
   plan: import("./sheet-layout.js").LaserPlan; run_id: string | null; created_at: Generated<Date>;
 }
 export interface DigifabDB {
+  digifab_pending_rule_readings: { id: Generated<string>; connection_id: string; serial: string; event_key: string; telemetry: ColumnType<Omit<import("./rule-telemetry.js").RuleTelemetry, "lastKnownAt" | "observedAt"> & { lastKnownAt?: string | null; observedAt: string }, string, string> };
+  digifab_job_notice_outbox: { id: Generated<string>; job_id: string; notice: Omit<Parameters<typeof import("./notify.js").notifyPrint>[1], "timing"> & { timing: { kind: "live" | "late"; after: string | null; by: string } }; delivered_at: Generated<Date | null>; created_at: Generated<Date> };
+  digifab_late_rule_posts: {
+    id: Generated<string>; rule_id: string; connection_id: string; serial: string;
+    printer: string; title: string; body: string; created_at: Generated<Date>; ready_at: Generated<Date>; delivered_at: Generated<Date | null>;
+  };
   digifab_large_prints: {job_id:string;connection_id:string;device_id:string;plan:import("./large-format/service.js").LargePrintPlan;started_at:Generated<Date|null>;report:Generated<import("./large-format/service.js").PrintOutcome|null>;consumed_at:Generated<Date|null>;created_at:Generated<Date>};
   digifab_printer_supplies: {connection_id:string;device_id:string;supply_id:string;reading:import("./large-format/supplies.js").SupplyReading;low:Generated<boolean>;updated_at:Generated<Date>};
   digifab_bench_readings: { id: Generated<string>; connection_id:string; device_id:string; machine_id:string; record_kind:string; record_id:string; report:import("./bench-model.js").BenchReport; screenshot_file_id:string|null; capture_file_id:Generated<string|null>; created_at:Generated<Date> };
@@ -682,6 +692,7 @@ export interface DigifabPrintDrawsTable {
 
 /** What a printer's tray last reported, per slot (0107): the change is what moves a spool on or off it. */
 export interface DigifabTrayReadingsTable {
+  source: Generated<string | null>;
   connection_id: string;
   serial: string;
   slot: string;
@@ -694,6 +705,7 @@ export interface DigifabTrayReadingsTable {
   pending_color: Generated<string | null>;
   pending_present: Generated<boolean | null>;
   pending_since: Generated<Date | null>;
+  pending_chain_id: Generated<string | null>;
   pending_live: Generated<boolean | null>;
   /** What the slot held before it read empty. */
   held_type: Generated<string | null>;
@@ -701,6 +713,9 @@ export interface DigifabTrayReadingsTable {
 }
 
 export interface DigifabSlotQuestionsTable {
+  card_id: Generated<string | null>;
+  asking_at: Generated<Date | null>;
+  chain_id: Generated<string | null>;
   id: Generated<string>;
   machine_id: string;
   slot: string;

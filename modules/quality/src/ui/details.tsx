@@ -84,6 +84,7 @@ export function HoldDetail({ api, id, onClose }: { api: QualityApi; id: string; 
     <Shell<HoldRow> what="Hold" query={q} onClose={onClose} title={(d) => `${d.name} ${d.subject_title}`}>
       {(d) => (
         <>
+          {d.status === "held" && <EntityActionsBar entityKind="quality:hold" entityId={d.id} entityLabel={d.name} />}
           <Badge tone={d.status === "held" ? "bad" : "good"}>{d.status === "held" ? "On hold" : "Released"}</Badge>
           <p className="text-sm text-content dark:text-mortar-100">{d.reason}</p>
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -97,7 +98,6 @@ export function HoldDetail({ api, id, onClose }: { api: QualityApi; id: string; 
           </dl>
           {d.status === "held" && !d.acts.includes("start") && <p className="text-sm text-muted">Being reworked: the job's steps may go on. It can't be used or shipped until it passes inspection.</p>}
           {d.ncr_id && <Link className={button} to={`/quality/ncrs/${d.ncr_id}`}>Open its report</Link>}
-          {d.status === "held" && <EntityActionsBar entityKind="quality:hold" entityId={d.id} entityLabel={d.name} />}
           <RecordExtras api={api} kind="quality:hold" id={d.id} title={d.name} values={d.metadata ?? {}} save={(edit) => api.updateHold(d.id, edit)} />
         </>
       )}
@@ -114,6 +114,7 @@ export function NcrDetailView({ api, id, onClose }: { api: QualityApi; id: strin
     <Shell<NcrDetail> what="Report" query={q} onClose={onClose} title={(d) => `${d.name} ${d.title}`}>
       {(d) => (
         <>
+          {d.status !== "closed" && <EntityActionsBar entityKind="quality:ncr" entityId={d.id} entityLabel={d.name} />}
           <Badge tone={d.status === "closed" ? "good" : d.status === "open" ? "bad" : "wait"}>{ncrState(d)}</Badge>
           {d.description && <p className="whitespace-pre-wrap text-sm text-content dark:text-mortar-100">{d.description}</p>}
           <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -127,7 +128,6 @@ export function NcrDetailView({ api, id, onClose }: { api: QualityApi; id: strin
             <Fact label="Decision note">{d.disposition_note}</Fact>
             <Fact label="Closed">{d.closed_at ? `${day(d.closed_at)}${d.closed_by_name ? `, ${d.closed_by_name}` : ""}` : null}</Fact>
           </dl>
-          {d.status !== "closed" && <EntityActionsBar entityKind="quality:ncr" entityId={d.id} entityLabel={d.name} />}
           {d.disposition === "rework" && d.holds.some((h) => h.status === "held") && <p className="text-sm text-muted">Waiting for the rework to pass: record an inspection on {d.subject_title} and the hold is released.</p>}
           <Words api={api} ncr={d} />
           {(d.holds.length > 0 || d.inspections.length > 0) && (

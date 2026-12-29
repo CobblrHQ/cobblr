@@ -1,6 +1,12 @@
+import "./fips-boot.js";
+import { registerProducerEventRecovery, keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { registerWireRecovery } from "./platform/wire-receipts.js";
+import { configureWorkerSessions } from "@cobblr/platform-contract/worker-session";
 import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 import { registerJoinInviteWorker } from "./platform/join-invite.js";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { assertFipsReady } from "./platform/fips-ready.js";
+import * as recordAccess from "./platform/record-access.js";
 import { entityReader } from "./platform/entity-reader.js";
 import { refuseStaleEditOf, staleSaveRefusal } from "./platform/stale-edit.js";
 import { stopAtGate } from "./lib/gate-probe.js";
@@ -59,7 +65,9 @@ import { sql, type Kysely, type Generated } from "kysely";
 import { env } from "./env.js";
 import { meta, metaPool, pingMeta } from "./db/meta.js";
 import { applyConnectionBudget } from "./db/apply-connection-budget.js";
-import { currentActor, currentVia, permissionsAre, perRequest, readingOnly } from "./lib/request-context.js";
+import { currentActor, currentAutomaticOrg, currentBecause, currentVia, perRequest, readingOnly, runChain, runBecause, currentChainId, permissionsAre } from "./lib/request-context.js";
+import { explain } from "./platform/explain.js";
+import { registerStorySource } from "./platform/story-sources.js";
 import { endOpenStreams } from "./lib/event-stream.js";
 import { runMigrations } from "./db/migrate.js";
 import { getTenantDb, releaseIdleTenantPool, withTenantDbForSweep } from "./db/tenant.js";
@@ -68,13 +76,13 @@ import { bakeTestOrgPool, poolEnabled } from "./db/test-org-pool.js";
 import { signAppToken, signSession } from "./auth/jwt.js";
 import { loadAllModules } from "./modules/loader.js";
 import { loadAllSandboxedModules } from "./sandbox/loader.js";
-import { drainDeferredMigrations, syncTenantMigrations, reconcileDefaultModules } from "./modules/enable.js";
+import { drainDeferredMigrations, drainDefaultModuleReconcile, syncTenantMigrations, reconcileDefaultModules } from "./modules/enable.js";
 import { registerWarrantyReminders } from "./platform/warranty-reminders.js";
 import { registerStationSweep } from "./platform/scan-stations.js";
 import { comparePlacementRemove, comparePlacementWrite } from "./platform/placement-compare.js";
 import { registerSendFileSourceRecovery } from "./platform/record-send-file-confirm.js";
 import { registerOwnSendRecovery, recordOwnSendFiling } from "./platform/record-send.js";
-import { startDeliverySweeper } from "./platform/delivery-sweeper.js";
+import { startDeliverySweeper, stopDeliverySweeper } from "./platform/delivery-sweeper.js";
 import { startMailboxCheckRunner } from "./platform/mail-source/check.js";
 import { ensureVapidKeys } from "./platform/push-keys.js";
 import { registerShareLinkOps } from "./platform/share-links.js";
@@ -122,6 +130,7 @@ import { registerSecretHandoffSweep } from "./platform/secret-handoff.js";
 import { registerHistoryWriter } from "./platform/history-store.js";
 import { announceWrites } from "./platform/entity-saved.js";
 import * as files from "./platform/files.js";
+import { stopWhenStdinCloses } from "./lib/stop-on-stdin.js";
 import * as hostedSeams from "./platform/hosted-seams.js";
 import { countProductMetric, trackProductEvent, trackDailyProductEvent } from "./platform/product-events.js";
 import { registerConfiguredAuthEmailSender } from "./platform/auth-email-config.js";
@@ -173,6 +182,9 @@ import { healArrival, healSettledLoad, healSettledSave, noteHealShim } from "./p
 import { notePassFailure } from "./platform/pass-failures.js";
 import { seedProviderFromEnv } from "./platform/oidc.js";
 import { startBundleUpdateSweeper } from "./platform/bundle-updates.js";
+import { authEmailIntended } from "./platform/auth-email-config.js";
+import { publicBaseUrl } from "./platform/public-url.js";
+import { drainExplanations } from "./platform/explain.js";
 import { runBootPhase } from "./platform/boot-passes.js";
 import { runSweepsAfterListen, sweepsAfterListen } from "./platform/boot-sweep-marks.js";
 import { logAnnounceRouting } from "./platform/announce.js";
@@ -180,6 +192,7 @@ import { postCardlessFeedback } from "./routes/feedback-card-post.js";
 import { logSignupGates, settleFirstAccountSignup } from "./platform/signup-gates.js";
 import { startTrialReaper } from "./platform/reap-trials.js";
 import { startDeletionReaper } from "./platform/reap-deletions.js";
+import { startRetentionSweep } from "./platform/retention.js";
 import { startOperatorLogRetention } from "./platform/operator-log-retention.js";
 import { startSandboxReaper } from "./platform/reap-sandboxes.js";
 import { startSandboxPool } from "./platform/try-sandbox-pool.js";
@@ -451,6 +464,10 @@ function splitKind(kind: string): [string, string] {
 }
 
 async function boot() {
+  if (authEmailIntended() && !publicBaseUrl()) {
+    console.warn("[boot] Email is set up but PUBLIC_BASE_URL is not: sign-in, reset and verification links will not be sent until it is set to the address people open.");
+  }
+  configureWorkerSessions(env.JWT_SECRET);
   // Boot-phase profiler: logs `[bootphase] <label>: <ms>` per pass so we can see
   // exactly what the pre-`listen` sequence spends against a big (CI org-pool)
   // meta. Cheap (one Date.now + log per phase); left in permanently — the numbers
@@ -473,22 +490,40 @@ async function boot() {
   console.log(
     `[cobblr-api] platform migrations: ${result.applied.length} applied, ${result.alreadyApplied} already`,
   );
+  if (env.COBBLR_FIPS_MODE) await assertFipsReady();
 
   // Register the platform implementation before module loads so the
   // module-load side effects (event subscriptions, entity resolver
   // registrations, action handler registrations) can call into it.
   setPlatform({
+    recordAccess: {
+      listSubject: recordAccess.listSubject,
+      changed: recordAccess.changed,
+      turnOn: recordAccess.turnOnRecordAccess,
+      labelsOf: recordAccess.labelsOf,
+      hiddenFrom: recordAccess.hiddenFrom,
+      heldInside: recordAccess.heldInside,
+      logExport: recordAccess.logExport,
+      pdfLeaves: recordAccess.pdfLeaves,
+      enforcingRead: recordAccess.enforcingRead,
+      unreadableFields: recordAccess.unreadableFields,
+      assertPaperReadable: recordAccess.assertPaperReadable,
+      registerPdfStamper: recordAccess.registerPdfStamper,
+      audienceChoices: recordAccess.audienceChoices,
+      isAmong: recordAccess.isAmong,
+    },
     deletedRecords,
     dispositions: { markGone: dispositions.markGone, bringBack: dispositions.bringBack },
     money,
-    activity: { log: activity.log, transaction: changeWithHistory, logMany: activity.logMany, createdNamesMatching: activity.createdNamesMatching, entryOf: activity.entryOf, changeSince: activity.changeSince, newestChangeOn: activity.newestChangeOn, registerHistoryWriter },
-    events: { emit: events.emit, on: events.on },
+    activity: { log: activity.log, explain, chain: runChain, decision: (rule, fn, orgId) => runChain(() => runBecause({ rule }, fn, orgId)), context: () => ({ orgId: currentAutomaticOrg(), chainId: currentChainId(), reason: currentBecause() }), registerStorySource, transaction: changeWithHistory, logMany: activity.logMany, createdNamesMatching: activity.createdNamesMatching, entryOf: activity.entryOf, changeSince: activity.changeSince, newestChangeOn: activity.newestChangeOn, registerHistoryWriter },
+    events: { emit: events.emit, on: events.on, stage: events.stage, keep: events.keep, flush: events.flush },
     tenants: {
       getDb: async (orgId) => secretPresenceDb(orgId, await getTenantDb(orgId)),
       releaseIdleDb: (orgId) => releaseIdleTenantPool(orgId),
       withDb: (orgId, fn) => withTenantDbForSweep(orgId, fn),
     },
     orgs: {
+      idOfSlug: async (slug) => (await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst())?.id ?? null,
       get: async (orgId) => {
         const row = await meta
           .selectFrom("orgs")
@@ -600,6 +635,7 @@ async function boot() {
       fieldsFor: async (orgId, kind) => {
         const defs = await perRequest(`entity-field-defs:${orgId}:${kind}`, () => effectiveFieldDefsForKind(orgId, kind));
         return defs.map((d) => ({
+          id: d.id,
           name: d.name,
           display_label: d.display_label,
           field_role: d.field_role,
@@ -722,6 +758,7 @@ async function boot() {
     printForms: { register: printForms.registerPrintForm, layout: printForms.printLayout },
     calendar: {
       registerSource: calendarRegistry.registerSource,
+      publicationFields: calendarRegistry.publicationFields,
       registerDateFieldSource,
       collect: calendarRegistry.collect,
       queryDateField,
@@ -796,6 +833,8 @@ async function boot() {
       invokeConnector: async (connectorId, ctx, actionId) => {
         const c = integrationsImpl.getConnector(connectorId);
         if (!c) throw new Error(`unknown connector: ${connectorId}`);
+        const held = await recordAccess.heldInsideWords(ctx.orgId, recordAccess.recordsNamedIn({ input: ctx.args, source: ctx.rendered }));
+        if (held) throw new Error(held);
         return c.invoke(
           {
             orgId: ctx.orgId,
@@ -899,6 +938,8 @@ async function boot() {
         const rows = await instancesImpl.listInstances(orgId);
         return Promise.all(
           rows.map(async (r) => ({
+            id: r.id,
+            ...(r.is_private ? { is_private: true } : {}),
             module_name: r.module_name,
             instance_name: r.instance_name,
             display_name: r.display_name,
@@ -1080,7 +1121,7 @@ async function boot() {
         const tok = actor.authMethod === "api_token" && actor.apiTokenId
           ? await meta.selectFrom("api_tokens").select("name").where("id", "=", actor.apiTokenId).executeTakeFirst()
           : null;
-        return { auth_method: actor.authMethod, via: via?.kind ?? null, token_name: tok?.name ?? null, assistant: actor.assistant ?? null };
+        return { auth_method: actor.authMethod, via: via?.kind ?? null, token_name: tok?.name ?? null, assistant: actor.assistant ?? null, on_behalf: actor.onBehalf === true };
       },
       // An overlay's sender: never the configured one, and it replaces a
       // configured sender only when the instance says so (hosted-seams.ts).
@@ -1148,8 +1189,16 @@ async function boot() {
           .where("target_kind", "=", targetKind)
           .where("relationship_kind", "=", relationshipKind)
           .where("target_id", "in", targetIds)
-          .returning("id")
+          .returning(["id", "source_kind", "source_id"])
           .execute();
+        if (currentBecause()) {
+          const sources = new Map(gone.map((row) => [`${row.source_kind}:${row.source_id}`, row]));
+          for (const row of sources.values()) {
+            const [module, entityType] = row.source_kind.split(":") as [string, string];
+            await explain({ orgId, ref: { module, entityType, entityId: row.source_id }, said: "A stale catalog match was removed.",
+              because: { rule: currentBecause()!.rule, subject: `removed-link:${relationshipKind}` } });
+          }
+        }
         return { removed: gone.length };
       },
       createMany: async (rows) => ({ inserted: (await writePairingsOnce(rows)).inserted }),
@@ -1264,6 +1313,7 @@ async function boot() {
           .returning("id")
           .executeTakeFirst();
         if (row) {
+          // event-loss-ok: The tag assignment is stored and read directly; this is an optional classification notice, not a stock or placement operation.
           await events.emit("core-tags.assignment.created", {
             orgId,
             tagId: tag.id,
@@ -1299,6 +1349,7 @@ async function boot() {
           .returning("id")
           .executeTakeFirst();
         if (gone) {
+          // event-loss-ok: The tag assignment is stored and read directly; this is an optional classification notice, not a stock or placement operation.
           await events.emit("core-tags.assignment.deleted", { orgId, tagId: tag.id, source_module, source_type, source_id: target.id });
         }
       },
@@ -1468,8 +1519,9 @@ async function boot() {
               }),
             )
             .execute();
+          await keepEvent(trx, `placement:${containee.kind}:${containee.id}`, "core-placement.placed", { orgId, containeeKind: containee.kind, containeeId: containee.id, containerKind: container.kind, containerId: container.id });
         });
-        if (via?.trim()) {
+        if (via?.trim() || currentBecause()) {
           const [module, entityType] = containee.kind.includes(":") ? containee.kind.split(":", 2) : [null, containee.kind];
           await activity
             .log({
@@ -1482,7 +1534,7 @@ async function boot() {
                 ...(prev && !sameContainer ? { from: { kind: prev.container_kind, id: prev.container_id } } : {}),
                 ...(md.position ? { position: md.position } : {}),
               },
-              via: { kind: "surface", label: via.trim().slice(0, 80) },
+              via: { kind: "surface", label: via?.trim().slice(0, 80) ?? "automatic placement" },
             })
             .catch((err: unknown) => console.warn("[placement] activity row not written:", (err as Error).message));
         }
@@ -1526,13 +1578,7 @@ async function boot() {
         // refetches at once, and the storage-fit warning and the lights are
         // what the subscribers do (the bus's own rule, events.ts).
         try {
-          await events.emit("core-placement.placed", {
-            orgId,
-            containeeKind: containee.kind,
-            containeeId: containee.id,
-            containerKind: container.kind,
-            containerId: container.id,
-          });
+          await deliverKeptEvents(orgId, tdb, [`placement:${containee.kind}:${containee.id}`]);
         } catch (err) {
           // A subscriber must never be able to fail a move.
           console.warn("[placement] placed event not emitted:", (err as Error).message);
@@ -1612,7 +1658,7 @@ async function boot() {
         // on the next incidental update of that row.
         const prev = await tdb
           .selectFrom("core_placement_placements")
-          .select(["container_kind"])
+          .select(["container_kind", "container_id"])
           .where("containee_kind", "=", containee.kind)
           .where("containee_id", "=", containee.id)
           .executeTakeFirst();
@@ -1624,6 +1670,12 @@ async function boot() {
           .where("containee_kind", "=", containee.kind)
           .where("containee_id", "=", containee.id)
           .execute();
+        if (prev && currentBecause()) {
+          const [module, entityType] = containee.kind.split(":") as [string, string];
+          await activity.log({ orgId, userId: null, action: "moved", ref: { module, entityType, entityId: containee.id },
+            diff: { from: { kind: prev.container_kind, id: prev.container_id }, to: null },
+            because: { rule: currentBecause()!.rule, about: ["location_id"] } });
+        }
         if (prev?.container_kind === "core-locations:location") {
           try {
             const writer = await entities.getEntityWriterFor(orgId, containee.kind);
@@ -2103,11 +2155,14 @@ async function boot() {
   registerDeletedRelations();
   deletedRecords.registerDeletedRecordsSweep();
   registerMoveRecovery();
+  registerWireRecovery();
+  registerProducerEventRecovery();
   registerIssuedUndosSweep();
   registerSettingRecovery();
   registerTraceSweep();
   registerTenantMigrationsCatchUp();
   registerRequestReplaysSweep();
+  recordAccess.registerRecordPoliciesSweep();
   registerSecretHandoffSweep();
   registerWarrantyReminders();
   registerStationSweep();
@@ -2196,6 +2251,9 @@ async function boot() {
   startTrialReaper();
   // Workspaces their owners asked to delete, once the grace period is over.
   startDeletionReaper();
+  // What piles up in the shared database, removed past each kind's window. Every
+  // kind is off until its setting is set; the first sweep is a day after start.
+  startRetentionSweep();
   // The View as log and console deletes, kept a year (#9234).
   startOperatorLogRetention();
   // Sandboxes live an hour, so they are swept in minutes, not the trial
@@ -2259,6 +2317,7 @@ async function boot() {
   // Something watching the chain, not only the job (services.md S9).
   registerServiceSupervisor();
   if (testDoorsEnabled(env.COBBLR_ENV || env.NODE_ENV, process.env.COBBLR_TEST_DOORS)) openServicesTestDoors(servicePort);
+  (await import("./platform/late-notices.js")).registerLateNotices();
   queue.startWorker();
 
   void dropLegacyBackupTicks()
@@ -2266,11 +2325,15 @@ async function boot() {
     .catch((err) => console.error("[backup-sweep] start failed:", (err as Error).message));
 
   console.log(`[bootphase] === boot total (to listen): ${Date.now() - bootT0}ms ===`);
-  const server = app.listen(env.API_PORT, () => {
+  const server = app.listen({
+    port: env.API_PORT,
+    ...(process.platform === "win32" ? { host: "127.0.0.1" } : {}),
+  }, () => {
     console.log(`[cobblr-api] listening on :${env.API_PORT} (${env.NODE_ENV})`);
   });
   keepIdleConnections(server);
   // What the bounded boot walk did not reach, now and not at the next sweep round (#8921).
+  void drainDefaultModuleReconcile().catch((err) => console.error("[reconcile] default-module heal after listen failed:", (err as Error).message));
   void drainDeferredMigrations().catch((err) => console.error("[migrate-sync] catch-up after listen failed:", (err as Error).message));
   // The cross-tenant passes, once the api is serving: one walk per round with
   // one budget, each pass's first round spread over its cadence (#3036).
@@ -2301,15 +2364,16 @@ async function boot() {
     // stale-lock sweep on the next process's boot reclaims any that
     // didn't get a chance to mark themselves done/failed.
     queue.stopWorker();
-    // Fire-and-forget the module-side shutdown — runOnShutdown
-    // itself is per-hook timeout-bounded so it can't hang the
-    // outer 10s budget below.
-    void runOnShutdown();
+    const producersStopped = Promise.all([runOnShutdown(), stopDeliverySweeper()]);
     const streams = endOpenStreams();
     if (streams) console.log(`[cobblr-api] ended ${streams} open stream(s); their tabs reconnect`);
     server.close(() => {
       console.log("[cobblr-api] server closed");
-      metaPool.end().finally(() => process.exit(0));
+      void producersStopped.then(() => drainExplanations(true)).then(() => metaPool.end())
+        .then(() => process.exit(0)).catch((err: unknown) => {
+          console.error("[cobblr-api] drain failed:", err);
+          process.exit(1);
+        });
     });
     setTimeout(() => {
       console.error("[cobblr-api] graceful shutdown timed out, forcing exit");
@@ -2319,6 +2383,7 @@ async function boot() {
 
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
+  if (env.COBBLR_STOP_ON_STDIN_CLOSE) stopWhenStdinCloses(process.stdin, () => shutdown("stdin closed"));
 }
 
 boot().catch((err) => {

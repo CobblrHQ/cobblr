@@ -675,6 +675,25 @@ const RAW_CORPUS: CorpusCase[] = [
   ...ph("workspace", neverOffer, "action:platform:add-wire", [
     "when stock hits zero, email me",
   ]),
+  // ── the books (accounting): taking back and closing ──────────────────────
+  ...ph("workshop", neverOffer, "action:accounting:reverse-entry", [
+    "journal entry 42 was wrong, reverse it",
+  ]),
+  ...ph("workshop", neverOffer, "action:accounting:set-period", [
+    "close the books for March",
+  ]),
+  ...ph("workshop", neverOffer, "action:accounting:set-books", [
+    "we keep our books in another program now, stop posting",
+  ]),
+  ...ph("workshop", neverOffer, "action:accounting:void-item", [
+    "that payment bounced, void it",
+  ]),
+  ...ph("workshop", neverOffer, "action:accounting:match-items", [
+    "apply their credit to invoice INV-0012",
+  ]),
+  ...ph("workshop", neverOffer, "action:accounting:unmatch-items", [
+    "take that payment off invoice INV-0012",
+  ]),
   // ── genuinely out of scope (honest none; AI answers generally) ───────────
   ...ph("general", none, "answer", [
     "what's a good infill percentage for PETG",

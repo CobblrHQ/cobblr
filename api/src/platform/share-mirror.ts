@@ -1,3 +1,4 @@
+import type { PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 import { heldInside, isHeldInside, type HeldThing } from "@cobblr/platform-contract/held-inside";
 import { registerDeleteOrigin } from "@cobblr/platform-contract/delete-origins";
 import { shareChildrenFor } from "./share-children.js";
@@ -30,6 +31,7 @@ import { applyBlueprint, BlueprintManifest, captureBlueprint } from "../routes/b
 import { baseKindOf, kindRecordForOrg, lookup } from "./entities.js";
 import { fileIdFromRawPath, rawPathFor } from "./file-paths.js";
 import { privateFieldNames } from "./field-defs.js";
+import { asOutsider } from "./record-access.js";
 import { gatedFields, recordsInScope } from "./scope-eval.js";
 import { sharePerson } from "./share-person.js";
 import { enqueueShareOp, flushShareLinkNow, kickShareSync, registerShareOp, type ShareLinkRow } from "./share-sync.js";
@@ -63,6 +65,7 @@ export async function fieldsOf(orgId: string, kind: string): Promise<Classifiabl
     read_only: (f as { readOnly?: boolean }).readOnly === true,
   }));
   const custom = (await platform().entities.fieldsFor(orgId, kind)).map((d) => ({
+    id: d.id,
     name: d.name,
     type: d.type,
     field_role: d.field_role ?? null,
@@ -98,8 +101,12 @@ export interface Projected {
   photo: { fileId: string } | null;
 }
 
-export async function project(orgId: string, ref: ScopeRef, vis: VisibilityDef, gated: ReadonlySet<string>): Promise<Projected | null> {
-  const ent = await lookup(orgId, ref.entity_kind, ref.id);
+export function project(orgId: string, ref: ScopeRef, vis: VisibilityDef, gated: ReadonlySet<string>, published?: PublishedFields | null): Promise<Projected | null> {
+  return asOutsider(() => projectAsOutsider(orgId, ref, vis, gated, published));
+}
+
+async function projectAsOutsider(orgId: string, ref: ScopeRef, vis: VisibilityDef, gated: ReadonlySet<string>, published?: PublishedFields | null): Promise<Projected | null> {
+  const ent = await lookup(orgId, ref.entity_kind, ref.id, published === undefined ? undefined : { publishedFields: published });
   if (!ent) return null;
   const defs = await fieldsOf(orgId, ref.entity_kind);
   const byName = new Map(defs.map((d) => [d.name, d]));

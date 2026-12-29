@@ -19,6 +19,7 @@ import { nonPictureCount } from "@cobblr/platform-contract/non-pictures";
 import type { Kysely } from "kysely";
 
 export function registerLocationsNonPicturesCount(): void {
+  // SAYS-WHY: Only counts invalid older data for health diagnostics; does not repair, move, command or notify.
   registerHealPass({
     name: "core-locations.count-non-pictures",
     since: "2026-11-22T00:00:00Z",

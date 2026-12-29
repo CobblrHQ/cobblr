@@ -31,6 +31,7 @@ export async function healMeasureReadingsIn(orgId: string, db: Kysely<InventoryD
 /** Call from onBoot. A registered pass: the kernel's walk, budget and
  *  stagger, never a walk of its own at boot. */
 export function registerMeasureReadingsHeal(): void {
+  // SAYS-WHY: Rebuilds the search index derived from unchanged record text; no record values change.
   registerHealPass({
     name: "inventory.heal-measure-readings",
     since: "2026-10-02T01:22:17Z",

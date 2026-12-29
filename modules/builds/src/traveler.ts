@@ -1,5 +1,6 @@
 // The sheet that travels with a job: what it is, its routing with a QR and
 // sign-off boxes for every operation, and its notes.
+import { platform } from "@cobblr/platform-contract";
 import { poText } from "@cobblr/platform-contract/po-text";
 import { countOf } from "@cobblr/platform-contract/plural";
 import { dayLabel } from "@cobblr/platform-contract/day";
@@ -49,7 +50,15 @@ function wrap(text: string, font: PDFFont, size: number, width: number): string[
   return out;
 }
 
-export async function travelerPdf(job: Job, at: { base: string; slug: string }): Promise<Uint8Array> {
+/** The sheet as it leaves, on screen or to a printer: a labelled job, build or order carries its banner. */
+export async function travelerLeaves(orgId: string, job: Job, at: { base: string; slug: string }, how: string): Promise<Uint8Array> {
+  const about = [{ kind: "builds:job", id: job.id }, { kind: "builds:build", id: job.build_id }, ...(job.source_kind && job.source_id ? [{ kind: job.source_kind, id: job.source_id }] : [])];
+  return platform().recordAccess.pdfLeaves(orgId, about, await travelerPdf(job, at, orgId), { how, detail: `Traveler ${job.job_no}` });
+}
+
+export async function travelerPdf(job: Job, at: { base: string; slug: string }, orgId?: string): Promise<Uint8Array> {
+  await platform().recordAccess.assertPaperReadable({ job_no: job.job_no, part: job.part, qty: job.qty, due_date: job.due_date, customer: job.customer, customer_po: job.customer_po, spec: job.spec, notes: job.notes,
+    operations: job.operations?.map((op) => ({ name: op.name, description: op.description, work_centre: op.work_centre, setup_minutes: op.setup_minutes, est_minutes: op.est_minutes, required_skill: op.required_skill, status: op.status })) }, orgId);
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Traveler ${job.job_no}`);
   const plain = await pdf.embedFont(StandardFonts.Helvetica);

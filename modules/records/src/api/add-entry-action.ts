@@ -133,6 +133,7 @@ export async function addEntry(ctx: ActionInvokeContext, subject: { kind: string
   }
   // Another firing of the same event wrote it first; the link is its too.
   if (!written) return once;
+  // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
   platform().events.emit("records.record.added", { orgId: ctx.orgId, recordId: id, instance: list });
   return {
     ok: true as const,

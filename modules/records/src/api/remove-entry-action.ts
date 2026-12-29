@@ -34,6 +34,7 @@ export async function removeEntry(ctx: ActionInvokeContext, entry: { id: string 
     targetId: a.subject_id!,
     relationshipKind: a.relationship!,
   });
+  // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
   platform().events.emit("records.record.deleted", { orgId: ctx.orgId, recordId: entry.id, instance: a.list! });
   return { ok: true as const, summary: "Entry removed." };
 }

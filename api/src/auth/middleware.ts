@@ -7,6 +7,7 @@ import { guardViewer } from "./viewer.js";
 // tenant routing (milestone 3). Here we just establish "who is this
 // person and are they still active."
 
+import { primeRecordCollections } from "./record-collections.js";
 import { appSourcePathAllowed } from "../platform/app-sources.js";
 import { shareViewPathAllowed, SHARE_VIEW_BLOCKED, SHARE_VIEW_READ_ONLY } from "@cobblr/platform-contract/share-view";
 import { isMcpProxyCall } from "./mcp-proxy.js";
@@ -248,6 +249,7 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   "/my-push",
   "/feedback/mine",
   "/activity",
+  "/what-happened",
   "/notifications",
   // list_notifications reports the true unread total, not the page's
   "/notifications/unread-count",
@@ -297,6 +299,9 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   // whether to advertise (and run) the write tools at all, so it must be
   // reachable with the grant the relay actually carries.
   "/modules/core-ai/chat/prefs",
+  // the script plans this person may read: the route keeps them to their own
+  "/modules/core-ai/plans",
+  /^\/modules\/core-ai\/plans\/[A-Za-z0-9-]+$/,
 ];
 
 // MCP WRITE-grant clamp. A separate, 60-second grant the hosted MCP endpoint
@@ -579,6 +584,7 @@ export async function requireAuth(
     // allowlist, before any handler runs. The token still carries the user's
     // full identity (incl. is_platform_admin), so this clamp is the ONLY thing
     // keeping a "feedback:triage" token out of every other admin surface.
+    if (tokenScopes?.some((k) => k.startsWith("records:*:"))) await primeRecordCollections();
     if (tokenScopes && !tokenScopeAllows(tokenScopes, req.method, req.originalUrl)) {
       res.status(403).json({
         error: {
@@ -675,7 +681,7 @@ export async function requireAuth(
     }
     runWithActor(
       {
-        userId: user.id, authMethod, apiTokenId, titlePref: req.session.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
+        userId: user.id, authMethod, apiTokenId, onBehalf, titlePref: req.session.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
         signedInAt: authMethod === "session" && !req.impersonation && !appScope && mcpReadSlug === null && mcpWriteSlug === null && shareViewSid === null ? signedInAt : null,
         door: req.impersonation ? `view-as:${req.impersonation.operatorId}` : apiTokenId ? `token:${apiTokenId}` : appScope ? `app:${appScope}` : mcpReadSlug !== null || mcpWriteSlug !== null ? "relay" : assistant ? `assistant:${assistant}` : "person",
         ...(req.impersonation ? { viewing: { orgId: req.impersonation.orgId, operatorId: req.impersonation.operatorId, personId: req.impersonation.targetId } } : {}),

@@ -1,4 +1,5 @@
 import { loanActionRefusal } from "@cobblr/platform-contract/loan";
+import { OwnerChip } from "./OwnerChip.js";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { readRecordLoan } from "@cobblr/platform-contract/loan";
 import { dayHere } from "@cobblr/platform-contract/day";
@@ -287,7 +288,7 @@ export function PartsListPage() {
     setExporting(true);
     try {
       const got = await api.partsExportCsv(listQuery);
-      if (got.secretsOmitted) toast.info("Secret fields were left out.");
+      toast.info(`CSV contains field values, not photo files.${got.secretsOmitted ? " Secret fields were left out." : ""}`);
       toast.success("CSV downloaded.");
     } catch (err) {
       toast.error(errorSentence(err));
@@ -1385,6 +1386,7 @@ function PartsTable({
                       </Link>
                     </EditableCell>
                     <LentChip metadata={p.metadata} wrap />
+                    <OwnerChip owner={p.owner_name} />
                     {p.manufacturer && (
                       <span className="ml-2 text-[11px] text-faint dark:text-slate-500">{p.manufacturer}</span>
                     )}
@@ -1576,7 +1578,7 @@ function PartsTable({
                 <td />
                 <td colSpan={tableCols - 1} className="px-3 pb-2 pt-0">
                   <RollupLine rollup={p.rollup} unit={units.suffix(p.unit) || undefined} />
-                  <HoldingRows rows={p.holdings} unit={p.unit} />
+                  <HoldingRows rows={p.holdings} unit={p.unit} uncounted={isAssorted(p)} />
                 </td>
               </tr>
             )}
@@ -1638,6 +1640,7 @@ function PartsTable({
                 )}
                 </div>
                 <LentChip metadata={p.metadata} wrap />
+                <OwnerChip owner={p.owner_name} />
                 {p.manufacturer && !hide("manufacturer") && (
                   <span className="ml-2 text-[11px] text-faint dark:text-slate-500">
                     {p.manufacturer}
@@ -1654,7 +1657,7 @@ function PartsTable({
                 {p.holdings && p.rollup && (
                   <div className="mt-1" onClick={(e) => e.stopPropagation()}>
                     <RollupLine rollup={p.rollup} unit={units.suffix(p.unit) || undefined} />
-                    <HoldingRows rows={p.holdings} unit={p.unit} />
+                    <HoldingRows rows={p.holdings} unit={p.unit} uncounted={isAssorted(p)} />
                   </div>
                 )}
                 <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-mono text-muted dark:text-slate-400">
@@ -1877,7 +1880,7 @@ function PartsTileGrid({ items, basePath }: { items: PartListItem[]; basePath: s
               subtitle={p.manufacturer || p.category_name || null}
               badge={
                 !disclosure.stock ? undefined : isAssorted(p) ? (
-                  [assortedQty(p), units.suffix(p.unit)].filter(Boolean).join(" ")
+                  assortedQty(p, units.suffix(p.unit))
                 ) : p.rollup ? (
                   // Kept in several places: everything held, and where it is short.
                   <span className={p.rollup.low ? "text-ember-600 dark:text-ember-500" : undefined}>

@@ -14,7 +14,7 @@
 
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { hasSignInLink, orderPageLinkInText, withoutSignInLinks } from "@cobblr/platform-contract/order-page-link";
 import type { CoreFilesDB, FileVariants } from "./db.js";
 import { readVariantBytes, rewriteOriginalBytes } from "./api/storage.js";
@@ -48,13 +48,14 @@ export async function healSignInTextIn(orgId: string, db: Kysely<CoreFilesDB>, s
     found++;
     // Sealed first: Purchases' subscriber reads this file and keeps the link
     // on its order (awaited, so it runs before the bytes change).
-    await platform().events.emit(SIGN_IN_FOUND, { orgId, fileId: r.id });
+    await platform().events.emit(SIGN_IN_FOUND, { orgId, fileId: r.id }, { id: `sign-in:${r.id}`, occurredAt: new Date().toISOString(), completed: [], acknowledge: async () => {} });
     const next = await rewriteOriginalBytes(orgId, r.id, variants, new TextEncoder().encode(withoutSignInLinks(text, orderPageLinkInText(text))));
-    await db
+    const repairWrite1 = await db
       .updateTable("core_files_files")
       .set({ variants: next.variants, sha256: next.sha256, size_bytes: String(next.size), metadata: checked })
       .where("id", "=", r.id)
       .execute();
+    await explainRepair(orgId, "core-files:file", r.id, "A sign-in page is not the document's contents, so the unsupported extracted text was removed.", r, { variants: next.variants, sha256: next.sha256, size_bytes: String(next.size), metadata: checked }, repairWrite1);
   }
   return found;
 }

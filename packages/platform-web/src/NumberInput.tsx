@@ -15,7 +15,9 @@
 // own validity did. lint:numbers-are-typed-into-number-input keeps a bare one
 // from coming back.
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type InputHTMLAttributes } from "react";
-import { readLocaleNumber, writeLocaleNumber } from "@cobblr/platform-contract/locale-number";
+import { writeLocaleNumber } from "@cobblr/platform-contract/locale-number";
+import { readUnitNumber } from "@cobblr/platform-contract/unit-number";
+import { BUILTIN_UNITS, resolveUnitIn } from "@cobblr/platform-contract/unit-figure";
 import { typingLocale } from "./NumberField";
 
 /** What onChange and onBlur are handed: the number as plain text, the way the
@@ -26,6 +28,7 @@ export interface NumberInputEvent {
 }
 
 export interface NumberInputProps extends Omit<InputHTMLAttributes<HTMLInputElement>, "type" | "value" | "defaultValue" | "onChange" | "onBlur" | "step"> {
+  unit?: string | null;
   /** A number, its plain text ("1.5"), or "" / null for none. */
   value?: number | string | null;
   defaultValue?: number | string | null;
@@ -50,12 +53,13 @@ const event = (value: string): NumberInputEvent => {
 };
 
 export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(function NumberInput(
-  { value, defaultValue, onChange, onBlur, onFocus, step: _step, type = "number", min, max, inputMode, className, ...rest },
+  { value, unit, defaultValue, onChange, onBlur, onFocus, step: _step, type = "number", min, max, inputMode, className, ...rest },
   ref,
 ) {
   const box = useRef<HTMLInputElement>(null);
   useImperativeHandle(ref, () => box.current as HTMLInputElement);
   const locale = typingLocale();
+  const takesInches = resolveUnitIn(unit, BUILTIN_UNITS)?.category === "length";
   const shown = (p: string) => (p === "" ? "" : writeLocaleNumber(Number(p), locale));
   const controlled = value !== undefined;
   const [text, setText] = useState(() => shown(plain(controlled ? value : defaultValue)));
@@ -68,13 +72,13 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
   useEffect(() => {
     if (editing) return;
     setText((t) => {
-      const read = readLocaleNumber(t, locale).value;
+      const read = readUnitNumber(t, unit, locale).value;
       return read !== null && plain(read) === outside ? t : shown(outside);
     });
     // `shown` and `locale` follow from the props of this render.
-  }, [outside, editing]);
+  }, [outside, editing, unit]);
 
-  const said = readLocaleNumber(text, locale);
+  const said = readUnitNumber(text, unit, locale);
   const lo = min === undefined || min === "" ? undefined : Number(min);
   const hi = max === undefined || max === "" ? undefined : Number(max);
   useEffect(() => {
@@ -107,7 +111,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
         ref={box}
         type="text"
         data-number-input=""
-        inputMode={inputMode ?? (Number.isInteger(Number(_step)) && Number(_step) >= 1 ? "numeric" : "decimal")}
+        inputMode={inputMode ?? (takesInches ? "text" : Number.isInteger(Number(_step)) && Number(_step) >= 1 ? "numeric" : "decimal")}
         autoComplete="off"
         className={className}
         value={text}
@@ -118,7 +122,7 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
         onChange={(e) => {
           const t = e.target.value;
           setText(t);
-          const read = readLocaleNumber(t, locale).value;
+          const read = readUnitNumber(t, unit, locale).value;
           const next = t.trim() === "" ? "" : read === null ? null : String(read);
           if (next === null) return;
           if (!controlled) own.current = next;
@@ -127,12 +131,15 @@ export const NumberInput = forwardRef<HTMLInputElement, NumberInputProps>(functi
         onBlur={() => {
           // 3/4" stays to be put right: taken away, nobody would know it was not saved. A half-typed "3," is only unfinished.
           setEditing(said.value === null && /[^\d.,\s+−–-]/.test(text));
-          const read = readLocaleNumber(text, locale).value;
+          const read = readUnitNumber(text, unit, locale).value;
           // Not a number: what the box held before comes back, and that is what the page hears.
           onBlur?.(event(text.trim() === "" ? "" : read === null ? outside : String(read)));
         }}
         {...rest}
       />
+      {unit && /["″]|\bin(?:ch(?:es)?)?$/i.test(text) && said.value !== null && (
+        <span className="block text-[11px] text-muted" role="status">Saves as {writeLocaleNumber(said.value, locale)} {unit}</span>
+      )}
       {said.ambiguous && said.value !== null && (
         <span className="block text-[11px] text-muted" role="status">
           Saves as {said.value.toLocaleString(locale)}

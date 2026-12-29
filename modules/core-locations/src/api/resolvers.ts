@@ -1,3 +1,4 @@
+import { placeTitles } from "./place-titles.js";
 import { customFieldsReader } from "@cobblr/platform-contract/entity-metadata";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 import { registerDeletedPlacesHeal } from "../heal-deleted-records.js";
@@ -27,7 +28,23 @@ export function registerLocationsResolvers(): void {
         .where("id", "=", id)
         .executeTakeFirst();
       if (!row) return null;
-      return toResolved(row, await customFieldsReader(orgId, "core-locations:location"));
+      const place = toResolved(row, await customFieldsReader(orgId, "core-locations:location"));
+      // Only a caption that another place carries too needs the whole tree; one place is looked up far too often to read it every time.
+      const label = row.short_name || row.name;
+      const twin = await db.selectFrom("core_locations_locations").select("id").where("id", "!=", row.id)
+        .where(sql<string>`lower(coalesce(nullif(short_name, ''), name))`, "=", label.toLowerCase()).limit(1).executeTakeFirst();
+      if (!twin) return { ...place, title: label };
+      const titles = placeTitles(await db.selectFrom("core_locations_locations").select(["id", "name", "short_name", "parent_id"]).execute());
+      return { ...place, title: titles.get(row.id) ?? label };
+    },
+    async (orgId, ids) => {
+      if (!ids.length) return new Map();
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreLocationsDB>;
+      const rows = await db.selectFrom("core_locations_locations").selectAll().where("id", "in", [...ids]).execute();
+      if (!rows.length) return new Map();
+      const titles = placeTitles(await db.selectFrom("core_locations_locations").select(["id", "name", "short_name", "parent_id"]).execute());
+      const own = await customFieldsReader(orgId, "core-locations:location");
+      return new Map(rows.map(row => [row.id, { ...toResolved(row, own), title: titles.get(row.id) ?? row.name }]));
     },
   );
 
@@ -82,8 +99,9 @@ export function registerLocationsResolvers(): void {
           .execute())(),
         q.clearSelect().select((eb) => eb.fn.countAll<string>().as("n")).executeTakeFirst(),
       ]);
+      const titles = rows.length ? placeTitles(await db.selectFrom("core_locations_locations").select(["id", "name", "short_name", "parent_id"]).execute()) : new Map<string, string>();
       const own = await customFieldsReader(orgId, "core-locations:location");
-      return { items: rows.map((r) => toResolved(r, own)), total: Number(counted?.n ?? 0) };
+      return { items: rows.map((row) => ({ ...toResolved(row, own), title: titles.get(row.id) ?? row.name })), total: Number(counted?.n ?? 0) };
     },
     { tags: true },
   );

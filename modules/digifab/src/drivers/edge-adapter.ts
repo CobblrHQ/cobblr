@@ -42,6 +42,7 @@ import type {
   RemoteFile,
   RemoteFileInfo,
   SubmitArgs,
+  PrintFileOptions,
   SubmitResult,
   UploadResult,
 } from "./types.js";
@@ -50,6 +51,7 @@ import { machineFetch } from "./machine-fetch.js";
 import { edgeInstanceOf } from "@cobblr/platform-contract/edge-bridge-client";
 import { bridgeSaidNo, commandFailed } from "../start-outcome.js";
 import { classify } from "../state.js";
+import { requireFilamentSourceSupport } from "../job-filament-sources.js";
 import { uploadTimeoutMs } from "./timeouts.js";
 
 /** A relay transport — when present, the driver routes its edge-adapter calls
@@ -155,6 +157,7 @@ export function bridgeVerdict(devices: ReadonlyArray<{ state?: unknown }>, host:
 }
 
 export class EdgeAdapterDriver implements MachineDriver {
+  readonly filamentSourceKind?: "bambu";
   readonly benchInstrument?:boolean;
   readonly laserBackend: MachineDriver["laserBackend"];
   readonly printProcess: MachineDriver["printProcess"];
@@ -180,6 +183,7 @@ export class EdgeAdapterDriver implements MachineDriver {
   constructor(cfg: ManagerConfig, relay?: EdgeRelay | null) {
     const edge = cfg.extra?.creds?.edge as Record<string, unknown> | undefined;
     const config = (edge?.config ?? {}) as Record<string, unknown>;
+    this.filamentSourceKind = edge?.driver === "bambu" ? "bambu" : undefined;
     this.printerHost = [edge?.host, edge?.address, config.host, config.address, config.url, config.baseUrl].find((v): v is string => typeof v === "string" && v.length > 0) ?? "";
     this.benchInstrument = edge?.driver ? ["scpi","riden","esphome-bench","sigrok"].includes(String(edge.driver)) : undefined;
     this.laserBackend = edge?.driver === "gcode-laser" ? "gcode" : edge?.driver === "ruida" ? "ruida" : edge?.driver === "galvo" ? "galvo" : undefined;
@@ -295,10 +299,11 @@ export class EdgeAdapterDriver implements MachineDriver {
   }
 
   /** Start a file already on the machine's storage (no re-upload), via the bridge. */
-  async printFile(_deviceId: string, name: string, opts: { bedClear?: boolean } = {}): Promise<CommandResult> {
+  async printFile(_deviceId: string, name: string, opts: PrintFileOptions = {}): Promise<CommandResult> {
     if (await this.jobReviewRequired()) return { ok: false, noAnswer: false, detail: "Approve at the laser's station." };
     try {
-      const body = { name, ...(opts.bedClear ? { bed_clear: true } : {}) };
+      await requireFilamentSourceSupport(this, opts.filament_sources ?? []);
+      const body = { name, ...(opts.filament_sources ? { filament_sources: opts.filament_sources } : {}), ...(opts.bedClear ? { bed_clear: true } : {}) };
       const r = (await this.req("POST", "/print", { body, timeoutMs: START_TIMEOUT_MS })) as { ok?: boolean; ref?: string; detail?: string; noAnswer?: boolean; code?: string };
       return r?.ok ? { ok: true, ref: r.ref } : bridgeSaidNo(r, "print not accepted");
     } catch (e) {
@@ -448,6 +453,13 @@ export class EdgeAdapterDriver implements MachineDriver {
     // Optional in the contract; no-op keeps state-sync best-effort.
   }
 
+  async supportsAmsSlots(): Promise<boolean> {
+    try {
+      const data = await this.req("GET", "/capabilities") as { capabilities?: unknown; "ams-slots"?: unknown };
+      return data?.["ams-slots"] === true || Array.isArray(data?.capabilities) && data.capabilities.includes("ams-slots");
+    } catch { return false; }
+  }
+
   async jobReviewRequired(): Promise<boolean> {
     if (this.knownReviewRequired) return true;
     try {
@@ -522,6 +534,7 @@ export class EdgeAdapterDriver implements MachineDriver {
   }
 
   async submitJob(args: SubmitArgs): Promise<SubmitResult> {
+    await requireFilamentSourceSupport(this, args.filament_sources ?? []);
     if (await this.jobReviewRequired() && !args.approval) throw new ReviewRequired("Approve at the laser's station.");
     const cutter = await this.jobReviewRequired() && await this.jobReviewKind() === "cutter";
     if ((this.laserBackend || this.knownCncReview || cutter || ["resin", "large-format"].includes(this.printProcess ?? "")) && !args.checkStartAllowed) throw new ReviewRequired("Approve at the machine's station.");
@@ -531,7 +544,7 @@ export class EdgeAdapterDriver implements MachineDriver {
     try {
       data = await this.req("POST", "/submit", {
         timeoutMs: START_TIMEOUT_MS,
-        body: { ...(args.approval ? { approval: args.approval } : {}), fileId: args.fileId, target: args.deviceId ?? args.tag ?? null, ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}), ...(args.bedClear ? { bed_clear: true } : {}) },
+        body: { ...(args.filament_sources ? { filament_sources: args.filament_sources } : {}), ...(args.approval ? { approval: args.approval } : {}), fileId: args.fileId, target: args.deviceId ?? args.tag ?? null, ...(args.idempotencyKey ? { idempotencyKey: args.idempotencyKey } : {}), ...(args.bedClear ? { bed_clear: true } : {}) },
       }) as typeof data;
       await check?.();
     } catch (e) {

@@ -24,6 +24,7 @@ const deviceCache = new Map<string, DeviceCacheEntry>();
 /** Drop the held list for a connection, so the next floor read asks the manager. */
 export function forgetDeviceCache(connId: string): void {
   deviceCache.delete(connId);
+  loading.delete(connId); // one already running may have asked before the change
 }
 
 export function withTimeout<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -48,9 +49,11 @@ async function putDeviceCacheRow(db: Kysely<DigifabDB>, connId: string, devices:
   }
 }
 
-// One in-flight background refresh per connection — a burst of stale-serves
-// must not stack N live fetches onto one slow manager.
-const refreshing = new Set<string>();
+// One live fetch per connection at a time, shared by everybody who asks while
+// it runs: a burst of stale-serves, or a first look by a page and a background
+// read together, must not stack N fetches onto one slow manager (#10211).
+type Loading = { at: number; list: Promise<DeviceCacheEntry> };
+const loading = new Map<string, Loading>();
 
 // The live list that last failed, per connection, until one succeeds. The cache
 // served meanwhile is the last thing the manager said, not what it says now: a
@@ -85,8 +88,7 @@ export async function fetchDevicesCached(
     return f && f.at >= at ? f.error : null;
   };
 
-  const liveFetch = async (): Promise<{ devices: RemoteDevice[]; at: number }> => {
-    const at = Date.now();
+  const fetchNow = async (at: number): Promise<{ devices: RemoteDevice[]; at: number }> => {
     let devices: RemoteDevice[];
     try {
       devices = await withTimeout(driver.listDevices(), LIST_TIMEOUT_MS, "listDevices timed out");
@@ -99,6 +101,16 @@ export async function fetchDevicesCached(
     if (!deviceCache.has(connId) || deviceCache.get(connId)!.at <= at) deviceCache.set(connId, entry);
     void putDeviceCacheRow(db, connId, devices, at);
     return entry;
+  };
+
+  const liveFetch = (): Promise<{ devices: RemoteDevice[]; at: number }> => {
+    const running = loading.get(connId);
+    // One that began before the print finished cannot say what came after it.
+    if (running && running.at > finishedAt) return running.list;
+    const at = Date.now();
+    const mine: Loading = { at, list: fetchNow(at).finally(() => { if (loading.get(connId) === mine) loading.delete(connId); }) };
+    loading.set(connId, mine);
+    return mine.list;
   };
 
   // A stale memory entry, or the durable row from before a restart → serve it
@@ -120,12 +132,7 @@ export async function fetchDevicesCached(
     }
   }
   if (stale && stale.at > finishedAt) {
-    if (!refreshing.has(connId)) {
-      refreshing.add(connId);
-      void liveFetch()
-        .catch(() => {})
-        .finally(() => refreshing.delete(connId));
-    }
+    void liveFetch().catch(() => {});
     // Seed memory for the stale-on-error window — but never clobber an entry a
     // just-finished background refresh may have written.
     if (!deviceCache.has(connId)) deviceCache.set(connId, stale);

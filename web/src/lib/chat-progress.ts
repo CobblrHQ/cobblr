@@ -53,14 +53,15 @@ function foldInside(prev: TurnStep[], kind: string, data: Record<string, unknown
   const id = data.call as number;
   if (kind === "tool") {
     const call: ShownCall = { id, tool: String(data.name ?? ""), text: String(data.text ?? ""), state: "doing" };
-    const under = run.length ? run : [{ heading: null, calls: [] }];
+    const under: ShownRunStep[] = run.length ? run : [{ heading: null, calls: [] }];
     return put(under.map((s, i) => (i === under.length - 1 ? { ...s, calls: [...s.calls, call] } : s)));
   }
   const failed = data.ok === false;
+  const state = failed ? ("failed" as const) : data.planned === true ? ("planned" as const) : ("done" as const);
   return put(
     run.map((s) => ({
       ...s,
-      calls: s.calls.map((c) => (c.id === id ? { ...c, state: failed ? ("failed" as const) : ("done" as const), ...(failed && typeof data.summary === "string" && data.summary ? { why: data.summary } : {}) } : c)),
+      calls: s.calls.map((c) => (c.id === id ? { ...c, state, ...(failed && typeof data.summary === "string" && data.summary ? { why: data.summary } : {}) } : c)),
     })),
   );
 }

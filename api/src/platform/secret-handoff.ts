@@ -35,6 +35,9 @@ import * as activity from "./activity.js";
 import { dispatch } from "./notifications.js";
 import { fingerprintOf, parseRecipientKey, seal, valueMac } from "./secret-handoff-seal.js";
 import { realSources, type HandoffSources } from "./secret-handoff-sources.js";
+import { revokeUncollectedRequestedTokens } from "./requested-token-lifetime.js";
+import { REQUESTED_TOKEN_SOURCE } from "@cobblr/platform-contract/person-settings";
+import { sql } from "kysely";
 
 export const HANDOFF_EVENT = "platform.secret_handoff.requested";
 
@@ -133,6 +136,7 @@ export async function setSwitch(orgId: string, userId: string, on: boolean, proo
     // Nothing outlives the switch: no ask, no approval, and no recipient a
     // later switch-on would trust unseen. The asks go with their recipients.
     await meta.deleteFrom("secret_recipients").where("org_id", "=", orgId).execute();
+    await revokeUncollectedRequestedTokens(orgId, deps.now());
   }
   await log(orgId, userId, on ? "secret_handoff_switched_on" : "secret_handoff_switched_off", orgId, {});
   return { ok: true };
@@ -168,6 +172,7 @@ export async function removeRecipient(orgId: string, userId: string, id: string,
   if (no) return no;
   const gone = await meta.deleteFrom("secret_recipients").where("org_id", "=", orgId).where("id", "=", id).returning(["name", "fingerprint"]).executeTakeFirst();
   if (!gone) return refuse("not_found", "That recipient is not here any more.");
+  await revokeUncollectedRequestedTokens(orgId, deps.now());
   await log(orgId, userId, "secret_recipient_removed", id, { recipient: gone.name, key_fingerprint: gone.fingerprint });
   return { ok: true };
 }
@@ -338,6 +343,7 @@ export async function askForHandoff(asker: Asker, input: { recipient?: unknown; 
 export async function lapse(orgId: string, now: Date): Promise<void> {
   await meta.updateTable("secret_handoffs").set({ status: "expired" }).where("org_id", "=", orgId).where("status", "=", "waiting").where("expires_at", "<=", now).execute();
   await meta.updateTable("secret_handoffs").set({ status: "lapsed", sealed: null }).where("org_id", "=", orgId).where("status", "=", "approved").where("collect_by", "<=", now).execute();
+  await revokeUncollectedRequestedTokens(orgId, now);
 }
 
 // ── answering ────────────────────────────────────────────────────────────
@@ -457,15 +463,18 @@ export async function collectHandoff(asker: Omit<Asker, "name">, id: string, dep
     return { ok: true, status, encrypted: null, message: NOT_READY[status] };
   }
   // Claimed and wiped in one step: of two reads at once, one gets it.
-  const won = await meta
-    .updateTable("secret_handoffs")
-    .set({ status: "collected", sealed: null, collected_at: now })
-    .where("org_id", "=", orgId)
-    .where("id", "=", id)
-    .where("status", "=", "approved")
-    .where("collect_by", ">", now)
-    .returning("id")
-    .executeTakeFirst();
+  const collected = await sql<{ id: string }>`
+    with claimed as (
+      update secret_handoffs set status = 'collected', sealed = null, collected_at = ${now}
+      where org_id = ${orgId} and id = ${id} and status = 'approved' and collect_by > ${now}
+      returning id
+    ), delivered as (
+      update api_tokens set meta = jsonb_set(meta, '{collected_at}', to_jsonb(${now.toISOString()}::text))
+      where org_id = ${orgId} and source = ${REQUESTED_TOKEN_SOURCE} and revoked_at is null
+        and meta->>'handoff_id' in (select id::text from claimed)
+      returning id
+    ) select id from claimed`.execute(meta);
+  const won = collected.rows[0];
   if (!won) return { ok: true, status: "collected", encrypted: null, message: NOT_READY.collected };
   await log(orgId, userId, "secret_handoff_collected", id, { secrets: itemsOf(row.items).map(said), asked_through: row.asker_name });
   return { ok: true, status: "approved", encrypted: row.sealed };
@@ -530,10 +539,19 @@ export async function handoffState(orgId: string, userId: string, deps: HandoffD
 }
 
 export function registerSecretHandoffSweep(): void {
+  // SAYS-WHY: closes hand-offs at the shown deadline and revokes tokens whose encrypted delivery was never collected.
   platform().sweeps.register({
     name: "platform.secret-handoffs",
-    everyMs: 6 * 60 * 60 * 1000,
+    everyMs: 60_000,
     drainMs: 60_000,
+    candidates: async (ids) => {
+      const now = new Date();
+      const rows = await meta.selectFrom("secret_handoffs").select("org_id").where((eb) => eb.or([
+        eb.and([eb("status", "=", "waiting"), eb("expires_at", "<=", now)]),
+        eb.and([eb("status", "=", "approved"), eb("collect_by", "<=", now)]),
+      ])).execute();
+      return ids.filter((id) => rows.some((row) => row.org_id === id));
+    },
     visit: async ({ orgId, now }) => {
       await lapse(orgId, now);
     },

@@ -183,7 +183,9 @@ async function sendLone(orgId: string, userId: string, w: Waiting): Promise<void
     priority: "high",
     link_url: APPROVALS_PATH,
     card: { heading: "An assistant asks to change a setting", body: `${message}\n\nNothing changes unless you approve it. The words are the assistant's report of what you said; they cannot be checked as yours.` },
-    actions: [
+    actions: r.setting === "action-sequence" ? [
+      { id: "decline", label: "Decline", action: SETTING_REQUEST_DECLINE_ACTION, args: { request_id: r.id }, style: "secondary" },
+    ] : [
       { id: "approve", label: "Approve", action: SETTING_REQUEST_APPROVE_ACTION, args: { request_id: r.id }, style: "primary" },
       { id: "decline", label: "Decline", action: SETTING_REQUEST_DECLINE_ACTION, args: { request_id: r.id }, style: "secondary" },
     ],

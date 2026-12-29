@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { usePageTitle } from "@cobblr/platform-web";
 import { bodyAsApplied } from "@cobblr/platform-contract/plan-draft";
 import { api } from "../lib/api";
+import { PrintedRecordBanner } from "../features/core-record-access/PrintedRecordBanner";
 import { useLayoutBoard } from "../lib/useLayoutBoard";
 import { LayoutPrint } from "../components/LayoutPrint";
 
@@ -23,6 +24,7 @@ export function LayoutPrintPage() {
   if (!draft || !board) return <div className="p-6">That layout is not there.</div>;
   return (
     <div data-testid="layout-print" className="min-h-screen bg-white p-8 text-black">
+      <PrintedRecordBanner slug={slug} records={[{ kind: "core-locations:location", id }]} />
       {/* Landscape, and drawn in real millimetres to fit letter and A4 alike. */}
       <style>{`@media print { .no-print { display: none !important; } @page { size: landscape; margin: 10mm; } body { background: white; } }`}</style>
       <div className="mb-3 flex flex-wrap items-baseline gap-3">

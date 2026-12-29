@@ -1,6 +1,7 @@
 // What a printer must be doing before a control may move it or heat it. A stop or a pause runs whenever it is asked
 // (motion-gate.ts); a move, a home or a heater setting needs a machine that was just read as idle (or finished), that no cell
 // holds, and values inside what its driver declares. Home during a print, or G28 on a part half made, is the cost.
+import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "./db.js";
 import { machineHoldRefusal } from "./core/holds.js";
@@ -79,7 +80,23 @@ export const CONTROL_UNKNOWN_NOTE = "The printer did not answer, so the command 
 /** THE ONE WAY a printer is sent a control: the card's buttons, a print-update rule's steps, anything later. It checks the values,
  *  reads the printer fresh before a move or a heat, lets a stop or a pause through whatever the printer is doing, and says
  *  which of the three results came back. every-door-that-sends-a-control-asks-the-guard.test.ts holds the callers to it. */
-export async function sendPrinterControl(db: Kysely<DigifabDB>, args: { connectionId: string; deviceId: string; id: string; params?: Record<string, unknown>; driver: MachineDriver | null; lanPrimary?: boolean; buildCloud?: () => Promise<MachineDriver | null>; onFallback?: (detail: string | undefined) => void }): Promise<ControlSent> {
+export async function sendPrinterControl(db: Kysely<DigifabDB>, args: { orgId?: string; recordKind?: string; connectionId: string; deviceId: string; id: string; params?: Record<string, unknown>; driver: MachineDriver | null; lanPrimary?: boolean; buildCloud?: () => Promise<MachineDriver | null>; onFallback?: (detail: string | undefined) => void }): Promise<ControlSent> {
+  const result = await sendPrinterControlChecked(db, args);
+  if (args.orgId && args.recordKind) {
+    const machine = await db.selectFrom("digifab_device_links").select("machine_id")
+      .where("connection_id", "=", args.connectionId).where("remote_device_id", "=", args.deviceId).executeTakeFirst().catch(() => undefined);
+    if (machine?.machine_id) {
+      const [module, entityType] = args.recordKind.split(":") as [string, string];
+      await platform().activity.explain({ orgId: args.orgId, ref: { module, entityType, entityId: machine.machine_id },
+        said: result.ok ? "A printer control was accepted." : "A printer control was not confirmed.",
+        because: { rule: result.ok ? "The requested control passed the machine and value guards." : result.code === "control_failed" ? "The printer refused this control." : result.message,
+          saw: { before: { control: args.id }, after: { accepted: result.ok } }, leftAlone: !result.ok, subject: `control:${args.id}` } });
+    }
+  }
+  return result;
+}
+
+async function sendPrinterControlChecked(db: Kysely<DigifabDB>, args: { orgId?: string; recordKind?: string; connectionId: string; deviceId: string; id: string; params?: Record<string, unknown>; driver: MachineDriver | null; lanPrimary?: boolean; buildCloud?: () => Promise<MachineDriver | null>; onFallback?: (detail: string | undefined) => void }): Promise<ControlSent> {
   const { connectionId, deviceId, id, driver } = args;
   if (!driver?.runControl) return { ok: false, code: "unsupported", message: "this printer can't be controlled here" };
   let params = args.params ?? {};

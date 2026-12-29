@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Recording an inspection: judged against its plan, and what the verdict does.
 //
 // A fail opens a report and puts what failed on hold in the same transaction as
@@ -75,7 +76,7 @@ export async function recordInspection(db: Db, orgId: string, userId: string | n
       .where("n.disposition_done", "=", true)
       .where(sql<boolean>`n.lot is not distinct from ${input.lot ?? null}`)
       .where(sql<boolean>`exists (select 1 from quality_holds h where h.ncr_id = n.id and h.status = 'held')`)
-      .where(sql<boolean>`not exists (select 1 from quality_inspections f where f.ncr_id = n.id and f.plan_id is distinct from ${plan.id})`)
+      .where(sql<boolean>`not exists (select 1 from quality_inspections f where f.ncr_id in (n.id, n.split_from) and f.plan_id is distinct from ${plan.id})`)
       .orderBy("n.number")
       .forUpdate()
       .execute();
@@ -131,15 +132,15 @@ export async function recordInspection(db: Db, orgId: string, userId: string | n
     } else {
       hold = await placeHoldIn(trx, log, orgId, userId, s, { reason: why, lot: isStock(s) ? (input.lot ?? null) : null, inspection_id: inspection.id, ncr_id: ncr!.id });
     }
+    await keepEvent(trx, `quality:inspection:${inspection.id}`, inspection.result === "pass" ? "quality.inspection.passed" : "quality.inspection.failed", { orgId, inspectionId: inspection.id, number: inspectionNumber(inspection.number), planName: inspection.plan_name, subjectKind: inspection.subject_kind, subjectId: inspection.subject_id, subjectTitle: inspection.subject_title });
     return { inspection, ncr, hold, released };
   });
 
-  const i = out.inspection;
-  await platform().events.emit(i.result === "pass" ? "quality.inspection.passed" : "quality.inspection.failed", { orgId, inspectionId: i.id, number: inspectionNumber(i.number), planName: i.plan_name, subjectKind: i.subject_kind, subjectId: i.subject_id, subjectTitle: i.subject_title });
+  await deliverKeptEvents(orgId, db, [`quality:inspection:${out.inspection.id}`]);
   if (out.hold) {
-    await ncrOpened(orgId, out.ncr!);
-    await holdPlaced(orgId, out.hold);
+    await ncrOpened(orgId, out.ncr!, db);
+    await holdPlaced(orgId, out.hold, db);
   }
-  await announceReleased(orgId, out.released);
+  await announceReleased(orgId, out.released, db);
   return out;
 }

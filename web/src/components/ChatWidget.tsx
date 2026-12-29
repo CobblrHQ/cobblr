@@ -29,6 +29,9 @@ import { commandOrigin } from "../lib/command-origin";
 import { growToContent } from "../lib/useAutoGrowTextarea";
 import { PlanLines } from "./PlanLines";
 import { PlanSteps } from "./PlanSteps";
+import { ScriptPlanLines, ScriptPlanOutcome, type UndoneLine } from "./ScriptPlanCard";
+import { linesLeft, planExpired, planSaid, scriptPlanOf, toggled } from "../lib/script-plan-card";
+import type { LineOutcome } from "@cobblr/platform-contract/script-plan";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Send, Check, Eye, PencilLine, Trash2, Wand2, Cpu, ChevronDown, Bookmark } from "lucide-react";
 import { SaveAnswerSheet, type SavedAnswer } from "./SaveAnswerSheet";
@@ -97,6 +100,10 @@ interface Msg {
   offerId?: string;
   /** What became of the offer, when it was answered (offer-sync.ts). */
   offerState?: OfferOutcome;
+  /** Lines of a script's plan the person has taken out. */
+  leaveOut?: number[];
+  /** What the Undo of one line of a script's plan answered, by line. */
+  linesUndone?: Record<number, UndoneLine>;
   /** A service job Cobb started; its card follows it and holds its confirm. */
   serviceJob?: { id: string; capability?: string };
   buildPreview?: BundleValidationPreview; // build-proposal: what applying enables/adds
@@ -1774,13 +1781,18 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
     if (!m || !proposal || busy) return;
     setBusy(true);
     try {
-      const r = await api.aiChatExecute(activeSlug, proposal, undefined, way ? undefined : m.offerId);
+      const r = await api.aiChatExecute(activeSlug, proposal, undefined, way ? undefined : m.offerId, way ? undefined : m.leaveOut);
       markResolved(idx);
-      setMessages((prev) => prev.map((x, i) => (i === idx ? { ...x, offerState: { status: r.ok ? "confirmed" : "failed", message: r.message } } : x)));
+      setMessages((prev) => prev.map((x, i) => (i === idx ? { ...x, offerState: { status: r.ok ? "confirmed" : "failed", message: r.message, ...(r.lines ? { lines: r.lines } : {}) } } : x)));
       if (r.ok) {
         // Anything open alongside the chat (the put-away plan, pickers) can
         // react — Cobb just changed the workspace.
         workspaceChanged();
+      }
+      if (r.lines) {
+        const said = planSaid(r.message, r.lines);
+        setMessages((prev) => [...prev, { role: "assistant", ...said }]);
+        return;
       }
       // The executed write carries its change-ledger id — the Undo handle.
       // And the record it was about: what the result names, and the record
@@ -1812,6 +1824,8 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         await refreshOffers([m.offerId]);
         return;
       }
+      // No line went through: the card says why for each, from the kept offer.
+      if (m.offerId && scriptPlanOf(proposal)) await refreshOffers([m.offerId]);
       const msg = errorSentence(e, "Couldn't do that.");
       setMessages((prev) => [...prev, { role: "assistant", content: "✗ " + msg }]);
     } finally {
@@ -1841,6 +1855,20 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       setMessages((prev) => applyOfferStates(prev, items));
     } catch {
       /* quiet: a background redraw; offline, the cards stand as this device last saw them */
+    }
+  }
+
+  /** One done line of a script's plan, put back by itself. */
+  async function undoPlanLine(idx: number, line: LineOutcome) {
+    if (!line.ledger_id || busy) return;
+    const say = (said: string, ok: boolean) =>
+      setMessages((prev) => prev.map((x, i) => (i === idx ? { ...x, linesUndone: { ...x.linesUndone, [line.line]: { said, ok } } } : x)));
+    try {
+      const r = await undoMut.mutateAsync(line.ledger_id);
+      say(r.message, r.ok);
+      if (r.ok) workspaceChanged();
+    } catch (e) {
+      say(errorSentence(e, "Couldn't undo that."), false);
     }
   }
 
@@ -2073,6 +2101,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
               </div>
             )}
             {messages.map((m, i) => {
+              const scriptPlan = scriptPlanOf(m.proposal);
               const el =
               m.role === "user" ? (
                 <div key={i} className="flex items-start justify-end gap-1.5">
@@ -2214,7 +2243,17 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
                   {m.proposal?.kind === "action" && m.proposal.plan && !m.resolved && <PlanLines lines={m.proposal.plan.lines} />}
                   {/* One message's changes, one card: its steps in order, each
                       saying whether it can be undone, and one Confirm. */}
-                  {m.proposal?.kind === "plan" && !m.resolved && <PlanSteps steps={m.proposal.steps} />}
+                  {m.proposal?.kind === "plan" && m.proposal.from !== "script" && !m.resolved && <PlanSteps steps={m.proposal.steps} />}
+                  {/* What a script asked for: a line each, under its steps, and
+                      each can be left out before the one Confirm. */}
+                  {scriptPlan && !m.resolved && !planExpired(scriptPlan) && (
+                    <ScriptPlanLines
+                      plan={scriptPlan}
+                      leaveOut={m.leaveOut ?? []}
+                      disabled={busy}
+                      onToggle={(line) => setMessages((prev) => prev.map((x, j) => (j === i ? { ...x, leaveOut: toggled(x.leaveOut ?? [], line) } : x)))}
+                    />
+                  )}
                   {m.proposal?.kind === "file" && m.proposal.lines?.length && !m.resolved ? <PlanLines lines={m.proposal.lines} /> : null}
                   {/* Every value a create or an update will write: the card is
                       what the person approves, so it shows them all, marks the
@@ -2289,13 +2328,21 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
                       {offerOutcomeWords(m.offerState, messages.slice(i + 1).map((x) => x.content))}
                     </p>
                   )}
-                  {m.proposal && !m.resolved && (
+                  {scriptPlan && m.resolved && m.offerState?.lines && (
+                    <ScriptPlanOutcome lines={m.offerState.lines} undone={m.linesUndone ?? {}} busy={busy || undoMut.isPending} onUndo={(line) => void undoPlanLine(i, line)} />
+                  )}
+                  {scriptPlan && !m.resolved && planExpired(scriptPlan) && (
+                    <p className="mt-1 text-[11px] text-muted" data-testid="plan-expired">
+                      This plan is more than a day old, so it is not used any more. Nothing was changed. Ask again.
+                    </p>
+                  )}
+                  {m.proposal && !m.resolved && !(scriptPlan && planExpired(scriptPlan)) && (
                     <div className="mt-2 flex items-center gap-2">
                       <Cobb pose="idea" size={44} title="Cobb suggests" className="cobb-lift shrink-0" />
                       <button
                         type="button"
                         onClick={() => void confirm(i)}
-                        disabled={busy}
+                        disabled={busy || (!!scriptPlan && linesLeft(scriptPlan, m.leaveOut ?? []) === 0)}
                         className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-2.5 py-1 transition disabled:opacity-50"
                       >
                         <Check size={13} /> {m.proposal.kind === "build" ? "Set it up" : "Confirm"}

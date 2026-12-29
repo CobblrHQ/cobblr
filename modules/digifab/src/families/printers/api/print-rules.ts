@@ -1,3 +1,4 @@
+import { noticeTiming } from "../../../notice-timing.js";
 // /api/v1/orgs/:slug/modules/digifab/print-rules —
 // The configurable "post print updates to Discord" feature, in two layers:
 //   /channels  — destinations (a Discord channel = its webhook, encrypted),
@@ -351,7 +352,7 @@ printRulesRouter.post(
 
     const creds = await platform().integrations.decryptCredentials(orgId, ch.credentials_enc);
     try {
-      await fireRule(orgId, connId, serial, ch.kind, creds, (p.data.message ?? {}) as RuleMessage, facts, {
+      await fireRule(orgId, connId, serial, ch.kind, creds, (p.data.message ?? {}) as RuleMessage, { ...facts, timing: noticeTiming(true, null, new Date()) }, {
         pre: (p.data.pre_actions ?? []) as RuleStep[],
         post: (p.data.post_actions ?? []) as RuleStep[],
       });

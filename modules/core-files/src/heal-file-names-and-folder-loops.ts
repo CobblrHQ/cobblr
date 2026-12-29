@@ -10,7 +10,7 @@
 // Japanese became unreadable. A loop of folders hangs from nothing, so it and its files drop out of the tree.
 
 import { mangledNameRepaired } from "@cobblr/platform-contract/mangled-name";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { sql, type Kysely } from "kysely";
 import type { CoreFilesDB } from "./db.js";
 
@@ -37,13 +37,14 @@ export function foldersToBreakLoops(folders: ReadonlyArray<{ id: string; parent_
   return lift;
 }
 
-export async function healFileNamesAndFolderLoops(db: Kysely<CoreFilesDB>, since: Date): Promise<number> {
+export async function healFileNamesAndFolderLoops(db: Kysely<CoreFilesDB>, since: Date, orgId?: string): Promise<number> {
   let healed = 0;
   const named = await db.selectFrom("core_files_files").select(["id", "filename"]).where("created_at", "<", since).where(sql<boolean>`filename ~ '[^\\x01-\\x7f]'`).execute();
   for (const row of named) {
     const fixed = mangledNameRepaired(row.filename);
     if (!fixed) continue;
-    await db.updateTable("core_files_files").set({ filename: fixed }).where("id", "=", row.id).where("filename", "=", row.filename).execute();
+    const repairWrite1 = await db.updateTable("core_files_files").set({ filename: fixed }).where("id", "=", row.id).where("filename", "=", row.filename).execute();
+    await explainRepair(orgId, "core-files:file", row.id, "The saved filename contained damaged characters, so the readable spelling was restored.", row, { filename: fixed }, repairWrite1);
     healed++;
   }
   const lift = foldersToBreakLoops(await db.selectFrom("core_files_folders").select(["id", "parent_id"]).execute());
@@ -51,11 +52,12 @@ export async function healFileNamesAndFolderLoops(db: Kysely<CoreFilesDB>, since
     // A folder at the top may already have this name: the lifted one keeps it, with its id's start to tell them apart.
     const taken = await sql<{ taken: boolean }>`
       select exists (select 1 from core_files_folders f join core_files_folders me on me.id = ${id} where f.parent_id is null and f.name = me.name and f.id <> me.id) as taken`.execute(db);
-    await db
+    const repairWrite2 = await db
       .updateTable("core_files_folders")
       .set((eb) => ({ parent_id: null, name: taken.rows[0]?.taken ? sql<string>`left(${eb.ref("name")}, 110) || ' ' || left(${id}, 8)` : eb.ref("name") }))
       .where("id", "=", id)
       .execute();
+    await explainRepair(orgId, "core-files:folder", id, "The folder was in a parent loop, so it was moved to the top level without deleting its contents.", null, { parent_id: null }, repairWrite2);
     healed++;
   }
   return healed;
@@ -67,6 +69,6 @@ export function registerFileNamesAndFolderLoopsHeal(): void {
     since: "2026-11-06T02:00:00Z",
     shim: "modules/core-files/src/heal-file-names-and-folder-loops.ts",
     module: "core-files",
-    visit: ({ db, since }) => healFileNamesAndFolderLoops(db as Kysely<CoreFilesDB>, since),
+    visit: ({ db, orgId, since }) => healFileNamesAndFolderLoops(db as Kysely<CoreFilesDB>, since, orgId),
   });
 }

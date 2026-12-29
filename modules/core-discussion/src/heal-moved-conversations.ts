@@ -82,6 +82,7 @@ export async function healMovedConversations(db: Kysely<CoreDiscussionDB>, orgId
 }
 
 export function registerMovedConversationsHeal(): void {
+  // SAYS-WHY: a person moved the record and that move is in its history; this only brings its conversation to the same place.
   registerHealPass({
     name: "core-discussion.heal-moved-conversations", module: "core-discussion",
     since: "2026-12-26T03:53:19Z",

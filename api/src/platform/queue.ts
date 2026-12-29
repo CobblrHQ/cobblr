@@ -30,6 +30,8 @@
 //   - cron-style recurring jobs (core-recurrence is the right place
 //     for that; a future iteration could wire scheduler → queue)
 
+import { currentBecause, runBecause, runChain } from "../lib/request-context.js";
+import { queuedPayload, readQueuedPayload } from "./queued-chain.js";
 import { randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
@@ -94,7 +96,7 @@ export async function enqueue(p: EnqueueParams): Promise<string> {
   const values = {
     org_id: p.orgId,
     queue: p.queue,
-    payload: p.payload ?? {},
+    payload: queuedPayload(p.payload ?? {}),
     run_at: (p.runAt ?? new Date()) as never,
     max_attempts: p.maxAttempts ?? 3,
     ...(p.idempotencyKey ? { idempotency_key: p.idempotencyKey } : {}),
@@ -325,13 +327,14 @@ export async function tick(): Promise<TickResult> {
         const beat = setInterval(() => void heartbeat(job.id), HEARTBEAT_MS);
         try {
           if (!handler) throw new Error(`no worker is registered for ${queue}`);
-          await handler({
+          const saved = readQueuedPayload(job.payload);
+          await runChain(() => runBecause({ rule: saved.rule ?? currentBecause()?.rule ?? `The queued ${queue.replace(/[._-]/g, " ")} work is due or being retried.` }, () => handler({
             id: job.id,
             orgId: job.org_id,
-            payload: job.payload,
+            payload: saved.payload,
             // Attempts made BEFORE this one, as handlers have always read it.
             attempts: job.attempts - 1,
-          });
+          }), job.org_id), saved.chain);
           await markDone(job.id);
           ran++;
         } catch (err) {

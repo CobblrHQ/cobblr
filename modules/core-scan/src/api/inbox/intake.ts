@@ -242,6 +242,7 @@ intakeRouter.post(
           .where("id", "=", existing.id)
           .returningAll()
           .executeTakeFirstOrThrow();
+        // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
         void platform().events.emit("core-scan.scan.received", {
           orgId: ctx.org.id,
           visitor_ip: req.ip ?? null,
@@ -273,6 +274,7 @@ intakeRouter.post(
           })
             .catch((err) => console.error("[core-scan] re-scan re-enrich threw:", (err as Error).message))
             .then(() =>
+              // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
               platform().events.emit("core-scan.scan.enriched", { orgId: ctx.org.id, itemId: bumped.id }),
             );
         } else if (attachPhoto && bumped.suggested_name) {

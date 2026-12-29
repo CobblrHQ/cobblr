@@ -140,6 +140,7 @@ async function insertCopy(c: UnitsCtx, from: Record<string, unknown> & { instanc
       .placement.place({ orgId: c.orgId, containee: { kind: MACHINE_KIND, id: row.id }, container: { kind: "core-locations:location", id: String(values.location_id) } })
       .catch(() => undefined);
   }
+  // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
   platform().events.emit("machines.machine.created", { orgId: c.orgId, machineId: row.id });
   return row.id;
 }

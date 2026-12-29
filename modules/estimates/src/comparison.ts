@@ -18,7 +18,7 @@ export interface JobPlan {
   /** What the job is sold for: the pieces and the one-off charges. Null for a job with no estimate. */
   price: number | null;
 }
-export interface StepActual { ref: string | null; name?: string; work_centre?: string | null; status: string; labor_minutes: number; machine_minutes: number; setup_minutes: number; good: number; scrap: number; rework: number }
+export interface StepActual { costs?: { labour: number; burden: number } | null; ref: string | null; name?: string; work_centre?: string | null; status: string; labor_minutes: number; machine_minutes: number; setup_minutes: number; good: number; scrap: number; rework: number }
 
 /** The plan a job keeps: the estimate at one quantity, with the rates it was priced at. */
 export function jobPlan(e: Priceable, qty: number, ratesOf: (o: Operation) => Rates | null): JobPlan {
@@ -66,30 +66,31 @@ export interface Comparison {
 /** `ratesAt` answers a work centre's rates by its name, for work the estimate did not have. */
 export function compareJob(plan: JobPlan, steps: readonly StepActual[], used: ReadonlyMap<string, number>, ratesAt: (workCentre: string) => Rates | null = () => null): Comparison {
   const byRef = new Map(steps.filter((s) => s.ref).map((s) => [s.ref!, s]));
+  const not_priced: string[] = [];
   const planned: ComparedStep[] = plan.steps.map((s) => {
     const a = byRef.get(s.id);
     const run = a ? Math.max(a.labor_minutes, a.machine_minutes) : 0;
     const logged = !!a && run + a.setup_minutes > 0;
     // Only one of the two clocks was kept: the person and the machine ran together, as estimated.
+    if (a?.costs === null && logged) not_priced.push(s.name);
     const c = a ? costOfMinutes(s.rates, { setup: a.setup_minutes, labour: a.labor_minutes || a.machine_minutes, machine: a.machine_minutes || a.labor_minutes }) : null;
     return {
       id: s.id, name: s.name, status: a?.status ?? null,
       estimated: { setup: s.planned_setup, run: s.planned_run, cost: s.planned_cost },
-      actual: logged && c ? { setup: a!.setup_minutes, run, cost: c.setup + c.run } : null,
+      actual: logged && c && a?.costs !== null ? { setup: a!.setup_minutes, run, cost: a?.costs ? a.costs.labour + a.costs.burden : c.setup + c.run } : null,
       good: a?.good ?? 0, scrap: a?.scrap ?? 0, rework: a?.rework ?? 0,
     };
   });
   // Rework costs the shop as much as planned work: left out, a job that was done twice reads as a profit.
   const inPlan = new Set(plan.steps.map((s) => s.id));
-  const not_priced: string[] = [];
   const extras = steps.filter((a) => plan.steps.length > 0 && !(a.ref && inPlan.has(a.ref)) && a.labor_minutes + a.machine_minutes + a.setup_minutes + a.good + a.scrap > 0).map((a, i): ComparedStep => {
     const name = a.name ?? "Extra work";
     const rates = a.work_centre ? ratesAt(a.work_centre) : null;
     const run = Math.max(a.labor_minutes, a.machine_minutes);
     const logged = run + a.setup_minutes > 0;
-    if (logged && !rates) not_priced.push(name);
+    if (logged && (a.costs === null || (a.costs === undefined && !rates))) not_priced.push(name);
     const c = costOfMinutes(rates ?? { labour_rate: 0, machine_rate: 0, setup_rate: null }, { setup: a.setup_minutes, labour: a.labor_minutes || a.machine_minutes, machine: a.machine_minutes || a.labor_minutes });
-    return { id: `extra:${i}`, name, status: a.status, estimated: { setup: 0, run: 0, cost: 0 }, actual: logged ? { setup: a.setup_minutes, run, cost: c.setup + c.run } : null, good: a.good, scrap: a.scrap, rework: a.rework, extra: true };
+    return { id: `extra:${i}`, name, status: a.status, estimated: { setup: 0, run: 0, cost: 0 }, actual: logged && a.costs !== null && (a.costs || rates) ? { setup: a.setup_minutes, run, cost: a.costs ? a.costs.labour + a.costs.burden : c.setup + c.run } : null, good: a.good, scrap: a.scrap, rework: a.rework, extra: true };
   });
   const compared = [...planned, ...extras];
   const materials: ComparedMaterial[] = plan.materials.map((m) => {
@@ -104,11 +105,11 @@ export function compareJob(plan: JobPlan, steps: readonly StepActual[], used: Re
     materials,
     compared: { estimated: known.reduce((n, l) => n + l.est, 0), actual: known.reduce((n, l) => n + l.act!, 0) },
     estimated_cost: plan.estimated_cost,
-    complete: known.length > 0 && not_logged.length === 0,
+    complete: known.length > 0 && not_logged.length === 0 && not_priced.length === 0,
     not_logged,
     not_priced,
-    // The pieces that came through: the count at the last step anyone counted.
-    good: [...planned].reverse().find((s) => s.good > 0)?.good ?? 0,
+    // Zero output at the terminal operation is still the finished count.
+    good: [...planned].reverse().find((s) => s.status !== "skipped")?.good ?? 0,
     scrap: compared.reduce((n, s) => n + s.scrap, 0),
   };
 }
@@ -119,15 +120,18 @@ const round = (n: number, places: number) => Number(n.toFixed(places));
  *  really took where it was logged, what was estimated where it was not. */
 export function learnedFrom(plan: JobPlan, c: Comparison, qty: number): { operations: Operation[]; materials: Material[]; scrap_pct: number | null; learned: string[] } {
   const learned: string[] = [];
-  const made = c.good + c.scrap > 0 ? c.good + c.scrap : plan.started || qty;
+  // What a step really handled is its own count: a later step nobody counted says nothing about it.
+  const own = c.steps.filter((s) => !s.extra).map((s) => s.good + s.scrap);
+  const made = Math.max(0, ...own) || plan.started || qty;
   const operations = plan.steps.map(({ planned_setup: _s, planned_run: _r, planned_cost: _c, loads: _l, rates: _rates, ...o }): Operation => {
-    const a = c.steps.find((s) => s.id === o.id)?.actual;
+    const step = c.steps.find((s) => s.id === o.id), a = step?.actual;
     if (!a) return o;
+    const done = step.good + step.scrap || made;
     learned.push(o.name);
     const next = { ...o };
     // A clock nobody ran for the setup leaves the estimated setup: it is not zero, it is unknown.
     if (a.setup > 0) next.setup_minutes = round(a.setup, 2);
-    if (a.run > 0) next.run_minutes = round(o.basis === "load" ? a.run / Math.max(1, operationMinutes(o, made).loads ?? 1) : a.run / made, 4);
+    if (a.run > 0) next.run_minutes = round(o.basis === "load" ? a.run / Math.max(1, operationMinutes(o, done).loads ?? 1) : a.run / done, 4);
     return next;
   });
   const materials = plan.materials.map(({ quantity: _q, cost: _c, ...m }): Material => {

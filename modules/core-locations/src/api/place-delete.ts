@@ -19,7 +19,7 @@ import type { MergedInto } from "./place-gone.js";
 import { restoredName } from "./siblings.js";
 import { withPlaceLock } from "@cobblr/platform-contract/place-lock";
 import { platform, restoreRowTree } from "@cobblr/platform-contract";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { testFaultHere, testPauseHere } from "@cobblr/platform-contract/test-faults";
 import { ownedByOrigin, type DeleteOrigin } from "@cobblr/platform-contract/delete-origins";
 import type { CoreLocationsDB } from "../db.js";
@@ -109,7 +109,17 @@ export async function deletePlace(
   let done;
   try {
   done = await withPlaceLock(db, "delete a place", async (trx) => {
-    const ids = await withDescendants(trx, rootId);
+    const visible = await withDescendants(trx, rootId);
+    const setting = await sql<{ reader: string | null }>`select current_setting('cobblr.reader', true) as reader`.execute(trx);
+    const reader = setting.rows[0]?.reader ?? "";
+    let ids: string[];
+    try {
+      await sql`select set_config('cobblr.reader', '', true)`.execute(trx);
+      ids = await withDescendants(trx, rootId);
+    } finally {
+      await sql`select set_config('cobblr.reader', ${reader}, true)`.execute(trx);
+    }
+    if (ids.some((id) => !visible.includes(id))) return "held_inside" as const;
     const rows = (await trx.selectFrom(TABLE).selectAll().where("id", "in", ids).orderBy("depth").execute()) as Array<
       Record<string, unknown> & { id: string; name: string }
     >;
@@ -149,6 +159,7 @@ export async function deletePlace(
     const details = { ...done.details, placements: [...done.details.placements, ...late] };
     await platform().deletedRecords.keep(orgId, LOCATION, rootId, done.root, details, deletedBy);
   }
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   void platform().events.emit("core-locations.location.deleted", { orgId, locationId: rootId });
   return { name: done.root.name, places: done.ids.length - 1, things: done.things.length + late.length };
 }
@@ -216,6 +227,7 @@ export async function restoreDeletedPlace(
     }
   }
   await platform().deletedRecords.forget(orgId, LOCATION, rootId);
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   void platform().events.emit("core-locations.location.updated", { orgId, locationId: rootId });
   return { name, places: rows.length - 1, things, leftWhereTheyAre, ...(name !== was ? { renamedFrom: was } : {}) };
 }

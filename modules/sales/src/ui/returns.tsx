@@ -31,6 +31,11 @@ export function ReturnsPanel({ api, order }: { api: SalesApi; order: SalesOrderD
     onSuccess: () => { toast.success("Taken back."); refresh(); },
     onError: (e) => toast.error(errorSentence(e)),
   });
+  const choose = useMutation({
+    mutationFn: ({ id, index }: { id: string; index: number }) => api.chooseReturnInvoiceLine(order.id, id, index),
+    onSuccess: () => { toast.success("Invoice line chosen. The books will take the return once."); refresh(); },
+    onError: (e) => toast.error(errorSentence(e)),
+  });
   if (!m || (lines.length === 0 && returns.length === 0 && !refundable && m.refund_due === 0)) return null;
   const currency = m.currency;
   return (
@@ -68,6 +73,10 @@ export function ReturnsPanel({ api, order }: { api: SalesApi; order: SalesOrderD
                   {r.refund_amount ? `${r.qty ? ", " : ": "}${money(Number(r.refund_amount), currency)} refunded` : ""}
                   {r.reason ? <span className="block text-xs text-muted">{r.reason}</span> : null}
                 </span>
+                {order.return_invoice_choices?.filter((c) => c.return_id === r.id).map((c) => <div key={c.return_id} className="w-full space-y-1">
+                  <p role="status" className="text-xs text-ember-700 dark:text-ember-300">{c.message}</p>
+                  {c.candidates.map((line) => <button key={line.index} type="button" disabled={choose.isPending || line.price == null} onClick={() => choose.mutate({ id: r.id, index: line.index })} className="text-xs text-muted hover:text-accent underline mr-3">Line {line.index + 1}: {line.description}, {line.price == null ? "no price" : money(line.price, currency)}</button>)}
+                </div>)}
                 <button type="button" disabled={undo.isPending} onClick={() => undo.mutate(r.id)} className="text-xs text-muted hover:text-accent underline">Undo</button>
               </li>
             );

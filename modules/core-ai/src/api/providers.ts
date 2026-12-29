@@ -3,6 +3,7 @@
 // write time using the shared per-org master key.
 
 import { Router, type Response } from "express";
+import { requireAPerson } from "@cobblr/platform-contract/person-door";
 import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -128,11 +129,11 @@ providersRouter.get(
   }),
 );
 
-// AI-REACH: exempt — holds an AI provider's credentials; the assistant never
-// handles a secret
+// AI-REACH: exempt credentials: raw keys are the person's own input. Assistants propose public values through platform:add-ai-key and the owner supplies the key on its card.
 providersRouter.post(
   "/",
   asyncHandler(async (req, res) => {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
     const parsed = ProviderCreate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
@@ -212,6 +213,7 @@ providersRouter.post(
         "updated_at",
       ])
       .executeTakeFirstOrThrow();
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-ai.provider.created", {
       orgId: ctx.org.id,
       providerId: row.provider_id,
@@ -221,10 +223,11 @@ providersRouter.post(
   }),
 );
 
-// AI-REACH: exempt — changes an AI provider's credentials; see POST above
+// AI-REACH: exempt credentials: raw replacement keys are the person's own input. Assistants propose the connection through platform:replace-ai-key.
 providersRouter.patch(
   "/:id",
   asyncHandler(async (req, res) => {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
     const parsed = ProviderUpdate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
@@ -290,6 +293,7 @@ providersRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "provider not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-ai.provider.updated", {
       orgId: ctx.org.id,
       providerId: row.provider_id,
@@ -299,10 +303,11 @@ providersRouter.patch(
   }),
 );
 
-// AI-REACH: exempt — removes an AI provider's credentials; see POST above
+// AI-REACH: exempt credentials: only the person's own session removes a key. Assistants ask through platform:remove-ai-key and its approval card.
 providersRouter.delete(
   "/:id",
   asyncHandler(async (req, res) => {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
     const ctx = tenantContext(req);
     const id = req.params.id;
@@ -320,6 +325,7 @@ providersRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "provider not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-ai.provider.deleted", {
       orgId: ctx.org.id,
       providerId: row.provider_id,

@@ -31,7 +31,7 @@ export function registerChangeStepAction(): void {
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
     const step = await findStep(db, build.id, a.step);
     if ("error" in step) return { ok: false, error: step.error };
-    const out = await changeStep(db, ctx.orgId, build.id, step.id, change);
+    const out = await changeStep(db, ctx.orgId, build.id, step.id, change, { despite_problem: a.despite_problem === true, userId: ctx.userId ?? null });
     if (!out) return { ok: false, error: "That step is gone." };
     const b = out.before;
     return {

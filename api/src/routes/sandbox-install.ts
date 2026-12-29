@@ -21,6 +21,7 @@ import { verifyEd25519 } from "@cobblr/platform-contract/signature";
 import { mkdirSync, writeFileSync, existsSync, rmSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { spawnSync } from "node:child_process";
+import { tarMemberProblem } from "../lib/tar-audit.js";
 import { sql } from "kysely";
 import { requireAuth, requirePlatformAdmin } from "../auth/middleware.js";
 import { meta } from "../db/meta.js";
@@ -95,32 +96,15 @@ async function readRegistryFile(url: string): Promise<Buffer> {
  *  Returns an error string, or null if every member is a plain file or
  *  directory with a safe relative path. (Audit 2026-06-19 finding #8.) */
 function auditTarballMembers(tmpTar: string): string | null {
-  // `-tzvf` includes the type char (first column) + name; parse both.
-  const listed = spawnSync("tar", ["-tzvf", tmpTar], { encoding: "utf8", maxBuffer: 16 * 1024 * 1024 });
-  if (listed.status !== 0) {
-    return `could not list tarball contents (tar exit ${listed.status})`;
+  const opts = { encoding: "utf8", maxBuffer: 16 * 1024 * 1024, timeout: 30_000, killSignal: "SIGKILL" } as const;
+  // Types from the long listing, names from the short one: GNU tar and the bsdtar
+  // Windows ships lay the long listing's columns out differently.
+  const long = spawnSync("tar", ["-tzvf", tmpTar], opts);
+  const names = spawnSync("tar", ["-tzf", tmpTar], opts);
+  if (long.status !== 0 || names.status !== 0) {
+    return `could not list tarball contents (tar exit ${long.status ?? names.status})`;
   }
-  const lines = (listed.stdout ?? "").split("\n").filter((l) => l.trim().length > 0);
-  for (const line of lines) {
-    const typeChar = line[0];
-    // 'd' dir, '-' regular file are the only allowed member types.
-    // 'l' symlink, 'h' hardlink, 'b'/'c' device, 'p' fifo, 's' socket → reject.
-    if (typeChar !== "d" && typeChar !== "-") {
-      return `tarball contains a non-file member (type '${typeChar}') — refusing to extract`;
-    }
-    // Member name: GNU/BSD `tar -tv` puts " name" (and " name -> target"
-    // for links, already rejected above) after the date/time columns.
-    // Take everything after the first column-block; the absolute/`..`
-    // check below is what matters and is robust to column spacing.
-    const name = line.replace(/^\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+\S+\s+/, "").trim();
-    if (name.startsWith("/") || name.startsWith("~")) {
-      return `tarball member has an absolute path: ${name}`;
-    }
-    if (name.split("/").some((seg) => seg === "..")) {
-      return `tarball member escapes its directory (..): ${name}`;
-    }
-  }
-  return null;
+  return tarMemberProblem(long.stdout ?? "", names.stdout ?? "");
 }
 
 // AI-REACH: running third-party module code is an operator's trust decision, made at the console
@@ -232,7 +216,7 @@ sandboxInstallRouter.post("/install", async (req, res, next) => {
     // escapes even from a signed tarball. (Audit 2026-06-19 finding #8.)
     const auditErr = auditTarballMembers(tmpTar);
     if (auditErr) {
-      try { spawnSync("rm", ["-f", tmpTar]); } catch {/* ignore */}
+      try { rmSync(tmpTar, { force: true }); } catch {/* ignore */}
       rollback(`unsafe tarball: ${auditErr}`, 400, "unsafe_tarball");
       return;
     }
@@ -241,9 +225,9 @@ sandboxInstallRouter.post("/install", async (req, res, next) => {
       "-C", targetDir,
       "--no-same-owner",
       "--no-same-permissions",
-    ]);
+    ], { timeout: 30_000, killSignal: "SIGKILL", maxBuffer: 16 * 1024 * 1024 });
     try {
-      spawnSync("rm", ["-f", tmpTar]);
+      rmSync(tmpTar, { force: true });
     } catch {/* ignore */}
     if (tarRes.status !== 0) {
       rollback(`tar extract failed (exit ${tarRes.status})`, 500, "extract_failed");

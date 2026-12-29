@@ -467,6 +467,7 @@ export function registerServiceSupervisor(): void {
   if (registered) return;
   registered = true;
   setServiceSupervisor({ run: buildRun, raiseStuck, settleStuck });
+  // SAYS-WHY: services.ts emit records job transitions; raiseStuck uses notifications.dispatch, and watch rows only index those existing jobs.
   platform().events.on("services.job.updated", "platform", (payload) => {
     const p = payload as { orgId?: string; jobId?: string; status?: string };
     if (!p.orgId || !p.jobId || !p.status) return;
@@ -475,10 +476,12 @@ export function registerServiceSupervisor(): void {
     // what its run was stuck on.
     if (p.status === "queued" || p.status === "running") void settleRunIfMoving(p.orgId, p.jobId).catch(() => {});
   });
+  // SAYS-WHY: services.ts emit records job transitions; raiseStuck uses notifications.dispatch, and watch rows only index those existing jobs.
   platform().events.on("services.job.skipped", "platform", (payload) => {
     const p = payload as { orgId?: string; jobId?: string };
     if (p.orgId && p.jobId) void watch(p.orgId, p.jobId, "skipped").catch(() => {});
   });
+  // SAYS-WHY: services.ts emit records job transitions; raiseStuck uses notifications.dispatch, and watch rows only index those existing jobs.
   platform().sweeps.register({
     name: SUPERVISOR_PASS,
     everyMs: 2 * 60_000,

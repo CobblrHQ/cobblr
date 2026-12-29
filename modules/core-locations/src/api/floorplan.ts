@@ -405,7 +405,9 @@ floorplanRouter.post(
       return;
     }
     const { zoneIds, placementResults } = applied;
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     for (const locationId of created) void platform().events.emit("core-locations.location.created", { orgId: ctx.org.id, locationId });
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     void platform().events.emit("core-locations.location.updated", {
       orgId: ctx.org.id,
       locationId: id,

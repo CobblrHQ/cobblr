@@ -1,0 +1,8 @@
+{
+  "lint": "lint:producer-events-kept",
+  "run": "node scripts/lint-producer-events-kept.ts",
+  "rows": ["kernel-platform-service"],
+  "ms": 3000,
+  "recorded": "2026-12-28",
+  "source": "Unmeasured estimate; code-only lane, first CI measurement must replace it"
+}

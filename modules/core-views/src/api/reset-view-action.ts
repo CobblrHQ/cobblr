@@ -14,6 +14,7 @@ export function registerResetViewAction(): void {
     const out = await resetViewToBundle(db, view);
     if (!out.ok) return { ok: false, error: out.error };
     if (!out.changed) return { ok: true, skipped: true, summary: `The "${view.name}" view is already as its bundle made it.` };
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.updated", { orgId: ctx.orgId, viewId: out.row.id });
     return { ok: true, summary: `The "${out.row.name}" view is back as its bundle made it.`, data: { id: out.row.id, name: out.row.name, before: out.before } };
   });

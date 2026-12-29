@@ -1,4 +1,5 @@
 import { mayCorrectMove } from "./assistant-correction.js";
+import { personSettingAction } from "@cobblr/platform-contract/person-settings";
 // Would this action run for this person? The one answer every door gives
 // (#7922): the invoke route asks it before it runs anything, and the actions
 // list (a record's bar, Cobb, MCP's list_actions) offers only what it allows.
@@ -15,6 +16,7 @@ import { ACCOUNT_ACTION_REFUSAL } from "../auth/person-only.js";
 import { serviceMovesAMachine } from "@cobblr/platform-contract/service-consent";
 import { effectNeedsAPerson } from "@cobblr/platform-contract/action-consent";
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
+import { planRefusal } from "@cobblr/platform-contract/plan-door";
 import { platform } from "@cobblr/platform-contract";
 import { roleRefusal, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { effectiveCapabilities } from "../auth/effective-capabilities.js";
@@ -50,6 +52,8 @@ export interface InvokeAsker {
   tokenOrgId?: string | null;
   /** The door this request arrived through (assistant, mcp, ...). */
   via?: string | null;
+  /** Asked for as one line of a plan (plan-door.ts). */
+  forPlan?: boolean;
   /** This request's answers, asked once: a list asks of every action, and
    *  each asked the same capabilities and kinds again until a member's list
    *  took a minute (main red 2026-10-24, set 14). */
@@ -93,6 +97,7 @@ export function askedByAnAssistant(asker: InvokeAsker): boolean {
 
 /** The door's half: what this connection may never run, whoever is on it. */
 export async function doorRefusal(asker: InvokeAsker, actionId: string, target: InvokeTarget, opts: { ownUndo?: boolean } = {}): Promise<InvokeRefusal | null> {
+  if (personSettingAction(actionId) && (asker.byToken || asker.appScope || asker.via || askedByAnAssistant(asker))) return refuse(403, { code: "needs_a_person", message: "Only the owner runs this, signed in themselves. Ask for its public values with platform:request-setting-change and steps; the owner enters any private input on the card." });
   if (asker.role === "viewer") return refuse(403, { code: "viewer_read_only", message: "A viewer sees the shop and cannot run actions, including an old Undo." });
   const args = (target.args ?? null) as Record<string, unknown> | null;
   // A Tier-B app-scoped token may fire capability-gated MODULE actions but
@@ -116,6 +121,12 @@ export async function doorRefusal(asker: InvokeAsker, actionId: string, target: 
   if (askedByAnAssistant(asker)) {
     const human = humanOnlyRefusal(actionId, args);
     if (human) return refuse(403, { code: "human_only", message: human });
+  }
+  // One yes for many changes never starts a machine, spends or sends: asked of
+  // every request a plan makes, whoever agreed to it and whatever is switched on.
+  if (asker.forPlan) {
+    const refused = planRefusal(await once(asker, `safety:${actionId}`, () => actionSafety(actionId)));
+    if (refused) return refuse(403, { code: "not_in_a_plan", message: refused });
   }
   // An assistant with no way to show a person a confirmation never runs an action that needs one.
   // An undo the platform issued this session is admitted past "cannot be

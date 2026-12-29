@@ -1,3 +1,4 @@
+import { optionalUuid } from "@cobblr/platform-contract/optional-fields";
 import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 // /builds — CRUD for builds + their components + their operations (routing),
 // the "can I build?" query, the shortfall query, and the build action. A
@@ -6,6 +7,7 @@ import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contra
 // (build-engine.ts, shared with the action handler). Operations are the ordered
 // steps to make the build. Inventory is consumed only through the inventory API.
 
+import { refuseProductionStop } from "../production-stops.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
 import { z } from "zod";
@@ -16,6 +18,7 @@ import { madeByWorkOrder } from "../work-orders.js";
 import { jobLoads } from "../jobs.js";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import {
+  withoutCost as publicInputs,
   readComponentStock,
   buildableOf,
   planBuild,
@@ -34,6 +37,7 @@ import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { shortageSentence } from "../shortage.js";
 import { buildUndoStep } from "../build-undo.js";
 import { outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
+import { mayStartWork, stoppedWords } from "./stops.js";
 import { refuseIfLocked, refuseUnlessInUse, revisionForRecipe, revisionOf } from "../revisions.js";
 import { releaseDue } from "../release-changes.js";
 import { finishRunNow, openRun } from "../run-receipts.js";
@@ -82,9 +86,6 @@ const OperationCreate = z.object({
   resource_module: z.string().max(64).nullable().optional(),
   resource_type: z.string().max(64).nullable().optional(),
   resource_id: z.string().max(200).nullable().optional(),
-  /** Only for this job of the build, by its number or id: the recipe stays as it is. */
-  job: z.string().trim().max(100).nullable().optional(),
-  rework: z.boolean().optional(), // none-refused-ok: said or not said, there is nothing to clear
 });
 const OperationUpdate = z.object({
   name: z.string().trim().min(1).max(200).optional(), // none-refused-ok: an operation always has a name
@@ -99,6 +100,8 @@ const OperationUpdate = z.object({
   resource_type: z.string().max(64).nullable().optional(),
   resource_id: z.string().max(200).nullable().optional(),
   notes: z.string().max(8_000).nullable().optional(),
+  /** Start the step knowing its machine has an open problem; the problem records who did. */
+  despite_problem: z.boolean().optional(),
 });
 
 // ─────────────────────────── builds CRUD ───────────────────────────
@@ -149,6 +152,7 @@ buildsRouter.post(
       });
       return row;
     });
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     await platform().events.emit("builds.build.created", { orgId: ctx.org.id, buildId: row.id });
     res.status(201).json(row);
   }),
@@ -460,7 +464,7 @@ buildsRouter.post(
     if (!(await requireCapability(req, res, "builds:add-step"))) return;
     const parsed = OperationCreate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    res.status(201).json(await addStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, parsed.data, { job: parsed.data.job, rework: parsed.data.rework }, sessionUser(req)?.id ?? null));
+    res.status(201).json(await addStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, parsed.data));
   }),
 );
 
@@ -471,7 +475,8 @@ buildsRouter.patch(
     if (!(await requireCapability(req, res, "builds:change-step"))) return;
     const parsed = OperationUpdate.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    const out = await changeStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, req.params.opId!, parsed.data);
+    const { despite_problem, ...change } = parsed.data;
+    const out = await changeStep(tenantDb(req), tenantContext(req).org.id, req.params.id!, req.params.opId!, change, { despite_problem: despite_problem === true, userId: sessionUser(req)?.id ?? null });
     if (!out) return void res.status(404).json({ error: { code: "not_found", message: "operation not found" } });
     res.json(out.row);
   }),
@@ -521,7 +526,8 @@ buildsRouter.post(
     const db = tenantDb(req);
     const op = await operationOfBuild(db, req.params.id!, req.params.opId!);
     if (!op) return void res.status(404).json({ error: { code: "not_found", message: "operation not found" } });
-    res.status(201).json(await logStepTime(db, tenantContext(req).org.id, req.params.id!, op, parsed.data, sessionUser(req)?.id ?? null));
+    const logged = await logStepTime(db, tenantContext(req).org.id, req.params.id!, op, parsed.data, sessionUser(req)?.id ?? null);
+    res.status(201).json({ ...logged, stopped: await stoppedWords(db, tenantContext(req).org.id, req.params.id!) });
   }),
 );
 
@@ -536,7 +542,8 @@ buildsRouter.post(
     const db = tenantDb(req);
     const op = await operationOfBuild(db, req.params.id!, req.params.opId!);
     if (!op) return void res.status(404).json({ error: { code: "not_found", message: "operation not found" } });
-    res.status(201).json(await logStepCount(db, tenantContext(req).org.id, req.params.id!, op, parsed.data, sessionUser(req)?.id ?? null));
+    const logged = await logStepCount(db, tenantContext(req).org.id, req.params.id!, op, parsed.data, sessionUser(req)?.id ?? null);
+    res.status(201).json({ ...logged, stopped: await stoppedWords(db, tenantContext(req).org.id, req.params.id!) });
   }),
 );
 
@@ -570,6 +577,7 @@ buildsRouter.get(
     const target = Math.max(1, Number(req.query.target ?? 1) || 1);
     const { plan, shortfall } = await shortfallOf(ctx.org.id, req.params.id!, target);
     if (shortfall.length > 0) {
+      // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
       await platform().events.emit("builds.shortfall.detected", {
         orgId: ctx.org.id,
         buildId: req.params.id,
@@ -583,6 +591,7 @@ buildsRouter.get(
 
 // ─────────────────────────── build! ───────────────────────────
 const BuildRunBody = z.object({
+  planned_id: optionalUuid(),
   qty: z.number().int().positive().optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   // Genealogy (rung 8): tag this run's output + which input lots it consumed.
   output_serial: z.string().max(200).nullable().optional(),
@@ -610,17 +619,20 @@ buildsRouter.post(
       return;
     }
     if ((build.metadata as { assembly?: unknown }).assembly) throw new ActionRefusal("Use an assembly work order to place, reflow and inspect this board revision.");
+    // A job a person stopped cannot be built, whoever presses it (stops.ts).
+    await mayStartWork(ctx.org.id, build.id, { db, what: "built it" });
     await releaseDue(db, ctx.org.id);
     await refuseUnlessInUse(db, build.id);
     if (build.output_part_id && !(await outputPartIsHere(ctx.org.id, build.output_part_id))) throw new ActionRefusal(OUTPUT_PART_GONE);
     // Stocked sub-assemblies first, the rest exploded to leaf parts; consume both.
+    await refuseProductionStop(ctx.org.id, [{ kind: "builds:build", id: build.id }]);
     const plan = await planBuild(ctx.org.id, build.id, qty);
     // Written down before inventory is asked for stock, so a restart finishes
     // or releases it (run-receipts.ts) and pressing Build again is never what
     // fixes it.
     const runId = await openRun(db, ctx.org.id, build.id, {
       plan, userId: session?.id ?? null, at: new Date().toISOString(), viaWire: false,
-      inputLots: parsed.data.input_lots ?? {}, outputSerial: parsed.data.output_serial?.trim() || null,
+      plannedId: parsed.data.planned_id ?? null, inputLots: parsed.data.input_lots ?? {}, outputSerial: parsed.data.output_serial?.trim() || null,
       outputPartId: build.output_part_id ?? null, outputQty: (Number(build.output_qty) || 1) * qty, deferOutput: false, qty,
     });
     const { outputNotAdded } = await finishRunNow(db, ctx.org.id, runId);
@@ -632,7 +644,7 @@ buildsRouter.post(
     // Issued like the action door issues it, so the sheet's Undo is a judged
     // one: it runs once, and a later change to the build refuses it.
     const [undo] = session ? await platform().actions.issueUndos(ctx.org.id, session.id, [buildUndoStep(build.id, qty, build.id, runId)]) : [buildUndoStep(build.id, qty, build.id, runId)];
-    res.status(201).json({ run, buildable, plan: planLines(plan), undo, ...(outputNotAdded ? { output_not_added: outputNotAdded } : {}) });
+    res.status(201).json({ run: { ...run, plan: undefined, consumed: publicInputs(Array.isArray(run.consumed) ? run.consumed : []) }, buildable, plan: planLines(plan), undo, ...(outputNotAdded ? { output_not_added: outputNotAdded } : {}) });
   }),
 );
 

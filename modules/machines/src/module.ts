@@ -8,7 +8,7 @@ import { DISPOSITIONS, DISPOSITION_LABELS } from "@cobblr/platform-contract/disp
 
 export default defineModule({
   name: "machines",
-  version: "0.8.1",
+  version: "0.8.3",
   displayName: "Machines",
   description:
     "The machines you run, with a specialisation for each type (3D printers, laser cutters, CNC machines) that adds the details that type needs.",
@@ -75,6 +75,9 @@ export default defineModule({
           // in Desk drawer"). Derived on read, so a search or the assistant can
           // say where it is.
           { name: "location_name", type: "text", readOnly: true },
+          // The machine's open problem, when it has one: its words, since when, who reported it.
+          // Read-only: it is reported and put back in use through the problem's own actions.
+          { name: "problem", type: "object", readOnly: true },
           // What it runs. Its driver reports these when it can; a person types
           // them when it cannot. The source and last-seen are the module's:
           // a reading nobody has seen for a while is never counted current.
@@ -122,6 +125,10 @@ export default defineModule({
       // A machine's use was recorded: { orgId, machine: { kind, id }, prints,
       // hours, cycles }. What is installed in it wears by the same amounts.
       "machines.usage.recorded",
+      // A problem was reported on a machine, or the machine was put back in use:
+      // { orgId, machineId, problemId, words }.
+      "machines.problem.reported",
+      "machines.problem.cleared",
       // A version a machine reports now differs from the recorded one:
       // { orgId, machineId, field, from, to, source, at }.
       "machines.machine.version_changed",
@@ -213,6 +220,72 @@ export default defineModule({
         invokeHandler: "machines.make-unit-of",
         userInvokable: false,
         argsSchema: { parent_id: { label: "One unit of (machine id)", type: "text", required: true } },
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-machine-problem-undone-keeps-how-long-it-has-been-down.test.ts (the service) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "service",
+        // UI-SCREEN: /machines
+        id: "machines:report-problem",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["the Z axis on the Voron is grinding", "report a problem on the laser: the exhaust fan is dead", "that printer is down"],
+        label: "Report a problem",
+        description:
+          "Say what is wrong with this machine. It shows as down, with these words and since when, on every screen, and starting work on it is refused until someone puts it back in use. A machine has one open problem at a time. Args: { words: what is wrong }.",
+        appliesTo: { kinds: ["machines:machine"] },
+        invokeHandler: "machines.report-problem",
+        userInvokable: true,
+        argsSchema: { words: { label: "What is wrong", type: "text", required: true } },
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-machine-problem-undone-keeps-how-long-it-has-been-down.test.ts (the service) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "service",
+        // UI-SCREEN: /machines
+        id: "machines:clear-problem",
+        changes: "records",
+        runBy: "member",
+        examples: ["the Voron is fixed, I greased the rail", "put the laser back in use: new fan fitted", "that problem is sorted"],
+        undoable: true,
+        label: "Put back in use",
+        description:
+          "This machine's problem is dealt with: say what was done. The problem stays in the machine's story with who put it back in use and what they did, and work can start on it again. Undo for 15 minutes puts the same problem back open with the start it had. Args: { what_was_done }.",
+        appliesTo: { kinds: ["machines:machine"] },
+        invokeHandler: "machines.clear-problem",
+        userInvokable: true,
+        argsSchema: { problem_id: { label: "The problem being cleared", type: "text" }, what_was_done: { label: "What was done", type: "text", required: true } },
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-machine-problem-undone-keeps-how-long-it-has-been-down.test.ts (the service) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "service",
+        // UI-SCREEN: /machines
+        id: "machines:restore-problem",
+        changes: "records",
+        runBy: "member",
+        examples: ["undo that, it is still broken", "put the problem back, I was wrong"],
+        undoable: true,
+        label: "Undo: it is still a problem",
+        description:
+          "Within 15 minutes of putting a machine back in use, put its problem back open exactly as it was, with the start it always had, so how long the machine has been down is never lost.",
+        appliesTo: { kinds: ["machines:machine"] },
+        invokeHandler: "machines.restore-problem",
+        argsSchema: { problem_id: { label: "The problem being restored", type: "text" } },
+        userInvokable: true,
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-machine-problem-undone-keeps-how-long-it-has-been-down.test.ts (the service) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "service",
+        id: "machines:note-started-despite-problem",
+        changes: "records",
+        runBy: "member",
+        examples: ["note that I started the print knowing about the problem"],
+        label: "Note work started despite a problem",
+        description:
+          "Another module calls this when someone starts work on a machine that has an open problem and says they know: the problem and the machine's history then say who started it and what. Args: { what: the work started }.",
+        appliesTo: { kinds: ["machines:machine"] },
+        invokeHandler: "machines.note-started-despite-problem",
+        userInvokable: false,
+        argsSchema: { what: { label: "What was started", type: "text" } },
       },
       {
         group: "service",

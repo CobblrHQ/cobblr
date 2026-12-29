@@ -2224,6 +2224,7 @@ async function applyValidatedBundleUnlocked(
     const priorUnit = priorInstanceUnits.get(inst.instance_name);
     const newUnit = typeof inst.qty_unit === "string" ? inst.qty_unit.trim() : "";
     if (priorUnit && newUnit && priorUnit !== newUnit) {
+      // event-loss-ok: This only renames an unconvertible count label; quantities are unchanged and record labels remain editable.
       await platform().events.emit("platform.instance.default-unit-changed", {
         orgId,
         module: inst.module,

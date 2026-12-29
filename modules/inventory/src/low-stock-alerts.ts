@@ -45,6 +45,12 @@ export async function visitLowStock(orgId: string, raw: unknown, now: Date): Pro
     onHand: p.onHand, assigned: Number(p.assigned_qty ?? 0),
     minQty: Number(p.min_qty), approximate: p.approximate_qty == null ? null : Number(p.approximate_qty),
   }));
+  for (const item of items) await platform().activity.explain({
+    orgId, ref: { module: "inventory", entityType: "part", entityId: item.id },
+    said: "This item's available stock reached its low-stock threshold.",
+    because: { rule: "Available stock at or below the saved minimum is included in one daily low-stock message.",
+      saw: { after: { qty: item.onHand, min_qty: Number(item.min_qty) } }, about: ["qty", "min_qty", "assigned_qty"], subject: "low-stock" },
+  });
   const shortages = await platform().notifications.digestContributions(LOW_STOCK_EVENT, orgId, raw);
   const count = items.length + shortages.length;
   if (!count) return { notified: 0 };

@@ -1,3 +1,5 @@
+import { currentRequestScope } from "../lib/request-context.js";
+import { projectPublicDefinitions } from "@cobblr/platform-contract/public-field-publication";
 // A field scoped to a capability is never shown to someone without it, on any
 // route (the field-scopes rule, PermissionsPage and /field-scopes).
 //
@@ -16,6 +18,8 @@
 // records, and a field name gated on one kind and not on another is taken
 // out of both, the safe side of a rare collision.
 
+import { withoutHiddenFields } from "@cobblr/platform-contract/field-scope-projection";
+export { withoutHiddenFields } from "@cobblr/platform-contract/field-scope-projection";
 import type { NextFunction, Request, Response } from "express";
 import { roleHoldsEveryCapability } from "@cobblr/platform-contract/org-roles";
 import { csvCellAsWritten } from "@cobblr/platform-contract/csv";
@@ -88,6 +92,13 @@ export function fieldsNamedBy(q: {
 export function queryWithoutUnreadable(query: Record<string, unknown>, hidden: ReadonlySet<string>): { query: Record<string, unknown>; dropped: string[] } {
   const dropped = new Set<string>();
   const out: Record<string, unknown> = { ...query };
+  const aliases: Record<string, string[]> = { month: ["order_date"], from: ["entry_date", "item_date", "order_date"], to: ["entry_date", "item_date", "order_date"], party: ["party_key", "party_name"], customer: ["customer_id", "customer_name"], account: ["account_id"] };
+  for (const [key, fields] of Object.entries(aliases)) {
+    if (Object.hasOwn(out, key) && fields.some((field) => hidden.has(field))) { delete out[key]; dropped.add(key); }
+  }
+  for (const field of hidden) {
+    if (Object.hasOwn(out, field)) { delete out[field]; dropped.add(field); }
+  }
   const parse = (v: unknown): { value: unknown; text: boolean } => {
     if (typeof v !== "string") return { value: v, text: false };
     try { return { value: JSON.parse(v), text: true }; } catch { return { value: v, text: false }; }
@@ -127,26 +138,6 @@ export function queryWithoutUnreadable(query: Record<string, unknown>, hidden: R
 export function refuseUnreadableFields(named: readonly string[], hidden: ReadonlySet<string>): void {
   const field = named.find((f) => hidden.has(f));
   if (field) throw new FieldNotReadableError(field);
-}
-
-const plain = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date) && !Buffer.isBuffer(v);
-
-/** Take the hidden fields out of every record-shaped object in a response. */
-export function withoutHiddenFields(body: unknown, hidden: ReadonlySet<string>, depth = 0): unknown {
-  if (depth > 12 || hidden.size === 0) return body;
-  if (Array.isArray(body)) return body.map((x) => withoutHiddenFields(x, hidden, depth + 1));
-  if (!plain(body)) return body;
-  const out: Record<string, unknown> = {};
-  const isRecord = "id" in body;
-  for (const [k, v] of Object.entries(body)) {
-    if (isRecord && hidden.has(k)) continue;
-    if ((k === "metadata" || k === "fields" || k === "custom_fields") && plain(v)) {
-      out[k] = Object.fromEntries(Object.entries(v).filter(([f]) => !hidden.has(f)));
-      continue;
-    }
-    out[k] = withoutHiddenFields(v, hidden, depth + 1);
-  }
-  return out;
 }
 
 /** RFC 4180 rows: quoted cells may hold commas, quotes and line breaks. */
@@ -207,6 +198,8 @@ export async function projectFieldScopes(req: Request, res: Response, next: Next
     const userId = req.session?.id;
     if (!t || !userId) return next();
     const hidden = await hiddenFieldsFor(t.org.id, userId, t.role);
+    const scope = currentRequestScope();
+    if (scope) scope.unreadableFields = hidden;
     // The module's own search reads these (unreadableFieldsOf), and what a
     // query names of them to match, order or group by is taken out before
     // the module runs it, and named in a header (#7838).
@@ -218,8 +211,9 @@ export async function projectFieldScopes(req: Request, res: Response, next: Next
         res.set("Unreadable-Fields", dropped.join(","));
       }
     }
+    const publication = t.role === "guest" ? (await meta.selectFrom("orgs").select("portal_published_fields").where("id", "=", t.org.id).executeTakeFirst())?.portal_published_fields : undefined;
     const json = res.json.bind(res);
-    res.json = ((body: unknown) => json(withoutHiddenFields(body, hidden))) as typeof res.json;
+    res.json = ((body: unknown) => json(withoutHiddenFields(t.role === "guest" ? projectPublicDefinitions(body, publication) : body, hidden, true))) as typeof res.json;
     if (hidden.size > 0) {
       const send = res.send.bind(res);
       res.send = ((body: unknown) => {

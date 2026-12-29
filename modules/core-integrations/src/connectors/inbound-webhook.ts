@@ -37,6 +37,7 @@ export function register(): void {
           return { status: 401, body: { error: "bad signature" } };
         }
       }
+      // event-loss-ok: This forwards a live incoming signal without a local business commit; replaying old readings or external commands is not promised.
       await ctx.emit("core-integrations.inbound.received", {
         orgId: ctx.orgId,
         inboundRowId: ctx.inboundRowId,

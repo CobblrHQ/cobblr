@@ -187,10 +187,10 @@ export function AdminLayout() {
           <div className="pl-[max(1rem,var(--inset-left))] pr-[max(1rem,var(--inset-right))] py-2.5 flex items-center gap-2 min-w-0">
             <ShieldCheck size={16} className="text-cobble-600 dark:text-cobble-300 shrink-0" />
             <span className="font-display font-extrabold tracking-tight text-sm">{productName()}</span>
-            <span className="text-[10px] uppercase tracking-widest text-cobble-700 dark:text-cobble-300">
+            {/* The label gives way first: at large text the buttons after it must stay on the screen. */}
+            <span className="min-w-0 flex-1 truncate text-[10px] uppercase tracking-widest text-cobble-700 dark:text-cobble-300">
               super-admin
             </span>
-            <div className="flex-1" />
             <a aria-label="Back to your workspace" href="/" className="text-faint hover:text-content transition p-1" title="Back to your workspace">
               <ArrowLeft size={14} />
             </a>

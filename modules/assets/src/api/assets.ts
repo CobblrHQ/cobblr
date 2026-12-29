@@ -182,6 +182,7 @@ assetsRouter.post(
         (inserted as { location_id?: string | null }).location_id = createLocationId;
       }
     }
+    // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
     platform().events.emit("assets.asset.created", {
       orgId: ctx.org.id,
       assetId: inserted.id,
@@ -306,6 +307,7 @@ assetsRouter.patch(
       if (v !== undefined && k !== "metadata") nativeChanges[k] = v;
     }
     const afterMeta = coerceMetadata((updated as { metadata?: unknown }).metadata);
+    // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
     await platform().events.emit("assets.asset.updated", {
       orgId: ctx.org.id,
       assetId: id,
@@ -352,6 +354,7 @@ assetsRouter.delete(
       return;
     }
 
+    // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
     await platform().events.emit("assets.asset.deleted", { orgId: ctx.org.id, assetId: id, name: deleted.name });
     res.status(204).end();
   }),

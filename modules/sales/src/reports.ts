@@ -3,9 +3,10 @@
 // with named columns, so the page, the CSV and the assistant all read the same thing. The money is
 // orderMoney, the answer the order page gives; nothing is added up a second way.
 
+import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { toCsv } from "@cobblr/platform-contract/csv";
-import { daysUntil } from "@cobblr/platform-contract/day";
+import { arrivedEverywhere, daysUntil } from "@cobblr/platform-contract/day";
 import { addMoney, centsFromAmount, formatMoney, roundMoneyAmount } from "@cobblr/platform-contract/money";
 import type { SalesDB, SalesOrderItemsTable } from "./db.js";
 import { readsPaid } from "./reads-paid.js";
@@ -154,7 +155,7 @@ function margin(orders: readonly ReportOrder[]): Report {
   const rows = live.map((o) => {
     const c = o.cost;
     const full = !!c && c.lines_without_cost === 0;
-    const cost = c ? roundMoneyAmount(c.known, o.money.currency) : null;
+    const cost = full && c ? roundMoneyAmount(c.known, o.money.currency) : null;
     const made = full && cost !== null ? roundMoneyAmount(o.money.net_total - cost, o.money.currency) : null;
     return { order_id: o.id, customer_id: o.customer_id ?? null, order: o.order_number, customer: o.customer_name, what: o.what ?? null, status: o.status, currency: o.money.currency, revenue: o.money.net_total, cost, lines_without_cost: c ? c.lines_without_cost : null, margin: made, margin_percent: made !== null && o.money.net_total > 0 ? Math.round((made / o.money.net_total) * 1000) / 10 : null };
   }).sort((a, b) => String(b.order).localeCompare(String(a.order)));
@@ -185,7 +186,7 @@ export function reportCsv(r: Report): string {
 }
 
 /** Every relevant order, with bounded reads and stable pagination. */
-export async function loadReportOrders(db: Kysely<SalesDB>, shopCurrency: string, instance: string, costOfParts?: (partIds: string[]) => Promise<Map<string, number>>, selection?: { kind: ReportKind; today: string }): Promise<ReportOrder[]> {
+export async function loadReportOrders(db: Kysely<SalesDB>, shopCurrency: string, instance: string, costOfParts?: (partIds: string[]) => Promise<Map<string, { amount: number; currency: string }>>, selection?: { kind: ReportKind; today: string }, orgId?: string): Promise<ReportOrder[]> {
   const rows = [];
   let after: string | undefined;
   for (;;) {
@@ -202,7 +203,7 @@ export async function loadReportOrders(db: Kysely<SalesDB>, shopCurrency: string
     after = batch[batch.length - 1]!.id;
   }
   const money = await moneyOfOrders(db, rows, shopCurrency);
-  let costs: Map<string, number> | null = null;
+  let costs: Map<string, { amount: number; currency: string }> | null = null;
   const invoiced = await invoicedOrderIds(db, rows.map((r) => r.id));
   const lines: Array<Pick<Selectable<SalesOrderItemsTable>, "order_id" | "part_id" | "qty" | "description">> = [];
   for (let offset = 0; offset < rows.length; offset += 1000) {
@@ -221,14 +222,30 @@ export async function loadReportOrders(db: Kysely<SalesDB>, shopCurrency: string
     group.push(line);
     byOrder.set(line.order_id, group);
   }
-  return rows.map((o) => {
+  const rates = new Map<string, Promise<number | null>>();
+  const rateFor = (from: string, to: string, day: string): Promise<number | null> => {
+    if (from === to) return Promise.resolve(1);
+    if (!orgId) return Promise.resolve(null);
+    const key = `${from}:${to}:${day}`;
+    let rate = rates.get(key);
+    if (!rate) {
+      rate = platform().money.total(orgId, [{ value: { amount: 1_000_000, currency: from }, day }], to)
+        .then((turned) => turned.amount > 0 && !Object.keys(turned.excluded).length ? turned.amount / 1_000_000 : null);
+      rates.set(key, rate);
+    }
+    return rate;
+  };
+  return Promise.all(rows.map(async (o) => {
     const mine = byOrder.get(o.id) ?? [];
     let known = 0;
     let missing = 0;
     for (const l of mine) {
       const c = l.part_id && costs ? costs.get(l.part_id) : undefined;
-      if (c === undefined) missing++; else known += Number(l.qty) * c;
+      if (c === undefined) { missing++; continue; }
+      const currency = money.get(o.id)!.currency;
+      const rate = await rateFor(c.currency, currency, o.order_date ?? selection?.today ?? arrivedEverywhere(new Date()));
+      if (rate === null) missing++; else known += Number(l.qty) * c.amount * rate;
     }
-    return { id: o.id, customer_id: o.customer_id, what: whatWasSold(mine), invoiced: invoiced.has(o.id), handed_over_at: o.shipped_at, handed_over_from_close: false, order_number: o.order_number, customer_name: o.customer_name, status: o.status, order_date: o.order_date, due_date: o.due_date, shipped_at: o.shipped_at, money: money.get(o.id)!, cost: costs && costs.size > 0 ? { known, lines_without_cost: missing } : null };
-  });
+    return { id: o.id, customer_id: o.customer_id, what: whatWasSold(mine), invoiced: invoiced.has(o.id), handed_over_at: o.shipped_at, handed_over_from_close: false, order_number: o.order_number, customer_name: o.customer_name, status: o.status, order_date: o.order_date, due_date: o.due_date, shipped_at: o.shipped_at, money: money.get(o.id)!, cost: costs ? { known, lines_without_cost: missing } : null };
+  }));
 }

@@ -12,6 +12,7 @@ import { pagedAnswer, readListPage, TOTAL_COLUMN } from "@cobblr/platform-contra
 import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { sessionUser, tenantContext, tenantDb, type Hold, type Inspection, type Ncr } from "../db.js";
+import { reportForReader } from "../ncrs.js";
 import { ORDER } from "../certificates.js";
 import { pick } from "../pick.js";
 import { plansFor } from "../plans.js";
@@ -42,7 +43,7 @@ async function sayHolds(req: Request, rows: Hold[]) {
 async function sayNcrs(req: Request, rows: Ncr[]) {
   const names = await people(req, rows.flatMap((r) => [r.opened_by, r.disposed_by, r.closed_by]));
   return platform().entities.withFieldLabels(tenantContext(req).org.id, "quality:ncr", rows.map((r) => ({
-    ...r,
+    ...reportForReader(r),
     qty: r.qty === null ? null : Number(r.qty),
     name: ncrNumber(r.number),
     disposition_words: r.disposition ? DISPOSITION_WORDS[r.disposition] : null,
@@ -139,7 +140,7 @@ recordsRouter.get(
     const row = await db.selectFrom("quality_ncrs").selectAll().where("id", "=", req.params.id!).executeTakeFirst();
     if (!row) return void res.status(404).json(missing("report"));
     const holds = await db.selectFrom("quality_holds").selectAll().where("ncr_id", "=", row.id).orderBy("number").execute();
-    const inspections = await db.selectFrom("quality_inspections").selectAll().where("ncr_id", "=", row.id).orderBy("number").execute();
+    const inspections = await db.selectFrom("quality_inspections").selectAll().where("ncr_id", "in", row.split_from ? [row.id, row.split_from] : [row.id]).orderBy("number").execute();
     res.json({ ...(await withSubjectUrl(req, (await sayNcrs(req, [row]))[0]!)), holds: await sayHolds(req, holds), inspections: await sayInspections(req, inspections) });
   }),
 );
@@ -171,7 +172,7 @@ recordsRouter.patch(
       if (!before) return null;
       if (before.status === "closed" && parsed.data.cause === null) return "cause" as const;
       const row = await trx.updateTable("quality_ncrs").set(withMetadataMerged({ ...parsed.data, updated_at: new Date() }) as never).where("id", "=", before.id).returningAll().executeTakeFirstOrThrow();
-      await log({ orgId, userId: sessionUser(req)?.id ?? null, action: "ncr_updated", ref: { module: "quality", entityType: "ncr", entityId: row.id }, diff: parsed.data, before });
+      await log({ orgId, userId: sessionUser(req)?.id ?? null, action: "ncr_updated", ref: { module: "quality", entityType: "ncr", entityId: row.id }, diff: parsed.data, before: reportForReader(before) });
       return row;
     });
     if (row === "cause") return void res.status(400).json({ error: { code: "invalid_body", message: "A closed report keeps its cause. Change it, or leave it." } });

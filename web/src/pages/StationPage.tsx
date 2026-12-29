@@ -97,6 +97,7 @@ export function StationPage() {
   useStationManifest();
 
   if (!isStationAddress(address)) {
+    if (slug === "work-centre") return <WorkCentreAddressHelp />;
     return <Shell kiosk={false}><Centered title="Not a station address" body={`"${address}" can't be a station's address: use lowercase words and dashes, like pantry or garage-bench.`} /></Shell>;
   }
   if (deviceToken) {
@@ -146,6 +147,12 @@ export function StationPage() {
       }}
     />
   );
+}
+
+const WORK_CENTRE_ADDRESS_HELP = "Open your workspace, then Builds, Floor, choose a work centre and Open as a station. The full address is /w/<workspace>/station/work-centre/<work centre>.";
+
+function WorkCentreAddressHelp() {
+  return <Shell kiosk={false}><Centered title="Open this station from its workspace" body={WORK_CENTRE_ADDRESS_HELP} /></Shell>;
 }
 
 /** A phone holding the kitchen QR's token: the station, with only the
@@ -466,6 +473,7 @@ function ApprovalView({ slug, address, onApproved }: { slug: string; address: st
     <Shell kiosk>
       <div className="mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-6 px-4 py-10 text-center" data-testid="station-approve">
         <h1 className="text-3xl font-semibold">Approve this screen</h1>
+        {slug === "work-centre" && <div role="status" className="max-w-xl space-y-2"><h2 className="text-sm font-semibold">Open this station from its workspace</h2><p className="text-sm text-muted">{WORK_CENTRE_ADDRESS_HELP}</p></div>}
         <p className="max-w-xl text-lg text-muted">
           To make this tablet{" "}
           {address === DEFAULT_STATION_ADDRESS ? (

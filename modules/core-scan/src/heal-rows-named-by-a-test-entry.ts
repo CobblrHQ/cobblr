@@ -15,7 +15,7 @@
 
 import { Kysely, sql } from "kysely";
 import { countOf, platform, type TidyCandidate } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { personNameOf, USER_NAME_KEY } from "@cobblr/platform-contract/display-identity";
 import { mergeMeta } from "./services/metadata.js";
 import { catalogAnswerForCode } from "./services/catalog-answer.js";
@@ -143,6 +143,17 @@ export async function healRowsNamedByATestEntryIn(orgId: string, db: Kysely<Heal
       .where("suggested_name", "=", entry.name)
       .where(sql<boolean>`suggested_metadata->>${USER_NAME_KEY} is null`)
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A catalog example is not evidence of this item's identity, so the suggested name was checked again.", r, {
+        // Blank when nothing answers: a person or a photo can name it.
+        suggested_name: hit?.title ?? null,
+        suggested_manufacturer: hit?.brand ?? null,
+        suggested_metadata: mergeMeta(metadata) as never,
+        suggested_candidates: JSON.stringify(withoutTheEntry(r.suggested_candidates ?? [], entry, next)) as never,
+        // The entry's picture goes with its name.
+        catalog_image_url: hit?.image_url ?? null,
+        catalog_image_file_id: null,
+        ai_notes: hit ? "Renamed: a catalog had answered with a test entry for this code." : "Left blank: a catalog answered with a test entry for this code.",
+      });
     healed++;
   }
   if (healed > 0) console.log(`[core-scan] org ${orgId}: ${healed} pending row(s) no longer named by a test entry`);

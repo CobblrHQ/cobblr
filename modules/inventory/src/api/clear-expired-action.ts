@@ -1,3 +1,4 @@
+import { keepEvent } from "@cobblr/platform-contract/event-outbox";
 // Clear what's past its date (inventory:clear-expired): the handler its manifest entry names. Wired in ./index.ts.
 // "Clear what's past its date": every unit of every lot dated before today, in
 // one transaction, for a list of records or a whole list (#9274).
@@ -17,9 +18,8 @@ import type { ActionUndoStep } from "@cobblr/platform-contract/action-undo";
 import type { InventoryDB } from "../db.js";
 import { batchesFrom, clearPastDate, reconcileToQty, type Batch } from "../batches.js";
 import { observation } from "../observations.js";
-import { stockMoved } from "./stock-moved.js";
+import { stockMoved, type StockNotifications } from "./stock-moved.js";
 import {
-  announce,
   isGone,
   partSnapshot,
   partUndoState,
@@ -121,7 +121,7 @@ async function clearExpired(ctx: ActionInvokeContext): Promise<Record<string, un
   const byId = new Map(rows.map((r) => [r.id, r]));
   const skipped: Array<{ id: string; name: string; why: string }> = [];
   const cleared: Planned[] = [];
-  const moved: Array<{ id: string; delta: number; newQty: number; minQty: number | null }> = [];
+  const moved: Array<{ id: string; delta: number; newQty: number; minQty: number | null; notifications?: StockNotifications }> = [];
 
   // One transaction: a failure on the fortieth record leaves the other thirty-nine
   // as they were. Each record is read again under its own row lock, so what is
@@ -134,14 +134,15 @@ async function clearExpired(ctx: ActionInvokeContext): Promise<Record<string, un
       if (!fresh) continue;
       const now = clearPastDate(lotsOf(fresh, prep.roles?.expiry ?? null), today);
       if (now.units <= 0) continue;
-      const run = await withBatchesIn(trx, ctx.orgId, p.id, "cleared what was past its date", -now.units, (lots) => clearPastDate(lots, today).batches, { correction: true, userId: ctx.userId, ...(timezone ? { timezone } : {}) }, prep);
+      const run = await withBatchesIn(trx, ctx.orgId, p.id, "cleared what was past its date", -now.units, (lots) => clearPastDate(lots, today).batches, { correction: true, announceLow: false, userId: ctx.userId, ...(timezone ? { timezone } : {}) }, prep);
       if (run.out.ok === false || (run.out as { skipped?: unknown }).skipped) {
         skipped.push({ id: p.id, name: p.name, why: String(run.out.error ?? run.out.reason ?? "it could not be changed") });
         continue;
       }
+      if (ended === "spoiled") await keepEvent(trx, `inventory:${p.id}`, "inventory.stock.observed", { orgId: ctx.orgId, userId: ctx.userId ?? null, ...observation(p.id, "discard", -now.units) });
       const updated = run.movement?.updated;
       cleared.push({ ...p, units: now.units, lots: now.cleared });
-      if (updated) moved.push({ id: p.id, delta: -now.units, newQty: Number(updated.qty), minQty: updated.min_qty == null ? null : Number(updated.min_qty) });
+      if (updated) moved.push({ id: p.id, delta: -now.units, newQty: Number(updated.qty), minQty: updated.min_qty == null ? null : Number(updated.min_qty), notifications: run.movement?.notifications });
     }
   });
 
@@ -149,9 +150,9 @@ async function clearExpired(ctx: ActionInvokeContext): Promise<Record<string, un
   // not the person running out), and the waste only when they said threw out.
   const clearedUnits = cleared.reduce((n, p) => n + p.units, 0);
   for (const m of moved) {
-    await stockMoved(db, ctx.orgId, { partId: m.id, delta: m.delta, newQty: m.newQty, minQty: m.minQty, reason: "cleared what was past its date", ledger: false, announceLow: false });
+    await stockMoved(db, ctx.orgId, { partId: m.id, delta: m.delta, newQty: m.newQty, minQty: m.minQty, reason: "cleared what was past its date", ledger: false, announceLow: false }, m.notifications);
   }
-  if (ended === "spoiled") for (const p of cleared) await announce(ctx.orgId, ctx.userId, { ok: true }, [observation(p.id, "discard", -p.units)]);
+  // event-loss-ok: Each cleared part already retains its stock change and discard observation; this bulk catalogue hint only refreshes open lists.
   await platform().events.emit("inventory.part.updated", { orgId: ctx.orgId, partIds: cleared.map((p) => p.id) });
 
   const undoStates: PartUndoState[] = [];

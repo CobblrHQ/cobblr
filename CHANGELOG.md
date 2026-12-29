@@ -2,6 +2,11 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-29
+
+### Features
+- Saved follow-ups survive longer outages with six spaced attempts. Busy saves cannot exhaust a waiting receiver. Allocation and part automations keep their transaction-backed events, and Retry hands automation delivery to its own queue. Two people completing the same planned work at once tell its receivers once.
+
 ## 2026-12-28
 
 ### Security

@@ -9,6 +9,7 @@ import { requireAuth } from "../auth/middleware.js";
 import { withTenant } from "../middleware/tenant.js";
 import { openWorkspaceSse, signInOf, signStreamTicket, verifyStreamTicket } from "../lib/event-stream.js";
 import { onRecordChange } from "../platform/record-stream.js";
+import { hiddenFrom } from "../platform/record-access.js";
 import { RECORD_STREAM_EVENT } from "@cobblr/platform-contract/record-stream";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 
@@ -50,7 +51,16 @@ recordStreamRouter.get("/:slug/records/stream", async (req, res, next) => {
     const stream = await openWorkspaceSse(res, { orgId: who.org, signIn: who.signIn }, RECORD_STREAM_LEAST);
     if (!stream) return;
     const { send, stop } = stream;
-    const off = onRecordChange(who.org, (change) => send(RECORD_STREAM_EVENT, change));
+    // Which record changed is itself something a person who may not open it is not told.
+    const org = who.org;
+    const off = onRecordChange(org, (change) => {
+      // DETACHED: one event on a stream already answered; a check that fails sends nothing
+      void hiddenFrom(org, who.signIn.userId, [change.id])
+        .then((hidden) => {
+          if (hidden.size === 0) send(RECORD_STREAM_EVENT, change);
+        })
+        .catch((err) => console.error("[record-stream] could not check who may hear a change:", (err as Error).message));
+    });
     req.on("close", () => {
       stop();
       off();

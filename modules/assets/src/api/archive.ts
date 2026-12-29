@@ -17,6 +17,7 @@ async function setArchived(orgId: string, id: string, at: Date | null): Promise<
   // Back in the register is no longer sold or given away: one fact, so the
   // record's line about how it left goes with it.
   if (!at) await mergeRowMetadata(db, "assets_assets", id, { [DISPOSITION_KEY]: null });
+  // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
   await platform().events.emit(at ? "assets.asset.archived" : "assets.asset.restored", { orgId, assetId: id, name: before.name });
   return { name: before.name, was: before.archived_at };
 }

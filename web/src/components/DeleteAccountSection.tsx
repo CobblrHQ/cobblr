@@ -68,7 +68,7 @@ export function DeleteAccountSection() {
           setOpen(true);
           del.mutate("");
         }}
-        className="px-3 py-1.5 text-sm rounded border border-ember-300 dark:border-ember-800 text-ember-700 dark:text-ember-300 hover:bg-ember-50 dark:hover:bg-ember-950/40"
+        className="min-h-11 px-3 py-1.5 text-sm rounded border border-ember-300 dark:border-ember-800 text-ember-700 dark:text-ember-300 hover:bg-ember-50 dark:hover:bg-ember-950/40"
       >
         Delete my account
       </button>
@@ -80,7 +80,7 @@ export function DeleteAccountSection() {
             <div className="space-y-2 text-sm text-content dark:text-mortar-100">
               <div>
                 This account is managed by your {productName()} account, so it is deleted there and removed here too.{" "}
-                <a href={portal} className="underline text-cobble-700 dark:text-cobble-300">
+                <a href={portal} className="min-h-11 inline-flex items-center underline text-cobble-700 dark:text-cobble-300 [overflow-wrap:anywhere]">
                   Open your {productName()} account
                 </a>
               </div>
@@ -97,7 +97,7 @@ export function DeleteAccountSection() {
               <ul className="list-disc pl-5">
                 {soleOwner.map((w) => (
                   <li key={w.slug}>
-                    <a href={`/w/${w.slug}/configuration/general`} className="underline text-cobble-700 dark:text-cobble-300">
+                    <a href={`/w/${w.slug}/configuration/general`} className="min-h-11 inline-flex items-center underline text-cobble-700 dark:text-cobble-300 [overflow-wrap:anywhere]">
                       {w.name}
                     </a>
                   </li>
@@ -118,15 +118,15 @@ export function DeleteAccountSection() {
                 onChange={(e) => setPassword(e.target.value)}
                 className="input w-full"
               />
-              <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setOpen(false)} className="px-3 py-1.5 text-sm rounded border border-line dark:border-slate-600">
+              <div className="flex flex-wrap justify-end gap-2">
+                <button type="button" onClick={() => setOpen(false)} className="min-h-11 px-3 py-1.5 text-sm rounded border border-line dark:border-slate-600">
                   Keep my account
                 </button>
                 <button
                   type="button"
                   disabled={!password || del.isPending}
                   onClick={() => del.mutate(password)}
-                  className="px-3 py-1.5 text-sm rounded bg-ember-600 hover:bg-ember-700 text-white disabled:opacity-50"
+                  className="min-h-11 px-3 py-1.5 text-sm rounded bg-ember-600 hover:bg-ember-700 text-white disabled:opacity-50"
                 >
                   {del.isPending ? "Deleting…" : "Delete my account"}
                 </button>

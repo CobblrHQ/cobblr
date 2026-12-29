@@ -36,6 +36,7 @@ export * from "./api/placement";
 export * from "./api/print";
 export * from "./api/public-surfaces";
 export * from "./api/purchases";
+export * from "./api/record-access";
 export * from "./api/records";
 export * from "./api/scan";
 export * from "./api/search";

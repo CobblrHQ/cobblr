@@ -87,6 +87,7 @@ export async function updateAssetFields(ctx: EntityUpdateContext): Promise<Entit
     }
   }
   const after = await db.selectFrom("assets_assets").selectAll().where("id", "=", ctx.id).executeTakeFirst();
+  // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
   await platform().events.emit("assets.asset.updated", {
     orgId: ctx.orgId,
     assetId: ctx.id,

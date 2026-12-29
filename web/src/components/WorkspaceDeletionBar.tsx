@@ -19,7 +19,7 @@ import { untilDate } from "./WorkspaceStateBar";
 export function useWorkspaceDeletion(slug: string) {
   const q = useQuery({ ...workspaceTrialQuery(slug), enabled: !!slug });
   const due = q.data?.deletion_due_at ? Date.parse(q.data.deletion_due_at) : null;
-  return { dueAt: due, loading: q.isLoading };
+  return { dueAt: due, loading: q.isLoading, backupNotice: q.data?.backup_notice };
 }
 
 export function useKeepWorkspace(slug: string) {
@@ -37,7 +37,7 @@ export function useKeepWorkspace(slug: string) {
 
 export function WorkspaceDeletionBar({ slug }: { slug: string }) {
   const { activeOrg } = useActiveOrg();
-  const { dueAt } = useWorkspaceDeletion(slug);
+  const { dueAt, backupNotice } = useWorkspaceDeletion(slug);
   const keep = useKeepWorkspace(slug);
   if (dueAt == null) return null;
   const owner = roleSatisfies(activeOrg?.role, ["owner"]);
@@ -50,17 +50,18 @@ export function WorkspaceDeletionBar({ slug }: { slug: string }) {
       <span className="text-ember-700 dark:text-ember-300 font-medium text-center leading-snug">
         This workspace and everything in it will be deleted on {untilDate(dueAt)}.
         {owner ? "" : " Ask an owner if it should stay."}
+        {backupNotice && <> {backupNotice}</>}
       </span>
       {owner && (
-        <span className="flex items-center gap-2">
-          <Link to="/configuration/backup" className="underline text-ember-800 dark:text-ember-200">
+        <span className="flex flex-wrap justify-center items-center gap-2 min-w-0">
+          <Link to="/configuration/backup" className="min-h-11 inline-flex items-center underline text-ember-800 dark:text-ember-200">
             Download a backup
           </Link>
           <button
             type="button"
             onClick={() => keep.mutate()}
             disabled={keep.isPending}
-            className="rounded-md bg-cobble-600 hover:bg-cobble-700 text-white font-medium px-3 py-1 transition disabled:opacity-50"
+            className="min-h-11 rounded-md bg-cobble-600 hover:bg-cobble-700 text-white font-medium px-3 py-1 transition disabled:opacity-50"
           >
             {keep.isPending ? "Keeping…" : "Keep this workspace"}
           </button>

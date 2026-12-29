@@ -82,6 +82,7 @@ inboundTokensRouter.post(
         .execute();
       return made;
     });
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.inbound.token.created", {
       orgId: ctx.org.id,
       tokenId: row.id,
@@ -143,6 +144,7 @@ inboundTokensRouter.post(
       .set({ enabled: false })
       .where("token", "=", row.token)
       .execute();
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.inbound.token.revoked", {
       orgId: ctx.org.id,
       tokenId: id,

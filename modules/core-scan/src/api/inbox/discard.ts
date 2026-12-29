@@ -131,6 +131,7 @@ discardRouter.post(
         }
       })();
     }
+    // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
     void platform().events.emit("core-scan.scan.discarded", {
       orgId: ctx.org.id,
       itemId: id,

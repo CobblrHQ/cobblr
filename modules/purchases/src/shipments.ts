@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // The parcels an order ships in (#5351).
 //
 // A store that ships an order in several boxes sends one notice per box: its
@@ -15,7 +16,7 @@
 // wrong spool as on its way.
 
 import { sql, type Kysely } from "kysely";
-import { arrivedEverywhere, platform } from "@cobblr/platform-contract";
+import { arrivedEverywhere } from "@cobblr/platform-contract";
 import type { PurchasesDB } from "./db.js";
 import { receiveOrderLine, receiveOrderLines, unreceiveOrderLines } from "./receive.js";
 
@@ -159,7 +160,7 @@ export async function recordShipment(
     // The take-back and the order's status change commit together; the shelf
     // is told from the outbox, so a stock write that is down now lands later.
     await unreceiveOrderLines(db, orgId, orderId, "Still on its way: a shipping notice came after the receipt", true);
-    await platform().events.emit("purchases.order.status_changed", { orgId, orderId, from: "arrived", to: "in-transit" });
+    await deliverKeptEvents(orgId, db, [`purchases:${orderId}`]);
     order.status = "in-transit";
   }
   const lines = await db
@@ -330,8 +331,7 @@ export async function receiveShipment(
     .set({ status: "arrived", arrived_at: receivedOn, updated_at: new Date() } as never)
     .where("id", "=", orderId)
     .execute();
-  await platform().events.emit("purchases.order.status_changed", { orgId, orderId, from: order.status, to: "arrived" });
-  await platform().events.emit("purchases.order.arrived", { orgId, orderId });
+  await deliverKeptEvents(orgId, db, [`purchases:${orderId}`]);
   // Nothing is left to receive; called for the one door's own guarantees.
   await receiveOrderLines(db, orgId, orderId, receivedOn);
   return { received, orderArrived: true };

@@ -137,10 +137,10 @@ export async function revealSecretField(orgId: string, kind: string, id: string,
 async function secretValue(orgId: string, field: string, stored: StoredSecretField): Promise<string> {
   let payload: { orgId?: string; field?: string; value?: unknown };
   try {
-    const { decryptCreds, tenantCredsKeyId } = await import("../db/crypto.js");
-    if (stored.key_id && stored.key_id !== tenantCredsKeyId) throw new Error("The encryption key is unavailable.");
+    const { decryptCreds, keyRing } = await import("../db/crypto.js");
+    if (stored.key_id && !keyRing.holds(stored.key_id)) throw refused(503, "secret_unavailable", `This secret was sealed with the key "${stored.key_id}", which this server does not hold.`);
     payload = JSON.parse(decryptCreds(stored.ciphertext));
-  } catch { throw refused(503, "secret_unavailable", "This secret could not be read."); }
+  } catch (err) { throw err instanceof SecretFieldError ? err : refused(503, "secret_unavailable", "This secret could not be read."); }
   if (payload.orgId !== orgId || payload.field !== field || typeof payload.value !== "string") throw refused(403, "secret_hidden", "You cannot reveal this field.");
   return payload.value;
 }

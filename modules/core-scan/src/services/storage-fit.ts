@@ -127,6 +127,7 @@ export function registerStorageFitCheck(): void {
   if (registered) return;
   registered = true;
 
+  // SAYS-WHY: the native writer records this storage rule; warnBatcher sends through notifications.dispatch with channel outcomes.
   platform().events.on("core-placement.placed", "core-scan", async (payload: unknown) => {
     const p = (payload ?? {}) as {
       orgId?: string;
@@ -182,7 +183,7 @@ export function registerStorageFitCheck(): void {
       const warnedFor = md.storage_warned_for;
       if (typeof warnedFor === "string" && warnedFor === p.containerId) return;
       try {
-        (await platform().entities.getWriter(p.orgId, p.containeeKind))?.update(p.orgId, p.containeeId, {
+        await (await platform().entities.getWriter(p.orgId, p.containeeKind))?.update(p.orgId, p.containeeId, {
           metadata: { ...md, storage_warned_for: p.containerId },
         });
       } catch {
@@ -190,6 +191,7 @@ export function registerStorageFitCheck(): void {
         // better than a silence.
       }
 
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       platform().events.emit("core-scan.storage.mismatch", {
         orgId: p.orgId,
         entityKind: p.containeeKind,
@@ -227,5 +229,5 @@ export function registerStorageFitCheck(): void {
       // A check that cannot run must never break the move that triggered it.
       console.warn("[core-scan] storage-fit check skipped:", (err as Error).message);
     }
-  });
+  }, "The recorded storage requirement contradicts the new place, including its ancestors and suitable children. Warn once per place and gather warnings into one message for the shopping trip.");
 }

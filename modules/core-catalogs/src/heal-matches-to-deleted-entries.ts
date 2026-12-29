@@ -56,8 +56,10 @@ async function goneTargets(db: Kysely<CoreCatalogsDB>, targets: string[]): Promi
 }
 
 export function registerMatchesToDeletedEntriesHeal(): void {
+  // SAYS-WHY: pairings.removeByTargets logs the affected source records with the deleted-catalog rule through activity.ts.
   registerHealPass({
     name: "core-catalogs.heal-matches-to-deleted-entries",
+    why: "A matched catalog entry or its catalog was deleted, so the dangling match is removed.",
     since: "2026-10-22T14:00:00Z",
     shim: "modules/core-catalogs/src/heal-matches-to-deleted-entries.ts",
     module: "core-catalogs",

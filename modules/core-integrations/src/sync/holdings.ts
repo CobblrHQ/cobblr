@@ -9,7 +9,7 @@
 // place that appears is added, and a place that empties is retired.
 // See docs/design-decisions/holdings-and-units.md.
 
-import { createHash } from "node:crypto";
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import { HOLDING_IDENTITY_FIELDS, HOLDING_OF } from "@cobblr/platform-contract/holdings";
 import { platform, type EntityWriter, type SyncHolding } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
@@ -110,7 +110,7 @@ export async function reconcileHoldings(args: {
       continue;
     }
     const figures = { qty: h.qty, location_id: locationId };
-    const hash = createHash("sha1").update(JSON.stringify({ figures, identity })).digest("hex");
+    const hash = identifierSha1(JSON.stringify({ figures, identity }));
     const existing = have.get(key);
     if (existing) {
       if (existing.source_hash === hash) continue;

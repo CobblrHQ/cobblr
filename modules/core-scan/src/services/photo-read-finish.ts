@@ -39,6 +39,7 @@ export async function finishPhotoRead(args: {
   }
   // The answer is coming later: the job that brings it finishes the read.
   if (args.outcome === "identify-queued") return { queued: true };
+  // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
   void platform().events.emit("core-scan.scan.enriched", { orgId: args.orgId, itemId: args.itemId });
   return { identified: true };
 }

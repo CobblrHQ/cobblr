@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Certificates of conformance: what a shop says to its customer about what it
 // sent, with the inspections that back it.
 //
@@ -64,7 +65,14 @@ async function evidence(db: Db, subjects: { kind: string; id: string }[]): Promi
     if (!latest.has(key)) latest.set(key, r);
   }
   const ncrIds = [...latest.values()].flatMap((r) => (r.result === "fail" && r.ncr_id ? [r.ncr_id] : []));
-  const accepted = new Map((ncrIds.length ? await db.selectFrom("quality_ncrs").select(["id", "number"]).where("id", "in", ncrIds).where("disposition", "=", "use_as_is").where("disposition_done", "=", true).execute() : []).map((n) => [n.id, ncrNumber(n.number)]));
+  // A report decided in parts is accepted when every part of it is decided and some of it was used as it is.
+  const reports = ncrIds.length ? await db.selectFrom("quality_ncrs").select(["id", "number", "disposition", "disposition_done", "split_from"]).where((eb) => eb.or([eb("id", "in", ncrIds), eb("split_from", "in", ncrIds)])).orderBy("number").execute() : [];
+  const accepted = new Map<string, string>();
+  for (const id of ncrIds) {
+    const parts = reports.filter((n) => n.id === id || n.split_from === id);
+    const used = parts.find((n) => n.disposition === "use_as_is");
+    if (used && parts.every((n) => n.disposition_done)) accepted.set(id, ncrNumber(used.number));
+  }
   return [...latest.values()]
     .filter((r) => r.result === "pass" || (r.ncr_id && accepted.has(r.ncr_id)))
     .sort((a, b) => a.number - b.number)
@@ -206,11 +214,12 @@ export async function issueCertificate(db: Db, orgId: string, userId: string | n
       .returningAll()
       .executeTakeFirstOrThrow();
     await log({ orgId, userId, action: "certificate_created", ref: { module: "quality", entityType: "certificate", entityId: row.id }, diff: { name: certificateNumber(row.number), order: row.order_title, customer: row.customer } });
+    await keepEvent(trx, `quality:certificate:${row.id}`, "quality.certificate.issued", { orgId, certificateId: row.id, number: certificateNumber(row.number), orderId: row.order_id, customer: row.customer });
     return row;
   });
 
   const { cert: filed, notAttached } = await fileCertificate(db, orgId, cert);
-  await platform().events.emit("quality.certificate.issued", { orgId, certificateId: filed.id, number: certificateNumber(filed.number), orderId: filed.order_id, customer: filed.customer });
+  await deliverKeptEvents(orgId, db, [`quality:certificate:${cert.id}`]);
   return { cert: filed, notAttached };
 }
 
@@ -222,7 +231,7 @@ export interface Filed { cert: Certificate; notAttached: string | null }
  *  not kept never undoes a signature; it is said, never left out in silence. */
 export async function fileCertificate(db: Db, orgId: string, c: Certificate): Promise<Filed> {
   try {
-    const stored = await platform().files.write(orgId, new DrawnPdf({ source_module: "quality", source_type: "certificate", source_id: c.id }, () => certificatePdf(c)), { filename: `${certificateNumber(c.number)}.pdf` });
+    const stored = await platform().files.write(orgId, new DrawnPdf({ source_module: "quality", source_type: "certificate", source_id: c.id }, () => certificatePdf(c, orgId)), { filename: `${certificateNumber(c.number)}.pdf` });
     if (!stored) return { cert: c, notAttached: "Files is not available here, so the PDF was not attached to the order." };
     await platform().files.attach(orgId, { fileId: stored.fileId, ...filesOf(c.order_id), role: "certificate" });
     const cert = await db.updateTable("quality_certificates").set({ file_id: stored.fileId, updated_at: new Date() }).where("id", "=", c.id).returningAll().executeTakeFirstOrThrow();
@@ -246,6 +255,7 @@ export async function voidCertificate(db: Db, orgId: string, userId: string | nu
     const row = await trx.updateTable("quality_certificates").set({ voided_at: new Date(), voided_by: userId, void_reason: reason, updated_at: new Date() }).where("id", "=", id).where("voided_at", "is", null).returningAll().executeTakeFirst();
     if (!row) return null;
     await log({ orgId, userId, action: "certificate_voided", ref: { module: "quality", entityType: "certificate", entityId: id }, diff: { name: certificateNumber(row.number), reason } });
+    await keepEvent(trx, `quality:certificate:${row.id}`, "quality.certificate.voided", { orgId, certificateId: id, number: certificateNumber(row.number), orderId: row.order_id, reason });
     return row;
   });
   if (!row) throw new ActionRefusal("That certificate is already void, or is not here any more.");
@@ -254,6 +264,6 @@ export async function voidCertificate(db: Db, orgId: string, userId: string | nu
     const attached = await platform().files.listAttachments(orgId, filesOf(row.order_id));
     for (const a of attached ?? []) if (a.fileId === row.file_id) await platform().files.detach(orgId, a.id);
   }
-  await platform().events.emit("quality.certificate.voided", { orgId, certificateId: id, number: certificateNumber(row.number), orderId: row.order_id, reason });
+  await deliverKeptEvents(orgId, db, [`quality:certificate:${id}`]);
   return row;
 }

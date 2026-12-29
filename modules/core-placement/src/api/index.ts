@@ -180,8 +180,12 @@ router.get("/insurance-list.:format", wrap(async (req, res) => {
   const got = await readInsuranceList(orgId(req), within.data, viewerOf(req)!);
   const filename = `insurance-list.${format.data}`;
   res.set(csvDownloadHeaders(filename));
-  if (format.data === "csv") res.send(insuranceCsv(got.rows));
-  else res.type("application/pdf").send(Buffer.from(await insurancePdf(orgId(req), got.title, got.worth, got.rows)));
+  const refs = got.rows.map((r) => ({ kind: r.ref.kind, id: r.ref.id }));
+  const what = { how: "Insurance list", detail: got.title };
+  if (format.data === "csv") {
+    await platform().recordAccess.logExport(orgId(req), refs, what);
+    res.send(insuranceCsv(got.rows));
+  } else res.type("application/pdf").send(Buffer.from(await platform().recordAccess.pdfLeaves(orgId(req), refs, await insurancePdf(orgId(req), got.title, got.worth, got.rows), what)));
 }));
 
 // GET /worth?within_kind=&within_id= — what everything is worth, each record

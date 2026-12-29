@@ -207,7 +207,7 @@ async function creditOf(db: Db, orders: ReadonlyArray<OrderForCredit>, money: Re
 
 /** The sentence a person is told when an order leaves its customer over their limit, or null. A warning, never a refusal: the shop decides.
  *  `confirming` names a quote to count as if it were confirmed, so the order's page can say so before the person does it. */
-export async function creditWarningFor(db: Db, customerId: string | null | undefined, shopCurrency: string, confirming?: string): Promise<string | null> {
+async function creditWarningDetails(db: Db, customerId: string | null | undefined, shopCurrency: string, confirming?: string): Promise<string | null> {
   if (!customerId) return null;
   const c = await db.selectFrom("sales_customers").select(["name", "credit_limit"]).where("id", "=", customerId).executeTakeFirst();
   if (!c || c.credit_limit === null) return null;
@@ -220,6 +220,23 @@ export async function creditWarningFor(db: Db, customerId: string | null | undef
   const say = (n: number) => formatStoredMoney(n, "amount", { currency: shopCurrency }) ?? `${n} ${shopCurrency}`;
   const opening = confirming ? `Confirming this order would put ${c.name} over their credit limit` : `${c.name} is over their credit limit`;
   return `${opening} by ${say(st.over_by!)}. ${say(st.credit_used)} of ${say(st.credit_limit!)}: ${say(st.owed)} owed, ${say(st.made_not_invoiced)} made and not invoiced, ${say(st.on_order)} on order. Check before taking another job.`;
+}
+
+export async function creditWarningFor(db: Db, customerId: string | null | undefined, shopCurrency: string, confirming?: string): Promise<string | null> {
+  const { warning, ids } = await platform().recordAccess.enforcingRead(null, db, async (systemDb) => ({
+    warning: await creditWarningDetails(systemDb as Db, customerId, shopCurrency, confirming),
+    ids: customerId ? (await (systemDb as Db).selectFrom("sales_orders").select("id").where("customer_id", "=", customerId).where("status", "!=", "cancelled").execute()).map((row) => row.id) : [],
+  }));
+  if (!warning) return null;
+  const hidden = await platform().recordAccess.unreadableFields();
+  const creditFields = ["name", "credit_limit", "unit_price", "price_basis", "qty", "total", "net_total", "owed", "paid", "currency", "amount", "credit_used", "over_by", "made_not_invoiced", "on_order", "subtotal", "tax", "tax_rate", "gross", "refunded", "paid_amount", "returned_value", "tax_taken_as_paid", "qty_returned"];
+  if (!creditFields.some((field) => hidden.has(field))) {
+    const visible = customerId ? await db.selectFrom("sales_orders").select("id").where("customer_id", "=", customerId).where("status", "!=", "cancelled").execute() : [];
+    const seen = new Set(visible.map((row) => row.id));
+    const customer = customerId ? await db.selectFrom("sales_customers").select("id").where("id", "=", customerId).executeTakeFirst() : null;
+    if (customer && ids.every((id) => seen.has(id))) return warning;
+  }
+  return "This customer needs a credit review before another job is accepted. Ask a workspace owner or someone allowed to review customer credit.";
 }
 
 const OPEN = ["draft", "confirmed", "fulfilled", "shipped"] as const;

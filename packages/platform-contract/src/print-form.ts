@@ -3,6 +3,7 @@
 // record puts in it; the workspace stores only what differs. No stored layout
 // is the standard form.
 import { z } from "zod";
+import type { RecordLabel } from "./record-access.js";
 
 export interface PrintBlockDecl {
   id: string;
@@ -42,7 +43,7 @@ export interface PrintFormDecl {
   blocks: PrintBlockDecl[];
   columns: PrintColumnDecl[];
   /** Recent records to preview with. */
-  records(orgId: string): Promise<Array<{ id: string; label: string }>>;
+  records(orgId: string, userId: string | null): Promise<Array<{ id: string; label: string }>>;
   /** What this record puts on the form, or null when it is not here. */
   data(orgId: string, recordId: string, userId: string | null): Promise<PrintFormData | null>;
 }
@@ -158,7 +159,7 @@ export function printSections(form: ResolvedPrintForm, data: PrintFormData): Pri
 
 const escape = (value: string) => value.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-export function printHtml(form: ResolvedPrintForm, data: PrintFormData, logoDataUri?: string | null): string {
+export function printHtml(form: ResolvedPrintForm, data: PrintFormData, logoDataUri?: string | null, labels: readonly RecordLabel[] = []): string {
   const body = printSections(form, data)
     .map((s) => {
       if (s.kind === "heading") return `<h1>${escape(s.text)}</h1>`;
@@ -168,6 +169,7 @@ export function printHtml(form: ResolvedPrintForm, data: PrintFormData, logoData
       return `<table><thead><tr>${s.columns.map((c, i) => cell("th", c.label, i)).join("")}</tr></thead><tbody>${s.rows.map((r) => `<tr>${r.map((v, i) => cell("td", v, i)).join("")}</tr>`).join("")}</tbody></table>`;
     })
     .join("\n");
+  const markings = labels.length ? `<div class="sensitivity">${labels.map((label) => `<p><strong>${escape(label.banner)}</strong>${label.handling ? ` · ${escape(label.handling)}` : ""}</p>`).join("")}</div>` : "";
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${escape(`${form.title ?? data.title} ${data.number}`.trim())}</title>
 <style>
 @page { margin: 16mm; }
@@ -175,10 +177,15 @@ body { font: 13px system-ui, sans-serif; color: #111; background: #fff; margin: 
 h1 { font-size: 22px; } h2 { font-size: 13px; margin: 12px 0 2px; } p { margin: 2px 0; }
 table { width: 100%; border-collapse: collapse; margin: 12px 0; } th, td { text-align: left; padding: 6px; border-bottom: 1px solid #ccc; vertical-align: top; }
 .r { text-align: right; } thead { display: table-header-group; } tr, .sign { break-inside: avoid; } .sign { margin-top: 28px; }
+.sensitivity { border-block: 2px solid #111; padding: 4px 0; font-size: 11px; }
+.print-document > thead { display: table-header-group; } .print-document > tfoot { display: table-footer-group; }
+.print-document > tbody > tr { break-inside: auto; } .print-document > :is(thead, tbody, tfoot) > tr > td { border: 0; padding: 0; }
 img { max-width: 180px; max-height: 80px; }
 @media print { body { margin: 0; padding: 0; max-width: none; } }
 </style></head><body>
+${markings ? `<table class="print-document"><thead><tr><td>${markings}</td></tr></thead><tbody><tr><td>` : ""}
 ${logoDataUri ? `<img alt="" src="${escape(logoDataUri)}">\n` : ""}${body}
+${markings ? `</td></tr></tbody><tfoot><tr><td>${markings}</td></tr></tfoot></table>` : ""}
 </body></html>`;
 }
 

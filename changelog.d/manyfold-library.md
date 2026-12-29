@@ -3,6 +3,7 @@ type: feature
 scope: core-documents
 date: 2026-12-21
 docs_target: docs/user-guide/libraries.md#3D models from Manyfold
+docs_published: 2026-12-29
 ---
 
 Connect Manyfold as a library: your 3D models are found for your projects and Models, open in Manyfold, and can be copied in.

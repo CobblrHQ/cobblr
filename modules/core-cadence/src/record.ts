@@ -50,6 +50,7 @@ export async function recordCadenceEvent(
   orgId: string,
   userId: string | null,
   b: CadenceObservation,
+  deliveryId?: string,
 ): Promise<{ id: string; occurred_at: Date }> {
   // NORMALISE THE KIND ON WRITE, once, here.
   //
@@ -68,7 +69,7 @@ export async function recordCadenceEvent(
     .entities.baseKindOf(orgId, b.entity_kind)
     .catch(() => b.entity_kind);
 
-  return db
+  let insert = db
     .insertInto("core_cadence_events")
     .values({
       entity_kind: entityKind,
@@ -81,9 +82,14 @@ export async function recordCadenceEvent(
       ...(b.occurred_at ? { occurred_at: new Date(b.occurred_at) } : {}),
       user_id: userId,
       source_ref: b.source_ref ?? null,
-    })
+      ...(deliveryId ? { delivery_id: deliveryId } : {}),
+    });
+  if (deliveryId) insert = insert.onConflict(c => c.column("delivery_id").doNothing());
+  const inserted = await insert
     .returning(["id", "occurred_at"])
-    .executeTakeFirstOrThrow();
+    .executeTakeFirst();
+  if (inserted) return inserted;
+  return db.selectFrom("core_cadence_events").select(["id", "occurred_at"]).where("delivery_id", "=", deliveryId!).executeTakeFirstOrThrow();
 }
 
 /** Is Cadence switched on for this workspace? The HTTP door gets this for

@@ -223,6 +223,7 @@ export async function recordRunVerdict(
 
   if (settled.done) {
     // Emit after the transaction commits (never fire a wire for a rolled-back close).
+    // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
     void platform().events.emit("digifab.run.completed", {
       orgId,
       runId: settled.run.id,

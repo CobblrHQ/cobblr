@@ -19,13 +19,16 @@ export type PlatformRows = Map<string, Array<Record<string, unknown>>>;
 
 /** Every `backup` table's rows for one workspace. */
 export async function capturePlatformRows(orgId: string): Promise<PlatformRows> {
-  const out: PlatformRows = new Map();
-  const db = meta as unknown as Kysely<unknown>;
-  for (const [table] of BACKUP_TABLES) {
-    const r = await sql<Record<string, unknown>>`select * from ${sql.table(table)} where org_id = ${orgId}`.execute(db);
-    out.set(table, r.rows);
-  }
-  return out;
+  return (meta as unknown as Kysely<unknown>).transaction().setIsolationLevel("repeatable read").execute(async (db) => {
+    const out: PlatformRows = new Map();
+    for (const [table, policy] of BACKUP_TABLES) {
+      const r = policy.eventChild
+        ? await sql<Record<string, unknown>>`select c.* from ${sql.table(table)} c join wire_event_receipts e on e.id = c.event_id where e.org_id = ${orgId} and e.status in ('pending', 'failed', 'may_have_run')`.execute(db)
+        : await sql<Record<string, unknown>>`select * from ${sql.table(table)} where org_id = ${orgId} ${table === "wire_event_receipts" ? sql`and status in ('pending', 'failed', 'may_have_run')` : sql``}`.execute(db);
+      out.set(table, r.rows);
+    }
+    return out;
+  });
 }
 
 /** Old id -> new id for every row a restore will re-key. Built before any
@@ -46,7 +49,14 @@ export function platformIdMap(rows: PlatformRows): Map<string, string> {
 /** Deep-swap any string equal to a key of `map`. Ids are uuids, so value
  *  equality cannot hit an unrelated string. */
 export function swapIds(value: unknown, map: Map<string, string>): unknown {
-  if (typeof value === "string") return map.get(value) ?? value;
+  if (typeof value === "string") {
+    if (value.startsWith("@")) {
+      const colon = value.lastIndexOf(":");
+      const mapped = map.get(value.slice(colon + 1));
+      if (mapped) return value.slice(0, colon + 1) + mapped;
+    }
+    return map.get(value) ?? value;
+  }
   if (Array.isArray(value)) return value.map((v) => swapIds(v, map));
   if (value && typeof value === "object" && !(value instanceof Date)) {
     const out: Record<string, unknown> = {};
@@ -99,7 +109,16 @@ export function rowForTarget(
   members: Set<string>,
 ): Record<string, unknown> {
   const row = swapIds(raw, ids) as Record<string, unknown>;
-  row.org_id = orgId;
+  if (!policy.eventChild) row.org_id = orgId;
+  if (policy.eventChild && typeof row.recipient === "string") {
+    try { row.recipient = JSON.stringify(swapIds(JSON.parse(row.recipient), ids)); } catch { /* Legacy recipient key stays opaque. */ }
+  }
+  if (policy.decision) {
+    row.status = "may_have_run";
+    row.next_attempt_at = null;
+    row.error = "Restored delivery: check what happened, then Retry or Dismiss.";
+    if (![...ids.values()].includes(String(row.root_id))) row.root_id = row.id;
+  }
   if (policy.bundle) row.bundle_id = typeof raw.bundle_id === "string" ? ids.get(raw.bundle_id) ?? null : null;
   for (const c of policy.drop ?? []) delete row[c];
   for (const c of policy.users ?? []) {
@@ -129,8 +148,9 @@ export async function restorePlatformRows(
     // History says which workspace it happened in, so that id stays the old one. A person or a file in it still
     // points at the restored one, whose id is new: their page shows their own past.
     const historyIds = new Map([...ids].filter(([, to]) => to !== orgId));
-    for (const [table] of [...carried].reverse()) {
-      await sql`delete from ${sql.table(table)} where org_id = ${orgId}`.execute(trx);
+    for (const [table, policy] of [...carried].reverse()) {
+      if (policy.eventChild) await sql`delete from ${sql.table(table)} where event_id in (select id from wire_event_receipts where org_id = ${orgId})`.execute(trx);
+      else await sql`delete from ${sql.table(table)} where org_id = ${orgId}`.execute(trx);
     }
     let restored = 0;
     const refused: PlatformRestoreResult["refused"] = [];
@@ -161,9 +181,10 @@ export async function restorePlatformRows(
           await sql`release savepoint backup_row`.execute(trx);
           if (Number(r.numAffectedRows ?? 0n) > 0) restored++;
           else refusedHere++;
-        } catch {
+        } catch (error) {
           await sql`rollback to savepoint backup_row`.execute(trx);
           await sql`release savepoint backup_row`.execute(trx);
+          if (table.startsWith("wire_")) throw error;
           refusedHere++;
         }
       }

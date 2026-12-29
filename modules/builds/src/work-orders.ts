@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Work orders: planned builds, and how much of each has been made.
 //
 // "Made" is never stored. It is the good count the build's one quality record
@@ -13,7 +14,6 @@
 // from the shared pool and gives nothing to it.
 
 import { sql, type Kysely } from "kysely";
-import { platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
 import { madeByJobs } from "./jobs.js";
 
@@ -101,15 +101,16 @@ export async function closeFilledWorkOrders(db: Kysely<BuildsDB>, orgId: string,
   const closed: string[] = [];
   for (const w of made.values()) {
     if (w.job || w.status !== "planned" || w.qty <= 0 || w.made < w.qty) continue;
-    const r = await db
+    await db.transaction().execute(async trx => {
+      const r = await trx
       .updateTable("builds_planned")
       .set({ status: "done", updated_at: new Date() })
       .where("id", "=", w.id)
       .where("status", "=", "planned")
       .executeTakeFirst();
-    if (Number(r.numUpdatedRows ?? 0n) === 0) continue;
-    closed.push(w.id);
-    await platform().events.emit("builds.planned.completed", {
+      if (Number(r.numUpdatedRows ?? 0n) === 0) return;
+      closed.push(w.id);
+    await keepEvent(trx, `builds:${buildId}`, "builds.planned.completed", {
       orgId,
       plannedId: w.id,
       buildId,
@@ -117,6 +118,8 @@ export async function closeFilledWorkOrders(db: Kysely<BuildsDB>, orgId: string,
       sourceId: w.source_id,
       made: w.made,
     });
+    });
+    await deliverKeptEvents(orgId, db, [`builds:${buildId}`]);
   }
   return closed;
 }

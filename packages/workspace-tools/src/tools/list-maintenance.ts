@@ -28,6 +28,11 @@ const tool: WorkspaceTool = {
     if (!cur.ok) return toolFail(cur.error);
     const args: Record<string, unknown> = cur.state?.f ?? rawArgs;
     const offset = cur.state?.o ?? 0;
+    // A filter that would be dropped is refused: the answer would be to another question.
+    if (args.due === true && args.history === true) return toolFail("Ask for due or for history, not both.");
+    if (args.within_days != null && args.due !== true) return toolFail("within_days goes with due: true.");
+    if (args.year != null && args.terms !== true) return toolFail("year goes with terms: true.");
+    if (args.terms === true && (args.due === true || args.history === true)) return toolFail("terms lists renewal terms; due and history list entries. Ask for one.");
     const limit = Math.min(Number(args.limit) || 25, LIST_LIMIT_MAX);
     // Filter at the source: the route already understands scheduled-vs-history
     // and a due window, so a page of 25 is 25 of the RIGHT rows rather than 25

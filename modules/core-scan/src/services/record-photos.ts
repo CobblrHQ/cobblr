@@ -73,6 +73,7 @@ export function queueDecision(
 export function subscribeRecordPhotos(
   storeFor: (orgId: string) => Promise<SuggestionStore> = async (orgId) => kyselyStore((await platform().tenants.getDb(orgId)) as unknown as Db),
 ): void {
+  // SAYS-WHY: Queue and preview retention are internal suggestion storage. putPictureOn uses the native history writer under the explicit saved picture policy; no picture is applied while suggestions are off.
   platform().events.on(ENTITY_SAVED_EVENT, "core-scan", async (payload: unknown) => {
     const e = payload as EntitySavedEvent;
     // The scan's own records are not this pass's: the inbox finds their
@@ -268,7 +269,7 @@ export async function putPictureOn(orgId: string, orgSlug: string, kind: string,
   if ((await recordHasNoPicture(orgId, kind, id)) !== true) return false;
   const writer = await platform().entities.getWriter(orgId, kind);
   if (!writer) return false;
-  await writer.update(orgId, id, { image_path: imagePathForFile(orgSlug, fileId) });
+  await platform().activity.decision("The record still has no picture and its saved picture policy selected this stored suggestion.", () => writer.update(orgId, id, { image_path: imagePathForFile(orgSlug, fileId) }), orgId);
   return true;
 }
 
@@ -455,6 +456,7 @@ export async function photosOnEnable(orgId: string, store: SuggestionStore, deps
 
 /** The kernel's walk. Registered once at boot. */
 export function registerRecordPhotoSweep(): void {
+  // SAYS-WHY: Queue and preview retention are internal suggestion storage. putPictureOn uses the native history writer under the explicit saved picture policy; no picture is applied while suggestions are off.
   platform().sweeps.register(recordPhotoPass());
 }
 

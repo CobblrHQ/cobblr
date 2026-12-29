@@ -20,7 +20,7 @@ import type {
   FileVariant,
   FilesDriver,
   FileWriter,
-  FileWriteResult, FileAttachedTo, FileAttachmentsOfFile, FileFolders, WorkspaceFolder } from "@cobblr/platform-contract";
+  FileWriteResult, FileAttachedTo, FileAttachmentsOfFile, FileFolders, WorkspaceFolder, WorkspaceEraser, EraseWorkspaceOptions } from "@cobblr/platform-contract";
 
 let reader: FileReader | null = null;
 
@@ -138,12 +138,15 @@ export function getDriver(): FilesDriver | null {
   return driver;
 }
 
-let workspaceEraser: ((orgId: string) => Promise<void>) | null = null;
-export function registerWorkspaceEraser(eraser: (orgId: string) => Promise<void>): void {
+let workspaceEraser: WorkspaceEraser | null = null;
+export function registerWorkspaceEraser(eraser: WorkspaceEraser): void {
   workspaceEraser = eraser;
 }
-export async function eraseWorkspace(orgId: string): Promise<void> {
-  if (workspaceEraser) await workspaceEraser(orgId);
+export async function eraseWorkspace(orgId: string, opts?: EraseWorkspaceOptions): Promise<void> {
+  // An empty or odd id must never reach a driver: object storage turns "" into
+  // the prefix of every workspace's files.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(orgId))) throw new Error(`not a workspace id: ${JSON.stringify(orgId)}`);
+  if (workspaceEraser) await workspaceEraser(orgId, opts);
 }
 
 let folderLister: (() => Promise<WorkspaceFolder[] | null>) | null = null;

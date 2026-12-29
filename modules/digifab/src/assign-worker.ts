@@ -16,6 +16,7 @@ import { mintRunJobs, runStatuses } from "./runs-core.js";
 import { enqueuePoll } from "./poll-worker.js";
 import { classify } from "./state.js";
 import { machineHoldRefusal } from "./core/holds.js";
+import { machineProblemRefusal } from "./machine-problem-gate.js";
 import { planForRefusal } from "./pool-send-plan.js";
 import { noteFarmActive } from "./farm-active.js";
 import { familyManagedDevices, familyMaterialRefusal, familyPrinting } from "./core/families.js";
@@ -155,6 +156,8 @@ export async function assignPoolJobs(db: Kysely<DigifabDB>, orgId: string): Prom
       const key = `${m.connection_id}:${m.remote_device_id}`;
       if (busy.has(key) || attention.has(key) || owned.has(key) || lent.has(key)) continue; // F-1: skip occupied/uncleared; single-owner: skip detector-owned
       if (await machineHoldRefusal(db, m.connection_id, m.remote_device_id)) continue; // a cell's job holds this machine
+      // The pool never starts work on a machine that is down, or for a job that is stopped: nobody was there to say they know.
+      if (await machineProblemRefusal(db, orgId, { connection_id: m.connection_id, target_device: m.remote_device_id, linked_build_id: job.linked_build_id }, "pool assignment")) continue;
       const dev = (await devicesFor(m.connection_id)).find((d) => d.id === m.remote_device_id);
       if (!dev || !dev.enabled || classify(dev.state ?? "") !== "idle") continue;
 

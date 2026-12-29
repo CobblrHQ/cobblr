@@ -286,6 +286,18 @@ function PageLookForm({
   const values = { show_fields: picked, about: about.trim() || null, links: links.filter((l) => l.label.trim() && l.url.trim()), skin_html: skin.trim() || null, accent };
   const [before] = useState(values);
   const all = choices.data?.fields ?? [];
+  const unpublished = all.filter((f) => !f.published);
+  const publish = async (fields: typeof all) => {
+    setBusy(true);
+    setError(null);
+    try {
+      for (const kind of new Set(fields.map((f) => f.kind))) {
+        await api.publishPublicFields(slug, "pages", page.id, kind, fields.filter((f) => f.kind === kind).map((f) => f.name));
+      }
+      await choices.refetch();
+    } catch (err) { setError(errorSentence(err)); }
+    finally { setBusy(false); }
+  };
   const on = (name: string) => (picked === null ? true : picked.includes(name));
   const toggle = (name: string) => {
     const base = picked ?? all.map((f) => f.name);
@@ -310,22 +322,24 @@ function PageLookForm({
     >
       <section className="space-y-1">
         <h3 className="text-sm font-semibold text-content">Fields a thing shows</h3>
-        <p className="text-xs text-muted">Only fewer than What it shows allows, never more. In the order you tick them.</p>
+        <p className="text-xs text-muted">New fields stay off this page until you publish them. Visibility rules still apply. Tick fields to choose their order.</p>
         {choices.isLoading ? (
           <p className="text-sm text-muted">Loading…</p>
         ) : all.length === 0 ? (
           <p className="text-sm text-muted">No fields to choose from yet.</p>
         ) : (
           all.map((f) => (
-            <label key={f.name} className="flex items-center gap-2 text-sm text-content">
+            <label key={`${f.kind}:${f.name}`} className="flex flex-wrap items-center gap-2 text-sm text-content">
               <input type="checkbox" data-testid="public-look-field" checked={on(f.name)} onChange={() => toggle(f.name)} className="accent-cobble-500" />
               {f.label}
+              {!f.published && <span className="text-xs text-muted">Not published <button type="button" disabled={busy} onClick={() => void publish([f])} className="text-xs text-accent hover:underline">Publish</button></span>}
             </label>
           ))
         )}
+        {unpublished.length > 0 && <button type="button" disabled={busy} onClick={() => void publish(unpublished)} className="text-xs text-accent hover:underline">Publish all current fields</button>}
         {picked !== null && (
-          <button type="button" onClick={() => setPicked(null)} className="text-xs text-accent hover:underline">
-            Show every field again
+          <button type="button" onClick={() => setPicked(all.filter((f) => f.published).map((f) => f.name))} className="text-xs text-accent hover:underline">
+            Show published fields
           </button>
         )}
       </section>

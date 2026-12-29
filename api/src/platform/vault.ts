@@ -297,8 +297,8 @@ export async function addVaultFile(orgId: string, userId: string, folderId: stri
 /** A document's bytes, for someone on its folder's list. Audited. */
 export async function readVaultFile(orgId: string, userId: string, fileId: string, how: "opened" | "downloaded"): Promise<{ name: string; mimeType: string; bytes: Buffer }> {
   const { file } = await fileRow(orgId, userId, fileId);
-  const { decryptBytes, tenantCredsKeyId } = await import("../db/crypto.js");
-  if (file.key_id !== tenantCredsKeyId) throw new VaultError(503, "key_unavailable", "This document was stored with a key this server does not hold.");
+  const { decryptBytes, keyRing } = await import("../db/crypto.js");
+  if (!keyRing.holds(file.key_id)) throw new VaultError(503, "key_unavailable", `This document was stored with the key "${file.key_id}", which this server does not hold.`);
   let bytes: Buffer;
   try {
     bytes = decryptBytes(Buffer.from(file.ciphertext, "base64"));

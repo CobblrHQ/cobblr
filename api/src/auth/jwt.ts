@@ -30,11 +30,23 @@ export interface SessionClaims {
   edits?: string[];
   /** The instance that minted a relay grant (instanceOfGrants), when it says. */
   ins?: string;
+  /** The nonce of the sign-in that proved an address and may answer its question. */
+  aq?: string;
   /** When the person signed in (seconds). A re-minted session keeps it, so
    *  "signed in recently" is asked of this and never of iat. */
   sat?: number;
   /** A session the server made for itself on somebody's behalf. */
   obo?: true;
+}
+
+/** The nonce a bearer session carries to answer its address question, or null. */
+export async function sessionAddressNonce(authorization: string | undefined): Promise<string | null> {
+  if (!authorization?.startsWith("Bearer ") || authorization.startsWith("Bearer cbt_")) return null;
+  try {
+    return (await verifySession(authorization.slice(7))).aq ?? null;
+  } catch {
+    return null;
+  }
 }
 
 /** A session the server makes for itself, to call its own routes as somebody.
@@ -45,11 +57,11 @@ export async function signSession(userId: string): Promise<string> {
 
 /** The session a person is handed for signing in. `signedInAt` is now for a
  *  sign-in; a re-mint passes the one it had, or null when it had none. */
-export async function signSignInSession(userId: string, signedInAt: number | null = Date.now() / 1000): Promise<string> {
-  return session(userId, signedInAt === null ? {} : { sat: signedInAt });
+export async function signSignInSession(userId: string, signedInAt: number | null = Date.now() / 1000, extra: { aq?: string } = {}): Promise<string> {
+  return session(userId, { ...(signedInAt === null ? {} : { sat: signedInAt }), ...(extra.aq ? { aq: extra.aq } : {}) });
 }
 
-async function session(userId: string, claims: { sat?: number; obo?: true }): Promise<string> {
+async function session(userId: string, claims: { sat?: number; obo?: true; aq?: string }): Promise<string> {
   const now = Date.now() / 1000;
   const exp = now + env.SESSION_TTL_DAYS * 24 * 60 * 60;
   return new SignJWT(claims)
@@ -243,6 +255,7 @@ export async function verifySession(token: string): Promise<SessionClaims> {
     exp: payload.exp as number,
     aud: typeof payload.aud === "string" ? payload.aud : undefined,
     ...(typeof payload.ins === "string" ? { ins: payload.ins } : {}),
+    ...(typeof payload.aq === "string" ? { aq: payload.aq } : {}),
     ...(typeof payload.sat === "number" ? { sat: payload.sat } : {}),
     ...(payload.obo === true ? { obo: true as const } : {}),
     ...(Array.isArray(payload.edits) ? { edits: payload.edits.filter((k): k is string => typeof k === "string") } : {}),

@@ -1,11 +1,15 @@
 // Where work is done and what an hour of it costs. Other modules read this
 // shape through the estimates:work-centres action (scheduling, documents).
 
+import { platform } from "@cobblr/platform-contract";
+import { withoutHiddenFields } from "@cobblr/platform-contract/field-scope-projection";
+import { ask, type Who } from "./doors.js";
 import type { Kysely, Selectable } from "kysely";
 import { byName } from "@cobblr/platform-contract/name-order";
 import type { EstimatesDB, WorkCentresTable } from "./db.js";
 
 export interface WorkCentreView {
+  rate_missing?: boolean;
   id: string;
   name: string;
   description: string | null;
@@ -36,8 +40,43 @@ export function workCentreView(r: Selectable<WorkCentresTable>): WorkCentreView 
   };
 }
 
-export async function workCentres(db: Kysely<EstimatesDB>, opts: { activeOnly?: boolean } = {}): Promise<WorkCentreView[]> {
+export async function workCentres(db: Kysely<EstimatesDB>, opts: { activeOnly?: boolean; who?: Who; on?: string } = {}): Promise<WorkCentreView[]> {
   let q = db.selectFrom("estimates_work_centres").selectAll();
   if (opts.activeOnly) q = q.where("active", "=", true);
-  return (await q.orderBy(byName("name")).orderBy("id").execute()).map(workCentreView);
+  const centres = (await q.orderBy(byName("name")).orderBy("id").execute()).map(workCentreView);
+  if (!opts.who) return centres;
+  return datedWorkCentres(centres, opts.who, opts.on);
+}
+
+type RateRow = { work_centre?: string; effective_on: string; labour_rate: number; machine_rate: number; setup_rate: number | null };
+type AskedRates = { ok: boolean; hidden?: boolean; items?: RateRow[] };
+async function askRates(who: Who, centre?: string): Promise<AskedRates> {
+  const r = await ask(who, "builds:cost-rates", centre === undefined ? {} : { work_centre: centre });
+  const data = r.data as { hidden?: boolean; items?: RateRow[] } | undefined;
+  return { ok: r.ok === true, hidden: data?.hidden, items: data?.items };
+}
+
+/** Every centre with the rate in force, from one question to Builds however long the list. */
+export async function datedWorkCentres(centres: WorkCentreView[], who: Who, on = ""): Promise<WorkCentreView[]> {
+  if (!centres.length) return [];
+  const asked = await askRates(who);
+  const day = on || await platform().accounts.dayFor(null);
+  const by = new Map<string, RateRow[]>();
+  // Builds keys a rate by the name in small letters, as its floor finds it.
+  for (const r of asked.items ?? []) by.set(r.work_centre!, [...(by.get(r.work_centre!) ?? []), r]);
+  return centres.map((c) => withRate(c, asked.items ? { ...asked, items: by.get(c.name.trim().toLowerCase()) ?? [] } : asked, day));
+}
+
+export async function datedWorkCentre(centre: WorkCentreView, who: Who, on = ""): Promise<WorkCentreView> {
+  return withRate(centre, await askRates(who, centre.name), on || await platform().accounts.dayFor(null));
+}
+
+function withRate(centre: WorkCentreView, asked: AskedRates, day: string): WorkCentreView {
+  if (asked.hidden) return withoutHiddenFields({ ...centre, rate_missing: true }, new Set(["cost"])) as WorkCentreView;
+  const rates = asked.items;
+  // A rate typed before rates had dates, or while Builds was off, is on the work centre alone and still counts.
+  const own = centre.labour_rate > 0 || centre.machine_rate > 0;
+  if (!rates?.length) return asked.ok && Array.isArray(rates) && !own ? { ...centre, rate_missing: true } : centre;
+  const rate = rates.find((item) => item.effective_on <= day);
+  return rate ? { ...centre, labour_rate: rate.labour_rate, machine_rate: rate.machine_rate, setup_rate: rate.setup_rate } : { ...centre, rate_missing: true };
 }

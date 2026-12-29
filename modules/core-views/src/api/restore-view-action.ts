@@ -17,6 +17,7 @@ export function registerRestoreViewAction(): void {
     if (back.outcome === "not-theirs") return { ok: false, error: "That view was not yours to put back." };
     if (back.outcome === "there") return { ok: true, skipped: true, summary: `The ${v.name} view is already there.` };
     const row = back;
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.created", { orgId: ctx.orgId, viewId: row.id, entity_kind: v.entity_kind, view_type: v.view_type });
     const note = back.outcome === "back-closed" ? " It is for owners and admins until someone chooses who it is for." : "";
     return { ok: true, summary: `The ${row.name} view is back.${note}`, data: { id: row.id } };

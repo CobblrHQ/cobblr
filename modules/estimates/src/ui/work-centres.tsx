@@ -1,3 +1,4 @@
+import { DatedRates } from "./dated-rates.js";
 // Work centres: where work is done and what an hour of it costs.
 
 import { useState } from "react";
@@ -22,7 +23,7 @@ export function WorkCentreList({ api, q, onOpen }: { api: EstimatesApi; q: strin
           <button type="button" onClick={() => onOpen(c.id)} className="flex min-h-[56px] w-full flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-left hover:bg-subtle dark:hover:bg-slate-800">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-medium text-content dark:text-mortar-100">{c.name}{!c.active && <span className="ml-2 text-xs font-normal text-muted">not in use</span>}</span>
-              <span className="block text-xs text-muted">{money(c.labour_rate + c.machine_rate, currency)} an hour{c.basis === "load" && c.pieces_per_load ? `, ${amount(c.pieces_per_load)} pieces a load` : ""}{c.minutes_per_day !== null ? `, ${duration(c.minutes_per_day)} a day` : ""}</span>
+              <span className="block text-xs text-muted">{typeof c.labour_rate === "number" && typeof c.machine_rate === "number" ? c.rate_missing ? "Not costed" : `${money(c.labour_rate + c.machine_rate, currency)} an hour` : ""}{c.basis === "load" && c.pieces_per_load ? `, ${amount(c.pieces_per_load)} pieces a load` : ""}{c.minutes_per_day !== null ? `, ${duration(c.minutes_per_day)} a day` : ""}</span>
             </span>
           </button>
         </li>
@@ -31,7 +32,7 @@ export function WorkCentreList({ api, q, onOpen }: { api: EstimatesApi; q: strin
   );
 }
 
-const BLANK = { name: "", description: null as string | null, basis: "piece" as "piece" | "load", labour_rate: 0, machine_rate: 0, setup_rate: null as number | null, pieces_per_load: null as number | null, load_minutes: null as number | null, stations: 1, hours_per_day: null as number | null, active: true, notes: null as string | null };
+const BLANK = { name: "", description: null as string | null, basis: "piece" as "piece" | "load", labour_rate: null as number | null, machine_rate: null as number | null, setup_rate: null as number | null, pieces_per_load: null as number | null, load_minutes: null as number | null, stations: 1, hours_per_day: null as number | null, active: true, notes: null as string | null };
 type Values = typeof BLANK;
 const valuesOf = (c: WorkCentreView): Values => Object.fromEntries(Object.keys(BLANK).map((k) => [k, c[k as keyof Values]])) as unknown as Values;
 
@@ -61,21 +62,22 @@ function WorkCentreForm({ api, centre, onClose }: { api: EstimatesApi; centre: W
   const draft = useCreateDraft({ form: "estimates:new-work-centre", slug: api.slug, token: api.getToken(), open: !opened, values: v, empty: BLANK, restore: setV });
   const again = () => void qc.invalidateQueries({ queryKey: ["work-centres", api.slug] });
   const save = useMutation({
-    mutationFn: () => (opened ? api.updateWorkCentre(opened.id, editOf(valuesOf(opened), v)) : api.createWorkCentre(v)),
+    mutationFn: () => (opened ? api.updateWorkCentre(opened.id, editOf(valuesOf(opened), v)) : api.createWorkCentre({ ...v, labour_rate: v.labour_rate ?? undefined, machine_rate: v.machine_rate ?? undefined })),
     onSuccess: () => { if (!opened) draft.clear(); toast.success(opened ? "Saved." : "Work centre added."); again(); onClose(); },
   });
   const remove = useMutation({ mutationFn: () => api.deleteWorkCentre(opened!.id), onSuccess: () => { toast.success("Work centre deleted."); again(); onClose(); }, onError: (e) => toast.error(errorSentence(e)) });
   const meta = useMutation({ mutationFn: (metadata: Record<string, unknown>) => api.updateWorkCentre(opened!.id, editOf({ metadata: centre!.metadata }, { metadata })), onSuccess: again, onError: (e) => toast.error(errorSentence(e)) });
+  const hourlyFields = <fieldset disabled={!runs}><FieldPack maxCols={3} items={[
+          { need: fieldNeed("labour_rate", { control: "money", label: "Labour, an hour" }), node: <Field label="Labour, an hour"><MoneyInput live storage="amount" currency={currency} value={v.labour_rate} onCommit={(n) => set({ labour_rate: n })} ariaLabel="Labour rate an hour" /></Field> },
+          { need: fieldNeed("machine_rate", { control: "money", label: "Machine, an hour" }), node: <Field label="Machine, an hour" hint="Power, space, wear"><MoneyInput live storage="amount" currency={currency} value={v.machine_rate} onCommit={(n) => set({ machine_rate: n })} ariaLabel="Machine rate an hour" /></Field> },
+          { need: fieldNeed("setup_rate", { control: "money", label: "Setup, an hour" }), node: <Field label="Setup, an hour" hint="Empty: the labour rate"><MoneyInput live storage="amount" currency={currency} value={v.setup_rate} onCommit={(n) => set({ setup_rate: n })} ariaLabel="Setup rate an hour" /></Field> },
+        ]} /></fieldset>;
   return (
     <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
       {!opened && <CreateDraftNote draft={draft} />}
       <fieldset disabled={!runs} className="min-w-0 space-y-3">
         <Field label="Name"><input className="input" value={v.name} onChange={(e) => set({ name: e.target.value })} placeholder="Powder booth, cure oven, lathe" /></Field>
-        <FieldPack maxCols={3} items={[
-          { need: fieldNeed("labour_rate", { control: "money", label: "Labour, an hour" }), node: <Field label="Labour, an hour"><MoneyInput live storage="amount" currency={currency} value={v.labour_rate} onCommit={(n) => set({ labour_rate: n ?? 0 })} ariaLabel="Labour rate an hour" /></Field> },
-          { need: fieldNeed("machine_rate", { control: "money", label: "Machine, an hour" }), node: <Field label="Machine, an hour" hint="Power, space, wear"><MoneyInput live storage="amount" currency={currency} value={v.machine_rate} onCommit={(n) => set({ machine_rate: n ?? 0 })} ariaLabel="Machine rate an hour" /></Field> },
-          { need: fieldNeed("setup_rate", { control: "money", label: "Setup, an hour" }), node: <Field label="Setup, an hour" hint="Empty: the labour rate"><MoneyInput live storage="amount" currency={currency} value={v.setup_rate} onCommit={(n) => set({ setup_rate: n })} ariaLabel="Setup rate an hour" /></Field> },
-        ]} />
+        {!opened && hourlyFields}
         <div><span className="mb-1 block text-xs text-muted">Work runs</span><SegmentedChoice label="Work runs" value={v.basis} disabled={!runs} options={[{ value: "piece", label: "Piece by piece" }, { value: "load", label: "A load at a time" }]} onChange={(basis) => set({ basis })} /></div>
         {v.basis === "load" && (
           <FieldPack maxCols={2} items={[
@@ -92,7 +94,7 @@ function WorkCentreForm({ api, centre, onClose }: { api: EstimatesApi; centre: W
         {opened && <CustomFieldsPanel entityKind="estimates:work-centre" entityId={opened.id} values={centre!.metadata} onCommit={(name, value) => meta.mutate({ [name]: value })} />}
       </fieldset>
       {opened && <ContributedDetailPanels target="estimates:work-centre" ctx={{ slug: api.slug, entityId: opened.id, entityTitle: opened.name }} />}
-      {opened && <p className="text-xs text-muted">A new rate changes drafts only. Quoted estimates and jobs keep the rate they were priced at.</p>}
+      {opened && <DatedRates api={api} centre={opened} maySet={runs} fallback={hourlyFields} />}
       {save.isError && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{errorSentence(save.error)}</p>}
       <div className="flex flex-wrap items-center gap-2">
         {opened && runs && <button type="button" disabled={remove.isPending} className="px-3 py-2 text-sm text-red-700 hover:underline dark:text-red-300" onClick={async () => { if (await confirm({ title: `Delete ${opened.name}?`, message: "Draft estimates that use it will need another work centre. To keep it for later, turn off In use instead.", confirmLabel: "Delete", destructive: true })) remove.mutate(); }}>Delete</button>}

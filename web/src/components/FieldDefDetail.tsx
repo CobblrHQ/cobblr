@@ -1,3 +1,4 @@
+import { publicFieldPublished } from "@cobblr/platform-contract/public-field-publication";
 // Click a field def → this panel expands IN PLACE under the row. Shows full
 // context (kind, type, position, origin), edits the label, whether it is
 // required, its choices and its type, and deletes via a confirm. The key
@@ -20,7 +21,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Trash2, X } from "lucide-react";
 import { ApiError, api, type PlatformFieldDef } from "../lib/api";
-import { changeWorkspaceShape, useToast, useConfirm } from "@cobblr/platform-web";
+import { changeWorkspaceShape, useToast, useConfirm, WorkspaceLink } from "@cobblr/platform-web";
 import { RETYPEABLE_FIELD_TYPES } from "@cobblr/platform-contract/field-vocabulary";
 import { ChoicesInput, LearnsToggle } from "./ChoicesInput";
 
@@ -36,6 +37,17 @@ interface Props {
 
 export function FieldDefDetail({ onClose, slug, fieldDef, scopeLabel }: Props) {
   const navigate = useNavigate();
+  const publicPages = useQuery({ queryKey: ["public-pages", slug], queryFn: () => api.listPublicPages(slug), enabled: !!fieldDef });
+  const publicSurfaces = useQuery({ queryKey: ["surfaces", slug], queryFn: () => api.listSurfaces(slug), enabled: !!fieldDef });
+  const doors = [...(publicPages.data?.items ?? []), ...(publicSurfaces.data?.items ?? [])];
+  const portalFields = useQuery({ queryKey: ["publication-fields", slug, "portal"], queryFn: () => api.publicationFields(slug, "portal"), enabled: !!fieldDef });
+  const calendarFields = useQuery({ queryKey: ["publication-fields", slug, "calendar"], queryFn: () => api.publicationFields(slug, "calendar"), enabled: !!fieldDef });
+  const extraDoors = [portalFields.data, calendarFields.data].filter((door) => door?.exists);
+  const publicationReady = [publicPages, publicSurfaces, portalFields, calendarFields].every((query) => query.isSuccess);
+  const notPublished = publicationReady && !!fieldDef && doors.length + extraDoors.length > 0
+    && doors.every((door) => !Object.keys(door.published_fields ?? {}).some((kind) => (!fieldDef.entity_kind || fieldDef.entity_kind === kind) && publicFieldPublished(door.published_fields, kind, fieldDef.name, fieldDef.id)))
+    && extraDoors.every((door) => !door?.fields.some((f) => (!fieldDef.entity_kind || f.kind === fieldDef.entity_kind) && f.name === fieldDef.name && f.published));
+
   const bundleDetail = useBundleDetail(slug);
   const qc = useQueryClient();
   const toast = useToast();
@@ -153,6 +165,7 @@ export function FieldDefDetail({ onClose, slug, fieldDef, scopeLabel }: Props) {
         </button>
       </div>
       <div className="space-y-4">
+        {notPublished && <p className="text-sm text-muted">Not on your public pages. <WorkspaceLink slug={slug} to="/configuration/sharing" onClick={onClose} className="text-accent hover:underline">Review public pages</WorkspaceLink></p>}
         <dl className="grid grid-cols-2 gap-2 text-xs">
           <Row label={scopeLabel ? "Applies to" : "Entity kind"}>
             <code className="font-mono text-accent dark:text-cobble-300">

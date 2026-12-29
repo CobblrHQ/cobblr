@@ -159,7 +159,7 @@ export function BambuConnectWizard({
               <BambuPrinterPicker devices={devices} />
             )}
           </div>
-          <p className="text-[11px] text-faint">Cloud mode gives live status & temps. Remote start/pause isn't possible over the cloud - Bambu blocks third-party control there; it requires a LAN connection with Developer Mode.</p>
+          <p className="text-[11px] text-faint">The cloud connection reads live status and temperatures. Available controls depend on the printer and firmware. It cannot upload arbitrary print files.</p>
           <label className="block">
             <span className={lbl}>Label (optional)</span>
             <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder={`Bambu (${email || "account"})`} className={field} />

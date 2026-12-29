@@ -30,6 +30,7 @@ const WRITE_TOOLS = new Set(["add_thing", "create_record", "create_records", "up
 const TOPICS: Array<{ words: RegExp; tools: string[] }> = [
   { words: /\b(scan|scanned|inbox|captur|unfiled|put back|put away|putaway|station)/i, tools: ["list_scan_inbox", "get_scan_item", "file_inbox_items", "put_back_scan_item", "change_scan_item", "get_putaway_plan", "replan_putaway", "list_scan_stations", "list_scan_station_sessions", "get_scan_station_session"] },
   { words: /\b(who|whose|mine|my|owns?|owned|belong)/i, tools: ["things_of_person"] },
+  { words: /\b(why|what happened|how come|didn'?t i get|no (message|notification))\b/i, tools: ["what_happened", "list_activity"] },
   { words: /\b(history|activity|changed|recent|lately|last time|yesterday|this week|did i|who did)/i, tools: ["list_activity"] },
   { words: /\b(notif|alert|remind|ping|tell me when)/i, tools: ["list_notifications", "get_my_notification_delivery"] },
   { words: /\b(suggest|tidy|clean ?up|ideas?)\b/i, tools: ["list_suggestions"] },

@@ -16,7 +16,7 @@ export const CLOUD_START_LOCKED_FROM: Readonly<Record<string, string>> = {
 
 export const CONTROL_BLOCKED =
   "Starting a print over the Bambu cloud isn't allowed — Bambu's Authorization Control " +
-  "blocks third-party print initiation. Add LAN access (Developer Mode + edge-bridge) to send jobs.";
+  "blocks third-party print initiation on this firmware. Start the file from the printer or its supported app.";
 
 export function normaliseModel(model: unknown): string {
   return String(model ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");

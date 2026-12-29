@@ -32,6 +32,7 @@ export function registerSaveTemplateAction(): void {
       if (tags !== undefined) set.default_tags = sql`${JSON.stringify(tags)}::jsonb`;
       if (description !== undefined) set.description = description;
       await db.updateTable("core_templates_templates").set(set as never).where("id", "=", existing.id).execute();
+      // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
       void platform().events.emit("core-templates.template.updated", { orgId: ctx.orgId, templateId: existing.id });
       return { ok: true, summary: `The ${existing.name} template for a new ${kind.words.toLowerCase()} is changed.`, data: { id: existing.id, created: false, before } };
     }
@@ -46,6 +47,7 @@ export function registerSaveTemplateAction(): void {
       })
       .returning(["id", "name"])
       .executeTakeFirstOrThrow();
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.created", { orgId: ctx.orgId, templateId: row.id, targetKind: kind.id });
     return { ok: true, summary: `Saved the ${row.name} template for a new ${kind.words.toLowerCase()}.`, data: { id: row.id, kind: kind.id, created: true } };
   });

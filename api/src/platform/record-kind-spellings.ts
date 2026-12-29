@@ -7,6 +7,7 @@
 // printer's own page, asking for `machines:machine`, never saw it (#3875).
 // Reading and de-duplicating links over the whole set is what makes a link
 // show on both sides whichever door made it.
+import { visibleInstances } from "./record-access.js";
 import { meta } from "../db/meta.js";
 import { resolveKind } from "./entities.js";
 
@@ -23,7 +24,7 @@ export async function recordKindSpellings(orgId: string, kind: string): Promise<
       .where("org_id", "=", orgId)
       .where("module_name", "=", row.module_name)
       .execute();
-    for (const i of instances) out.add(`${i.instance_name}:item`);
+    for (const i of await visibleInstances(orgId, instances)) out.add(`${i.instance_name}:item`);
   }
   return [...out];
 }

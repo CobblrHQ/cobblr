@@ -31,7 +31,9 @@ export async function createLargePrint(db:Kysely<DigifabDB>,orgId:string,b:z.inf
  if(!source||source.size_bytes>20*1024*1024)throw new ReviewRequired("Choose a PDF or image smaller than 20 MB from the Library.");
  const file=await platform().files.read(orgId,source.file_id);
  if(!file)throw new ReviewRequired("Choose a stored PDF or image from the Library.");
- const {bytes:document,...geometry}=await printDocument(file.bytes,file.filename,b),used_length_m=planRollPrint({...b,...geometry}, {width_mm:roll.config.width_mm,remaining:roll.remaining,waste:roll.config.waste});
+ const {bytes:drawn,...geometry}=await printDocument(file.bytes,file.filename,b),used_length_m=planRollPrint({...b,...geometry}, {width_mm:roll.config.width_mm,remaining:roll.remaining,waste:roll.config.waste});
+ const about=((await platform().files.attachmentsOfFile(orgId,source.file_id))??[]).map(a=>({kind:`${a.source_module}:${a.source_type}`,id:a.source_id}));
+ const document=await platform().recordAccess.pdfLeaves(orgId,about,drawn,{how:"Large-format print",detail:file.filename}).catch(()=>{throw new ReviewRequired("This document is on a labelled record and its banner cannot be added. Choose an unlocked copy.");});
  const filename=file.filename.replace(/[\x00-\x1f\x7f]/g,"").slice(0,200);
  const prepared={kind:"ipp-print",document:Buffer.from(document).toString("base64"),...geometry,filename,copies:b.copies,margin_mm:b.margin_mm,media_type:b.media_type,roll_width_mm:roll.config.width_mm};
  const bytes=Buffer.from(JSON.stringify(prepared)),stored=await platform().files.write(orgId,bytes,{filename:`print-${source!.id}.ippplan`,mimeType:"application/json"});

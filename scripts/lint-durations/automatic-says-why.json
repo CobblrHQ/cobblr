@@ -1,0 +1,10 @@
+{
+  "lint": "lint:automatic-says-why",
+  "run": "node scripts/lint-automatic-says-why.ts",
+  "rows": [
+    "kernel-platform-service"
+  ],
+  "ms": 932,
+  "recorded": "2026-12-26",
+  "source": "scaffolded by new-lint.sh at twice a local run (a shared box); replaced from its first CI measurement"
+}

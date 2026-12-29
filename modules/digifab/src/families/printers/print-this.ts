@@ -1,3 +1,6 @@
+import { FilamentSourcesSchema, type FilamentSource } from "@cobblr/platform-contract/filament-sources";
+import { sendDeviceNotice } from "../../device-notice.js";
+import { noticeTiming } from "../../notice-timing.js";
 // Print this (Services §14.3): a model to a print, with one yes.
 //
 //   1. A Make, at the Model step with the file (or the Make you already have).
@@ -18,6 +21,7 @@
 // own state: the slice's completion arrives as an event whenever the services
 // poller settles the job, and the handler is a no-op for a step already moved.
 
+import type { StartKnowing } from "../../machine-problem-gate.js";
 import { createHash } from "node:crypto";
 import { readGramsByTool } from "@cobblr/platform-contract/filament-draw";
 import { canonicalJson } from "@cobblr/platform-contract/service-consent";
@@ -40,6 +44,8 @@ type PrintHistory = { log: (p: ActivityLogParams) => Promise<void>; db: Kysely<D
 type MakeRow = { id: string; name: string; folder_id: string | null; start_step: string; created_by: string | null };
 
 const MODEL_ROLES: readonly MakeFileRole[] = ["stl", "step", "3mf"];
+
+function sourcesOfAsk(ask: { filament_sources?: unknown }): FilamentSource[] { return FilamentSourcesSchema.parse(ask.filament_sources ?? []); }
 
 function roleOf(filename: string, mime: string): "stl" | "step" | "3mf" | "gcode" | null {
   const f = filename.toLowerCase();
@@ -75,6 +81,8 @@ async function modelOf(orgId: string, db: Kysely<DigifabDB>, makeId: string): Pr
 /** Start Print this: a Make, a printer, a slice. Sends nothing. */
 export async function startPrintThis(orgId: string, userId: string | null, ask: PrintThisAsk): Promise<PrintThisResult> {
   if (ask.quantity != null && (!Number.isSafeInteger(ask.quantity) || ask.quantity < 1 || ask.quantity > 10000)) return { ok: false, code: "bad_quantity", error: "Choose a whole number of prints from 1 to 10000." };
+  const sources = FilamentSourcesSchema.safeParse(ask.filament_sources ?? []);
+  if (!sources.success) return { ok: false, code: "bad_filament_sources", error: "Choose each file filament source once, with an AMS tray from 0 to 3." };
   const material = ask.material?.trim();
   if (!material) return { ok: false, code: "no_material", error: "Say which material to print in (PLA, PETG, ...)." };
   const db = await tenantDb(orgId);
@@ -126,6 +134,7 @@ async function preparePrintThis(db: Kysely<DigifabDB>, orgId: string, userId: st
     });
     created = true;
     for (const effect of effects) await effect();
+    // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
     await platform().events.emit("digifab.make.created", { orgId, makeId: make.id });
     model = { fileId: ask.file_id, role, report: null };
   } else if (ask.prompt || ask.source || ask.template) {
@@ -168,7 +177,7 @@ async function preparePrintThis(db: Kysely<DigifabDB>, orgId: string, userId: st
   const modelStep = await db.selectFrom("digifab_make_steps").select("data").where("make_id", "=", make.id).where("step", "=", "model").executeTakeFirst();
   const quantity = ask.quantity ?? Number((modelStep?.data as Record<string, unknown> | undefined)?.quantity ?? 1);
   if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 10000) return fail("bad_quantity", "Choose a whole number of prints from 1 to 10000.");
-  const choice = { material, color: ask.color ?? null, quantity, printer, others: ranked.filter((p) => p !== best).slice(0, 4).map(brief) };
+  const choice = { material, color: ask.color ?? null, quantity, filament_sources: ask.filament_sources ?? sourcesOfAsk(modelStep?.data as { filament_sources?: unknown } ?? {}), printer, others: ranked.filter((p) => p !== best).slice(0, 4).map(brief) };
 
   // A G-code is already sliced: straight to the one yes.
   if (model.role === "gcode") {
@@ -235,7 +244,7 @@ async function startDesign(db: Kysely<DigifabDB>, orgId: string, userId: string 
   const request = await db.selectFrom("digifab_make_steps").select("data").where("make_id", "=", make.id).where("step", "=", "request").executeTakeFirst();
   const prompt = ask.prompt ?? (request?.data as Record<string, unknown> | undefined)?.prompt;
   const input = { ...(typeof prompt === "string" ? { prompt } : {}), ...(ask.source ? { source: ask.source, source_lang: ask.source_lang ?? "solidcraft" } : {}), ...(ask.template ? { template: ask.template } : {}), params: ask.params ?? {}, material: ask.material, units: "mm" };
-  const id = await recordMakeStep(db, orgId, userId, make, "design", { status: "running", data: { input, invocation: { input }, material: ask.material, color: ask.color ?? null, quantity: ask.quantity ?? 1 }, produced_by: { kind: "service", capability: DESIGN_CAPABILITY } });
+  const id = await recordMakeStep(db, orgId, userId, make, "design", { status: "running", data: { input, invocation: { input }, material: ask.material, color: ask.color ?? null, quantity: ask.quantity ?? 1, filament_sources: sourcesOfAsk(ask) }, produced_by: { kind: "service", capability: DESIGN_CAPABILITY } });
   try {
     const job = await platform().services.invoke({ orgId, capability: DESIGN_CAPABILITY, input, attachTo: { kind: "digifab:make-step", id }, idempotencyKey: `make-design:${make.id}:${id}` });
     await db.updateTable("digifab_make_steps").set({ service_job_id: job.id }).where("id", "=", id).execute();
@@ -270,7 +279,7 @@ export async function onDesignSettled(orgId: string, jobId: string): Promise<voi
       return;
     }
     await recordMakeStep(tx, orgId, null, make, "design", { data: { ...prior, ...output, parameters: output.params }, produced_by: by, service_job_id: jobId, files: files.filter((f) => f.role === "source" || f.role === "other") });
-    await recordMakeStep(tx, orgId, null, make, "model", { data: { report: output.report, material: prior.material, color: prior.color, quantity: prior.quantity ?? 1 }, produced_by: by, service_job_id: jobId, files: files.filter((f) => f.role !== "source" && f.role !== "other") });
+    await recordMakeStep(tx, orgId, null, make, "model", { data: { report: output.report, material: prior.material, color: prior.color, quantity: prior.quantity ?? 1, filament_sources: prior.filament_sources ?? [] }, produced_by: by, service_job_id: jobId, files: files.filter((f) => f.role !== "source" && f.role !== "other") });
   });
 }
 
@@ -354,7 +363,7 @@ async function settleSlice(db: Kysely<DigifabDB>, orgId: string, jobId: string, 
     produced_by: producedBy,
     service_job_id: jobId,
   }, history);
-  const choice = prior as { printer?: Record<string, unknown>; material?: string; quantity?: number };
+  const choice = prior as { printer?: Record<string, unknown>; material?: string; quantity?: number; filament_sources?: FilamentSource[] };
   await readyToPrint(db, orgId, make, { gcodeFileId: gcode.file_id, choice, grams: total, gramsByTool: grams, seconds, previewFileId: preview?.file_id ?? null }, history);
 }
 
@@ -381,7 +390,7 @@ async function readyToPrint(
   db: Kysely<DigifabDB>,
   orgId: string,
   make: MakeRow,
-  o: { gcodeFileId: string; choice: { printer?: Record<string, unknown>; material?: string | null; quantity?: number }; grams: number | null; gramsByTool?: number[] | null; seconds: number | null; previewFileId: string | null },
+  o: { gcodeFileId: string; choice: { printer?: Record<string, unknown>; material?: string | null; quantity?: number; filament_sources?: FilamentSource[] }; grams: number | null; gramsByTool?: number[] | null; seconds: number | null; previewFileId: string | null },
   history?: PrintHistory,
 ): Promise<{ ok: true; jobId: string } | { ok: false; code: string; error: string }> {
   if (!history) {
@@ -396,6 +405,7 @@ async function readyToPrint(
   const job = await db
     .insertInto("digifab_jobs")
     .values({
+      filament_sources: JSON.stringify(o.choice.filament_sources ?? []),
       connection_id: p.connection_id,
       file_ref: file?.filename ?? `${make.name}.gcode`,
       target_device: p.remote_device_id,
@@ -439,9 +449,8 @@ async function announceReady(orgId: string, make: MakeRow, printer: string | nul
   const recordLink = await platform().entities.recordAddressForEntity(orgId, MAKE_KIND, make.id);
   await Promise.all(
     to.map((userId) =>
-      platform()
-        // dispatch-per-row-ok: one message to each person told about this one Make, never one per record
-        .notifications.dispatch({ orgId, userId, eventType: "digifab.make.ready", message, ...(recordLink ? { link_url: recordLink } : { no_link_reason: "the make has no detail page" }), module: "digifab", entityType: MAKE_KIND, entityId: make.id })
+      // dispatch-per-row-ok: one message to each person told about this one Make
+      sendDeviceNotice({ timing: noticeTiming(true, null, new Date()), urgency: "ordinary", orgId, userId, eventType: "digifab.make.ready", message, ...(recordLink ? { link_url: recordLink } : { no_link_reason: "the make has no detail page" }), module: "digifab", entityType: MAKE_KIND, entityId: make.id })
         .catch((err: unknown) => console.warn(`[digifab] make ${make.id}: ready notice not sent: ${(err as Error).message}`)),
     ),
   );
@@ -482,7 +491,7 @@ export async function recoverPrintThis(orgId: string, db: Kysely<DigifabDB>): Pr
 
 /** The one yes: send the Make's waiting print. A person's press on the Make's
  *  card, and nothing else, reaches here. */
-export async function startPrint(orgId: string, userId: string | null, makeId: string, confirmHash?: string): Promise<{ ok: true; status: string } | { ok: false; code: string; error: string }> {
+export async function startPrint(orgId: string, userId: string | null, makeId: string, confirmHash?: string, knowing?: StartKnowing): Promise<{ ok: true; status: string } | { ok: false; code: string; error: string }> {
   if (!userId) return { ok: false, code: "person_required", error: "A person must confirm the print in Cobblr." };
   const db = await tenantDb(orgId);
   const make = await loadMake(db, makeId);
@@ -513,7 +522,7 @@ export async function startPrint(orgId: string, userId: string | null, makeId: s
     .returning("id")
     .executeTakeFirst();
   if (!claimed) return { ok: false, code: "already_started", error: "This print has already been started." };
-  const r = await sendAndWatch(db, orgId, step.job_id);
+  const r = await sendAndWatch(db, orgId, step.job_id, undefined, undefined, knowing);
   if (!r.ok) {
     // Nothing reached the printer: the print waits for its yes again, saying why.
     await recordMakeStep(db, orgId, userId, make, "print", { status: "awaiting_confirm", job_id: step.job_id, data: (step.data as Record<string, unknown>) ?? {}, produced_by: { kind: "digifab" }, error: r.message });
@@ -549,13 +558,17 @@ export function registerPrintThis(): void {
       console.warn(`[digifab] print this: slice ${p.jobId} not taken up: ${(err as Error).message}`);
     }
   };
+  // SAYS-WHY: The saved service job and native file/job changes retain their explanation through services.ts and activity.ts; make-step rows record that workflow’s progress.
   platform().events.on("services.job.done", "digifab.print-this", settled);
   platform().events.on("services.job.failed", "digifab.print-this", settled);
 
   platform().actions.registerHandler("digifab.print-this", async (ctx) => {
     const a = (ctx.args as Record<string, unknown> | null) ?? {};
+    const sourceChoice = FilamentSourcesSchema.safeParse(a.filament_sources ?? []);
+    if (!sourceChoice.success) return { ok: false, error: sourceChoice.error.issues[0]?.message ?? "Choose valid filament sources." };
     const size = Array.isArray(a.bbox_mm) && a.bbox_mm.length === 3 && a.bbox_mm.every((v) => Number(v) > 0) ? (a.bbox_mm.map(Number) as Size) : null;
     return startPrintThis(ctx.orgId, ctx.userId ?? null, {
+      filament_sources: a.filament_sources == null ? undefined : sourceChoice.data,
       file_id: typeof a.file_id === "string" ? a.file_id : undefined,
       make_id: typeof a.make_id === "string" ? a.make_id : undefined,
       prompt: typeof a.prompt === "string" ? a.prompt : undefined,

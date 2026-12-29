@@ -51,11 +51,21 @@ function mappedV4(ip: string): string | null {
   return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
 }
 
+/** Loopback: 127.0.0.0/8 and ::1, in any IPv4-mapped spelling. */
+export function isLoopbackIp(ip: string): boolean {
+  const low = ip.toLowerCase();
+  if (low === "::1") return true;
+  const v4 = ipFamily(low) === 4 ? low : mappedV4(low);
+  return v4 !== null && v4.startsWith("127.");
+}
+
 /** Link-local and cloud-metadata ranges — ALWAYS blocked, on every deployment,
  *  self-host included (169.254.169.254 is the AWS/GCP metadata endpoint). */
 export function isLinkLocalIp(ip: string): boolean {
   if (ip.startsWith("169.254.")) return true; // IPv4 link-local incl. metadata
   const low = ip.toLowerCase();
+  const v4 = mappedV4(low);
+  if (v4) return isLinkLocalIp(v4); // the metadata address written as IPv6 is still the metadata address
   return (
     low.startsWith("fe8") ||
     low.startsWith("fe9") ||

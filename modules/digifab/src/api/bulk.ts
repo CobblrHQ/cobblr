@@ -99,6 +99,7 @@ bulkRouter.post(
           base_url: r.url,
           creds: credsFrom(r),
         });
+        // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
         void platform().events.emit("digifab.connection.created", { orgId: ctx.org.id, rowId: conn.id });
 
         // Probe when asked to test OR when pooling (we need the device list to

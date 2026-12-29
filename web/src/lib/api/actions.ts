@@ -164,6 +164,7 @@ export const actionsApi = {
     ),
   actionsOffOn: (slug: string, kind: string, id: string) =>
     request<{ off: Record<string, string> }>("GET", `/orgs/${slug}/actions/off?kind=${encodeURIComponent(kind)}&id=${encodeURIComponent(id)}`),
+  listWireDeliveries: (slug: string) => request<{ items: Array<{ id: string; event_name: string; status: string; error: string | null; automations: Array<{ id: string; label: string }> }> }>("GET", `/orgs/${slug}/wire-deliveries`),
   invokeAction: (
     slug: string,
     { label, document, ...body }: {

@@ -43,6 +43,7 @@ export interface HealVisit {
 }
 
 export interface HealPass {
+  why?: string;
   /** `<module>.heal-<what>`: unique, and the pass's advisory-lock name. */
   name: string;
   /** The shim's path, as /healthz reports it and its DONE WHEN names it. */
@@ -179,6 +180,7 @@ export function registerHealPass(pass: HealPass): void {
   };
   platform().sweeps.register({
     name: pass.name,
+    why: pass.why ?? "Older records were checked against the repaired rule.",
     everyMs: HEAL_EVERY_MS,
     firstAfterMs: HEAL_FIRST_AFTER_MS,
     ...(pass.module ? { module: pass.module } : {}),
@@ -235,4 +237,34 @@ export function registerHealPass(pass: HealPass): void {
       }
     },
   });
+}
+
+/** A repair that writes directly rather than through a record writer still
+ * uses the platform's one explanation writer. Old direct callers without a
+ * workspace can exercise the repair; registered visits always provide it. */
+export async function explainRepair(orgId: string | undefined, kind: string, id: string, rule: string, before: unknown, after: unknown, receipt?: unknown, about?: readonly string[]): Promise<void> {
+  if (!orgId) return;
+  if (receipt !== undefined) {
+    const result = (Array.isArray(receipt) ? receipt[0] : receipt) as { numUpdatedRows?: bigint; numAffectedRows?: bigint } | undefined;
+    if (!result || Number(result.numUpdatedRows ?? result.numAffectedRows ?? 0) === 0) return;
+  }
+  const fields = (value: unknown): Record<string, unknown> => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+    return Object.fromEntries(Object.entries(value).filter(([key, v]) =>
+      !["id", "created_at", "updated_at"].includes(key) &&
+      (v === null || ["string", "number", "boolean"].includes(typeof v))));
+  };
+  const [module, entityType] = kind.split(":");
+  if (!module || !entityType) throw new Error("A repair names its record kind.");
+  const changed = fields(after);
+  const old = Object.fromEntries(Object.entries(fields(before)).filter(([key]) => key in changed));
+  // The repair is done by now: a reason that cannot be written down never undoes or stops it.
+  try {
+    await platform().activity.explain({
+      orgId, ref: { module, entityType, entityId: id }, said: rule,
+      because: { rule, saw: { before: old, after: changed }, ledTo: ["Saved the corrected values on this record."], about: [...new Set([...(after && typeof after === "object" ? Object.keys(after).filter((key) => !["id", "created_at", "updated_at"].includes(key)) : []), ...(about ?? [])])], subject: `repair:${rule}` },
+    });
+  } catch (err) {
+    console.error(`[repair] the reason for ${kind} ${id} was not kept:`, err instanceof Error ? err.message : "unknown failure");
+  }
 }

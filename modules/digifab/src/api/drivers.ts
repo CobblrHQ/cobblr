@@ -68,6 +68,7 @@ driversRouter.post(
       )
       .returning(DRIVER_COLS)
       .executeTakeFirstOrThrow();
+    // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
     void platform().events.emit("digifab.driver.installed", { orgId: ctx.org.id, key: m.id });
     res.status(201).json(row);
   }),

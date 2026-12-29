@@ -78,9 +78,8 @@ export async function stageProductionAttempt(db: Kysely<DigifabDB>, orgId: strin
  return attempt;
 }
 export async function syncProductionAttempt(db: Kysely<DigifabDB>, orgId: string, id: string) {
- const saved = await platform().activity.transaction(orgId, db, async (trx, log) => {
-  await sql`select pg_advisory_xact_lock(hashtext(${`production-sync:${id}`}))`.execute(trx);
-  const row = await trx.selectFrom("digifab_test_runs").selectAll().where("id", "=", uuid.parse(id)).executeTakeFirstOrThrow();
+ return platform().exclusive.serial(`production-sync:${orgId}:${id}`, async () => {
+  const row = await db.selectFrom("digifab_test_runs").selectAll().where("id", "=", uuid.parse(id)).executeTakeFirstOrThrow();
   let saved = row;
   if (!row.result) {
    if (!row.bridge_connection_id) throw new Error("Keep this attempt's original bridge connection.");
@@ -96,38 +95,49 @@ export async function syncProductionAttempt(db: Kysely<DigifabDB>, orgId: string
     const stored = await platform().files.write(orgId, bytes, { filename: attachment.filename, mimeType: attachment.mime_type }); if (!stored) throw new Error("Enable Files to retain production evidence.");
     attachment.id = stored.fileId;
    }
-   saved = await finishProductionAttempt(trx, id, result);
+   saved = await platform().activity.transaction(orgId, db, async (trx, log) => {
+    await sql`select pg_advisory_xact_lock(hashtext(${`production-sync:${id}`}))`.execute(trx);
+    const current = await trx.selectFrom("digifab_test_runs").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+    if (current.result) return current;
+    const finished = await finishProductionAttempt(trx, id, result);
+    await log({ orgId, userId: finished.operator_id, action: "production-test_finished", ref: { module: "digifab", entityType: "test-run", entityId: id }, diff: { status: finished.result!.status, attempt: finished.attempt }, because: { rule: "The station returned complete evidence that passed the saved plan’s checks; the verdict is saved before acknowledging it.", subject: `production-result:${id}` } });
+    return finished;
+   });
   }
-  await log({ orgId, userId: saved.operator_id, action: "production-test_finished", ref: { module: "digifab", entityType: "test-run", entityId: id }, diff: { status: saved.result!.status, attempt: saved.attempt } });
+  for (const step of saved.result!.steps) for (const attachment of step.attachments ?? []) {
+   await platform().files.attach(orgId, { fileId: attachment.id, role: attachment.role, source_module: "digifab", source_type: "test-run", source_id: id });
+  }
+  await projectProductionUnit(db, orgId, { kind: saved.unit_kind, id: saved.unit_id });
+  await (await bridge(orgId, saved.bridge_connection_id!))("ack", { id });
+  await db.updateTable("digifab_test_delivery").set({ acknowledged: true, projected: true, last_error: null, updated_at: new Date() }).where("run_id", "=", id).execute();
   return saved;
  });
- for (const step of saved.result!.steps) for (const attachment of step.attachments ?? []) {
-  await platform().files.attach(orgId, { fileId: attachment.id, role: attachment.role, source_module: "digifab", source_type: "test-run", source_id: id });
- }
- await projectProductionUnit(db, orgId, { kind: saved.unit_kind, id: saved.unit_id });
- await (await bridge(orgId, saved.bridge_connection_id!))("ack", { id });
- await db.updateTable("digifab_test_delivery").set({ acknowledged: true, projected: true, last_error: null, updated_at: new Date() }).where("run_id", "=", id).execute();
- return saved;
 }
 export async function projectProductionUnit(db: Kysely<DigifabDB>, orgId: string, unit: z.infer<typeof ProductionUnitRef>) {
- await db.transaction().execute(async trx => {
-  await sql`select pg_advisory_xact_lock(hashtext(${`production-projection:${unit.kind}:${unit.id}`}))`.execute(trx);
-  const history = await productionUnitHistory(trx, unit), latest = history.runs[0];
-  const registered = await trx.selectFrom("digifab_test_units").selectAll().where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).executeTakeFirstOrThrow();
-  const serial = latest?.result?.steps.find(s => s.serial)?.serial, firmware_hash = latest?.result?.steps.find(s => s.firmware_hash)?.firmware_hash;
-  // Where this unit's serial was written on the board, as read back after writing.
-  const written = latest?.result?.steps.find(s => s.result === "pass" && s.unit_write)?.unit_write;
+ return platform().exclusive.serial(`production-projection:${orgId}:${unit.kind}:${unit.id}`, async () => {
   const writer = await platform().entities.getWriter(orgId, unit.kind); if (!writer?.mergeMetadata) throw new Error("Keep the serialized unit's writer available to save its latest test status.");
-  if (serial && serial !== registered.serial) {
-   await sql`select pg_advisory_xact_lock(hashtext(${`production-serial:${registered.product_kind}:${registered.product_id}`}))`.execute(trx);
-   const other = await trx.selectFrom("digifab_test_units").select("unit_id").where("product_kind", "=", registered.product_kind).where("product_id", "=", registered.product_id).where("serial", "=", serial).executeTakeFirst();
-   if (other && other.unit_id !== unit.id) throw new Error("This board serial already belongs to another unit. Preserve the attempt and correct the unit selection before sync.");
-   await writer.update(orgId, unit.id, { serial_number: serial });
-   await writer.mergeMetadata(orgId, unit.id, { production_unit_key: `${registered.product_id}:${serial}` });
-   await trx.updateTable("digifab_test_units").set({ serial }).where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).execute();
-  }
-  if (firmware_hash) await trx.updateTable("digifab_test_units").set({ details: { ...registered.details, firmware_hash } }).where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).execute();
-  await writer.mergeMetadata(orgId, unit.id, { production_status: history.status, last_test_run: latest?.id ?? null, last_test_attempt: latest?.attempt ?? 0, ...(latest?.result?.steps.some(s => s.firmware_hash) ? { firmware_hash: latest.result.steps.find(s => s.firmware_hash)!.firmware_hash } : {}), ...(written ? { serial_written: { address: written.address, memory: written.memory } } : {}) });
+  const projection = await db.transaction().execute(async trx => {
+   await sql`select pg_advisory_xact_lock(hashtext(${`production-projection:${unit.kind}:${unit.id}`}))`.execute(trx);
+   const history = await productionUnitHistory(trx, unit), latest = history.runs[0];
+   const registered = await trx.selectFrom("digifab_test_units").selectAll().where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).executeTakeFirstOrThrow();
+   const serial = latest?.result?.steps.find(s => s.serial)?.serial, firmware_hash = latest?.result?.steps.find(s => s.firmware_hash)?.firmware_hash;
+   const written = latest?.result?.steps.find(s => s.result === "pass" && s.unit_write)?.unit_write;
+   if (serial && serial !== registered.serial) {
+    await sql`select pg_advisory_xact_lock(hashtext(${`production-serial:${registered.product_kind}:${registered.product_id}`}))`.execute(trx);
+    const other = await trx.selectFrom("digifab_test_units").select("unit_id").where("product_kind", "=", registered.product_kind).where("product_id", "=", registered.product_id).where("serial", "=", serial).executeTakeFirst();
+    if (other && other.unit_id !== unit.id) throw new Error("This board serial already belongs to another unit. Preserve the attempt and correct the unit selection before sync.");
+    await trx.updateTable("digifab_test_units").set({ serial }).where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).execute();
+   }
+   if (firmware_hash) await trx.updateTable("digifab_test_units").set({ details: { ...registered.details, firmware_hash } }).where("unit_kind", "=", unit.kind).where("unit_id", "=", unit.id).execute();
+   return { serial, productId: registered.product_id, metadata: { production_status: history.status, last_test_run: latest?.id ?? null, last_test_attempt: latest?.attempt ?? 0, ...(firmware_hash ? { firmware_hash } : {}), ...(written ? { serial_written: { address: written.address, memory: written.memory } } : {}) } };
+  });
+  await platform().activity.decision("The unit’s latest verified test evidence supplies its serial and production status. A retry projects the same saved verdict.", async () => {
+   if (projection.serial) {
+    await writer.update(orgId, unit.id, { serial_number: projection.serial });
+    await writer.mergeMetadata!(orgId, unit.id, { production_unit_key: `${projection.productId}:${projection.serial}` });
+   }
+   await writer.mergeMetadata!(orgId, unit.id, projection.metadata);
+  }, orgId);
  });
 }
 /** What a probe step does to the board, as the Start card says it. */
@@ -201,9 +211,11 @@ export async function exportProductionReport(db: Kysely<DigifabDB>, orgId: strin
  const rows = input.unit ? (await productionUnitHistory(db, input.unit)).runs.filter(r => r.result) : await productionReportRows(db, input.filter ?? {});
  if (!rows.length) throw new Error("Choose units with completed test attempts.");
  const units = await db.selectFrom("digifab_test_units").selectAll().where("unit_id", "in", rows.map(r => r.unit_id)).execute(), serials = Object.fromEntries(units.map(u => [u.unit_id, u.serial]));
- const bytes = input.format === "pdf" ? await productionCertificate(rows, serials) : Buffer.from(JSON.stringify({ units, runs: rows, statistics: productionStatistics(rows) }, null, 2));
+ const about = rows.flatMap(r => [{ kind: r.unit_kind, id: r.unit_id }, { kind: "digifab:test-run", id: r.id }]);
+ const bytes = input.format === "pdf" ? Buffer.from(await platform().recordAccess.pdfLeaves(orgId, about, await productionCertificate(rows, serials), { how: "Test certificate" })) : Buffer.from(JSON.stringify({ units, runs: rows, statistics: productionStatistics(rows) }, null, 2));
  const file = await platform().files.write(orgId, bytes, { filename: `production-test.${input.format}`, mimeType: input.format === "pdf" ? "application/pdf" : "application/json" });
  if (!file) throw new Error("Enable Files to keep and share this test certificate.");
+ if (input.format === "json") await platform().recordAccess.logExport(orgId, about, { how: "Test results" });
  return { file_id: file.fileId, units: units.length, attempts: rows.length };
 }
 function testRunEntity(row: Selectable<DigifabDB["digifab_test_runs"]>) {

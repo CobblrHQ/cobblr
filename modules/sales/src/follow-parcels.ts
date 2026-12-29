@@ -1,3 +1,5 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 // "Follow parcels I send": where each shipped order's parcel is, until it is
 // delivered.
@@ -215,6 +217,7 @@ export async function followRound(
       // and leave the rest for later rather than ask it again and again.
       const waitMs = reason === "busy" ? (res?.nextPollAt ? Math.max(0, Date.parse(res.nextPollAt) - now.getTime()) : BUSY_PAUSE_MS) : FULL_PAUSE_MS;
       await writeFollowSetting(db, { ...setting, paused_until: new Date(now.getTime() + waitMs).toISOString(), paused_reason: reason });
+      await explainRepair(orgId, "sales:order", o.order_id, "Parcel following paused because the saved tracking service is busy, unavailable or out of quota; remaining parcels wait for the next allowed check.", { tracking_paused: false }, { tracking_paused: true });
       return { asked, delivered, stopped: reason };
     }
 
@@ -241,7 +244,7 @@ export async function followRound(
           kind: "delivered",
           detail: { tracking_number: o.tracking_number, carrier: res?.status?.carrier ?? null, at: landedAt?.toISOString() ?? null, ...(o.parcel_id ? { parcel_id: o.parcel_id } : {}) },
           by_user: null,
-        }, afterCommit, log);
+        }, afterCommit, log, db);
       }
       if (!o.parcel_id) {
         orderDeliveredAt = landedAt;
@@ -260,9 +263,10 @@ export async function followRound(
       await trx.updateTable("sales_orders").set({ shipment_state: "delivered", delivered_at: orderDeliveredAt, updated_at: new Date() }).where("id", "=", o.order_id).execute();
     });
     for (const publish of afterCommit) await publish();
+    if (!landed && state !== o.shipment_state) await explainRepair(orgId, "sales:order", o.order_id, "The tracking service returned a new parcel state; delivery is recorded only when the carrier reports it.", { shipment_state: o.shipment_state }, { shipment_state: state });
     if (orderLanded) {
       delivered++;
-      await platform().events.emit("sales.order.delivered", { orgId, orderId: o.order_id, deliveredAt: (orderDeliveredAt as Date | null)?.toISOString() ?? null });
+      await deliverKeptEvents(orgId, db, [`sales:${o.order_id}`]);
     }
     if (orderDeliveredAt) await closeDeliveredOrder(db, orgId, o.order_id);
   }
@@ -273,6 +277,7 @@ export async function followRound(
 
 /** The hourly visit, on the kernel's sweep (one walk, one connection budget). */
 export function registerFollowSweep(): void {
+  // SAYS-WHY: Carrier-state changes and service pauses use explainRepair; orderHappened logs a newly delivered parcel within its activity transaction.
   platform().sweeps.register(narrowSweep({
     name: FOLLOW_PASS,
     everyMs: HOUR_MS,

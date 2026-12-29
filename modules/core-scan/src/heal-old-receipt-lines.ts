@@ -34,7 +34,7 @@
 
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { fieldProvenanceOf } from "@cobblr/platform-contract/acquisition-source";
 import { personNameOf } from "@cobblr/platform-contract/display-identity";
 import { storedDestinationOf } from "@cobblr/platform-contract/scan-triage";
@@ -266,6 +266,7 @@ export async function healOldReceiptLinesIn(orgId: string, db: Kysely<HealDB>, s
       // Only the row as it was judged: an edit made meanwhile is the person's.
       .where(sql<boolean>`updated_at::text = ${row.updated_stamp ?? ""}`)
       .executeTakeFirst();
+    if (Number(r.numUpdatedRows ?? 0) > 0) await explainRepair(orgId, "core-scan:item", row.id, verdict.why, null, { receipt_line_checked: true });
     return Number(r.numUpdatedRows ?? 0) > 0;
   };
 
@@ -300,6 +301,7 @@ export async function healOldReceiptLinesIn(orgId: string, db: Kysely<HealDB>, s
 
 /** Call from onBoot. */
 export function registerOldReceiptLinesHeal(): void {
+  // SAYS-WHY: healOldReceiptLinesIn records each actual repaired row through explainRepair with the deterministic verdict’s rule.
   registerHealPass({
     name: "core-scan.heal-old-receipt-lines",
     since: BY_WEIGHT_SINCE,

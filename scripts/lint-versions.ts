@@ -14,12 +14,15 @@
 //   • MODULES (modules/<name>/) — only a MIGRATIONS change (modules/<name>/migrations/**)
 //     requires a module.ts version bump: a schema change = "how the module works"
 //     changed. Routine code edits don't trip this.
+//   • PUBLISHED PACKAGES (publish-packages.yml and their workspace dependencies): a shipped source change
+//     requires a package.json version bump (scripts/lib/unbumped-packages.mjs).
 //
 // Diffs against main; no-ops when there's no base to compare (e.g. on main itself).
 // Run: npx tsx scripts/lint-versions.ts
 import { execSync } from "node:child_process";
-import { readFileSync, existsSync } from "node:fs";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { bundleContent } from "./lib/bundle-release-keys.js";
+import { publishRoots, unbumpedPackages } from "./lib/unbumped-packages.mjs";
 
 function git(cmd: string): string {
   return execSync(`git ${cmd}`, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
@@ -123,6 +126,33 @@ for (const mod of modsWithMigrationChange) {
     violations.push(`modules/${mod}: migrations changed but module.ts version stayed "${newVer}" — bump it.`);
   }
 }
+
+// ── published packages: a shipped source change needs a new version (one bump covers everything since the merge base) ──
+const workspace: Record<string, { name: string; version: string }> = {};
+const dirs: Record<string, string> = {};
+for (const root of ["packages", "modules"]) {
+  for (const d of readdirSync(root)) {
+    const f = `${root}/${d}/package.json`;
+    if (!existsSync(f)) continue;
+    const m = JSON.parse(readFileSync(f, "utf8"));
+    if (m.name) ((workspace[m.name] = m), (dirs[m.name] = `${root}/${d}`));
+  }
+}
+// The public mirror carries no publish workflow: nothing is published from there.
+const PUBLISH_WORKFLOW = ".forgejo/workflows/publish-packages.yml";
+if (existsSync(PUBLISH_WORKFLOW)) violations.push(
+  ...unbumpedPackages({
+    roots: publishRoots(readFileSync(PUBLISH_WORKFLOW, "utf8")),
+    workspace,
+    dirs,
+    changed,
+    baseVersion: (dir) => {
+      const raw = tryGit(`show ${base}:${dir}/package.json`);
+      return raw ? JSON.parse(raw).version : undefined;
+    },
+    manifestText: (dir) => readFileSync(`${dir}/package.json`, "utf8"),
+  }),
+);
 
 if (violations.length) {
   console.error("[lint:versions] ✗ version bump required:\n" + violations.map((v) => "  - " + v).join("\n"));

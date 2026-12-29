@@ -74,11 +74,11 @@ export interface OAuthStart {
 
 /** Sign the state and build the consent URL. The verifier is minted here and
  *  lives only inside the state, encrypted. */
-export async function beginGoogleConsent(userId: string, orgId: string, purpose: GooglePurpose = "read"): Promise<OAuthStart> {
+export async function beginGoogleConsent(userId: string, orgId: string, binding: string, purpose: GooglePurpose = "read"): Promise<OAuthStart> {
   const verifier = randomBytes(48).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const now = Math.floor(Date.now() / 1000);
-  const state = await new SignJWT({ org: orgId, v: encryptCreds(verifier), p: purpose })
+  const state = await new SignJWT({ org: orgId, v: encryptCreds(verifier), p: purpose, cb: binding })
     .setProtectedHeader({ alg: STATE_ALG })
     .setIssuer("cobblr")
     .setAudience(STATE_AUD)
@@ -108,6 +108,8 @@ export interface OAuthStateClaims {
   orgId: string;
   verifier: string;
   purpose: GooglePurpose;
+  /** Hash of the cookie that must come back with the callback. */
+  binding: string | null;
 }
 
 /** Verify the state on the way back; null for anything not ours or expired. */
@@ -121,7 +123,7 @@ export async function readGoogleState(state: string): Promise<OAuthStateClaims |
     if (typeof payload.sub !== "string" || typeof payload.org !== "string" || typeof payload.v !== "string") return null;
     // A state from before purposes existed was always a mailbox's.
     const purpose: GooglePurpose = payload.p === "send" ? "send" : "read";
-    return { userId: payload.sub, orgId: payload.org, verifier: decryptCreds(payload.v), purpose };
+    return { userId: payload.sub, orgId: payload.org, verifier: decryptCreds(payload.v), purpose, binding: typeof payload.cb === "string" ? payload.cb : null };
   } catch {
     return null;
   }

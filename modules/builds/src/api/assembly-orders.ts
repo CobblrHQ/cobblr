@@ -85,6 +85,7 @@ export function registerAssemblyOrderActions() {
       await log({ orgId: ctx.orgId, userId: ctx.userId, action: "work-order_created", ref: { module: "builds", entityType: "work-order", entityId: row.id }, diff: { qty: p.boards } });
       return { row, created: true };
     });
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     if (saved.created) await platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId: saved.row.id, buildId: p.build_id });
     return { ok: true, changed: saved.created, data: { order_id: saved.row.id } };
   });

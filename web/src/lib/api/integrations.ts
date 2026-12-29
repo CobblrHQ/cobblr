@@ -1,7 +1,8 @@
 import type { HandoffState } from "@cobblr/platform-contract/secret-handoff";
-import { productName } from "@cobblr/platform-web";
+import { productName, ASKS_NOW_HEADER } from "@cobblr/platform-web";
+import type { OwnerSettingResult, SettingStepView } from "@cobblr/platform-contract/person-settings";
 import type { ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
-import { ApiError, request } from "./client";
+import { ApiError, request, upload, accountStillAsking } from "./client";
 import type { AiConnectionTest } from "@cobblr/platform-contract";
 import type { ServiceCapabilityView, ServiceJob, ServiceRun } from "@cobblr/platform-contract/services";
 
@@ -537,6 +538,23 @@ export const integrationsApi = {
   answerAssistantApprovals: (slug: string, body: { decision: "approve" | "decline"; all?: boolean; items?: Array<{ kind: "setting" | "start"; id: string }>; current_password?: string }) =>
     request<{ results: Array<{ kind: "setting" | "start"; id: string; ok: boolean; message: string }> }>("POST", `/orgs/${slug}/assistant-approvals/answer`, body), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
 
+  approveSettingSteps: async (slug: string, id: string, body: { current_password: string; owner_credentials: Record<string, Record<string, unknown>> }, archive: File | null): Promise<SettingStepsAnswer> => {
+    const stillAsking = accountStillAsking();
+    const path = `/orgs/${slug}/assistant-setting-requests/${encodeURIComponent(id)}/approve`;
+    let result: SettingStepsAnswer;
+    if (archive) {
+      const form = new FormData();
+      form.append("file", archive);
+      form.append("current_password", body.current_password);
+      form.append("owner_credentials", JSON.stringify(body.owner_credentials));
+      result = await upload<SettingStepsAnswer>(`/api/v1${path}`, form, archive);
+    } else {
+      result = await request<SettingStepsAnswer>("POST", path, body, { [ASKS_NOW_HEADER]: "1" });
+    }
+    stillAsking();
+    return result;
+  },
+
   /** One delete an assistant asked for: what it asked, and what became of it (ai-held-changes.ts). */
   getAssistantChange: (slug: string, id: string) =>
     request<{ id: string; summary: string; status: "waiting" | "done" | "kept" | "expired" | "failed"; says: string; asked_at: string; decided_at: string | null; expires_at: string }>("GET", `/orgs/${slug}/assistant-changes/${id}`), // lint-fetch-mounts-ignore: mounted by assistantConnectionsRouter under platformOrgRouter, a sub-router the lint does not follow
@@ -895,6 +913,7 @@ export interface AssistantApproval {
   id: string;
   /** Approving it wants the owner's password, or a sign-in in the last ten minutes. */
   needs_proof?: boolean;
+  steps?: SettingStepView[];
   group_id: string | null;
   assistant: string;
   title: string;
@@ -905,3 +924,5 @@ export interface AssistantApproval {
   /** A print held only for the bed: its press is the person's word the bed is clear, so it is never answered in a batch. */
   bed?: true;
 }
+
+export interface SettingStepsAnswer { ok: boolean; message: string; owner_results?: OwnerSettingResult[] }

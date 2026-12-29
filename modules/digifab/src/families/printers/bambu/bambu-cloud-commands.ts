@@ -134,10 +134,10 @@ export async function sendCloudCommand(t: BambuTransport, i: CloudCommandInput, 
 }
 
 /** Why a heater, filament or motion command is not sent over the cloud to this
- *  firmware, or null. Developer Mode, which lifts the lock, is LAN only. */
+ *  firmware, or null. */
 export function lockedFirmwareRefusal(model: string, firmware: string | null, name = "The printer"): string | null {
   const gate = cloudStartGate(model, firmware);
   return !gate.allowed && gate.why === "firmware-locked"
-    ? `${name} runs ${String(firmware).trim()}, which takes no heating or movement over the Bambu cloud. Add LAN access (Developer Mode and the bridge) for that. Nothing was sent.`
+    ? `${name} runs ${String(firmware).trim()}, which takes no heating or movement over the Bambu cloud. Use the printer or its supported app for that. Nothing was sent.`
     : null;
 }

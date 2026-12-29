@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { fieldCurrency, isCurrency } from "@cobblr/platform-contract/money";
 import { receiptPending } from "../receipt-pending.js";
@@ -20,7 +21,7 @@ import { orderSearchWhere } from "../order-search.js";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { routeUnknownToMetadata, refuseUnknownFields, withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
-import { claimLine, stampLine, withSubjectNames } from "./line-subject.js";
+import { assertShopOwnedSubject, claimLine, stampLine, withSubjectNames } from "./line-subject.js";
 import { vendorFound } from "../vendor-name.js";
 import { orderTotal } from "../order-total.js";
 import { editOrderLine } from "../line-edit.js";
@@ -365,6 +366,7 @@ ordersRouter.post(
       });
       return inserted;
     });
+    // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
     platform().events.emit("purchases.order.created", {
       orgId: ctx.org.id,
       orderId: inserted.id,
@@ -459,6 +461,7 @@ ordersRouter.post(
       return { order: inserted, items, already: false };
     });
     if (!done.already) {
+      // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
       platform().events.emit("purchases.order.created", { orgId: ctx.org.id, orderId: done.order.id });
       if (done.order.order_number) await attachWaiting(db, ctx.org.id).catch((err: unknown) => console.error("[purchases] order page attach failed:", (err as Error).name));
       await receiveIfArrived(db, ctx.org.id, done.order.id, undefined);
@@ -535,18 +538,7 @@ ordersRouter.patch(
       await stampLine(db, ctx.org.id, id).catch(() => 0);
     }
     if (parsed.data.status && parsed.data.status !== before.status) {
-      platform().events.emit("purchases.order.status_changed", {
-        orgId: ctx.org.id,
-        orderId: id,
-        from: before.status,
-        to: parsed.data.status,
-      });
-      if (parsed.data.status === "arrived") {
-        await platform().events.emit("purchases.order.arrived", {
-          orgId: ctx.org.id,
-          orderId: id,
-        });
-      }
+      await deliverKeptEvents(ctx.org.id, db, [`purchases:${req.params.id}`]);
     }
     if (parsed.data.status === "arrived") {
       const at = updated.arrived_at as Date | string | null;
@@ -622,6 +614,8 @@ ordersRouter.post(
     const main = await platform().money.currency(ctx.org.id);
     const lineMetadata = Object.assign({}, parsed.data.metadata, { currency: fieldCurrency(parsed.data.metadata, "unit_cost", fieldCurrency(orderCurrency.metadata, "total_cost", main)) });
     const { subject_kind, subject_id, add_to_stock, ...lineFields } = parsed.data;
+    const subject = subject_kind && subject_id ? { kind: subject_kind, id: subject_id } : parsed.data.part_id ? { kind: "inventory:part", id: parsed.data.part_id } : null;
+    await assertShopOwnedSubject(ctx.org.id, subject);
     let inserted = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
       const inserted = await trx
         .insertInto("purchases_order_items")
@@ -646,7 +640,6 @@ ordersRouter.post(
       });
       return inserted;
     });
-    const subject = subject_kind && subject_id ? { kind: subject_kind, id: subject_id } : parsed.data.part_id ? { kind: "inventory:part", id: parsed.data.part_id } : null;
     if (subject) {
       inserted = ((await claimLine({ db, orgId: ctx.org.id, userId: session.id, orderId, itemId: inserted.id, subject })) ?? inserted) as typeof inserted;
     }

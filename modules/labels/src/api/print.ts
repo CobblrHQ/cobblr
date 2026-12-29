@@ -2,6 +2,7 @@
 // prints, then clear the queue. Returns the rendered batch with QR
 // SVGs so the client can drop them straight into a print preview.
 
+import { captionOnPaper, withSensitivity } from "../sensitive-caption.js";
 import { refuseIfLent, requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router, type Request } from "express";
 import { z } from "zod";
@@ -173,15 +174,17 @@ printRouter.post(
     // resolved per entity via its code group with the kind default as fallback.
     const overlay = await getOverlayForRefs(db, printRefs);
     const printables: { description: string; qr_svg: string; center_code?: string }[] = [];
-    for (const it of items) {
+    await platform().recordAccess.logExport(ctx.org.id, printRefs, { how: "Label" });
+    for (const it of withSensitivity(items, await platform().recordAccess.labelsOf(ctx.org.id, items.map((i) => i.entity_id)))) {
       const overlayOn = overlay.get(it.entity_id) ?? true;
       const center_code = overlayOn ? codes.get(it.entity_id) : undefined;
       const svg = await qrSvg(liveQrUrl(it.qr_payload, base), { margin: 1, ecLevel: center_code ? "H" : "M" });
       for (let i = 0; i < it.qty; i++) {
-        printables.push({ description: it.description, qr_svg: svg, center_code });
+        printables.push({ description: captionOnPaper(it), qr_svg: svg, center_code });
       }
     }
 
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     platform().events.emit("labels.print.completed", {
       orgId: ctx.org.id,
       batchId,
@@ -293,7 +296,9 @@ printRouter.post(
     const printed = new Set(plan.printed.map((p) => p.id));
     const printRefs = items.filter((it) => printed.has(it.id)).map((it) => ({ kind: `${it.module_name}:${it.entity_type}`, id: it.entity_id }));
     await freezePrintedGroups(db, printRefs);
+    await platform().recordAccess.logExport(ctx.org.id, printRefs, { how: "Label" });
 
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     platform().events.emit("labels.print.completed", {
       orgId: ctx.org.id,
       batchId,

@@ -1,3 +1,4 @@
+import { resolveFieldDefsForKind } from "./field-defs.js";
 // Generic "date custom-field → calendar" source. Any field def of type
 // 'date' on a core entity kind (inventory:part / assets:asset) becomes an
 // all-day calendar event — so a bundle's renewal / refill / return-by /
@@ -170,7 +171,7 @@ export async function queryDateField(
   field: string,
   fromISO: string,
   toISO: string,
-): Promise<Array<{ id: string; name: string; value: string }>> {
+): Promise<Array<{ id: string; name: string; value: string; publication?: CalendarEvent["publication"] }>> {
   const spec = specsByKind.get(kind);
   if (!spec) return [];
   // A module that is off keeps its records and shows none of their dates,
@@ -183,7 +184,15 @@ export async function queryDateField(
   const tdb = (await getTenantDb(orgId)) as Kysely<unknown>;
   const { read } = await readDatedRows(tdb, spec, field);
   const inWindow = read.filter((r) => r.day >= fromISO && r.day <= toISO).sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
-  return (await withSomethingOnHand(orgId, spec, inWindow)).map((r) => ({ id: r.id, name: r.name, value: r.day }));
+  const identities = new Map<string, Promise<string | undefined>>();
+  const identityFor = (ownKind: string): Promise<string | undefined> => {
+    if (!identities.has(ownKind)) identities.set(ownKind, resolveFieldDefsForKind(orgId, ownKind).then((defs) => defs.find((d) => d.name === field)?.id));
+    return identities.get(ownKind)!;
+  };
+  return Promise.all((await withSomethingOnHand(orgId, spec, inWindow)).map(async (r) => {
+    const ownKind = kindOfRow(spec, r.instance);
+    return { id: r.id, name: r.name, value: r.day, publication: { kind: ownKind, field, fieldId: await identityFor(ownKind) } };
+  }));
 }
 
 /** The rows of `kind` whose `field` holds a value that names no day: what a
@@ -219,6 +228,7 @@ export function registerDateFieldSource(spec: Spec): void {
           const day = fieldDay(r.dt);
           if (!day || day < from || day > to) return [];
           return [{
+            publication: { kind: spec.kind, field: column.column },
             id: `${spec.kind}:${column.column}:${r.id}:${day}`,
             title: dateEventTitle(r.name, column.label),
             date: day, allDay: true, source: column.source,
@@ -242,7 +252,7 @@ export function registerDateFieldSource(spec: Spec): void {
       // and is read from THAT collection's rows only: two collections can both
       // have a field called `date`, "Bought on" in one and "Return by" in the
       // other, and each row takes the label and the meaning of its own (#7161).
-      let defs: { kind: string; name: string; display_label: string; field_role: string | null; addressFields: string[] }[];
+      let defs: { id: string; kind: string; name: string; display_label: string; field_role: string | null; addressFields: string[]; addressIds: Record<string, string> }[];
       try {
         const instances = await meta
           .selectFrom("workspace_module_instances")
@@ -254,7 +264,7 @@ export function registerDateFieldSource(spec: Spec): void {
         const kinds = [spec.kind, ...instances.map((i) => `${i.instance_name}:item`)];
         const rawDefs = await meta
           .selectFrom("module_field_defs")
-          .select(["entity_kind", "name", "display_label", "field_role", "type"])
+          .select(["id", "entity_kind", "name", "display_label", "field_role", "type"])
           .where("org_id", "=", orgId)
           .where("entity_kind", "in", kinds)
           .where("type", "in", ["date", "address"])
@@ -267,7 +277,7 @@ export function registerDateFieldSource(spec: Spec): void {
         const addressesOf = (kind: string) => [...new Set(rawDefs.filter((d) => d.type === "address" && d.entity_kind === kind).map((d) => d.name))];
         defs = rawDefs
           .filter((d) => d.type === "date")
-          .map((d) => ({ kind: d.entity_kind, name: d.name, display_label: d.display_label, field_role: d.field_role, addressFields: addressesOf(d.entity_kind) }));
+          .map((d) => ({ id: d.id, kind: d.entity_kind, name: d.name, display_label: d.display_label, field_role: d.field_role, addressFields: addressesOf(d.entity_kind), addressIds: Object.fromEntries(rawDefs.filter((a) => a.type === "address" && a.entity_kind === d.entity_kind).map((a) => [a.name, a.id])) }));
       } catch {
         return [];
       }
@@ -288,6 +298,7 @@ export function registerDateFieldSource(spec: Spec): void {
           const rows = await withSomethingOnHand(orgId, spec, read.filter((r) => r.day >= from && r.day <= to));
           for (const r of rows) {
             events.push({
+              publication: { kind: d.kind, field: d.name, fieldId: d.id, locationFields: d.addressFields, locationFieldIds: d.addressIds },
               id: `${spec.entityModule}-date:${d.name}:${r.id}:${r.day}`,
               title: dateEventTitle(r.name, d.display_label),
               date: r.day,

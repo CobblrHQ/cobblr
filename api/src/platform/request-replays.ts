@@ -240,6 +240,7 @@ export async function forgetOldReplays(where: { orgId: string } | "accounts", no
 const CLEAR_EVERY_MS = 6 * 60 * 60 * 1000;
 
 export function registerRequestReplaysSweep(): void {
+  // SAYS-WHY: Expires cached HTTP replies after their retry window; no business decision.
   platform().sweeps.register({
     name: "platform.request-replays",
     everyMs: CLEAR_EVERY_MS,

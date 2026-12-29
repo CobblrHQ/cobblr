@@ -3,6 +3,7 @@ type: feature
 scope: knowledge
 date: 2026-12-22
 docs_target: docs/user-guide/knowledge.md#Controlled documents
+docs_published: 2026-12-29
 ---
 
 A job keeps the drawing revision it was released on. When a newer one is released the next step stops until somebody allowed to decide moves the job to it, or carries on with the old one and says why.

@@ -36,8 +36,8 @@ export interface WorkspaceToolBase {
   consentBy?: "service-gate";
   /** Sent only in a workspace that can use it, not on every turn. Absent:
    *  always sent. "services": only when at least one service capability is
-   *  connected here, which on most turns in most workspaces it is not. */
-  sentWhen?: "services" | "scan-stations";
+   *  connected here. "scripts": only chat models with scripts enabled. */
+  sentWhen?: "services" | "scan-stations" | "scripts";
   /** The module this tool belongs to: sent only where that module is on. A
    *  workspace without a laser never pays for the laser's tools, so the
    *  every-turn budget holds the kernel's tools and each module's own set

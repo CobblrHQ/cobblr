@@ -57,7 +57,7 @@ export interface PlatformOutboundEmail {
     },
   ): Promise<
     | { ok: true; logId: string; messageId: string | null; status: "sent" | "skipped" }
-    | { ok: false; logId: string | null; reason: "not_configured" | "no_sender" | "bad_address" | "failed" | "rate_limited"; message: string }
+    | { ok: false; logId: string | null; reason: "not_configured" | "no_sender" | "bad_address" | "failed" | "rate_limited" | "kept_inside"; message: string }
   >;
   /** An AUTOMATION's message to someone on the workspace's People list who
    *  is not a member (#6070): only through this workspace's own sender, only

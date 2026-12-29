@@ -102,6 +102,7 @@ export interface ComponentsTable {
 }
 
 export interface RunsTable {
+  planned_id: Generated<string | null>;
   id: Generated<string>;
   build_id: string;
   qty_built: Generated<string>;
@@ -124,7 +125,19 @@ export interface RunsTable {
   reversal_seq: number | null;
 }
 
+/** A build whose cost the books have not heard yet (migration 0016). */
+export interface CostOutboxTable {
+  build_id: string;
+  seq: Generated<string>;
+  told_seq: Generated<string>;
+  completed: ColumnType<string[], never, unknown>;
+  attempts: Generated<number>;
+  last_error: string | null;
+  next_attempt_at: Generated<Date>;
+}
+
 export interface OperationsTable {
+  cost_rate: ColumnType<import("./cost-rates.js").CostRate | null, unknown, unknown>;
   id: Generated<string>;
   build_id: string;
   seq: Generated<number>;
@@ -216,6 +229,7 @@ export interface OpClocksTable {
 }
 
 export interface FloorSettingsTable {
+  markup_pct: Generated<string>;
   id: Generated<number>;
   allow_out_of_sequence: Generated<boolean>;
   over_report_pct: Generated<string>;
@@ -242,6 +256,8 @@ export interface RunInputsTable {
 }
 
 export interface PlannedTable {
+  cost_on: Generated<string>;
+  outside_cost: Generated<string>;
   launch_key: Generated<string | null>;
   launch_baseline: Generated<{ quantity: number; time: number; runs: number } | null>;
   launch_receipt: Generated<string | null>;
@@ -285,11 +301,29 @@ export interface InspectionsTable {
  front_file_id: string; back_file_id: string; serial_code: string | null; defects: ColumnType<string[], string, string>; notes: string;
  history: ColumnType<Array<Record<string, unknown>>, string | undefined, string>; inspected_by: string | null; station_id: string | null; inspected_at: Generated<Date>;
 }
+/** One stop on one job (0026): in force until lifted_at is set or until_date passes. */
+export interface StopsTable {
+  id: Generated<string>;
+  build_id: string;
+  why: string;
+  until_date: string | null;
+  who_may_lift: Generated<"anyone" | "admin" | "stopper">;
+  stopped_by: string | null;
+  stopped_at: Generated<Date>;
+  lifted_at: Date | null;
+  lifted_by: string | null;
+  lifted_note: string | null;
+  created_at: Generated<Date>;
+}
+
 export interface BuildsDB {
+  builds_work_centre_rates: { id: Generated<string>; work_centre: string; effective_on: string; labour_rate: string; machine_rate: string; setup_rate: string | null; created_at: Generated<Date> };
+  builds_stops: StopsTable;
   builds_inspections: InspectionsTable;
   builds_builds: BuildsTable;
   builds_components: ComponentsTable;
   builds_runs: RunsTable;
+  builds_cost_outbox: CostOutboxTable;
   builds_operations: OperationsTable;
   builds_op_time: OpTimeTable;
   builds_op_qty: OpQtyTable;

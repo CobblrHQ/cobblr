@@ -1,3 +1,4 @@
+import type { PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 import type { Generated, Kysely } from "kysely";
 import type { Request } from "express";
 import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
@@ -6,6 +7,7 @@ export type ScopeType = "view" | "entity" | "collection" | "board" | "app" | "pa
 
 export interface SurfacesTable {
   id: Generated<string>;
+  published_fields: Generated<PublishedFields | null>;
   name: string;
   token: string;
   scope_type: ScopeType;
@@ -32,6 +34,7 @@ export interface SurfaceViewsTable {
  *  through any number of links (surfaces with scope_type 'page'). */
 export interface PagesTable {
   id: Generated<string>;
+  published_fields: Generated<PublishedFields | null>;
   name: string;
   scope: Generated<Record<string, unknown>>;
   visibility: Generated<Record<string, unknown>>;

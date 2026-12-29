@@ -1,3 +1,4 @@
+import { registerLateRulePosts } from "./late-rule-posts.js";
 // The printers family (FDM and resin), declared to Digital Fabrication's core
 // (core/families.ts): the module part it is, its routes, its resin printers'
 // own controls, its print failure detection, and what it registers when the
@@ -133,6 +134,7 @@ export const printersFamily: DigifabFamily = {
     registerModelShopping(); // digifab:model-shopping
   },
   onBoot() {
+    registerLateRulePosts();
     // One-shot heal: detectors onto adapter connections (see
     // heal-detectors-to-connections.ts for the retirement condition).
     registerDetectorsToConnectionsHeal();

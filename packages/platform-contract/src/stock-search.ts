@@ -47,6 +47,8 @@ export async function searchStock(orgId: string, q: string, viewer: EntityViewer
     const r = await platform().entities.list(orgId, k.kind, { ...(q ? { q } : {}), limit }, viewer);
     const collection = collectionOf(k);
     for (const e of r.items) {
+      // A customer's own parts, here to be worked on, are not ours to sell or build with.
+      if (e.fields?.owner_name) continue;
       const unit = k.unitField ? e.fields?.[k.unitField] : null;
       out.push({ id: e.id, kind: k.kind, title: e.title, ...(e.subtitle ? { subtitle: e.subtitle } : {}), collection, unit: typeof unit === "string" && unit.trim() ? unit.trim() : null, rank: rank(e.title, q) });
     }

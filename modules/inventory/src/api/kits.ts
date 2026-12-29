@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { z } from "zod";
 import { sql, type Kysely } from "kysely";
 import { ActionRefusal, KindRefRegex, platform, readJsonArg, type ActionInvokeContext } from "@cobblr/platform-contract";
@@ -6,7 +7,7 @@ import { checkKitOutput, checkKitReservation, groupKitLines, kitFingerprint } fr
 import { storageView } from "./storage.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { holdRefusal, keepHeldLots, blocksOnUsedStock } from "./on-hold.js";
-import { stockMoved } from "./stock-moved.js";
+import { stageStockMoved } from "./stock-moved.js";
 const Request = z.object({
   target_kind: z.string().regex(KindRefRegex), target_id: z.string().uuid(), operation: z.enum(["reserve", "check", "release", "consume"]),
   lines: z.array(z.object({ part_id: z.string().uuid(), kind: z.string().min(3), qty: z.number().int().positive().max(1_000_000_000), role: z.enum(["component", "blank"]).optional() })).max(5000).optional(),
@@ -50,6 +51,8 @@ export function registerKitActions() {
         for (const row of rows) {
           const action = p.operation === "reserve" ? "allocation_reserved" : p.operation === "consume" ? "allocation_consumed" : "allocation_released";
           await log({ orgId: ctx.orgId, userId: ctx.userId, action, ref: { module: "inventory", entityType: "allocation", entityId: row.id }, diff: { part_id: row.part_id, qty: Number(row.qty) } });
+          const verb = p.operation === "reserve" ? "reserved" : p.operation === "consume" ? "consumed" : "released";
+          await keepEvent(trx, `inventory:${row.part_id}`, `inventory.allocation.${verb}`, { orgId: ctx.orgId, allocationId: row.id, partId: row.part_id, qty: Number(row.qty) });
         }
       };
       await sql`select pg_advisory_xact_lock(hashtextextended(${`assembly-kit:${p.target_kind}:${p.target_id}`}, 0))`.execute(trx);
@@ -117,21 +120,19 @@ export function registerKitActions() {
       for (const row of old) if (p.operation === "consume" && stock.find(s => s.id === row.part_id)?.moisture_problem) await trx.updateTable("inventory_allocations").set({ context: { ...row.context, moisture_problem: stock.find(s => s.id === row.part_id)!.moisture_problem } }).where("id", "=", row.id).execute();
       const lines = await trx.updateTable("inventory_allocations").set({ status, ...(status === "consumed" ? { consumed_at: new Date() } : { released_at: new Date() }) }).where("id", "in", old.map(r => r.id)).returningAll().execute();
       await record(lines);
+      if (p.operation === "consume") {
+        for (const row of lines) {
+          const part = await trx.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", row.part_id).executeTakeFirstOrThrow();
+          await stageStockMoved(trx, ctx.orgId, { partId: row.part_id, delta: -Number(row.qty), newQty: Number(part.qty), minQty: part.min_qty == null ? null : Number(part.min_qty), reason: "allocation_consumed", ledger: false });
+        }
+        if (p.output) {
+          const part = await trx.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", p.output.part_id).executeTakeFirstOrThrow();
+          await stageStockMoved(trx, ctx.orgId, { partId: p.output.part_id, delta: p.output.qty, newQty: Number(part.qty), minQty: part.min_qty == null ? null : Number(part.min_qty), reason: "assembly_placed", ledger: false });
+        }
+      }
       return { changed: true, ready: false, reason: null, lines, stock };
     });
-    if (result.changed) for (const row of result.lines) {
-      const verb = p.operation === "reserve" ? "reserved" : p.operation === "consume" ? "consumed" : "released";
-
-      await platform().events.emit(`inventory.allocation.${verb}`, { orgId: ctx.orgId, allocationId: row.id, partId: row.part_id, qty: Number(row.qty) });
-      if (p.operation === "consume") {
-        const part = await db.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", row.part_id).executeTakeFirstOrThrow();
-        await stockMoved(db, ctx.orgId, { partId: row.part_id, delta: -Number(row.qty), newQty: Number(part.qty), minQty: part.min_qty == null ? null : Number(part.min_qty), reason: "allocation_consumed", ledger: false });
-      }
-    }
-    if (result.changed && p.operation === "consume" && p.output) {
-      const part = await db.selectFrom("inventory_parts").select(["qty", "min_qty"]).where("id", "=", p.output.part_id).executeTakeFirstOrThrow();
-      await stockMoved(db, ctx.orgId, { partId: p.output.part_id, delta: p.output.qty, newQty: Number(part.qty), minQty: part.min_qty == null ? null : Number(part.min_qty), reason: "assembly_placed", ledger: false });
-    }
+    await deliverKeptEvents(ctx.orgId, db, [...result.lines.map(row => `inventory:${row.part_id}`), ...(p.output ? [`inventory:${p.output.part_id}`] : [])]);
     return { ok: true, changed: result.changed, data: result };
   }));
 }

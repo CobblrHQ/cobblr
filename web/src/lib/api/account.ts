@@ -1,11 +1,12 @@
 import type { CommunityLinkId } from "@cobblr/platform-contract/community-links";
+import type { RequestedTokenProvenance } from "@cobblr/platform-contract/person-settings";
 import type { TitleFormat } from "@cobblr/platform-contract/display-identity";
 import type { TipState } from "@cobblr/platform-web";
 import type { OrgMembership } from "./members";
 import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
 import type { TokenAccess } from "@cobblr/platform-contract/token-access";
 import { ApiError, browserTimeZone, getToken, request, setToken } from "./client";
-import { previewingShare } from "../share-view";
+import { viewingAsSomebody } from "../share-view";
 import type { SignupInvite } from "./admin";
 
 /** What a new password's answer says about API tokens, which it leaves working. */
@@ -99,6 +100,7 @@ export interface WorkspaceLinkItem {
 }
 
 export interface ApiTokenListItem {
+  request?: RequestedTokenProvenance | null;
   id: string;
   name: string;
   token_prefix: string;
@@ -143,6 +145,9 @@ export const accountApi = {
     request<{ items: SignupInvite[] }>("GET", "/me/signup-invites"),
   revokeMySignupInvite: (id: string) =>
     request<void>("POST", `/me/signup-invites/${id}/revoke`),
+  /** The question an account asks once its address is confirmed: what it held before is yours or not. */
+  addressQuestion: () => request<{ question: { sentence: string; tokens: number; connections: number } | null; can_answer: boolean }>("GET", "/me/address-question"),
+  answerAddressQuestion: (answer: "keep" | "end") => request<{ answered: "keep" | "end"; token?: string }>("POST", "/me/address-question", { answer }),
   /** The person's linked sign-ins. */
   myOidc: () => request<{ items: Array<{ slug: string; display_name: string; linked: boolean; email: string | null; last_used_at: string | null }> }>("GET", "/me/oidc"),
   /** Start linking a provider to this account: the URL to send the browser to. */
@@ -197,7 +202,7 @@ export const accountApi = {
     // Once per page for a zone: the shell drawn a second time during a load
     // sent the same PATCH twice (#7622).
     // A share's View as is someone else's view: not this account's day (#9135).
-    if (!tz || tz === known || tz === sentTimeZone || previewingShare()) return Promise.resolve(null);
+    if (!tz || tz === known || tz === sentTimeZone || viewingAsSomebody()) return Promise.resolve(null);
     sentTimeZone = tz;
     return request<{ user: { time_zone: string | null } }>("PATCH", "/me", { time_zone: tz });
   },

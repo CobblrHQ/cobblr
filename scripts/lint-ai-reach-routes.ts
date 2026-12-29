@@ -65,7 +65,7 @@ import { readdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { MODULES, WIRE_PATH, kernelRoutes, moduleRoutes, norm, walkTs as walk } from "./lib/mutating-routes.ts";
 import { apiDirs, manifestSources } from "./lib/manifest-sources.ts";
-import { registeredToolNames } from "./lib/workspace-tool-names.ts";
+import { codeModeToolNames, registeredToolNames } from "./lib/workspace-tool-names.ts";
 const BASELINE_FILE = join("scripts", "ai-reach-kernel-baseline.json");
 /** The method the assistant's record tools use for each declared endpoint. */
 const CRUD_VERB: Record<string, string> = { create: "POST", update: "PATCH", delete: "DELETE" };
@@ -75,9 +75,7 @@ const ACTION_MARK = /AI-ACTION:\s*([a-z0-9-]+:[a-z0-9-]+)/;
 const REACH_MARK = /AI-REACH:/;
 const TOOL_MARK = /AI-TOOL:\s*([a-z0-9_]+)/;
 /** The workspace tools by name: Cobb's chat and both MCP faces are built from this one list. */
-const TOOL_NAMES = new Set(
-  registeredToolNames(),
-);
+const TOOL_NAMES = new Set([...registeredToolNames(), ...codeModeToolNames()]);
 
 /** WHO A ROUTE IS FOR, decided by family rather than one annotation at a time.
  *

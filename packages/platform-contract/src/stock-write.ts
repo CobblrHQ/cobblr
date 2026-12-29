@@ -22,6 +22,8 @@ export type StockWriteKey =
 
 export interface StockWrite {
   orgId: string;
+  /** Plain rule for an automatic stock change, when more specific than its parent event. */
+  why?: string;
   userId: string | null;
   /** What asked: the event the write is told as. */
   event: { name: string; payload?: Record<string, unknown>; at?: string; authMethod?: "session" | "system" };
@@ -49,7 +51,7 @@ export function stockWriteCall(w: StockWrite): { args: Record<string, unknown>; 
 /** Ask inventory to change stock, from another module, with a key. */
 export async function stockWrite(w: StockWrite): Promise<unknown> {
   const { args, payload } = stockWriteCall(w);
-  return platform().actions.invoke("inventory:adjust-stock", {
+  return platform().activity.decision(w.why ?? platform().activity.context().reason?.rule ?? `The ${w.event.name.replace(/[._:-]/g, " ")} event requires this stock movement; its saved operation key prevents applying it twice.`, () => platform().actions.invoke("inventory:adjust-stock", {
     orgId: w.orgId,
     userId: w.userId,
     ...(w.entity ? { entity: w.entity } : {}),
@@ -61,5 +63,5 @@ export async function stockWrite(w: StockWrite): Promise<unknown> {
       trigger_type: "event",
     },
     args,
-  });
+  }), w.orgId);
 }

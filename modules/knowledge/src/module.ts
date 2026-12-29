@@ -21,7 +21,7 @@ const WORKED_TO = ["inventory:part", "builds:build", "sales:order", "sales:custo
 
 export default defineModule({
   name: "knowledge",
-  version: "0.3.1",
+  version: "0.3.3",
   maturity: "beta",
   displayName: "Knowledge Base",
   description:

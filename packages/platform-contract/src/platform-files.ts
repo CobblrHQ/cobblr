@@ -5,6 +5,12 @@ import type { WorkspaceFolder } from "@cobblr/platform-contract/instances";
 /** Server-side access to stored file bytes, brokered so a module never
  *  imports core-files or touches its on-disk layout. core-files
  *  registers the reader at boot; everyone else just calls read(). */
+export interface EraseWorkspaceOptions {
+  /** The file list is unavailable; the driver must support whole-workspace removal. */
+  databaseGone?: boolean;
+}
+export type WorkspaceEraser = (orgId: string, opts?: EraseWorkspaceOptions) => Promise<void>;
+
 export interface PlatformFiles {
   /** A file-storage module registers the byte reader once at boot. */
   registerReader(reader: FileReader): void;
@@ -73,12 +79,15 @@ export interface PlatformFiles {
   /** The registered driver, or null → core-files falls back to local disk. */
   getDriver(): FilesDriver | null;
   /** core-files says how a whole workspace's stored bytes are removed. */
-  registerWorkspaceEraser(eraser: (orgId: string) => Promise<void>): void;
+  registerWorkspaceEraser(eraser: WorkspaceEraser): void;
   /** Remove every byte a workspace ever stored, through whichever driver holds
    *  them. The kernel's workspace delete calls it while the workspace's
    *  database still exists (the file list lives there). Nothing registered
-   *  resolves: nothing was stored. */
-  eraseWorkspace(orgId: string): Promise<void>;
+   *  resolves: nothing was stored. With `databaseGone` the file list cannot be
+   *  read (the database was already dropped, or the workspace is long gone), so
+   *  the workspace's whole folder is removed without it. A failure rejects: a
+   *  delete does not go on past files it could not erase. */
+  eraseWorkspace(orgId: string, opts?: EraseWorkspaceOptions): Promise<void>;
   /** core-files says how to list the per-workspace folders its storage holds. */
   registerWorkspaceFolderLister(lister: () => Promise<WorkspaceFolder[] | null>): void;
   /** Every workspace folder the file store holds, with its size and newest

@@ -1,3 +1,4 @@
+import { capturePublicFields, publicCalendarEvents } from "@cobblr/platform-contract/public-field-publication";
 // Workspace calendar — platform-level (like public surfaces), not a module:
 // the aggregation + feed are cross-cutting kernel infra, while the dated
 // EVENTS are contributed by modules via platform().calendar.registerSource.
@@ -15,7 +16,8 @@
 import { productName } from "../platform/product-name.js";
 import { Router } from "express";
 import { z } from "zod";
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
+import { parsePersonalFeedToken, personalFeedToken } from "../platform/calendar-feed-token.js";
 import { requireAuth } from "../auth/middleware.js";
 import { requireRole } from "../auth/capability.js";
 import { CALENDAR_FEED_MANAGERS } from "@cobblr/platform-contract/org-roles";
@@ -47,7 +49,9 @@ calendarOrgRouter.get(
     try {
       const from = typeof req.query.from === "string" ? req.query.from : shiftISO(-31);
       const to = typeof req.query.to === "string" ? req.query.to : shiftISO(366);
-      const items = await calendar.collect(req.tenant!.org.id, from, to);
+      const events = await calendar.collect(req.tenant!.org.id, from, to);
+      const portal = req.tenant!.role === "guest" ? await meta.selectFrom("orgs").select("portal_published_fields").where("id", "=", req.tenant!.org.id).executeTakeFirst() : null;
+      const items = req.tenant!.role === "guest" ? publicCalendarEvents(events, portal?.portal_published_fields) : events;
       res.json({ items, from, to });
     } catch (err) {
       next(err);
@@ -103,8 +107,8 @@ calendarOrgRouter.get(
         .executeTakeFirst();
       res.json({
         enabled: row?.enabled ?? false,
-        token: row?.token ?? null,
-        url: row ? feedUrl(req, row.token) : null,
+        token: null,
+        url: row ? feedUrl(req, personalFeedToken(req.tenant!.org.id, req.session!.id, row.token)) : null,
       });
     } catch (err) {
       next(err);
@@ -135,13 +139,13 @@ calendarOrgRouter.put(
       const token = existing?.token ?? newToken();
       await meta
         .insertInto("calendar_feeds")
-        .values({ org_id: orgId, token, enabled: parsed.data.enabled })
+        .values({ org_id: orgId, token, enabled: parsed.data.enabled, published_fields: await capturePublicFields(orgId) })
         .onConflict((oc) =>
           oc.column("org_id").doUpdateSet({ enabled: parsed.data.enabled, updated_at: new Date() }),
         )
         .execute();
       answerIsNotKept(res);
-      res.json({ enabled: parsed.data.enabled, token, url: feedUrl(req, token) });
+      res.json({ enabled: parsed.data.enabled, token: null, url: feedUrl(req, personalFeedToken(orgId, req.session!.id, token)) });
     } catch (err) {
       next(err);
     }
@@ -161,13 +165,13 @@ calendarOrgRouter.post(
       const token = newToken();
       await meta
         .insertInto("calendar_feeds")
-        .values({ org_id: orgId, token, enabled: true })
+        .values({ org_id: orgId, token, enabled: true, published_fields: await capturePublicFields(orgId) })
         .onConflict((oc) =>
           oc.column("org_id").doUpdateSet({ token, updated_at: new Date() }),
         )
         .execute();
       answerIsNotKept(res);
-      res.json({ token, url: feedUrl(req, token), enabled: true });
+      res.json({ token: null, url: feedUrl(req, personalFeedToken(orgId, req.session!.id, token)), enabled: true });
     } catch (err) {
       next(err);
     }
@@ -181,12 +185,18 @@ calendarPublicRouter.get("/:token", async (req, res, next) => {
   try {
     // The handed-out URL ends in `.ics`; the param captures "<token>.ics".
     const token = req.params.token.replace(/\.ics$/i, "");
-    const feed = await meta
-      .selectFrom("calendar_feeds")
-      .select(["org_id", "enabled"])
-      .where("token", "=", token)
-      .executeTakeFirst();
-    if (!feed || !feed.enabled) {
+    const personal = parsePersonalFeedToken(token);
+    const feed = personal
+      ? await meta.selectFrom("calendar_feeds").select(["org_id", "enabled", "token", "published_fields"]).where("org_id", "=", personal.orgId).executeTakeFirst()
+      : await meta.selectFrom("calendar_feeds").select(["org_id", "enabled", "token", "published_fields"]).where("token", "=", token).executeTakeFirst();
+    let signed = !personal;
+    if (feed && personal) {
+      const want = Buffer.from(personalFeedToken(personal.orgId, personal.userId, feed.token));
+      const got = Buffer.from(token);
+      const member = await meta.selectFrom("org_memberships").select("user_id").where("org_id", "=", personal.orgId).where("user_id", "=", personal.userId).executeTakeFirst();
+      signed = want.length === got.length && timingSafeEqual(want, got) && !!member;
+    }
+    if (!feed || !feed.enabled || !signed) {
       res.status(404).type("text/plain").send("Calendar feed not found or disabled.");
       return;
     }
@@ -194,7 +204,7 @@ calendarPublicRouter.get("/:token", async (req, res, next) => {
     // recent history + everything coming up.
     const from = shiftISO(-31);
     const to = shiftISO(366);
-    const events = await calendar.collect(feed.org_id, from, to);
+    const events = publicCalendarEvents(await calendar.collect(feed.org_id, from, to), feed.published_fields);
     const addressed = await Promise.all(
       events.map(async (event) => {
         if (!event.entityModule || !event.entityType || !event.entityId) return event;
@@ -202,7 +212,7 @@ calendarPublicRouter.get("/:token", async (req, res, next) => {
         return detailUrl ? { ...event, detailUrl } : event;
       }),
     );
-    const ics = buildICS(addressed, { name: productName(), origin: new URL(feedUrl(req, token)).origin });
+    const ics = buildICS(addressed, { name: productName(), origin: new URL(feedUrl(req, "x")).origin });
     res
       .status(200)
       .type("text/calendar; charset=utf-8")

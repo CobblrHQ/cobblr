@@ -1,3 +1,4 @@
+import { hiddenFromThisRequest } from "./record-access.js";
 // What a collection wears - the one place that resolves it.
 //
 // A kind DECLARES traits; a collection WEARS them. The two differ, and the
@@ -85,6 +86,7 @@ export async function setFaces(orgId: string, kind: string, change: Partial<Reco
 }
 
 async function moduleOfInstance(orgId: string, instanceName: string): Promise<string | null> {
+  if ((await hiddenFromThisRequest(orgId)).has(instanceName)) return null;
   const row = await meta
     .selectFrom("workspace_module_instances")
     .select("module_name")

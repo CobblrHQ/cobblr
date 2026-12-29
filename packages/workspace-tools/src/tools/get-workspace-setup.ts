@@ -3,7 +3,7 @@ import { appCatalog, type AppModuleLike } from "@cobblr/platform-contract/app-ca
 import { apiErrorMessage, toolFail, toolOk } from "../api.js";
 import { type AppRow, type BindingRow, type InstanceRow, type TemplateRow, type UnitVocabularyRow, type ViewRow, type WorkspaceTool } from "../tool-kit.js";
 
-export const SETUP_PARTS = ["all", "features", "instances", "views", "automations", "relationships", "apps", "templates", "units", "devices", "ai"] as const;
+export const SETUP_PARTS = ["all", "features", "instances", "views", "automations", "relationships", "apps", "templates", "units", "devices", "ai", "deletion"] as const;
 const PARTS = SETUP_PARTS;
 
 /** A view's saved query, as it is read: its filter, where and sort. */
@@ -20,15 +20,15 @@ type FieldSetRow = { key: string; label: string; hint?: string; status: "on" | "
 const tool: WorkspaceTool = {
   name: "get_workspace_setup",
   description:
-    "Read setup. part=devices finds bridge machines.",
+    "Read setup. devices: bridges; deletion: backups kept.",
   mode: "read",
   paging: { by: "one-call", why: "a description of the setup, one area or a summary of all" },
   params: {
     part: z
       .enum(PARTS)
       .optional()
-      .describe("Area; default all"),
-    bridge:z.string().max(60).optional().describe("Devices: bridge name; omit for default"),
+      .describe("Default all"),
+    bridge:z.string().max(60).optional().describe("Devices: bridge name"),
   },
   execute: async (api, args) => {
     const part = typeof args.part === "string" && args.part ? args.part : "all";
@@ -41,6 +41,16 @@ const tool: WorkspaceTool = {
         `get_workspace_setup has no "${part}" area; it reads ${PARTS.filter((p) => p !== "all").join(", ")}.` +
           (part === "fields" || part === "kinds" ? " A kind's fields are read with list_record_kinds." : ""),
       );
+    }
+    if (part === "deletion") {
+      const res = await api.request("GET", "/trial");
+      if (res.status >= 400) return toolFail(apiErrorMessage(res, "couldn't read workspace deletion details"));
+      return toolOk({
+        deletion_due_at: res.body.deletion_due_at,
+        backup_destinations: res.body.backup_destinations,
+        backup_notice: res.body.backup_notice,
+        next_step: "An owner can confirm in Configuration > General > Delete this workspace. A final backup is kept for the owners before deletion.",
+      });
     }
     if(part === "devices") {
       const res=await api.request("GET",`/edge/discovery${args.bridge?`?bridge=${encodeURIComponent(String(args.bridge))}`:""}`);

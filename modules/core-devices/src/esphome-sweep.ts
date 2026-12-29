@@ -7,10 +7,12 @@ import { applyToLinkedEntity } from "./api/action-handlers.js";
 const visited = new Set<string>();
 const connected = new Set<string>();
 export function registerESPHomeSweep(): void {
+  // SAYS-WHY: applyToLinkedEntity invokes the owning action; actions.ts records its result, and unsupported linked modes explicitly explain leaving the record alone.
   platform().events.on("core-devices.connection.changed", "core-devices", async raw => {
     const payload = raw as { orgId?: string; type?: string };
     if (payload.orgId && payload.type === "esphome") connected.add(payload.orgId);
   });
+  // SAYS-WHY: applyToLinkedEntity invokes the owning action; actions.ts records its result, and unsupported linked modes explicitly explain leaving the record alone.
   platform().sweeps.register({
     name: "core-devices.esphome-readings", module: "core-devices", everyMs: 60_000, firstAfterMs: 5000,
     candidates: async (orgIds, { named }) => named ? orgIds : orgIds.filter(id => !visited.has(id) || connected.has(id)),

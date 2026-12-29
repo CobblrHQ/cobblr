@@ -1,3 +1,5 @@
+import { sendDeviceNotice } from "../../device-notice.js";
+import type { NoticeTiming } from "../../notice-timing.js";
 // A print-update post, kept: the words and the picture, so a post is no longer gone
 // from Cobblr the moment Discord has it (CobblrHQ/core#9911). The picture goes to
 // the workspace's file store like a timelapse's, and ages out with them.
@@ -49,7 +51,7 @@ async function cobblrPrintOn(db: Kysely<DigifabDB>, o: { connectionId: string; s
 export async function noticeOutsidePost(
   db: Kysely<DigifabDB>,
   orgId: string,
-  o: { connectionId: string; serial: string; event: string; title: string; photoFileId: string | null; printKey: string | null },
+  o: { connectionId: string; serial: string; event: string; title: string; photoFileId: string | null; printKey: string | null; timing: NoticeTiming },
 ): Promise<void> {
   const key = `${o.connectionId}:${o.serial}:${o.printKey ?? ""}:${o.event}`;
   const now = Date.now();
@@ -61,9 +63,10 @@ export async function noticeOutsidePost(
   const machineId = (await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", o.connectionId).where("remote_device_id", "=", o.serial).executeTakeFirst().catch(() => null))?.machine_id;
   const link = machineId ? await platform().entities.recordAddressForEntity(orgId, MACHINE_KIND, machineId).catch(() => undefined) : undefined;
   const members = await platform().notifications.orgMemberIds(orgId).catch(() => [] as string[]);
-  await Promise.all(members.map((userId) => platform().notifications.dispatch({
+  await Promise.all(members.map((userId) => sendDeviceNotice({
+    timing: o.timing, urgency: o.event === "failed" ? "safety" : "ordinary",
     orgId, userId, eventType: `digifab.print.${o.event}`, message: o.title.slice(0, 256), module: "digifab", entityType: "digifab:printer", entityId: o.serial,
     ...(link ? { link_url: link } : { no_link_reason: "a printer seen on the farm that has no machine record yet" }),
     ...(o.photoFileId ? { picture: { path: `/files/${o.photoFileId}/raw`, alt: "print" } } : {}),
-  } as never).catch(() => {})));
+  }).catch(() => {})));
 }

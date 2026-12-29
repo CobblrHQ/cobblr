@@ -3,6 +3,7 @@ type: feature
 scope: sales
 date: 2026-12-26
 docs_target: docs/user-guide/sales.md#Bring orders in automatically
+docs_published: 2026-12-29
 ---
 Sales settings gained Set aside with Undo for waiting orders. Checking again rereads corrected source orders, and a document renewal can be confirmed again after Undo finishes.
 

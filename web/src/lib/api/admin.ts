@@ -166,6 +166,8 @@ export interface ScanEvalCase {
 }
 
 export interface SuperAdminWorkspace {
+  deletion_due_at: string | null;
+  dropping_at: string | null;
   id: string;
   name: string;
   slug: string;
@@ -504,9 +506,18 @@ export const adminApi = {
     request<{
       db: { ok: boolean; latency_ms: number };
       activity_1h: number;
+      orphan_tenant_databases?: { count: number; names: string[] } | null;
       backup: { ok: boolean | null; note: string };
       timestamp: string;
     }>("GET", `/super-admin/health`),
+
+  superAdminRetention: (trial?: Record<string, number>) => {
+    const qs = new URLSearchParams();
+    for (const [k, v] of Object.entries(trial ?? {})) qs.set(k, String(v));
+    return request<{
+      kinds: Array<{ kind: string; setting: string; days: number | null; would_remove: number | null }>;
+    }>("GET", `/super-admin/retention${qs.toString() ? `?${qs}` : ""}`);
+  },
 
   // Per-(workspace, module) invocation telemetry. Process-lifetime
   // counts; latency percentiles use a rolling ring of ~200 recent

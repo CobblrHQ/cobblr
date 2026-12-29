@@ -1,3 +1,4 @@
+import { eventTransaction, keepEvent } from "@cobblr/platform-contract/event-outbox";
 // Machine action handlers. Currently one: machines.record-usage — accrue
 // lifetime usage counters on a machine (print_count, print_hours). Generic by
 // design (no farm/use-case in the name or logic); the digifab.print.completed →
@@ -15,6 +16,7 @@ const refused = (r: Refusal) => ({ ok: false as const, error: r.error.code, mess
 export function registerMachinesActionHandlers(): void {
   registerUndos();
   // A driver's reading of what a linked machine runs (digifab's hourly read).
+  // SAYS-WHY: versions-store.ts applyReportedVersions logs only changed reported versions; activity.ts retains the linked-reading rule.
   platform().events.on("digifab.device.versions_reported", "machines", async (payload) => {
     const p = (payload ?? {}) as { orgId?: string; linkedMachineId?: string } & ReportedVersions;
     if (p.orgId && p.linkedMachineId) await applyReportedVersions(p.orgId, p.linkedMachineId, p);
@@ -60,7 +62,8 @@ export function registerMachinesActionHandlers(): void {
     }
 
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<MachinesDB>;
-    const updated = await db
+    const updated = await eventTransaction(ctx.orgId, db, async trx => {
+      const updated = await trx
       .updateTable("machines_machines")
       .set({
         // Keep the counters in one atomic update so concurrent finishes add up.
@@ -78,10 +81,13 @@ export function registerMachinesActionHandlers(): void {
       .where("id", "=", machineId)
       .returning(["id", "name"])
       .executeTakeFirst();
-    if (!updated) return { ok: false, error: "that machine is not here any more" };
+    if (!updated) return undefined;
     // What is installed in the machine wears with it: each module that keeps
     // tools counts its own (assets: record-wear-action.ts).
-    void platform().events.emit("machines.usage.recorded", { orgId: ctx.orgId, machine: { kind: "machines:machine", id: machineId }, prints, hours, cycles });
+    await keepEvent(trx, `machines:${machineId}`, "machines.usage.recorded", { orgId: ctx.orgId, machine: { kind: "machines:machine", id: machineId }, prints, hours, cycles });
+      return updated;
+    });
+    if (!updated) return { ok: false, error: "that machine is not here any more" };
     // The card's line after Do it: it read a bare "Done." (#3255).
     const what = [hours ? `${hours} hour${hours === 1 ? "" : "s"}` : "", prints ? `${prints} print${prints === 1 ? "" : "s"}` : "", cycles ? `${cycles} cycle${cycles === 1 ? "" : "s"}` : ""].filter(Boolean).join(" and ");
     return { ok: true, machineId, prints, hours, cycles, summary: `${what} recorded on "${updated.name}"` };

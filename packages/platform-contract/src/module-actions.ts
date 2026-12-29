@@ -16,6 +16,8 @@ export type ActionHandler = (ctx: ActionInvokeContext) => Promise<unknown>;
  *  line for a single record; for a bulk action a list: every record that
  *  moves, and where. */
 export interface ActionPlan {
+  affected?: Array<{ kind: string; id: string }>;
+  snapshot?: unknown;
   /** One line, the change in a sentence: "Move 5 records from Pantry into Tea". */
   title: string;
   /** One line per thing touched, by what a person calls it. */
@@ -77,6 +79,8 @@ export interface PlanStepBefore {
 export type ActionRequester = (ctx: { orgId: string; args: Record<string, unknown>; entity?: { kind: string; id: string } }) => Promise<string | null>;
 
 export interface ActionInvokeContext {
+  /** Stable automation run identity. Use this for an idempotent side effect. */
+  operationId?: string;
   orgId: string;
   userId: string | null;
   /** An original uploaded with this authenticated request. Never an action

@@ -63,9 +63,9 @@
 // The result is memoised by the bytes' hash for a few minutes, so the
 // second ask costs nothing, and a concurrent ask for the same image joins
 // the run in flight instead of starting another.
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import { OcrFailed } from "./ocr-failed.js";
 import { execFile } from "node:child_process";
-import { createHash } from "node:crypto";
 import sharp from "sharp";
 
 export interface OcrResult {
@@ -321,7 +321,7 @@ export async function ocrImageText(
     if (options.strict) throw new OcrFailed(err);
     return null;
   });
-  const key = createHash("sha1").update(bytes).digest("hex");
+  const key = identifierSha1(bytes);
   const now = Date.now();
   const kept = memo.get(key);
   if (kept && now - kept.at < MEMO_TTL_MS) return kept.result;

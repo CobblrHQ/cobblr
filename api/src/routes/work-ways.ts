@@ -88,7 +88,7 @@ workWaysRouter.get("/:slug/print-forms/:id/records", requireAuth, withTenant, as
     if (!requireRole(req, res, "owner", "admin", "editor", "member")) return;
     const decl = await formHere(req, res);
     if (!decl) return;
-    res.json({ items: await decl.records(req.tenant!.org.id) });
+    res.json({ items: await decl.records(req.tenant!.org.id, req.session!.id) });
   } catch (err) {
     next(err);
   }

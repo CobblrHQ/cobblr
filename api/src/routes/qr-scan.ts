@@ -127,6 +127,7 @@ qrScanRouter.get("/:token(.*)", async (req, res, next) => {
     } catch (err) {
       console.error("[qr-scan] audit log write failed:", err);
     }
+    // event-loss-ok: A scan is a momentary user gesture; replaying it after restart could actuate a device without a fresh gesture.
     void events.emit("labels.qr.scan.received", {
       orgId: result.org_id,
       tokenId: result.token_id,

@@ -32,7 +32,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { personNameOf } from "@cobblr/platform-contract/display-identity";
 import { LABEL_CLEARED_NOTE, LABEL_NAME_NOTE, PROSE_NAME_NOTE } from "@cobblr/platform-contract/scan-copy";
 import type { CoreScanDB } from "./db.js";
@@ -176,6 +176,15 @@ export async function healProseNamesIn(orgId: string, db: Kysely<CoreScanDB>, si
         })
         .where("id", "=", r.id)
         .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A photo description is not an item's name, so the label was read before naming it again.", r, {
+          suggested_name: plan.name,
+          ai_notes: plan.note,
+          // A name read off a label is a reading, not an identification: the
+          // card asks for a look before it is trusted.
+          ...(plan.action === "label-name" ? { ai_confidence: "0.5" } : {}),
+          suggested_metadata: mergeMeta({ [LABEL_READ_KEY]: true, ...(plan.action === "label-name" ? { low_trust: true } : {}) }) as never,
+          updated_at: new Date(),
+        });
       await appendScanHistory(db, r.id, { action: plan.action, revision });
     } catch (err) {
       platform().health.notePassFailure("core-scan.heal-prose-names", orgId, err);
@@ -188,6 +197,7 @@ export async function healProseNamesIn(orgId: string, db: Kysely<CoreScanDB>, si
 
 /** Call from onBoot. A registered pass (heal-pass.ts). */
 export function registerProseNameHeal(): void {
+  // SAYS-WHY: explainRepair records a changed suggested name; the label-read marker alone only prevents repeating an unchanged check.
   registerHealPass({
     name: "core-scan.heal-prose-names",
     since: "2026-10-13T17:49:40Z",

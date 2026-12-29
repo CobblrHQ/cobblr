@@ -1,3 +1,4 @@
+import { noticeTiming } from "../../notice-timing.js";
 // AI print-failure detection — the "is this print turning into spaghetti?" watch.
 //
 // The watch is the FIRST READER of the camera feed (./camera/camera-feed.ts): the feed takes one picture per
@@ -369,18 +370,23 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
   if (justTripped || pauseMissed) {
     const job = picture.cobblrJobId ? await db.selectFrom("digifab_jobs").select(["id", "file_ref"]).where("id", "=", picture.cobblrJobId).executeTakeFirst() : null;
     // The job itself reads paused when the printer does (pollJob), never because a pause was asked for.
-    const note = pauseMissed ? `AI failure score ${score.toFixed(2)}. Cobblr could not pause it: the printer is still printing. Go to the printer.` : failureNote(score, cfg.auto_pause, !!pausedAt);
+    const zone = (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC";
+    const note = (pauseMissed ? `AI failure score ${score.toFixed(2)}. Cobblr could not pause it: the printer is still printing. Go to the printer.` : failureNote(score, cfg.auto_pause, !!pausedAt)) + " Picture taken " + picture.takenAt.toLocaleString("en-GB", { timeZone: zone }) + "; evaluated " + now.toLocaleString("en-GB", { timeZone: zone }) + ".";
     await db
       .insertInto("digifab_device_attention")
       .values({ connection_id: connId, remote_device_id: deviceId, job_id: job?.id ?? null, reason: "failure-suspected", note })
       .onConflict((oc) => pauseMissed ? oc.columns(["connection_id", "remote_device_id"]).doUpdateSet({ note }).where("digifab_device_attention.reason", "=", "failure-suspected") : oc.columns(["connection_id", "remote_device_id"]).doNothing())
       .execute();
+    // event-loss-ok: A detector reading is advisory; pausing or stopping the machine requires its separate confirmed action.
     void platform().events.emit("digifab.print.failure_suspected", {
       orgId,
       connectionId: connId,
       deviceId,
       jobId: job?.id ?? null,
       fileRef: job?.file_ref ?? picture.print.file,
+      pictureTakenAt: picture.takenAt.toISOString(),
+      observedAt: now.toISOString(),
+      observation: { kind: noticeTiming(now.getTime() - picture.takenAt.getTime() <= 15_000, picture.takenAt, now).kind, urgency: "safety" },
       score,
       source: res?.source ?? prev?.last_source ?? null,
       paused: !!pausedAt && !pauseMissed,

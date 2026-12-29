@@ -15,7 +15,7 @@ import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { refusedOurOwnModelName } from "@cobblr/platform-contract/ai-models";
 import { verificationFrom } from "@cobblr/platform-contract/connection-verification";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreAiDB } from "./db.js";
 import { probeForSave } from "./api/probe.js";
 
@@ -36,13 +36,14 @@ export async function healConnectionsRefusedOurOwnName(orgId: string, db: Kysely
     const verdict = await probeForSave(r.provider_id, credentials, orgId, "workspace");
     // Not settled (no network, the provider is busy): the next round asks again.
     if (verdict.state === "unverifiable") continue;
-    await db
+    const repairWrite1 = await db
       .updateTable("core_ai_providers")
       .set({ verification: sql`${JSON.stringify(verdict)}::jsonb` as never })
       .where("id", "=", r.id)
       // A person may have pressed Test meanwhile: theirs is newer.
       .where(sql<boolean>`verification->>'at' = ${verificationFrom(r.verification)?.at ?? ""}`)
       .execute();
+    await explainRepair(orgId, "core-ai:provider", r.id, "The saved connection was refused because of our old validation rule, so it can be verified again.", { state: verificationFrom(r.verification)?.state ?? null }, { state: verdict.state }, repairWrite1);
   }
   return wrong.length;
 }

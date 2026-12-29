@@ -32,7 +32,10 @@ const MAX_DESCRIPTION_CHARS = 1000;
 // Raised to 17,600 on 2026-12-18 (#9949): take_user_to gains the notifications
 // destination (a person's own channels), the one line its covered_by lint
 // requires; its wording was kept to the shortest the lint allows.
-const MAX_TOTAL_SCHEMA_CHARS = 17_600;
+// Raised to 18,100 on 2026-12-23 (#10067): what_happened, the one call that
+// answers "why did that happen", which the owner asked for. Its description
+// and fields were cut to what choosing and calling it need first.
+const MAX_TOTAL_SCHEMA_CHARS = 18_100;
 // Tools sent only when the workspace can use them (`sentWhen`) are not on
 // every turn, so they have their own, smaller budget instead of taking room
 // from the set that is. The service tools (list_services, invoke_service,

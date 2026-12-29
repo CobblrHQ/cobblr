@@ -10,7 +10,7 @@
 // (deps.ts), which refuses a loop under the workspace's dependency lock.
 
 import type { Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { ProjectsDB } from "../db.js";
 
 export type Link = { id: string; task_id: string; depends_on_task_id: string; created_at: Date };
@@ -48,7 +48,7 @@ export function aTaskLoop(links: Link[]): Link[] | null {
   return null;
 }
 
-export async function healTaskLoops(db: Kysely<ProjectsDB>, since: Date): Promise<number> {
+export async function healTaskLoops(db: Kysely<ProjectsDB>, since: Date, orgId?: string): Promise<number> {
   let healed = 0;
   for (;;) {
     const rows = await db
@@ -60,6 +60,7 @@ export async function healTaskLoops(db: Kysely<ProjectsDB>, since: Date): Promis
     if (!loop?.length) return healed;
     const latest = loop.reduce((a, b) => (new Date(b.created_at) > new Date(a.created_at) ? b : a));
     await db.deleteFrom("projects_task_dependencies").where("id", "=", latest.id).execute();
+    await explainRepair(orgId, "projects:task", latest.task_id, "The latest dependency closed a loop, so it was removed to make the task order usable.", null, { dependency_removed: latest.id });
     healed++;
   }
 }
@@ -70,6 +71,6 @@ export function registerTaskLoopsHeal(): void {
     since: "2026-11-05T00:46:00Z",
     shim: "modules/projects/src/api/heal-task-loops.ts",
     module: "projects",
-    visit: ({ db, since }) => healTaskLoops(db as Kysely<ProjectsDB>, since),
+    visit: ({ db, orgId, since }) => healTaskLoops(db as Kysely<ProjectsDB>, since, orgId),
   });
 }

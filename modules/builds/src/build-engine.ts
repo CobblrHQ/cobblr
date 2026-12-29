@@ -3,6 +3,7 @@
 // inventory ONLY through the platform (lookup + the inventory:adjust-stock
 // action), never a table join — cross-module isolation.
 
+import { assertMayStart } from "./on-hold.js";
 import { type Kysely } from "kysely";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "./db.js";
@@ -444,6 +445,12 @@ export async function consumeComponents(
   return result.consumed;
 }
 
+/** What a run used, for the answer to whoever pressed Build. The stored run
+ *  keeps the cost for the books; a person who may not see costs presses too. */
+export function withoutCost<T extends object>(used: readonly T[]): Array<Omit<T, "unit_cost">> {
+  return used.map((c) => { const { unit_cost: _cost, ...rest } = c as T & { unit_cost?: number }; return rest; });
+}
+
 /** Run a plan: take its stocked sub-assemblies and its leaves off the shelf
  *  (refused, before anything moves, when a required line is short). Each
  *  stocked sub-assembly taken says which build it stands in for, so the run's
@@ -455,6 +462,8 @@ export async function consumePlan(
   plan: BuildPlan,
   receipt: { runId: string; replay: boolean },
 ): Promise<Array<{ part_id: string; quantity: number; sub_assembly_build_id?: string }>> {
+  // A replay finishes a run that already took stock: a stop since then is about the next start.
+  if (!receipt.replay) await assertMayStart(orgId, buildId);
   const consumed = await consumeComponents(orgId, userId, buildId, planInputs(plan), 1, receipt);
   const standsIn = new Map(plan.sub_assemblies.filter((s) => s.part_id && s.from_stock > 0).map((s) => [s.part_id!, s.build_id]));
   return consumed.map((c) => (standsIn.has(c.part_id) ? { ...c, sub_assembly_build_id: standsIn.get(c.part_id)! } : c));

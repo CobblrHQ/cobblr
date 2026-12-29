@@ -74,7 +74,7 @@ export function QuoteDialog({ api, estimate, onClose, onDone }: { api: Estimates
     <Modal open onClose={onClose} title={`Quote ${estimate.number}`} subtitle={estimate.customer_name ?? undefined}>
       <div className="space-y-3">
         <p className="text-sm text-muted">This makes a draft order in Sales with the quote ready to download or email. The other quantities are listed on it, and these prices stop changing.</p>
-        {estimate.markup_pct === 0 && <p role="status" data-testid="no-markup-quote" className="text-sm text-amber-700 dark:text-amber-300">The {estimate.markup_mode} is 0%, so no profit is added to the cost.</p>}
+        {estimate.markup_pct === 0 && <p role="status" data-testid="no-markup-quote" className="text-sm text-amber-700 dark:text-amber-300">The {estimate.markup_mode} is 0%, so no profit is added to the cost. Sold at cost.</p>}
         <QuantityChoice estimate={estimate} value={quantity} onChange={setQuantity} />
         <Field label="Tax, %"><NumberField className="input" min={0} max={100} value={tax} onChange={setTax} label="Tax percent" /></Field>
         {quote.isError && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{errorSentence(quote.error)}</p>}

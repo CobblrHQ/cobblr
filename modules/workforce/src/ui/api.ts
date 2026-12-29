@@ -31,6 +31,9 @@ export interface Hours {
   open_entries: { entry_id: string; worker: string; clocked_in_at: string }[];
 }
 
+/** Somebody on the workspace's People list; worker_id when they already clock in. */
+export interface ListedPerson { person_id: string; name: string; member: boolean; worker_id: string | null }
+
 export class WorkforceApi {
   constructor(private slug: string, private getToken: () => string | null) {}
 
@@ -77,6 +80,7 @@ export class WorkforceApi {
 
   today() { return this.req<{ items: OnFloor[] }>("GET", "/today"); }
   workers(q: string, offset: number) { return this.req<{ items: Worker[]; total: number; complete: boolean }>("GET", `/workers?${new URLSearchParams({ q, offset: String(offset), limit: "100" })}`); }
+  people() { return this.req<{ items: ListedPerson[] }>("GET", "/people"); }
   worker(id: string) { return this.req<WorkerDetail>("GET", `/workers/${id}`); }
   async setup() { return (await this.operate<Setup>("GET", "/setup")).data; }
   async hours(from: string, to: string) { return (await this.operate<Hours>("GET", `/hours?${new URLSearchParams({ from, to })}`)).data; }

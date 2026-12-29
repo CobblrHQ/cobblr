@@ -27,6 +27,8 @@ export interface BackupTable {
    *  workspace may still hold the old), and swaps old for new everywhere the
    *  workspace's data mentions it, the way file ids are swapped. */
   id?: string;
+  eventChild?: boolean;
+  decision?: boolean;
   /** Columns naming a user account. Kept only when that person is a member of
    *  the workspace the backup lands in; otherwise cleared, because a backup
    *  never tells one workspace about another's members. */
@@ -108,11 +110,16 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
   // is not in flight, and the same backup restored twice must not collide.
   activity_log: { travels: "backup", historical: true, users: ["user_id"], drop: ["id", "api_token_id", "trace_id"] },
   activity_trace_marks: { travels: "never", why: "this server's note of where to look for a History line it has not sent yet; a restored workspace is marked again by its next change" },
+  wire_event_receipts: { travels: "backup", id: "id", decision: true },
+  wire_action_receipts: { travels: "backup", eventChild: true, id: "operation_id" },
+  wire_delivery_acks: { travels: "backup", eventChild: true },
+  wire_delivery_markers: { travels: "never", why: "acknowledgements deduplicate delivery ids in the source workspace; a restored outbox cannot resume its source receipt, so these markers have no delivery to acknowledge in the copy" },
   record_move_intents: { travels: "never", why: "a move of records stopped between its two commits on this server, finished or dropped by the move recovery pass within minutes; a restored workspace has no move in flight" },
 
   // ── Carried by the Blueprint ──────────────────────────────────────────
   org_modules: { travels: "blueprint" },
   org_module_parts: { travels: "blueprint" },
+  org_modules_turned_off: { travels: "never", why: "which default modules a person switched off; a restored workspace starts from the defaults of the server it lands on" },
   workspace_module_instances: { travels: "blueprint" },
   bundles: { travels: "blueprint" },
   bundle_resource_claims: { travels: "blueprint" },

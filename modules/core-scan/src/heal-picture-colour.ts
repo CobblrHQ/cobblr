@@ -20,7 +20,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { withholdContradictedPicture } from "./services/withhold-picture.js";
 
 interface HealDB {
@@ -50,7 +50,10 @@ export async function healPictureColourIn(orgId: string, db: Kysely<HealDB>, sin
   let withheld = 0;
   for (const r of rows) {
     try {
-      if ((await withholdContradictedPicture(orgId, db as never, r.id)) === "withheld") withheld++;
+      if ((await withholdContradictedPicture(orgId, db as never, r.id)) === "withheld") {
+        await explainRepair(orgId, "core-scan:item", r.id, "The catalog picture contradicted the item's colour, so it was set aside rather than applied.", null, { picture_withheld: true });
+        withheld++;
+      }
     } catch (err) {
       platform().health.notePassFailure("core-scan.heal-picture-colour", orgId, err);
       console.error(`[core-scan] org ${orgId} row ${r.id}: could not measure its picture:`, (err as Error).message);

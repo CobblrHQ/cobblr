@@ -93,3 +93,5 @@ export function buildCadenceEvents(opts: BuildOpts): CadenceEventBody[] {
   });
   return events;
 }
+
+export const inboxSourceRef = (itemId: string): string => `core-scan:inbox:${itemId}`;

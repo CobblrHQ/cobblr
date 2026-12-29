@@ -25,7 +25,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { isStockPreviewUrl } from "./services/stock-preview.js";
 import { STOCK_AGENCY_HOSTS, STOCK_PREVIEW_FILENAME_MARKERS } from "./services/stock-picture-sources.js";
 
@@ -87,6 +87,14 @@ export async function healStockPicturesIn(orgId: string, db: Kysely<HealDB>, sin
         .where("id", "=", r.id)
         .where(sql<boolean>`coalesce((suggested_metadata->>'catalog_image_user_set')::boolean, false) = false`)
         .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A saved picture was not supported by the scanned item's evidence, so its picture choice was checked again.", r, {
+          catalog_image_file_id: null,
+          catalog_image_url: null,
+          suggested_metadata: sql`(coalesce(suggested_metadata, '{}'::jsonb) - 'catalog_image_from' - 'catalog_colour') || ${JSON.stringify({
+            catalog_image_withheld: { file_id: r.catalog_image_file_id, url: from ?? r.catalog_image_url, why: STOCK_PREVIEW_WHY, at: new Date().toISOString() },
+          })}::jsonb` as never,
+          updated_at: new Date(),
+        });
       healed++;
       if (r.suggested_name) {
         const pick: Repick =

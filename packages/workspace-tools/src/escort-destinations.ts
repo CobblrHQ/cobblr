@@ -37,15 +37,16 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
     path: "/configuration/tokens",
     label: "API tokens",
     prefill: {},
-    covered_by: ["platform:end-my-api-tokens"],
-    why: "only a person mints one",
+    covered_by: ["platform:end-my-api-tokens", "platform:make-api-token", "platform:revoke-api-token"],
+    why: "lists tokens, shows a made one once",
   },
   {
     id: "backup",
     path: "/configuration/backup",
     label: "Backup & restore",
     prefill: {},
-    why: "a restore replaces data wholesale",
+    covered_by: ["platform:set-up-backup", "platform:run-backup", "platform:restore-backup-to-new-workspace"],
+    why: "backup history, and the file to restore",
   },
   {
     id: "ai-config",
@@ -78,8 +79,8 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
       tag: "a tag name, to narrow it to records carrying it",
       view: "a shared saved view's id, to narrow it to the records the view shows",
     },
-    why: "building one by hand",
-    covered_by: ["platform:set-wire-enabled", "platform:add-wire", "platform:edit-wire", "platform:remove-wire"],
+    why: "visual composition and delivery review",
+    covered_by: ["platform:set-wire-enabled", "platform:add-wire", "platform:edit-wire", "platform:remove-wire", "platform:resolve-wire-delivery", "platform:list-wire-deliveries"],
   },
   {
     id: "fields",
@@ -91,6 +92,8 @@ export const ESCORT_DESTINATIONS: EscortDestination[] = [
     // the list and the description hit its cap).
     why: "retyping a field",
     covered_by: [
+      "core-public-surfaces:publish-fields",
+      "core-public-surfaces:review-fields",
       "platform:add-field",
       "platform:edit-field",
       "platform:set-field-on-records",

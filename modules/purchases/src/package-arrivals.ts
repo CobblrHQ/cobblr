@@ -101,6 +101,7 @@ export async function countPackageAgainstOrder(db: Kysely<PurchasesDB>, p: Packa
 }
 
 export function registerPackageArrivals(): void {
+  // SAYS-WHY: The native order arrival writer and notifications.dispatch keep the recorded arrival and its own message outcome; repeated package matching does not arrive it twice.
   platform().events.on("inventory.package.received", "purchases", async (payload: unknown) => {
     const p = payload as Partial<PackageReceived>;
     if (!p.orgId || !p.receiptKey || !p.typeId || !p.mpn || typeof p.quantity !== "number") return;

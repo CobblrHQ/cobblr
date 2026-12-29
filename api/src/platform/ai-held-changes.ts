@@ -23,6 +23,8 @@ import { productName } from "./product-name.js";
 import { HELD_CHANGE_TTL_MS } from "./ai-held-change-policy.js";
 import { GATE_PROBE_HEADER, openGateProbe } from "../lib/gate-probe.js";
 import { kindOfDeletePath } from "./kind-delete.js";
+import { currentActor } from "../lib/request-context.js";
+import { takeBackBlocker } from "./take-back.js";
 import { itemNounFor } from "@cobblr/platform-contract/plural";
 import { APPROVALS_PATH } from "@cobblr/platform-contract/assistant-settings";
 import { announceNotificationChange } from "./notification-stream.js";
@@ -78,6 +80,13 @@ export async function holdForAPerson(req: Request, res: Response): Promise<void>
     return;
   }
   const summary = await describeDelete(tenant.org.id, rel);
+  // What the assistant made itself and nobody has touched needs no card: the
+  // answer names the way to take it back, or why there is none (#10085).
+  const mine = await takeBackHint(tenant.org.id, rel);
+  if (mine.qualifies) {
+    res.status(202).json({ held: true, take_back: mine.call, message: `Not deleted. You made ${summary} and nobody has touched it since, so take it back yourself, without asking: invoke_action platform:take-back-my-creation with ${JSON.stringify(mine.call)} and why.` });
+    return;
+  }
   // Asking twice for the same record keeps ONE card: the open one is reused,
   // and the assistant is told it is still waiting (#9996).
   // A request older than its day is over, and the table holds one waiting
@@ -133,8 +142,16 @@ export async function holdForAPerson(req: Request, res: Response): Promise<void>
   res.status(202).json({
     held: true,
     change_id: row.id,
-    message: `Waiting for you: deleting ${summary} needs your yes in ${productName()}. The card is in your notifications.`,
+    message: `Waiting for you: deleting ${summary} needs your yes in ${productName()}. The card is in your notifications.${mine.why ? ` It could not be taken back without you: ${mine.why}.` : ""}`,
   });
+}
+
+async function takeBackHint(orgId: string, rel: string): Promise<{ qualifies: boolean; why?: string; call?: { kind: string; ids: string } }> {
+  const hit = await kindOfDeletePath(orgId, rel).catch(() => null);
+  const tokenId = currentActor()?.apiTokenId ?? null;
+  if (!hit || !tokenId) return { qualifies: false };
+  const why = await takeBackBlocker(orgId, tokenId, hit.kind.id, hit.id);
+  return why ? { qualifies: false, why } : { qualifies: true, call: { kind: hit.kind.id, ids: hit.id } };
 }
 
 /** The waiting, unexpired change this person already has for this request. */

@@ -15,13 +15,14 @@
 // otherwise inherit that request's actor, via and request scope
 // (request-context.ts) and act as whoever made the outer call, whatever its
 // own Authorization says. So the request runs inside a snapshot taken at boot,
-// outside any request, and sets every store itself, as on the HTTP path.
+// outside any request, and authenticates itself as on the HTTP path. Only the
+// story chain and its plain rule are carried; they grant no access.
 
 // EGRESS-FILE: own-api - the instance calling its own API
 import { AsyncLocalStorage } from "node:async_hooks";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { Duplex } from "node:stream";
-import { countingInto, currentActor, currentCounts } from "../lib/request-context.js";
+import { countingInto, currentActor, currentCounts, currentBecause, currentChainId, runBecause, runChain } from "../lib/request-context.js";
 import { currentBudget, withinBudget } from "../db/pool-budget.js";
 
 type Handler = (req: IncomingMessage, res: ServerResponse) => void;
@@ -146,6 +147,8 @@ export async function selfFetch(input: string | URL | Request, init: RequestInit
   const h = handler;
   const url: string = path;
   const assistant = currentActor()?.assistant ?? null;
+  const chainId = currentChainId();
+  const rule = currentBecause()?.rule;
   // A fan-out's budget is the one store the request keeps: the routes it calls
   // take their connections from the same share as the fan-out (#8966).
   const budget = currentBudget();
@@ -172,7 +175,11 @@ export async function selfFetch(input: string | URL | Request, init: RequestInit
   else delete headers["content-length"];
 
   return new Promise<Response>((resolve, reject) => {
-    outsideAnyRequest(() => countingInto(counts, () => (budget ? withinBudget(budget, async () => serve()) : serve())));
+    outsideAnyRequest(() => countingInto(counts, () => {
+      const work = () => budget ? withinBudget(budget, async () => serve()) : serve();
+      const withReason = () => rule ? runBecause({ rule }, work) : work();
+      return chainId ? runChain(withReason, chainId) : withReason();
+    }));
     function serve(): void {
       const socket = new LoopbackSocket();
       socket.assistant = assistant;

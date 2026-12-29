@@ -257,6 +257,7 @@ export async function importFloorplan(orgId: string, plan: FloorplanFileT, opts:
   // never made beside it (place-lock.ts). A dry run writes nothing, and reads
   // under the lock too, so it is a picture of one moment.
   const result = opts.dryRun ? await withPlaceLock(db, "floor plan file (dry run)", (tx) => run(tx, async () => {})) : await platform().activity.transaction(orgId, db, (trx, log) => withPlaceLock(trx, "floor plan file", (tx) => run(tx, log)));
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   if (changedAnchor) void platform().events.emit("core-locations.location.updated", { orgId, locationId: changedAnchor });
   return result;
 }

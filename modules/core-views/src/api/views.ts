@@ -130,6 +130,7 @@ viewsRouter.post(
       .returningAll()
       .executeTakeFirstOrThrow();
 
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.created", {
       orgId: ctx.org.id,
       viewId: row.id,
@@ -234,6 +235,7 @@ viewsRouter.patch(
       .returningAll()
       .executeTakeFirst();
     if (!row) return notFound(res);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.updated", {
       orgId: ctx.org.id,
       viewId: row.id,
@@ -261,6 +263,7 @@ viewsRouter.post(
       res.status(409).json({ error: { code: "not_a_bundle_view", message: out.error } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     if (out.changed) await platform().events.emit("core-views.view.updated", { orgId: tenantContext(req).org.id, viewId: out.row.id });
     res.json(out.row);
   }),
@@ -286,6 +289,7 @@ viewsRouter.delete(
       .executeTakeFirst();
     if (!row) return notFound(res);
     await removeView(db, row.id);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.deleted", {
       orgId: ctx.org.id,
       viewId: id,

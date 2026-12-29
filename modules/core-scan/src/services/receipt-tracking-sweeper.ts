@@ -16,6 +16,7 @@
 // Per-org isolation and withDb so a tenant pool cannot outlive the closure
 // (CLAUDE.md section 8.1).
 
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { arrivedEverywhere, parcelAudience } from "@cobblr/platform-contract";
@@ -27,6 +28,7 @@ export const RECEIPT_TRACKING_PASS = "core-scan.receipt-tracking-sweep";
 export function startReceiptTrackingSweeper(): void {
   // The walk is the kernel's (platform().sweeps, #3036): this registers the
   // per-workspace visit and its cadence and owns no timer.
+  // SAYS-WHY: Changed carrier states use explainRepair; explicit decisions explain the due question or its suppression by the linked order. Mere check timestamps are cadence state.
   platform().sweeps.register(receiptTrackingPass());
   console.log(`[core-scan] receipt tracking sweeper registered — every ${TICK_MS / 60_000} min`);
 
@@ -37,6 +39,7 @@ export function startReceiptTrackingSweeper(): void {
   // read path. The re-check reaches the carrier, so it schedules itself: the
   // bus runs subscribers inline and the inbound route that rang the bell would
   // otherwise wait on a network round trip it does not need.
+  // SAYS-WHY: Changed carrier states use explainRepair; explicit decisions explain the due question or its suppression by the linked order. Mere check timestamps are cadence state.
   platform().events.on("core-shipments.tracker.pushed", "core-scan", async (payload: unknown) => {
     const p = payload as { orgId?: string; tracking_number?: string };
     if (!p.orgId || !p.tracking_number) return;
@@ -352,6 +355,7 @@ async function visitWorkspace(
                    where id = ${row.id}
                 `.compile(tdb),
               );
+              if (state !== row.shipment_state) await explainRepair(orgId, "core-scan:batch", row.id, "The tracking service returned a new carrier state; the receipt follows that reading rather than inferring delivery from its date.", { shipment_state: row.shipment_state }, { shipment_state: state });
             } else if (row.tracking_number) {
               // The attempt itself is what the cadence paces. Stamping
               // checked_at only on success meant an unrecognised or failing
@@ -387,6 +391,7 @@ async function visitWorkspace(
             // better question - "was delivered. Put it away?" with a working
             // mark-arrived button - so this one stays quiet rather than
             // sending a second, weaker message for the same box.
+            if (announce && !receiptAsksItself(row)) await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "batch", entityId: row.id }, said: "The receipt did not send a second parcel message.", because: { rule: "The linked purchase order already owns this parcel’s arrival question, so the receipt stays quiet.", subject: "parcel-question-owner", leftAlone: true } });
             if (announce && receiptAsksItself(row)) {
               // Marker FIRST, then send: a crash between the two now costs one
               // missed message instead of the same message to every member on
@@ -397,6 +402,7 @@ async function visitWorkspace(
                   tdb,
                 ),
               );
+              await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "batch", entityId: row.id }, said: "The receipt’s parcel update became due.", because: { rule: announce === DUE_MARK ? "The promised day arrived without a carrier verdict, so this asks whether the parcel turned up." : "The carrier reached a state worth acting on, not already announced for this receipt.", subject: `parcel-update:${announce}`, saw: { before: { announced: row.shipment_notified_state }, after: { announced: announce } } } });
               await notifyArrival(orgId, row, announce);
               notified += 1;
             }

@@ -1,3 +1,4 @@
+import { FilamentSourcesSchema } from "@cobblr/platform-contract/filament-sources";
 // /api/v1/orgs/:slug/modules/digifab/makes — Makes (services.md §13).
 //
 // A Make is one fabrication run, request to outcome. Its steps are recorded
@@ -5,6 +6,7 @@
 // back as one timeline, whose shape (placeholders, or an honest end with a
 // door) comes from makes-core.ts.
 
+import { knowingOf } from "../machine-problem-gate.js";
 import { Router, type Request } from "express";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { z } from "zod";
@@ -27,7 +29,6 @@ import {
   REL_USED,
   REL_MADE_FOR,
   attachToStep,
-  emitMakeCompleted,
   spoolsFromJob,
   isMakeStep,
   reachFor,
@@ -178,6 +179,7 @@ export async function startMake(ctx: MakeCtx, b: StartMake) {
       createdBy: ctx.userId,
     });
   }
+  // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
   await platform().events.emit("digifab.make.created", { orgId: ctx.orgId, makeId: made.id, ...(b.source ? { source: b.source } : {}) });
   return made;
 }
@@ -272,6 +274,7 @@ makesRouter.post(
         return made;
       });
       for (const effect of effects) await effect();
+      // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
       await platform().events.emit("digifab.make.created", { orgId, makeId: made.id, rerunOf: original.id, fromStep: from });
       res.status(201).json(made);
       return;
@@ -285,6 +288,7 @@ makesRouter.post(
 
 const PrintThisBody = z
   .object({
+    filament_sources: optionalField(FilamentSourcesSchema),
     file_id: z.string().uuid().optional(),
     make_id: z.string().uuid().optional(),
     prompt: z.string().trim().min(1).max(8000).optional(),
@@ -307,7 +311,7 @@ makesRouter.post(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const parsed = PrintThisBody.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
-    const r = await requireFamilyPrinting().startPrintThis(tenantContext(req).org.id, sessionUser(req)?.id ?? null, { ...parsed.data, origin: "page" });
+    const r = await requireFamilyPrinting().startPrintThis(tenantContext(req).org.id, sessionUser(req)?.id ?? null, { ...parsed.data, filament_sources: parsed.data.filament_sources ?? undefined, origin: "page" });
     if (!r.ok) {
       res.status(r.code === "not_found" || r.code === "no_file" ? 404 : 409).json({ error: { code: r.code, message: r.error }, make_id: r.make_id ?? null });
       return;
@@ -322,9 +326,9 @@ makesRouter.post(
   asyncHandler(async (req, res) => {
     // The admin tier, or an operator: a person's press that starts a machine (#6672).
     if (!(await requireCapability(req, res, "digifab:operate"))) return;
-    const body = z.object({ confirm_hash: z.string().regex(/^[a-f0-9]{64}$/) }).safeParse(req.body);
+    const body = z.object({ confirm_hash: z.string().regex(/^[a-f0-9]{64}$/), despite_problem: z.boolean().optional() }).safeParse(req.body);
     if (!body.success) return badBody(res, body.error);
-    const r = await requireFamilyPrinting().startPrint(tenantContext(req).org.id, sessionUser(req)?.id ?? null, String(req.params.id), body.data.confirm_hash);
+    const r = await requireFamilyPrinting().startPrint(tenantContext(req).org.id, sessionUser(req)?.id ?? null, String(req.params.id), body.data.confirm_hash, knowingOf(body.data, sessionUser(req)?.id ?? null));
     if (!r.ok) {
       res.status(r.code === "not_found" ? 404 : r.code === "send_failed" ? 502 : 409).json({ error: { code: r.code, message: r.error } });
       return;

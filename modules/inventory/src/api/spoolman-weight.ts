@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // A weight read from Spoolman has fallen or risen. Reading once a minute must
 // not write a History line or fire an automation once a minute: one run of
 // falling weight (a print) is one statement line that grows, its change is
@@ -85,7 +86,10 @@ export async function settleRuns(db: Kysely<InventoryDB>, orgId: string, now: Da
   for (const row of rows) {
     const run = row.metadata.spoolman_run as Run;
     if (now.getTime() - Date.parse(run.at) < RUN_QUIET_MS) continue;
-    await saveRun(db, row.id, null);
-    await announce(db, orgId, row.id, run.from, Number(row.qty), row.min_qty == null ? null : Number(row.min_qty), false);
+    await db.transaction().execute(async trx => {
+      await saveRun(trx, row.id, null);
+      await announce(trx, orgId, row.id, run.from, Number(row.qty), row.min_qty == null ? null : Number(row.min_qty), false);
+    });
+    await deliverKeptEvents(orgId, db, [`inventory:${row.id}`]);
   }
 }

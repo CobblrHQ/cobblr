@@ -8,8 +8,7 @@
 // Shape:  base64url(JSON{o:orgId, f:fileId, e:expiryMs}) + "." + base64url(hmacSHA256)
 // Scope:  ONE image (o+f) for `e` ms. Per-file — a token can't be repurposed to
 //         read any other file in the org. TTL is caller-chosen (export modal).
-//         A token WITHOUT `f` (legacy, pre-per-file exports) still verifies as an
-//         org-wide image read so in-flight 14-day exports keep working.
+//         A token without `f` is refused.
 
 import { createHmac, timingSafeEqual } from "node:crypto";
 
@@ -31,9 +30,9 @@ export function signExportToken(orgId: string, fileId: string, ttlMs = 24 * 60 *
 }
 
 /** Verify → { orgId, fileId }, or null if malformed / bad signature / expired.
- *  `fileId` is null for a legacy org-wide token (no `f`). Mirrored in
+ *  A token that names no file is refused. Mirrored in
  *  api/src/routes/public.ts (keep the two in lockstep). */
-export function verifyExportToken(token: string): { orgId: string; fileId: string | null } | null {
+export function verifyExportToken(token: string): { orgId: string; fileId: string } | null {
   const dot = token.lastIndexOf(".");
   if (dot < 1) return null;
   const payload = token.slice(0, dot);
@@ -45,8 +44,8 @@ export function verifyExportToken(token: string): { orgId: string; fileId: strin
   try {
     // b64-lenient-ok: the signature was checked over the payload string as given, so only its one spelling reaches here.
     const { o, f, e } = JSON.parse(Buffer.from(payload, "base64url").toString()) as { o?: unknown; f?: unknown; e?: unknown };
-    if (typeof o !== "string" || typeof e !== "number" || Date.now() > e) return null;
-    return { orgId: o, fileId: typeof f === "string" ? f : null };
+    if (typeof o !== "string" || typeof f !== "string" || typeof e !== "number" || Date.now() > e) return null;
+    return { orgId: o, fileId: f };
   } catch {
     return null;
   }

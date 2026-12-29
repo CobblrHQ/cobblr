@@ -13,4 +13,4 @@ docs_published: 2026-12-26
 
 A step's title is the assistant's own words for what it was about to do. It carries no mark of its own, because only the reads under it are something Cobblr did. Twenty reads alike are one line with a count.
 
-A script can only read. It never changes a record or starts a machine. Activity does not say what was searched for or what came back.
+A script never changes a record or starts a machine itself. Changes it asks for are a plan, and each one appears in Activity once it is made. Activity does not say what was searched for or what came back.

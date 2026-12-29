@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // An order's history: what happened to it, when, and who did it.
 //
 // orderHappened is the one door every change to an order goes through, from
@@ -49,7 +50,7 @@ function actionFor(e: HistoryEntry): string | null {
 
 export type HistoryLog = (p: ActivityLogParams) => Promise<void>;
 
-export async function orderHappened(db: Kysely<SalesDB>, orgId: string, orderId: string, e: HistoryEntry, afterCommit?: Array<() => Promise<void>>, log?: HistoryLog): Promise<void> {
+export async function orderHappened(db: Kysely<SalesDB>, orgId: string, orderId: string, e: HistoryEntry, afterCommit?: Array<() => Promise<void>>, log?: HistoryLog, committedDb?: Kysely<SalesDB>): Promise<void> {
   await db.insertInto("sales_order_history").values({
     order_id: orderId,
     kind: e.kind,
@@ -73,7 +74,8 @@ export async function orderHappened(db: Kysely<SalesDB>, orgId: string, orderId:
     // capability-except activity:a-change-and-its-history-line-commit-together: orderHappened also summarizes shipping, holds and stock writes performed through other helpers and module actions; those callers must pass their write transaction log before the fallback can move (#9035)
     if (!log) await record(async p => { await platform().activity.log(p); });
     if (e.kind === "status" && e.from_status && e.to_status && e.from_status !== e.to_status) {
-      await platform().events.emit("sales.order.status_changed", { orgId, orderId, from: e.from_status, to: e.to_status });
+      const connection = committedDb ?? db;
+      if (!connection.isTransaction) await deliverKeptEvents(orgId, connection, [`sales:${orderId}`]);
     }
   };
   if (afterCommit) afterCommit.push(publish);

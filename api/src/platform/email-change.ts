@@ -68,6 +68,7 @@ export type ChangeRefusal =
   | { code: "bad_current_password"; status: 403; message: string }
   | { code: "too_many_tries"; status: 429; message: string }
   | { code: "needs_you"; status: 403; message: string }
+  | { code: "question_open"; status: 409; message: string }
   | { code: "sign_in_again"; status: 403; message: string }
   | { code: "too_many"; status: 429; message: string }
   | { code: "address_moved"; status: 409; message: string }
@@ -84,6 +85,11 @@ export type ChangeRefusal =
  *  a same-second token (the password change re-mints the person's own that
  *  second). Nothing is re-minted here, so the cutoff is the next second. */
 const revokeFrom = (at: Date) => new Date(Math.floor(at.getTime() / 1000) * 1000 + 1000);
+
+/** While an account's address question is open, its address does not move. No time limit. */
+const questionOpen = () => `Answer the question about your account first. If you can't, ask whoever runs this ${productName()}.`;
+
+const ADDRESS_MOVED = "The account's address changed since this was asked for. Ask again from your account.";
 
 const refuse = <C extends ChangeRefusal["code"]>(code: C, status: Extract<ChangeRefusal, { code: C }>["status"], message: string) =>
   ({ refused: { code, status, message } as ChangeRefusal }) as const;
@@ -120,9 +126,10 @@ export async function requestEmailChange(
   }
   const user = await meta
     .selectFrom("users")
-    .select(["email", "password_hash", "identity_id"])
+    .select(["email", "password_hash", "identity_id", "address_question_at"])
     .where("id", "=", userId)
     .executeTakeFirstOrThrow();
+  if (user.address_question_at) return refuse("question_open", 409, questionOpen());
   if (user.identity_id && user.password_hash.length === 0) {
     return refuse("change_at_identity", 409, `This account signs in through your ${productName()} account, so its address changes there.`);
   }
@@ -152,21 +159,28 @@ export async function requestEmailChange(
   }
   if (await addressTaken(newEmail, userId)) return refuse("email_taken", 409, "Another account already uses that address.");
 
-  // One pending change at a time: asking again replaces the earlier link.
-  await meta
-    .updateTable("auth_email_change_tokens")
-    .set({ consumed_at: new Date() })
-    .where("user_id", "=", userId)
-    .where("kind", "=", "confirm")
-    .where("consumed_at", "is", null)
-    .execute();
   const { plain, hashed } = mint();
   const expires = new Date(Date.now() + CONFIRM_HOURS * 3_600_000);
-  // check-then-insert: the key is a random token minted here
-  await meta
-    .insertInto("auth_email_change_tokens")
-    .values({ user_id: userId, kind: "confirm", old_email: user.email, new_email: newEmail, token_hash: hashed, expires_at: expires })
-    .execute();
+  const queued = await meta.transaction().execute(async (trx) => {
+    // Asked again with the account locked: a question may have opened since.
+    const held = await trx.selectFrom("users").select("address_question_at").where("id", "=", userId).forUpdate().executeTakeFirst();
+    if (held?.address_question_at) return false;
+    // One pending change at a time: asking again replaces the earlier link.
+    await trx
+      .updateTable("auth_email_change_tokens")
+      .set({ consumed_at: new Date() })
+      .where("user_id", "=", userId)
+      .where("kind", "=", "confirm")
+      .where("consumed_at", "is", null)
+      .execute();
+    // check-then-insert: the key is a random token minted here
+    await trx
+      .insertInto("auth_email_change_tokens")
+      .values({ user_id: userId, kind: "confirm", old_email: user.email, new_email: newEmail, token_hash: hashed, expires_at: expires })
+      .execute();
+    return true;
+  });
+  if (!queued) return refuse("question_open", 409, questionOpen());
   const emailed = await sendAuthEmail({
     to: newEmail,
     subject: `Confirm your new ${productName()} sign-in address`,
@@ -219,17 +233,27 @@ export async function confirmEmailChange(
   // this link no longer describes a change from where the account is.
   const now = await meta.selectFrom("users").select("email").where("id", "=", row.user_id).executeTakeFirst();
   if (!now || now.email.toLowerCase() !== row.old_email.toLowerCase()) {
-    return refuse("address_moved", 409, "The account's address changed since this was asked for. Ask again from your account.");
+    return refuse("address_moved", 409, ADDRESS_MOVED);
   }
   const at = new Date();
-  await meta.transaction().execute(async (trx) => {
-    await trx.updateTable("auth_email_change_tokens").set({ consumed_at: at }).where("id", "=", row.id).execute();
+  const stopped = await meta.transaction().execute(async (trx) => {
+    // The account first, as every change of its address takes its locks; then read it again.
+    const held = await trx.selectFrom("users").select(["email", "address_question_at"]).where("id", "=", row.user_id).forUpdate().executeTakeFirst();
+    // A link asked for before the question opened is still good for a day: the question holds it.
+    if (held?.address_question_at) return "question_open" as const;
+    if (!held || held.email.toLowerCase() !== row.old_email.toLowerCase()) return "address_moved" as const;
+    const used = await trx.updateTable("auth_email_change_tokens").set({ consumed_at: at }).where("id", "=", row.id).where("consumed_at", "is", null).returning("id").executeTakeFirst();
+    if (!used) return "link_used" as const;
     // The old mailbox keeps no way back in: endSignIns ends a reset link, a
     // sign-in link to the old address and a pairing code sent before the
     // change, and a verify link for the old address goes here.
     await endSignIns(trx, row.user_id, revokeFrom(at), { email: row.new_email, email_verified_at: at });
     await trx.updateTable("auth_email_verify_tokens").set({ consumed_at: at }).where("user_id", "=", row.user_id).where("consumed_at", "is", null).execute();
+    return null;
   });
+  if (stopped === "question_open") return refuse("question_open", 409, questionOpen());
+  if (stopped === "address_moved") return refuse("address_moved", 409, ADDRESS_MOVED);
+  if (stopped === "link_used") return refuse("link_used", 410, "This link was already used.");
   announceSignInsEnded(row.user_id);
   await logAccountEvent(row.user_id, "email_changed", { from: row.old_email, to: row.new_email });
   const { plain: revertPlain, hashed } = mint();
@@ -269,13 +293,17 @@ export async function revertEmailChange(plain: string): Promise<{ refused: Chang
   const at = new Date();
   const reset = mint();
   await meta.transaction().execute(async (trx) => {
+    // The account first, the order confirm and ask take: the other way round they deadlock.
+    await trx.selectFrom("users").select("id").where("id", "=", row.user_id).forUpdate().execute();
     await trx.updateTable("auth_email_change_tokens").set({ consumed_at: at }).where("id", "=", row.id).execute();
     // A change queued since (to yet another address) goes too.
     await trx.updateTable("auth_email_change_tokens").set({ consumed_at: at }).where("user_id", "=", row.user_id).where("kind", "=", "confirm").where("consumed_at", "is", null).execute();
     // No password survives: must_reset_password alone would let whoever knew
     // the old one sign in with it and choose the next. An empty hash matches
     // nothing; the reset link below sets the new one.
-    await endSignIns(trx, row.user_id, revokeFrom(at), { email: row.old_email, email_verified_at: at, password_hash: "", must_reset_password: false });
+    await endSignIns(trx, row.user_id, revokeFrom(at), { email: row.old_email, email_verified_at: at, password_hash: "", must_reset_password: false, address_question_at: null, address_question_hash: null, identity_id: null });
+    // A sign-in provider linked while they held the account would let them straight back in.
+    await trx.deleteFrom("user_oidc_links").where("user_id", "=", row.user_id).execute();
     // Credentials that never expire with a session: personal API tokens and
     // connected apps (their access tokens are API tokens too).
     await trx.updateTable("api_tokens").set({ revoked_at: at }).where("user_id", "=", row.user_id).where("revoked_at", "is", null).execute();

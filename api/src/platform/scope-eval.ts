@@ -1,3 +1,4 @@
+import { publicFieldPublished, publicationCustomId, type PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 // Which records a scope selects (ScopeDef in @cobblr/platform-contract/share-scope):
 // the one answer a share's mirror and a public page both read, and the count
 // the scope editor shows while it is being built ("69 things match").
@@ -9,6 +10,7 @@
 
 import { platform } from "@cobblr/platform-contract";
 import type { ScopeDef, ScopeRef } from "@cobblr/platform-contract/share-scope";
+import { asOutsider } from "./record-access.js";
 import { meta } from "../db/meta.js";
 import { lookupMany } from "./entities.js";
 import { saidLabel } from "@cobblr/platform-contract/activity-said";
@@ -30,7 +32,13 @@ async function whoHasItFields(orgId: string): Promise<Array<{ entity_kind: strin
   return meta.selectFrom("module_field_defs").select(["entity_kind", "name"]).where("org_id", "=", orgId).where("field_role", "=", "assignee").where("type", "=", "person").execute();
 }
 
-export async function recordsInScope(orgId: string, scope: ScopeDef, opts: { cap?: number; person?: string | null } = {}): Promise<{ refs: ScopeRef[]; complete: boolean }> {
+export function recordsInScope(orgId: string, scope: ScopeDef, opts: { cap?: number; person?: string | null; published?: PublishedFields | null } = {}): Promise<{ refs: ScopeRef[]; complete: boolean }> {
+  // Read as the stranger the answer is for, so a restricted or labelled record
+  // is in no share and on no page whoever set the scope.
+  return asOutsider(() => selectScope(orgId, scope, opts));
+}
+
+async function selectScope(orgId: string, scope: ScopeDef, opts: { cap?: number; person?: string | null; published?: PublishedFields | null }): Promise<{ refs: ScopeRef[]; complete: boolean }> {
   const cap = opts.cap ?? SCOPE_CAP;
   const out = new Map<string, ScopeRef>();
   let complete = true;
@@ -42,6 +50,10 @@ export async function recordsInScope(orgId: string, scope: ScopeDef, opts: { cap
     if (!out.has(key(r))) out.set(key(r), r);
   };
   for (const rule of scope.rules) {
+    if (opts.published !== undefined && rule.type === "field") {
+      const custom = await platform().entities.fieldsFor(orgId, rule.entity_kind);
+      if (!publicFieldPublished(opts.published, rule.entity_kind, rule.field, publicationCustomId(custom, rule.field))) continue;
+    }
     const query = rule.type === "field" ? { filter: { [rule.field]: rule.equals } } : {};
     const res = await platform()
       .entities.listAll(orgId, rule.entity_kind, query, undefined, { cap })

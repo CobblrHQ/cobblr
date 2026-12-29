@@ -19,10 +19,10 @@
 // duplicate store duplicate_ok (rememberDuplicateChoice).
 
 import { sql, type Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreLocationsDB } from "./db.js";
 
-export async function healDuplicateNames(db: Kysely<CoreLocationsDB>, since: Date): Promise<number> {
+export async function healDuplicateNames(db: Kysely<CoreLocationsDB>, since: Date, orgId?: string): Promise<number> {
   const r = await sql<{ id: string }>`
     with unmarked as (
       select id, created_at,
@@ -35,6 +35,7 @@ export async function healDuplicateNames(db: Kysely<CoreLocationsDB>, since: Dat
     where l.id = u.id and u.n > 1 and u.created_at < ${since}
     returning l.id
   `.execute(db);
+  for (const row of r.rows) await explainRepair(orgId, "core-locations:location", row.id, "Older same-named places were kept as duplicates rather than guessing which name a person meant.", { duplicate_ok: false }, { duplicate_ok: true });
   return r.rows.length;
 }
 
@@ -44,6 +45,6 @@ export function registerDuplicateNamesHeal(): void {
     since: "2026-11-28T18:00:00Z",
     shim: "modules/core-locations/src/heal-duplicate-names.ts",
     module: "core-locations",
-    visit: ({ db, since }) => healDuplicateNames(db as Kysely<CoreLocationsDB>, since),
+    visit: ({ db, orgId, since }) => healDuplicateNames(db as Kysely<CoreLocationsDB>, since, orgId),
   });
 }

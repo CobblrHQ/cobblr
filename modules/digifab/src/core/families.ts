@@ -105,7 +105,7 @@ export interface FamilyCamera {
   /** One grab at a time per printer: a caller arriving while one is under way takes its result. */
   oneGrab(key: string, grab: () => Promise<Buffer | null>): Promise<Buffer | null>;
   /** The picture the camera last gave, kept in the file store, as its `/files/<id>/raw` path; null when there is none. Never asks the camera. */
-  storedPicture(orgId: string, connectionId: string, deviceId: string): Promise<string | null>;
+  storedPicture(orgId: string, connectionId: string, deviceId: string): Promise<{ path: string; takenAt: Date } | null>;
 }
 
 /** What a family declares in Digital Fabrication's manifest (families/manifests.ts). */
@@ -434,7 +434,7 @@ export function familyOneGrab(key: string, grab: () => Promise<Buffer | null>): 
 }
 
 /** The picture the printer's camera last gave, stored for the bell; null when none or no family keeps one. */
-export async function familyStoredPicture(orgId: string, connectionId: string, deviceId: string): Promise<string | null> {
+export async function familyStoredPicture(orgId: string, connectionId: string, deviceId: string): Promise<{ path: string; takenAt: Date } | null> {
   return (await families.find((f) => f.camera)?.camera?.storedPicture(orgId, connectionId, deviceId)) ?? null;
 }
 

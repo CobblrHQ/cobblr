@@ -56,6 +56,12 @@ export const OUTSIDE_A_WORKSPACE_NOT_ACCOUNT_ACTIONS: readonly Rule[] = [
 
 /** Inside a workspace, the writes that make or answer a sign-in credential. */
 export const PERSONS_OWN_IN_A_WORKSPACE: readonly Rule[] = [
+  ["POST", /^\/orgs\/[^/]+\/backup\/(destinations(\/[^/]+\/run)?|restore-new)$/],
+  ["PATCH", /^\/orgs\/[^/]+\/backup\/destinations\/[^/]+$/],
+  ["DELETE", /^\/orgs\/[^/]+\/backup\/destinations\/[^/]+$/],
+  ["POST", /^\/orgs\/[^/]+\/(modules|instances)\/core-ai\/providers(\/test-credentials)?$/],
+  ["PATCH", /^\/orgs\/[^/]+\/(modules|instances)\/core-ai\/providers\/[^/]+$/],
+  ["DELETE", /^\/orgs\/[^/]+\/(modules|instances)\/core-ai\/providers\/[^/]+$/],
   ["POST", /^\/orgs\/[^/]+\/admin\/users(\/regen-password|\/pair-code(\/revoke)?)?$/],
   ["POST", /^\/orgs\/[^/]+\/station-devices\/(approve|qr\/[^/]+)$/],
   ["DELETE", /^\/orgs\/[^/]+\/station-devices\/(qr\/[^/]+|[0-9a-f-]{36})$/],

@@ -180,6 +180,7 @@ export async function applyRead(db: Kysely<PurchasesDB>, orgId: string, userId: 
         diff: { tracking_number: out.tracking_number, lines: out.lines.map((l) => l.description), whole_order: out.mode === "order", from: "store order page" },
       });
     }
+    // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
     await platform().events.emit("purchases.order.shipment_recorded", { orgId, orderId, shipmentId: out.shipment_id, tracking_number: out.tracking_number });
     recorded++;
     for (const id of ids) {
@@ -426,6 +427,7 @@ export async function captureFromTextFile(orgId: string, fileId: string): Promis
 }
 
 export function registerOrderPageReads(): void {
+  // SAYS-WHY: The order page’s accepted status changes use its native activity transaction; sealed sign-in links never enter explanation prose.
   platform().events.on("core-files.file.sign_in_found", "purchases", async (payload: unknown) => {
     const p = payload as { orgId?: string; fileId?: string };
     if (!p.orgId || !p.fileId) return;
@@ -440,6 +442,7 @@ export function registerOrderPageReads(): void {
       platform().health.notePassFailure(ORDER_PAGE_PASS, p.orgId, new Error(`file ${p.fileId}: ${(err as Error).name}`));
     }
   });
+  // SAYS-WHY: The order page’s accepted status changes use its native activity transaction; sealed sign-in links never enter explanation prose.
   platform().sweeps.register(narrowSweep({
     name: ORDER_PAGE_PASS,
     everyMs: 30 * 60 * 1000,

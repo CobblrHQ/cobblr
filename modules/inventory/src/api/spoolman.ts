@@ -1,3 +1,5 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { serializeSpoolWrite } from "../spoolman-write-queue.js";
 import { sameSpoolLink } from "../spoolman-link.js";
@@ -272,7 +274,8 @@ async function readSpoolman(db: Kysely<InventoryDB>, orgId: string, connectionId
           || Object.entries(meta).some(([k, v]) => JSON.stringify(existing.metadata[k] ?? null) !== JSON.stringify(v ?? null));
         // Read every minute: only a spool that differs is written.
         if (moved || described) {
-          let q = db
+          const wrote = await db.transaction().execute(async trx => {
+          let q = trx
             .updateTable("inventory_parts")
             .set({
               name,
@@ -286,10 +289,8 @@ async function readSpoolman(db: Kysely<InventoryDB>, orgId: string, connectionId
           // Another process wrote this count first: it records the change.
           if (moved) q = q.where("qty", "=", existing.qty);
           const wrote = await q.returning("id").executeTakeFirst();
-          if (wrote) {
-            updated++;
-            if (moved && before != null) {
-              await weightRead(db, orgId, {
+            if (wrote && moved && before != null) {
+              await weightRead(trx, orgId, {
                 partId: existing.id, connectionId: conn.id, before, after,
                 minQty: existing.min_qty == null ? null : Number(existing.min_qty),
                 run: (existing.metadata.spoolman_run as { from: number; at: string } | undefined) ?? null,
@@ -298,11 +299,20 @@ async function readSpoolman(db: Kysely<InventoryDB>, orgId: string, connectionId
                 now,
               });
             }
+            return wrote;
+          });
+          await deliverKeptEvents(orgId, db, [`inventory:${existing.id}`]);
+          if (wrote) {
+            if (opts.automatic) await explainRepair(orgId, "inventory:part", existing.id,
+              pulling ? "The connected stock service is authoritative for this spool; accepted its correction while preserving newer hand counts." : "The connected stock service supplied descriptive fields; Cobblr kept authority over the count.",
+              { name: existing.name, qty: existing.qty }, { name, qty: moved ? String(after) : existing.qty });
+            updated++;
+
           }
         }
         if (authority === "cobblr" && !opts.automatic) await publishSpool(orgId, db, existing.id);
       } else {
-        await db
+        const inserted = await db
           .insertInto("inventory_parts")
           .values({
             instance,
@@ -314,8 +324,11 @@ async function readSpoolman(db: Kysely<InventoryDB>, orgId: string, connectionId
           // Two syncs at once both found no part for this spool: it is made once
           // (the spoolman link is unique), and the second skips it.
           .onConflict((oc) => oc.doNothing())
-          .execute();
-        created++;
+          .returning("id").executeTakeFirst();
+        if (inserted) {
+          await explainRepair(orgId, "inventory:part", inserted.id, "The connected stock service reported a spool not recorded here, so its record was imported.", null, { qty: String(remaining), unit: "g" });
+          created++;
+        }
       }
     }
     if (!opts.automatic) {
@@ -367,12 +380,14 @@ async function publishLatestSpool(orgId: string, db: Kysely<InventoryDB>, id: st
 }
 
 export function registerSpoolmanWriteBack() {
+  // SAYS-WHY: syncSpoolman records changed spools through explainRepair and stockWrite; connection.changed only invalidates the polling watch set.
   platform().events.on("inventory.stock.changed", "inventory", async (raw) => {
     const event = raw as { orgId?: string; partId?: string };
     if (!event.orgId || !event.partId) return;
     const db = await platform().tenants.getDb(event.orgId) as Kysely<InventoryDB>;
     void publishSpool(event.orgId, db, event.partId).catch((err) => console.error("[inventory] Spoolman write-back deferred until sync:", (err as Error).message));
   });
+  // SAYS-WHY: syncSpoolman records changed spools through explainRepair and stockWrite; connection.changed only invalidates the polling watch set.
   platform().sweeps.register(narrowSweep({
     name: "inventory.spoolman-write-back", module: "inventory", everyMs: 5 * 60 * 1000,
     visit: async ({ orgId, db: raw }) => {

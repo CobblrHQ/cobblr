@@ -21,7 +21,7 @@
 
 import { Kysely, sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { forwardedSender, isMailTitle, receiptSessionLabel } from "./services/receipt-shared.js";
 import { detectOrderRef } from "./services/receipt-text.js";
 
@@ -39,7 +39,7 @@ export function forwardedIdentity(text: string): { vendor: string | null; orderR
 
 /** Heal one workspace; answers how many sessions it renamed or numbered.
  *  `readText` reads a kept file's text, or null when it cannot. */
-export async function healForwardedSessionsIn(db: Kysely<HealDB>, since: Date, readText: (fileId: string) => Promise<string | null>): Promise<number> {
+export async function healForwardedSessionsIn(db: Kysely<HealDB>, since: Date, readText: (fileId: string) => Promise<string | null>, orgId?: string): Promise<number> {
   const rows = await db
     .selectFrom("core_scan_batches")
     .select(["id", "vendor", "label", "order_ref", "source_file_id"])
@@ -75,6 +75,7 @@ export async function healForwardedSessionsIn(db: Kysely<HealDB>, since: Date, r
         .where((eb) => eb.or([eb(sql`suggested_metadata->>'receipt_vendor'`, "is", null), eb(sql<string>`suggested_metadata->>'receipt_vendor'`, "~*", BANNER_SQL)]))
         .execute();
     }
+    await explainRepair(orgId, "core-scan:batch", b.id, "The kept forwarded email states the shop and order number; a forwarding banner is not the shop.", { vendor: b.vendor, order_ref: b.order_ref, label: b.label }, { vendor, order_ref: orderRef, label });
     n++;
   }
   return n;
@@ -92,7 +93,7 @@ export function registerForwardedSessionIdentityHeal(): void {
       const n = await healForwardedSessionsIn(db as Kysely<HealDB>, since, async (fileId) => {
         const f = await platform().files.read(orgId, fileId, "original").catch(() => null);
         return f ? new TextDecoder().decode(f.bytes) : null;
-      });
+      }, orgId);
       if (n > 0) console.log(`[core-scan] org ${orgId}: named ${n} emailed session(s) for their shop and order`);
       return n;
     },

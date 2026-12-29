@@ -17,7 +17,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "builds",
-  version: "0.5.0",
+  version: "0.6.4",
   displayName: "Builds",
   description:
     "Describe what you make as a recipe of parts, see how many you could build right now and what runs out first, and take the parts from stock when you build one. A part can be kept by revision, changed only through a change somebody approves.",
@@ -34,6 +34,8 @@ export default defineModule({
     onBoot: async () => {
       const { registerBuildLoopsCount } = await import("./heal-build-loops.js");
       registerBuildLoopsCount();
+      const { registerJobCostSweep } = await import("./job-cost.js");
+      registerJobCostSweep();
       const { registerChangeSweep } = await import("./release-changes.js");
       registerChangeSweep();
       const { registerRunRecovery } = await import("./run-receipts.js");
@@ -173,6 +175,9 @@ export default defineModule({
     appSources: [{ id: "material-outlook", label: "Material outlook", description: "Materials needed by open jobs, their first shortage and incoming deliveries.", route: "/material-outlook", method: "materialOutlook", block: { renderer: "material-outlook", label: "Material outlook", description: "Which material runs out, when, and which job waits." } }],
     events: [
       "builds.build.created",
+      // A person stopped a job, or lifted the stop: { orgId, buildId, stopId, why? }.
+      "builds.job.stopped",
+      "builds.job.stop_lifted",
       // Fired when a build is recorded (components consumed). Carries build_id +
       // qty_built so a wire can react (e.g. mark a linked task done).
       "builds.build.completed",
@@ -221,6 +226,116 @@ export default defineModule({
       "builds.item_revision.released",
     ],
     actions: [
+      { // ACTION-TEMPLATE: cost-actions.ts shares the dated-rate and job-cost handlers and their validation.
+        // UI-SCREEN: /estimates/work-centres, Dated rates.
+        id: "builds:cost-rates",
+        group: "make",
+        changes: "records",
+        runBy: "member",
+        effect: "none",
+        label: "Read dated work centre rates",
+        description: "Rate history in the workspace currency. Costs hidden from a member stay hidden here.",
+        examples: ["show the rate history for the booth"],
+        scope: "workspace",
+        invokeHandler: "builds.cost-rates",
+        argsSchema: { work_centre: { label: "Work centre (empty: all)", type: "text" } },
+      },
+      { // ACTION-TEMPLATE: cost-actions.ts shares the dated-rate and job-cost handlers and their validation.
+        // UI-SCREEN: /estimates/work-centres, Dated rates.
+        id: "builds:set-cost-rate",
+        group: "make",
+        changes: "workspace",
+        // ADMIN-ONLY: rates decide what every job and estimate costs.
+        runBy: "admin",
+        undoable: true,
+        label: "Set a dated work centre rate",
+        description: "Set labour and machine overhead per hour from a date. Released jobs keep their saved rates. Undo is refused once a floor job uses this rate.",
+        examples: ["set the booth labour rate to 60 an hour from today"],
+        scope: "workspace",
+        invokeHandler: "builds.set-cost-rate",
+        argsSchema: {
+          work_centre: { label: "Work centre", type: "text", required: true }, effective_on: { label: "From day, YYYY-MM-DD", type: "text", required: true },
+          labour_rate: { label: "Labour an hour", type: "number", money: true, required: true }, machine_rate: { label: "Machine and overhead an hour", type: "number", money: true, required: true },
+          setup_rate: { label: "Setup an hour (empty: labour)", type: "number", money: true },
+        },
+      },
+      { // ACTION-TEMPLATE: only the Undo of a saved rate calls this.
+        // NO-PHRASING: the way back from setting a rate.
+        // UI-SCREEN: the saved rate's Undo.
+        id: "builds:undo-cost-rate",
+        group: "make",
+        changes: "workspace",
+        // ADMIN-ONLY: rates bind the whole shop.
+        runBy: "admin",
+        grantedAs: "builds:set-cost-rate",
+        internal: true,
+        userInvokable: false,
+        examples: ["take back the dated rate I just saved"],
+        label: "Take back a dated rate",
+        description: "Remove a rate saved by mistake, unless a released job uses it.",
+        scope: "workspace",
+        invokeHandler: "builds.undo-cost-rate",
+        argsSchema: { rate: { label: "Saved rate", type: "text", required: true } },
+      },
+      { // ACTION-TEMPLATE: cost-actions.ts shares the dated-rate and job-cost handlers and their validation.
+        // UI-SCREEN: /builds/jobs/:id, Job cost.
+        id: "builds:set-job-outside-cost",
+        group: "make",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        label: "Record outside work cost",
+        description: "Record the total outside work used by this job in the workspace currency. Undo refuses a cost somebody changed since.",
+        examples: ["the outside grinding on this job cost 50"],
+        appliesTo: { kinds: ["builds:job"] },
+        invokeHandler: "builds.set-job-outside-cost",
+        argsSchema: { cost: { label: "Outside work total", type: "number", money: true, required: true }, expected: { label: "Previous total", type: "number", money: true } },
+      },
+      { // ACTION-TEMPLATE: cost-actions.ts shares the dated-rate and job-cost handlers and their validation.
+        // UI-SCREEN: /builds/jobs/:id, Job cost.
+        id: "builds:job-cost",
+        group: "make",
+        changes: "records",
+        runBy: "member",
+        effect: "none",
+        label: "Read a job's cost",
+        description: "Material, labour, machine overhead, outside work and scrap in the workspace currency. Names work without a rate as not costed.",
+        examples: ["what did this job cost"],
+        appliesTo: { kinds: ["builds:job"] },
+        invokeHandler: "builds.job-cost",
+        argsSchema: {},
+      },
+      {
+        // UI-SCREEN: /estimates/<id> saves the shop's usual markup beside the profit fields.
+        id: "builds:set-estimate-markup",
+        examples: ["start new estimates with 35 percent on top of cost"],
+        group: "make",
+        changes: "workspace",
+        // ADMIN-ONLY: the default binds new estimates for the whole shop.
+        runBy: "admin",
+        label: "Save usual estimate markup",
+        description: "Save the markup on cost that new estimates start with. Existing estimates keep their prices.",
+        scope: "workspace" as const,
+        invokeHandler: "builds.set-estimate-markup",
+        userInvokable: true,
+        argsSchema: { markup_pct: { label: "Markup on cost, percent", type: "number", required: true } },
+      },
+      {
+        // UI-SCREEN: /estimates uses this default when creating an estimate.
+        id: "builds:estimate-markup",
+        examples: ["what profit do new estimates start with"],
+        group: "make",
+        changes: "records",
+        // ADMIN-ONLY: disclosing the shop default exposes a pricing decision; estimate creation reads it internally.
+        runBy: "admin",
+        label: "Read usual estimate markup",
+        description: "Read the shop markup on cost for a new estimate. Changes nothing.",
+        scope: "workspace" as const,
+        effect: "none" as const,
+        invokeHandler: "builds.estimate-markup",
+        userInvokable: true,
+        argsSchema: {},
+      },
       { // ACTION-TEMPLATE: one life of a change, so its steps share changes.ts and are registered together in api/change-actions.ts; api/tests/a-part-goes-to-its-next-revision-only-through-an-approved-change.test.ts runs them
         group: "make",
         id: "builds:start-revisions",
@@ -457,7 +572,7 @@ export default defineModule({
       // UI-SCREEN: /station/reflow/<machineId>/<orderId> and its work order prepare and record this oven run.
       {runBy: "member", id: "builds:send-reflow-profile", changes: "records", group: "make", label: "Send or confirm the oven profile", description: "At the authorized oven station, select the verified T-962 slot, upload YARC data or confirm the local oven profile.", scope: "workspace", invokeHandler: "builds.send-reflow-profile", userInvokable: true, argsSchema: {order_id: {label: "Work order id", type: "text", required: true}, station_token: {label: "Authorized station credential", type: "text", required: true}}},
       // UI-SCREEN: /station/reflow/<machineId>/<orderId> and its work order prepare and record this oven run.
-      {runBy: "member", id: "builds:start-reflow", changes: "records", group: "make", label: "Start reflow at its station", description: "Record Start once at the authorized oven screen. T-962 receives one heat command; YARC starts physically at the oven with bridge monitoring.", scope: "workspace", invokeHandler: "builds.start-reflow", userInvokable: false, effect: "physical", argsSchema: {order_id: {label: "Work order id", type: "text", required: true}, station_token: {label: "Authorized station credential", type: "text", required: true}, confirmed_all_boards: {label: "Every board is loaded or completed at this oven", type: "boolean", required: true}}},
+      {runBy: "member", id: "builds:start-reflow", changes: "records", group: "make", label: "Start reflow at its station", description: "Record Start once at the authorized oven screen. T-962 receives one heat command; YARC starts physically at the oven with bridge monitoring.", scope: "workspace", invokeHandler: "builds.start-reflow", userInvokable: false, effect: "physical", argsSchema: {order_id: {label: "Work order id", type: "text", required: true}, station_token: {label: "Authorized station credential", type: "text", required: true}, confirmed_all_boards: {label: "Every board is loaded or completed at this oven", type: "boolean", required: true}, despite_problem: {label: "Start knowing the oven has an open problem (who did is kept on the problem)", type: "boolean"}}},
       // UI-SCREEN: /station/reflow/<machineId>/<orderId> and its work order prepare and record this oven run.
       {runBy: "member", id: "builds:sample-reflow", changes: "records", group: "make", label: "Record the oven temperature curve", description: "Read the bridge temperature samples for this run and preserve every earlier observation.", scope: "workspace", invokeHandler: "builds.sample-reflow", userInvokable: true, argsSchema: {order_id: {label: "Work order id", type: "text", required: true}, station_token: {label: "Authorized station credential", type: "text", required: true}}},
       // UI-SCREEN: /station/reflow/<machineId>/<orderId> and its work order prepare and record this oven run.
@@ -630,6 +745,7 @@ export default defineModule({
         invokeHandler: "builds.build-one",
         userInvokable: true,
         argsSchema: {
+          planned_id: { label: "Floor job for these materials", type: "text" },
           build_id: { label: "Build id", type: "text" },
           qty: { label: "How many to build", type: "number" },
         },
@@ -817,7 +933,7 @@ export default defineModule({
         undoable: true,
         examples: ["add a sanding step of 15 minutes"],
         label: "Add a step",
-        description: "Add a step to the end of this build's routing, with how long it should take. With a job named it goes on that one job only and the routing stays as it is: the way to add rework to a part whose recipe is released.",
+        description: "Add a step to the end of this build's routing, with how long it should take.",
         appliesTo: { kinds: ["builds:build"] },
         invokeHandler: "builds.add-step",
         argsSchema: {
@@ -827,8 +943,6 @@ export default defineModule({
           work_centre: { label: "Where it is done", type: "text" },
           required_skill: { label: "A skill whoever does it must hold", type: "text" },
           description: { label: "What is done", type: "text" },
-          job: { label: "Only for this job (its number), not the recipe", type: "text" },
-          rework: { label: "It is rework, so a released recipe stays as it is", type: "boolean" },
         },
       },
       {
@@ -852,7 +966,45 @@ export default defineModule({
           work_centre: { label: "Where it is done", type: "text" },
           required_skill: { label: "A skill whoever does it must hold", type: "text" },
           notes: { label: "Notes", type: "text" },
+          despite_problem: { label: "Start the step knowing its machine has an open problem (who did is kept on the problem)", type: "boolean" },
         },
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-stopped-job-cannot-be-started-from-any-path.test.ts (the service and the gate) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "make",
+        // UI-SCREEN: /builds
+        id: "builds:stop-job",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["stop this job, the customer asked us to wait", "put the Smith job on hold until Monday", "don't start the bracket job: the drawing changed"],
+        label: "Stop this job",
+        description:
+          "Stop this job so no work can be started on it, from any screen, the assistant or an automation, until the stop is lifted or its day comes. Say why, optionally until what day (YYYY-MM-DD), and who may lift it: anyone (the default), admin, or stopper (only the person who stopped it, and an admin). The reason is shown wherever the job is. This is not the stock a draft order keeps aside (Stock kept until). Args: { why, until?, who_may_lift? }.",
+        appliesTo: { kinds: ["builds:build"] },
+        invokeHandler: "builds.stop-job",
+        userInvokable: true,
+        argsSchema: {
+          why: { label: "Why it is stopped", type: "text", required: true },
+          until: { label: "The day it lets go by itself (optional, 2026-12-28)", type: "text" },
+          who_may_lift: { label: "Who may lift it: anyone, admin or stopper", type: "text" },
+        },
+      },
+      // ACTION-TEMPLATE: its handler sits in the one file of this module's problem or stop actions, beside the siblings it undoes; the consequence is tested in a-stopped-job-cannot-be-started-from-any-path.test.ts (the service and the gate) and api/tests/a-machine-problem-and-a-stopped-job-hold-work-back-in-the-real-stack.test.ts (the routes) (#10037)
+      {
+        group: "make",
+        // UI-SCREEN: /builds
+        id: "builds:lift-stop",
+        changes: "records",
+        runBy: "member",
+        examples: ["start the Smith job again", "lift the stop on the bracket job", "the customer says go ahead"],
+        label: "Lift the stop on this job",
+        description:
+          "Lift the stop on this job so work can start on it again. Who may lift it is what the stop said (anyone, an admin, or the person who stopped it); an admin always may. Args: { note? }.",
+        appliesTo: { kinds: ["builds:build"] },
+        invokeHandler: "builds.lift-stop",
+        userInvokable: true,
+        argsSchema: { stop_id: { label: "The stop being lifted", type: "text" }, note: { label: "A note on why it is lifted (optional)", type: "text" } },
       },
       {
         group: "make",
@@ -900,6 +1052,8 @@ export default defineModule({
           kind: { label: "good, scrap or rework", type: "text", required: true },
           quantity: { label: "How many", type: "number", required: true },
           reason: { label: "Why (for scrap or rework)", type: "text" },
+          disposition: { label: "This count carries out a saved quality decision", type: "boolean" },
+          resolve_disposition: { label: "Only name the job operation the step stands for", type: "boolean" },
         },
       },
       {
@@ -1017,6 +1171,7 @@ export default defineModule({
         argsSchema: {
           operation: { label: "Which operation (its name)", type: "text", required: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
           kind: { label: "labor or setup", type: "text" },
         },
       },
@@ -1034,6 +1189,7 @@ export default defineModule({
           operation: { label: "Which operation (its name)", type: "text", required: true },
           reason: { label: "Why it stopped", type: "text" },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       {
@@ -1049,6 +1205,7 @@ export default defineModule({
         invokeHandler: "builds.stop-worker-timers",
         argsSchema: {
           worker_id: { label: "The worker", type: "text", required: true },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
           at: { label: "When they stopped (empty: now)", type: "text" },
         },
       },
@@ -1071,6 +1228,7 @@ export default defineModule({
           rework: { label: "To rework here", type: "number", oneOf: "count" },
           reason: { label: "Why (for scrap or rework)", type: "text", ask: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
           request_key: { label: "A key that makes asking again safe", type: "text" },
         },
       },
@@ -1105,6 +1263,7 @@ export default defineModule({
         argsSchema: {
           report: { label: "The report's ids", type: "list", required: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       {
@@ -1122,6 +1281,7 @@ export default defineModule({
           change: { label: "What to do", type: "text", required: true, choices: [{ value: "block", label: "Block" }, { value: "unblock", label: "Clear" }, { value: "skip", label: "Skip" }, { value: "reopen", label: "Reopen" }] },
           reason: { label: "Why", type: "text", ask: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       { // ACTION-TEMPLATE: no sentence asks for it, another module does
@@ -1183,6 +1343,7 @@ export default defineModule({
           rework_step: { label: "Extra step to do on them first", type: "text", ask: true },
           reason: { label: "Why", type: "text", ask: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       {
@@ -1198,6 +1359,7 @@ export default defineModule({
         argsSchema: {
           reason: { label: "Why it closes with fewer", type: "text", required: true },
           worker_id: { label: "The worker, when it is not you", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       {
@@ -1245,6 +1407,7 @@ export default defineModule({
           include_waiting: { label: "Also those still waiting for pieces", type: "boolean" },
           mine: { label: "Only what I can do", type: "boolean" },
           worker_id: { label: "Only what this worker can do", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
         },
       },
       {

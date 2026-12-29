@@ -48,6 +48,7 @@ async function writeCustody(orgId: string, db: Kysely<AssetsDB>, id: string, nex
     })
     .where("id", "=", id)
     .execute();
+  // event-loss-ok: The asset and its custody remain saved; optional record derivations and notices can wait for another edit without repeating use or moving stock.
   await platform().events.emit("assets.asset.updated", {
     orgId,
     assetId: id,

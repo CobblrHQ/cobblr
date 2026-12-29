@@ -18,7 +18,8 @@
 
 // EGRESS: workspace-lan-device - UDP discovery to the printer, at the address guard() checked
 import { createSocket } from "node:dgram";
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
+import { deviceProtocolMd5 } from "@cobblr/platform-contract/approved-crypto";
 import type {
   ConnectionResult,
   JobStatus,
@@ -272,7 +273,7 @@ export class ElegooSdcpDriver implements MachineDriver {
    *  TotalSize + Check + S-File-MD5 per chunk, exactly the sdcp lib's shape. */
   async uploadFile(file: Uint8Array, filename: string): Promise<UploadResult> {
     await this.guard();
-    const md5 = createHash("md5").update(file).digest("hex");
+    const md5 = deviceProtocolMd5(file, "This printer");
     const uuid = randomBytes(32).toString("hex");
     for (let offset = 0; offset < file.byteLength; offset += UPLOAD_CHUNK) {
       const chunk = file.slice(offset, Math.min(offset + UPLOAD_CHUNK, file.byteLength));

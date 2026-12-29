@@ -574,13 +574,18 @@ export function makeLexicalScorer(item: FitItem): {
       if (hasWord(f.name) || hasWord(f.label)) score += 1;
       if (f.choices) {
         for (const ch of f.choices) {
+          // The choice names the thing itself ("…Nike Hoodie" and a
+          // garment_type "Hoodie"). Not when the word is a generic one: a
+          // fibre choice "Blend" at the head of "…Seasoning Blend" says how
+          // the seasoning is made, not that it is a yarn (#3003).
+          if (ch && hasWholeWord(ch) && hitsHead(ch) && !GENERIC_NOUNS.has(headStem)) {
+            strong = true;
+            headNamed = true;
+            nameHits.push(ch);
+          }
           const isAxisField = entry.category_field?.name !== undefined && f.name === entry.category_field.name;
           if (ch && (isAxisField ? axisHit(ch) : choiceHitAttr(ch))) {
             score += 1; // a fill hint, no longer a 3-point routing vote
-            // The choice names the thing itself ("…Nike Hoodie" and a
-            // garment_type "Hoodie"). Not when the word is a generic one: a
-            // fibre choice "Blend" at the head of "…Seasoning Blend" says how
-            // the seasoning is made, not that it is a yarn (#3003).
             if (hitsHead(ch) && !GENERIC_NOUNS.has(headStem)) {
               strong = true;
               headNamed = true;

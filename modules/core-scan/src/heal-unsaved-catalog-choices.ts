@@ -25,7 +25,7 @@
 
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { storeOrClearCatalogUrl } from "./services/catalog-store.js";
 
 interface HealDB {
@@ -64,6 +64,7 @@ export async function healUnsavedCatalogChoicesIn(orgId: string, db: Kysely<Heal
   for (const r of rows) {
     try {
       const done = await storeOrClearCatalogUrl({ db: db as never, orgId, itemId: r.id }, r.catalog_image_url!);
+      await explainRepair(orgId, "core-scan:item", r.id, "A chosen catalog picture must be stored before it can be offered; an address alone is not a saved picture.", { picture_saved: false }, { picture_saved: done === "stored" });
       if (done === "stored") stored++;
       else cleared++;
     } catch (err) {

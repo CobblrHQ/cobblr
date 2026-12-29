@@ -12,6 +12,7 @@ import { behindModulesByOrg, catchUpOrgMigrations, deferredMigrations, isBeingCa
 export const CATCH_UP_PASS = "platform.tenant-migrations-catch-up";
 
 export function registerTenantMigrationsCatchUp(): void {
+  // SAYS-WHY: Catches up database schemas; each data repair is reviewed at its own registered heal.
   platform().sweeps.register({
     name: CATCH_UP_PASS,
     everyMs: 5 * 60 * 1000,

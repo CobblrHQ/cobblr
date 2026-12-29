@@ -21,6 +21,7 @@ export function registerDeleteTemplateAction(): void {
     if (t && "error" in t) return { ok: false, error: t.error };
     if (!t) return { ok: true, skipped: true, summary: `There is no template called "${name}".` };
     await db.deleteFrom("core_templates_templates").where("id", "=", t.id).execute();
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.deleted", { orgId: ctx.orgId, templateId: t.id });
     return { ok: true, summary: `Deleted the ${t.name} template. Records made from it are unchanged.`, data: { id: t.id } };
   });

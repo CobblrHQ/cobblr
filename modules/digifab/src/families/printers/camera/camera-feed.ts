@@ -62,6 +62,8 @@ export interface CameraReader {
   accept(db: Kysely<DigifabDB>, picture: Picture): Promise<void>;
   /** The printer's state changed (printing to completed, and so on), with or without a picture. */
   stateChanged?(db: Kysely<DigifabDB>, change: { orgId: string; connId: string; deviceId: string; prev: string | null; print: FeedPrint; printKey: string | null; at?: Date }): Promise<void>;
+  /** Durable readers run before the baseline advances, including on unchanged readings to drain pending work. */
+  stateObserved?(db: Kysely<DigifabDB>, change: { orgId: string; connId: string; deviceId: string; prev: string | null; print: FeedPrint; printKey: string | null; at?: Date }): Promise<void>;
 }
 
 const readers = new Map<string, CameraReader>();
@@ -134,6 +136,10 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
 
   // A new print gets a new key; a print already being watched keeps its own.
   const printKey = printing ? (wasPrinting && row?.print_key ? row.print_key : randomUUID()) : (row?.print_key ?? null);
+
+  for (const r of cameraReaders()) {
+    await r.stateObserved?.(db, { orgId, connId, deviceId, prev: prevState, print, printKey, at: now });
+  }
 
   if (prevState !== nextState) {
     for (const r of cameraReaders()) {

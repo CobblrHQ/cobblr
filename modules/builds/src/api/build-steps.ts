@@ -1,15 +1,18 @@
+import { eventTransaction, keepEvent } from "@cobblr/platform-contract/event-outbox";
 // What a person changes inside a build: its components, its steps (the
 // routing), what is logged at a step, and its planned runs. One body each,
 // shared by the HTTP routes (builds.ts) and the record actions on a build
 // (the *-action.ts files beside this), so a press and an assistant's call
 // cannot mean two different things.
 
+import { refuseProductionStop } from "../production-stops.js";
 import { platform, ActionRefusal } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "../db.js";
 import { sql } from "kysely";
-import { addJobStep, planChanged, removeJobStep, stepAddedToBuild } from "../jobs.js";
-import { assertMayGo } from "../on-hold.js";
+import { mayStartWork, type StartKnowing } from "./stops.js";
+import { cancelFloorJob, planChanged, stepAddedToBuild } from "../jobs.js";
+
 import { recipesInUse, refuseIfLocked, refuseUnlessInUse, revisionOf } from "../revisions.js";
 import { releaseDue } from "../release-changes.js";
 
@@ -113,23 +116,8 @@ export interface StepInput {
   resource_id?: string | null;
 }
 
-/** Which job a step is for, when it is not for the recipe. */
-export interface StepFor {
-  /** One job of this build, by its number or its id: the step goes on that job only. */
-  job?: string | null;
-  /** Work done again: where the recipe is locked it goes on the job, and the recipe stays as it was approved. */
-  rework?: boolean;
-}
-
-/** Append a step at the end of the routing, or at the end of one job made to it. */
-export async function addStep(db: Db, orgId: string, buildId: string, s: StepInput, f: StepFor = {}, userId: string | null = null) {
-  const rev = f.rework ? await revisionOf(db, buildId) : null;
-  if (f.job?.trim() || (rev && rev.status !== "draft")) {
-    const on = await addJobStep(db, orgId, { userId }, buildId, f.job ?? null, s);
-    const row = await db.selectFrom("builds_operations").selectAll().where("id", "=", on.id).executeTakeFirstOrThrow();
-    await platform().events.emit("builds.operation.created", { orgId, buildId, operationId: row.id, name: row.name });
-    return { ...row, job_no: on.job_no as string | null };
-  }
+/** Append a step at the end of the routing. */
+export async function addStep(db: Db, orgId: string, buildId: string, s: StepInput) {
   await refuseIfLocked(db, buildId);
   const max = await db
     .selectFrom("builds_operations")
@@ -137,26 +125,29 @@ export async function addStep(db: Db, orgId: string, buildId: string, s: StepInp
     .where("build_id", "=", buildId)
     .where("planned_id", "is", null)
     .executeTakeFirst();
-  const row = await db
-    .insertInto("builds_operations")
-    .values({
-      build_id: buildId,
-      seq: (Number(max?.m) || 0) + 1,
-      name: s.name.trim(),
-      description: s.description ?? null,
-      est_minutes: s.est_minutes != null ? String(s.est_minutes) : null,
-      setup_minutes: s.setup_minutes != null ? String(s.setup_minutes) : null,
-      work_centre: s.work_centre?.trim() || null,
-      required_skill: s.required_skill?.trim() || null,
-      resource_module: s.resource_module ?? null,
-      resource_type: s.resource_type ?? null,
-      resource_id: s.resource_id ?? null,
-    })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  await platform().events.emit("builds.operation.created", { orgId, buildId, operationId: row.id, name: row.name });
+  const row = await eventTransaction(orgId, db, async trx => {
+    const row = await trx
+      .insertInto("builds_operations")
+      .values({
+        build_id: buildId,
+        seq: (Number(max?.m) || 0) + 1,
+        name: s.name.trim(),
+        description: s.description ?? null,
+        est_minutes: s.est_minutes != null ? String(s.est_minutes) : null,
+        setup_minutes: s.setup_minutes != null ? String(s.setup_minutes) : null,
+        work_centre: s.work_centre?.trim() || null,
+        required_skill: s.required_skill?.trim() || null,
+        resource_module: s.resource_module ?? null,
+        resource_type: s.resource_type ?? null,
+        resource_id: s.resource_id ?? null,
+      })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await keepEvent(trx, `builds:${buildId}`, "builds.operation.created", { orgId, buildId, operationId: row.id, name: row.name });
+    return row;
+  });
   await stepAddedToBuild(db, orgId, { userId: null }, buildId, { name: row.name, description: row.description, est_minutes: s.est_minutes ?? null, setup_minutes: s.setup_minutes ?? null, work_centre: row.work_centre, required_skill: row.required_skill, resource_module: row.resource_module, resource_type: row.resource_type, resource_id: row.resource_id, source_operation_id: row.id });
-  return { ...row, job_no: null as string | null };
+  return row;
 }
 
 export interface StepChange {
@@ -174,12 +165,18 @@ export interface StepChange {
   notes?: string | null;
 }
 
-/** Change a step; a step crossing into done fires the wireable event. */
-export async function changeStep(db: Db, orgId: string, buildId: string, opId: string, c: StepChange) {
+/** Change a step; a step crossing into done fires the wireable event, and one crossing into doing is a START:
+ *  it is refused on a job a person stopped, and on a machine with an open problem unless the caller knows. */
+export async function changeStep(db: Db, orgId: string, buildId: string, opId: string, c: StepChange, knowing?: StartKnowing) {
   const before = await db.selectFrom("builds_operations").selectAll().where("id", "=", opId).where("build_id", "=", buildId).where("planned_id", "is", null).executeTakeFirst();
   if (!before) return null;
-  // The step begins here, or begins again: what stops the build, what it is for, or this step alone stops it.
-  if (c.status && c.status !== before.status && (c.status === "doing" || (c.status === "done" && before.status !== "doing"))) await assertMayGo(orgId, buildId, { resources: [{ kind: "builds:operation", id: opId }], db });
+  if ((c.status === "doing" || c.status === "done") && before.status !== "doing" && before.status !== "done") {
+    const module = c.resource_module !== undefined ? c.resource_module : before.resource_module;
+    const type = c.resource_type !== undefined ? c.resource_type : before.resource_type;
+    const id = c.resource_id !== undefined ? c.resource_id : before.resource_id;
+    await mayStartWork(orgId, buildId, { resources: module && type && id ? [{ kind: `${module}:${type}`, id }] : [], db, what: `started the step ${before.name}`, knowing });
+  }
+  if (c.status && c.status !== before.status && (c.status === "doing" || (c.status === "done" && before.status !== "doing"))) await refuseProductionStop(orgId, [{ kind: "builds:build", id: buildId }, { kind: "builds:operation", id: opId }]);
   // Where a step has got to and its shop note move on any revision; the step itself is the recipe.
   const { status: _status, notes: _notes, ...recipe } = c;
   if (Object.values(recipe).some((v) => v !== undefined)) await refuseIfLocked(db, buildId);
@@ -196,20 +193,16 @@ export async function changeStep(db: Db, orgId: string, buildId: string, opId: s
   if (c.resource_type !== undefined) patch.resource_type = c.resource_type;
   if (c.resource_id !== undefined) patch.resource_id = c.resource_id;
   if (c.notes !== undefined) patch.notes = c.notes;
-  const row = await db.updateTable("builds_operations").set(patch).where("id", "=", opId).where("build_id", "=", buildId).returningAll().executeTakeFirstOrThrow();
-  if (c.status === "done" && before.status !== "done") {
-    await platform().events.emit("builds.operation.completed", { orgId, buildId, operationId: opId, name: row.name });
-  }
+  const row = await eventTransaction(orgId, db, async trx => {
+    const current = await trx.selectFrom("builds_operations").select("status").where("id", "=", opId).where("build_id", "=", buildId).where("planned_id", "is", null).forUpdate().executeTakeFirstOrThrow();
+    const row = await trx.updateTable("builds_operations").set(patch).where("id", "=", opId).where("build_id", "=", buildId).returningAll().executeTakeFirstOrThrow();
+    if (c.status === "done" && current.status !== "done") {
+      await keepEvent(trx, `builds:${buildId}`, "builds.operation.completed", { orgId, buildId, operationId: opId, name: row.name });
+    }
+    return row;
+  });
   return { before, row };
 }
-
-/** A step added to one job: the way back from adding it, never a way to thin out a job's routing. */
-export async function addedJobStep(db: Db, buildId: string, opId: unknown) {
-  if (typeof opId !== "string" || !/^[0-9a-f-]{36}$/i.test(opId.trim())) return null;
-  return (await db.selectFrom("builds_operations").select(["id", "name", "planned_id"]).where("id", "=", opId.trim()).where("build_id", "=", buildId).where("planned_id", "is not", null).where("source_operation_id", "is", null)
-    .where((eb) => eb.exists(eb.selectFrom("builds_job_events as e").select("e.id").whereRef("e.operation_id", "=", "builds_operations.id").where("e.kind", "=", "step_added"))).executeTakeFirst()) ?? null;
-}
-export const takeBackJobStep = (db: Db, orgId: string, userId: string | null, step: { id: string; planned_id: string | null }) => removeJobStep(db, orgId, { userId }, step.planned_id!, step.id);
 
 export async function removeStep(db: Db, buildId: string, opId: string) {
   await refuseIfLocked(db, buildId);
@@ -224,12 +217,15 @@ export async function logStepTime(
   t: { kind?: "labor" | "machine" | "setup"; minutes: number; notes?: string | null },
   userId: string | null,
 ) {
-  const row = await db
-    .insertInto("builds_op_time")
-    .values({ operation_id: op.id, build_id: buildId, kind: t.kind ?? "labor", minutes: String(t.minutes), notes: t.notes ?? null, logged_by: userId })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  await platform().events.emit("builds.operation.time_logged", { orgId, buildId, operationId: op.id, kind: row.kind, minutes: Number(row.minutes) || 0 });
+  const row = await eventTransaction(orgId, db, async trx => {
+    const row = await trx
+      .insertInto("builds_op_time")
+      .values({ operation_id: op.id, build_id: buildId, kind: t.kind ?? "labor", minutes: String(t.minutes), notes: t.notes ?? null, logged_by: userId })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await keepEvent(trx, `builds:${buildId}`, "builds.operation.time_logged", { orgId, buildId, operationId: op.id, kind: row.kind, minutes: Number(row.minutes) || 0 });
+    return row;
+  });
   return row;
 }
 
@@ -241,15 +237,18 @@ export async function logStepCount(
   q: { kind: "good" | "scrap" | "rework"; quantity: number; reason?: string | null },
   userId: string | null,
 ) {
-  const row = await db
-    .insertInto("builds_op_qty")
-    .values({ operation_id: op.id, build_id: buildId, kind: q.kind, quantity: String(q.quantity), reason: q.reason ?? null, logged_by: userId })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  // Scrap is the wireable signal (e.g. → a notification, or a quality log later).
-  if (row.kind === "scrap") {
-    await platform().events.emit("builds.operation.scrapped", { orgId, buildId, operationId: op.id, operationName: op.name, quantity: Number(row.quantity) || 0, reason: row.reason });
-  }
+  const row = await eventTransaction(orgId, db, async trx => {
+    const row = await trx
+      .insertInto("builds_op_qty")
+      .values({ operation_id: op.id, build_id: buildId, kind: q.kind, quantity: String(q.quantity), reason: q.reason ?? null, logged_by: userId })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    // Scrap is the wireable signal (e.g. → a notification, or a quality log later).
+    if (row.kind === "scrap") {
+      await keepEvent(trx, `builds:${buildId}`, "builds.operation.scrapped", { orgId, buildId, operationId: op.id, operationName: op.name, quantity: Number(row.quantity) || 0, reason: row.reason });
+    }
+    return row;
+  });
   return row;
 }
 
@@ -268,12 +267,15 @@ export async function addPlannedBuild(db: Db, orgId: string, buildId: string, p:
   if ((build.metadata as { assembly?: unknown } | null)?.assembly) throw new ActionRefusal("Use the assembly work order action for a board revision.");
   await releaseDue(db, orgId);
   await refuseUnlessInUse(db, buildId, { planning: true });
-  const row = await db
-    .insertInto("builds_planned")
-    .values({ build_id: buildId, qty: String(p.qty ?? 1), due_date: p.due_date ?? null, priority: p.priority ?? 0, resource_label: p.resource_label ?? null, notes: p.notes ?? null })
-    .returningAll()
-    .executeTakeFirstOrThrow();
-  await platform().events.emit("builds.planned.created", { orgId, plannedId: row.id, buildId: row.build_id });
+  const row = await eventTransaction(orgId, db, async trx => {
+    const row = await trx
+      .insertInto("builds_planned")
+      .values({ build_id: buildId, qty: String(p.qty ?? 1), due_date: p.due_date ?? null, priority: p.priority ?? 0, resource_label: p.resource_label ?? null, notes: p.notes ?? null })
+      .returningAll()
+      .executeTakeFirstOrThrow();
+    await keepEvent(trx, `builds:${buildId}`, "builds.planned.created", { orgId, plannedId: row.id, buildId: row.build_id });
+    return row;
+  });
   return row;
 }
 
@@ -284,6 +286,7 @@ export interface PlanChange extends PlanInput {
 export async function changePlan(db: Db, orgId: string, plannedId: string, c: PlanChange, userId: string | null = null) {
   const before = await db.selectFrom("builds_planned").selectAll().where("id", "=", plannedId).executeTakeFirst();
   if (!before) return null;
+  if (c.status === before.status && Object.keys(c).length === 1) return { before, row: before };
   if (before.assembly) throw new ActionRefusal("Change this order through its assembly workflow.");
   if (before.released_at) {
     if (c.status === "done" && before.status !== "done") throw new ActionRefusal(`${before.job_no} is on the floor: it closes when its last operation is done, or close it short with a reason.`);
@@ -299,10 +302,21 @@ export async function changePlan(db: Db, orgId: string, plannedId: string, c: Pl
   if (c.resource_label !== undefined) patch.resource_label = c.resource_label;
   if (c.status !== undefined) patch.status = c.status;
   if (c.notes !== undefined) patch.notes = c.notes;
-  const row = await db.updateTable("builds_planned").set(patch).where("id", "=", plannedId).returningAll().executeTakeFirstOrThrow();
-  if (c.status === "done" && before.status !== "done") {
-    await platform().events.emit("builds.planned.completed", { orgId, plannedId: row.id, buildId: row.build_id });
+  if (before.released_at && c.status === "cancelled") {
+    await cancelFloorJob(db, orgId, { userId }, plannedId, patch);
+    const row = await db.selectFrom("builds_planned").selectAll().where("id", "=", plannedId).executeTakeFirstOrThrow();
+    return { before, row };
   }
+  const row = await eventTransaction(orgId, db, async trx => {
+    const current = await trx.selectFrom("builds_planned").select(["status", "released_at"]).where("id", "=", plannedId).forUpdate().executeTakeFirstOrThrow();
+    if (!!current.released_at !== !!before.released_at) throw new ActionRefusal("The job's release changed while you were editing it. Read it again before changing its plan.");
+    if (current.released_at && c.status === "done" && current.status !== "done") throw new ActionRefusal(`${before.job_no} is on the floor: it closes when its last operation is done, or close it short with a reason.`);
+    const row = await trx.updateTable("builds_planned").set(patch).where("id", "=", plannedId).returningAll().executeTakeFirstOrThrow();
+    if (c.status === "done" && current.status !== "done") {
+      await keepEvent(trx, `builds:${before.build_id}`, "builds.planned.completed", { orgId, plannedId: row.id, buildId: row.build_id });
+    }
+    return row;
+  });
   // A job's operations follow its quantity, and a cancelled one stops its clocks.
   if (before.released_at && (c.qty !== undefined || c.status !== undefined)) await planChanged(db, orgId, { userId }, plannedId);
   return { before, row };

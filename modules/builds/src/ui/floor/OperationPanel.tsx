@@ -21,7 +21,7 @@ export function OperationPanel({ api, job, op, worker, refresh, onSplit, onRepor
   onReported?: () => void;
 }) {
   const [sheet, setSheet] = useState<Sheet>(null);
-  const as = worker ? { worker_id: worker.id } : {};
+  const as = worker ? { worker_id: worker.id, worker_session: worker.worker_session } : {};
   const start = useFloorWrite((kind: "labor" | "setup") => api.startOperation(job.id, op.id, { ...as, kind }), refresh, () => `Started ${op.name}.`);
   const pause = useFloorWrite(() => api.pauseOperation(job.id, op.id, as), refresh, () => `Stopped your time on ${op.name}.`);
   const change = useFloorWrite((v: { change: "unblock" | "reopen" }) => api.changeOperation(job.id, op.id, { ...as, ...v }), refresh, (_r, v) => (v.change === "unblock" ? `${op.name} is cleared.` : `${op.name} is back in the routing.`));
@@ -50,7 +50,7 @@ export function OperationPanel({ api, job, op, worker, refresh, onSplit, onRepor
           {working
             ? <button type="button" className={SECONDARY} disabled={busy} onClick={() => pause.mutate(undefined)}><Pause size={16} /> Stop</button>
             : <button type="button" className={PRIMARY} disabled={busy || !!stop?.start} onClick={() => start.mutate("labor")}><Play size={16} /> Start</button>}
-          <button type="button" className={working ? PRIMARY : SECONDARY} disabled={busy || !!stop?.report} onClick={() => setSheet(sheet === "report" ? null : "report")}>Report pieces</button>
+          <button type="button" className={working ? PRIMARY : SECONDARY} disabled={busy || !!stop?.report || (!!stop?.start && !working && op.minutes <= 0)} onClick={() => setSheet(sheet === "report" ? null : "report")}>Report pieces</button>
           {!working && op.setup_minutes > 0 && op.good + op.scrap === 0 && <button type="button" className={SECONDARY} disabled={busy || !!stop?.start} onClick={() => start.mutate("setup")}>Start setup ({minutesText(op.setup_minutes)})</button>}
         </div>
       )}
@@ -72,7 +72,7 @@ export function OperationPanel({ api, job, op, worker, refresh, onSplit, onRepor
   );
 }
 
-type FormProps = { api: BuildsApi; job: Job; op: JobOperation; as: { worker_id?: string }; refresh: () => void };
+type FormProps = { api: BuildsApi; job: Job; op: JobOperation; as: { worker_id?: string; worker_session?: string }; refresh: () => void };
 
 function ReportForm({ api, job, op, as, refresh, onDone }: FormProps & { onDone: () => void }) {
   const [good, setGood] = useState(op.available);
@@ -154,7 +154,7 @@ export function CloseShort({ api, job, worker, refresh }: { api: BuildsApi; job:
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState("");
   const confirm = useConfirm();
-  const close = useFloorWrite(() => api.closeJobShort(job.id, { ...(worker ? { worker_id: worker.id } : {}), reason: reason.trim() }), refresh, (r) => { setOpen(false); return `${r.job_no} is closed with ${r.made} of ${r.qty} made.`; });
+  const close = useFloorWrite(() => api.closeJobShort(job.id, { ...(worker ? { worker_id: worker.id, worker_session: worker.worker_session } : {}), reason: reason.trim() }), refresh, (r) => { setOpen(false); return `${r.job_no} is closed with ${r.made} of ${r.qty} made.`; });
   if (!open) return <button type="button" className={SECONDARY} onClick={() => setOpen(true)}>Close short</button>;
   return (
     <form className="w-full space-y-3 rounded-lg border border-line dark:border-slate-700 p-3" onSubmit={async (e) => {

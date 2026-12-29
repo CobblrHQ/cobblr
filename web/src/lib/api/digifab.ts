@@ -1,4 +1,6 @@
-import { type Edit } from "@cobblr/platform-web";
+import { EDITED_FROM_HEADER, encodeEditedFrom } from "@cobblr/platform-contract/edited-from";
+import type { FilamentSource, FilamentSourceView } from "@cobblr/platform-contract/filament-sources";
+import { workspaceFetch, type Edit } from "@cobblr/platform-web";
 import type { PlatformResolvedEntity } from "./placement";
 import type { CutterProfile, CutterProgram } from "@cobblr/platform-contract/cutter-program";
 import { ApiError, getToken, request, upload } from "./client";
@@ -552,6 +554,8 @@ export interface MachineStationView {
 }
 
 export interface DigifabJob {
+  filament_sources?: FilamentSource[];
+  filament_sources_acknowledged?: boolean;
   sending?: boolean;
   needs_bed_verdict?: boolean;
   /** A start was sent and nothing came back: the printer may be printing. A person says which. */
@@ -832,7 +836,7 @@ export const digifabApi = {
   revokeEmbroideryStation: (slug:string,id:string,stationId:string) => request<{ok:true}>("DELETE",`/orgs/${slug}/modules/digifab/embroidery/machines/${id}/stations/${stationId}`),
   downloadEmbroidery: async(slug:string,id:string):Promise<Blob> => {
     const headers:Record<string,string>={},token=getToken(),imp=getImpersonationToken();if(token)headers.Authorization=`Bearer ${token}`;if(imp)headers["X-Impersonation"]=imp;
-    const res=await fetch(`/api/v1/orgs/${slug}/modules/digifab/embroidery/runs/${id}/export`,{headers});
+    const res=await workspaceFetch(`/api/v1/orgs/${slug}/modules/digifab/embroidery/runs/${id}/export`,{headers});
     if(!res.ok)throw new ApiError(res.status,"embroidery_export_failed","This prepared embroidery file could not be downloaded.");return res.blob();
   },
 
@@ -971,8 +975,8 @@ export const digifabApi = {
       "GET",
       `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/files${refresh ? "?refresh=1" : ""}`,
     ),
-  printDigifabFile: (slug: string, connId: string, deviceId: string, name: string, bedClear?: boolean) =>
-    request<{ ok: boolean; ref?: string; unwatched?: string | null }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name, ...(bedClear ? { bed_clear: true } : {}) }),
+  printDigifabFile: (slug: string, connId: string, deviceId: string, name: string, bedClear?: boolean, filament_sources?: FilamentSource[]) =>
+    request<{ ok: boolean; ref?: string; unwatched?: string | null }>("POST", `/orgs/${slug}/modules/digifab/fleet/${connId}/${encodeURIComponent(deviceId)}/print`, { name, ...(bedClear ? { bed_clear: true } : {}), ...(filament_sources ? { filament_sources } : {}) }),
   getDigifabFileInfo: (slug: string, connId: string, deviceId: string, name: string) =>
     request<{ info: DigifabFileInfo | null; cached: boolean; stale?: boolean }>(
       "GET",
@@ -1175,6 +1179,12 @@ export const digifabApi = {
     const qs = q.toString();
     return request<{ items: DigifabJob[]; next_cursor: string | null; total?: number }>("GET", `/orgs/${slug}/modules/digifab/jobs${qs ? `?${qs}` : ""}`);
   },
+  previewDigifabFilamentSources: (slug: string, connectionId: string, deviceId: string, fileId: string) =>
+    request<{ view: FilamentSourceView | null }>("GET", `/orgs/${slug}/modules/digifab/jobs/filament-sources?${new URLSearchParams({ connection_id: connectionId, device_id: deviceId, file_id: fileId })}`),
+  getDigifabFilamentSources: (slug: string, id: string) =>
+    request<{ view: FilamentSourceView | null }>("GET", `/orgs/${slug}/modules/digifab/jobs/${id}/filament-sources`),
+  setDigifabFilamentSources: (slug: string, id: string, filament_sources: FilamentSource[], acknowledge_material: boolean, opened: { filament_sources: FilamentSource[]; acknowledge_material: boolean }, acknowledged_contents?: string) =>
+    request<Pick<DigifabJob, "id" | "filament_sources" | "filament_sources_acknowledged" | "status" | "updated_at">>("PUT", `/orgs/${slug}/modules/digifab/jobs/${id}/filament-sources`, { filament_sources, acknowledge_material, ...(acknowledged_contents ? { acknowledged_contents } : {}) }, { [EDITED_FROM_HEADER]: encodeEditedFrom(opened) }),
   getDigifabJob: (slug: string, id: string) =>
     request<DigifabJob>("GET", `/orgs/${slug}/modules/digifab/jobs/${id}`),
   answerDigifabStart: (slug: string, id: string, answer: "printing" | "not_started") =>
@@ -1207,6 +1217,7 @@ export const digifabApi = {
       material_part_id?: string | null;
       material_grams?: number | null;
       material_grams_by_tool?: number[] | null;
+      filament_sources?: FilamentSource[];
       material_type?: string | null;
       file_id?: string | null;
       linked_machine_id?: string | null;
@@ -1229,7 +1240,7 @@ export const digifabApi = {
   listMakes: (slug: string, q?: string) =>
     request<{ items: MakeSummary[] }>("GET", `/orgs/${slug}/modules/digifab/makes${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   /** Print this: a Make for the model, the printer it fits, a slice. Sends nothing. */
-  printThis: (slug: string, body: { file_id?: string; make_id?: string; prompt?: string; source?: string; source_lang?: "solidcraft" | "openscad"; template?: string; params?: Record<string, unknown>; material: string; color?: string; quantity?: number }) =>
+  printThis: (slug: string, body: { file_id?: string; make_id?: string; prompt?: string; source?: string; source_lang?: "solidcraft" | "openscad"; template?: string; params?: Record<string, unknown>; material: string; color?: string; quantity?: number; filament_sources?: FilamentSource[] }) =>
     request<PrintThisStarted>("POST", `/orgs/${slug}/modules/digifab/makes/print-this`, body),
   /** The one yes: start a Make's waiting print. */
   startMakePrint: (slug: string, makeId: string, confirmHash: string) => request<{ ok: true; status: string }>("POST", `/orgs/${slug}/modules/digifab/makes/${makeId}/print/start`, { confirm_hash: confirmHash }),
@@ -1328,7 +1339,7 @@ export const digifabApi = {
   cutterControl: (slug:string,body:{connection_id:string;device_id:string;operation:"stop"|"pause"|"resume"|"frame"|"confirm-idle";job_id?:string;file_id?:string;project_hash?:string;station_token?:string;idle_confirmed?:boolean;blade_up_confirmed?:boolean}) => request<{ok:boolean;detail?:string}>("POST",`/orgs/${slug}/modules/digifab/cutter/control`,body),
   cutterOutcome: (slug:string,jobId:string,body:{station_token:string;verdict:"good"|"scrap";used_length_m:number;idle_confirmed:true;blade_up_confirmed:true}) => request<{ok:boolean}>("POST",`/orgs/${slug}/modules/digifab/cutter/jobs/${jobId}/outcome`,body),
   prepareDigifabJob: (slug: string, id: string, stationToken?: string) =>
-    request<{ review: DigifabJobReview | null; stationRequired?: { connectionId: string; deviceId: string | null } }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/prepare`, stationToken ? { stationToken } : {}),
+    request<{ review: DigifabJobReview | null; filamentSources?: FilamentSourceView; stationRequired?: { connectionId: string; deviceId: string | null } }>("POST", `/orgs/${slug}/modules/digifab/jobs/${id}/prepare`, stationToken ? { stationToken } : {}),
   registerDigifabStation: (slug: string, connectionId: string, deviceId: string) =>
     request<{ id: string; label: string; token: string }>("POST", `/orgs/${slug}/modules/digifab/stations`, { connection_id: connectionId, device_id: deviceId }),
   listDigifabStations: (slug: string) =>

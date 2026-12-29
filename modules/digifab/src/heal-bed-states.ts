@@ -59,6 +59,7 @@ export async function healBedStates(db: Kysely<DigifabDB>, since: Date): Promise
 }
 
 export function registerBedStatesHeal(): void {
+  // SAYS-WHY: Rebuilds the bed cache from already recorded attention, job and observed-print verdicts. It neither changes those verdicts nor sends a new command.
   registerHealPass({
     name: "digifab.heal-bed-states",
     since: "2026-12-17T23:00:00Z",

@@ -94,6 +94,7 @@ let round = 0;
 export function registerOutsideWatch(): void {
   if (registered) return;
   registered = true;
+  // SAYS-WHY: bed-state.ts note explains observed starts and ends in the existing bed history; idle samples only debounce the already recorded print.
   platform().sweeps.register({
     name: OUTSIDE_WATCH_PASS,
     everyMs: EVERY_MS,

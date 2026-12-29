@@ -165,6 +165,7 @@ appsRouter.post(
       res.status(404).json({ error: { code: "not_found", message: "App not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.updated", { orgId: tenantContext(req).org.id, appSlug: row.slug, name: row.name, userId: sessionUser(req)?.id ?? null });
     res.json(await shapeForViewer(req, row));
   }),
@@ -360,6 +361,7 @@ appsRouter.post(
     const ctx = tenantContext(req);
     const saved = await createApp(tenantDb(req), ctx.org.id, req.body, await currentAuthor(user?.id ?? null, user?.display_name ?? null), user?.id ?? null);
     if (!saved.ok) return refuse(res, saved);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.created", { orgId: ctx.org.id, appSlug: saved.row.slug, name: saved.row.name, userId: user?.id ?? null });
     res.status(201).json(await shapeForViewer(req, saved.row));
   }),
@@ -380,6 +382,7 @@ appsRouter.patch(
     const ctx = tenantContext(req);
     const saved = await updateApp(tenantDb(req), ctx.org.id, req.params.slug!, req.body, await currentAuthor(user?.id ?? null, user?.display_name ?? null));
     if (!saved.ok) return refuse(res, saved);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.updated", { orgId: ctx.org.id, appSlug: saved.row.slug, name: saved.row.name, userId: user?.id ?? null });
     res.json(await shapeForViewer(req, saved.row));
   }),
@@ -398,6 +401,7 @@ appsRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "App not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.deleted", { orgId: tenantContext(req).org.id, appSlug: req.params.slug!, userId: sessionUser(req)?.id ?? null });
     res.status(204).end();
   }),

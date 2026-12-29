@@ -521,6 +521,7 @@ failureRouter.post(
       let source_disabled = false;
       if (parsed.data.disable_source && !mapping.perDevice) {
         await platform().devices.connections().update(orgId, parsed.data.connection_id, { enabled: false });
+        // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
         void platform().events.emit("digifab.connection.updated", { orgId, rowId: parsed.data.connection_id });
         source_disabled = true;
       }

@@ -4,6 +4,7 @@
 // Credentials are encrypted at write time and decrypted only inside
 // the platform's invoke path; this layer never returns plaintext.
 
+import { shownCallMeta } from "../call-meta.js";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
@@ -63,7 +64,8 @@ connectorsRouter.get(
       .orderBy("occurred_at", "desc")
       .limit(limit)
       .execute();
-    res.json({ items: rows });
+    // What a call was given (its arguments and rendered message) stays in the log for sending it again; the list shows only how it went.
+    res.json({ items: rows.map((r) => ({ ...r, request_meta: shownCallMeta(r.request_meta) })) });
   }),
 );
 
@@ -166,6 +168,7 @@ connectorsRouter.post(
         "updated_at",
       ])
       .executeTakeFirstOrThrow();
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.connector.created", {
       orgId: ctx.org.id,
       rowId: row.id,
@@ -220,6 +223,7 @@ connectorsRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "connector not found" } });
       return;
     }
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.connector.updated", {
       orgId: ctx.org.id,
       rowId: row.id,
@@ -251,6 +255,7 @@ connectorsRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "connector not found" } });
       return;
     }
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.connector.deleted", {
       orgId: ctx.org.id,
       rowId: row.id,

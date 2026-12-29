@@ -17,7 +17,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { countOf, platform, type TidyCandidate } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { mergeMeta } from "./services/metadata.js";
 import { isPhoneStatusBar, receiptSessionLabel } from "./services/receipt-shared.js";
 
@@ -105,7 +105,8 @@ export async function healStatusBarVendorsIn(orgId: string, db: Kysely<HealDB>, 
   let found = 0;
   for (const b of batches) {
     if (!isPhoneStatusBar(b.vendor ?? "")) continue;
-    await db.updateTable("core_scan_batches").set({ vendor: null, label: receiptSessionLabel(null, b.order_ref) }).where("id", "=", b.id).execute();
+    const repairWrite1 = await db.updateTable("core_scan_batches").set({ vendor: null, label: receiptSessionLabel(null, b.order_ref) }).where("id", "=", b.id).execute();
+    await explainRepair(orgId, "core-scan:batch", b.id, "A phone status bar is not a shop name, so the unsupported vendor was cleared.", b, { vendor: null, label: receiptSessionLabel(null, b.order_ref) }, repairWrite1);
     found++;
   }
   const rows = await db
@@ -130,6 +131,10 @@ export async function healStatusBarVendorsIn(orgId: string, db: Kysely<HealDB>, 
       .where("id", "=", r.id)
       .where("status", "=", "pending")
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A phone status bar is not a shop name, so the unsupported vendor was cleared.", r, {
+        suggested_metadata: mergeMeta({ field_provenance: provenance }, ["receipt_vendor"]) as never,
+        suggested_candidates: JSON.stringify(withoutVendor(r.suggested_candidates ?? [], vendor)) as never,
+      });
     found++;
   }
   const filed = await filedRecordsShowingAStatusBar(orgId, db);

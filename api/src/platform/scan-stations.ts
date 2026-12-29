@@ -172,6 +172,7 @@ export async function acknowledgeStationCommand(caller: StationCaller, deviceId:
 }
 
 export function registerStationSweep(): void {
+  // SAYS-WHY: Only expires temporary station selection/session state. Record moves use placement, and station digests use notifications.dispatch with their own saved outcome.
   platform().sweeps.register({
     name: "scan-stations.idle", everyMs: 60_000,
     async candidates(ids) { return [...new Set((await stationStore.candidates(ids)).map((r) => r.org_id))]; },

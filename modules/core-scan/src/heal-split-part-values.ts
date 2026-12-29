@@ -28,7 +28,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreScanDB } from "./db.js";
 import { mergeMeta } from "./services/metadata.js";
 import { partCandidates, partNameWithoutWhole } from "./services/row-parts.js";
@@ -84,9 +84,13 @@ export async function healSplitPartValuesIn(
   for (const line of bare) {
     try {
       await (refreshPicture ?? (await import("./services/enrich-photo.js")).refreshCatalogImageByName)(orgId, line.id, line.suggested_name ?? "");
+      await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: line.id }, said: "The split receipt line's missing picture was checked.",
+        because: { rule: "The pack line was split before its picture step. Its own saved name can be checked once for a supported catalog picture.", subject: "split-line-picture", about: ["catalog_image_file_id", "suggested_name"] } });
       pictured++;
     } catch (err) {
       platform().health.notePassFailure("core-scan.heal-split-part-values", orgId, err);
+      await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: line.id }, said: "The split receipt line's picture could not be checked.",
+        because: { rule: "The picture lookup failed. The line stays without an unverified picture and is not repeatedly searched at boot.", leftAlone: true, subject: "split-line-picture", about: ["catalog_image_file_id"] } });
     }
     // Asked once: a line whose sources have no picture is not asked every boot.
     await db.updateTable("core_scan_inbox_items").set({ suggested_metadata: mergeMeta({ line_picture_asked: true }) as never }).where("id", "=", line.id).execute();
@@ -120,6 +124,12 @@ export async function healSplitPartValuesIn(
       })
       .where("id", "=", p.id)
       .execute();
+    await explainRepair(orgId, "core-scan:item", p.id, "Receipt line values belong to their own item, so the suggested values were separated.", p, {
+        ...(fix.name ? { suggested_name: fix.name, suggested_metadata: mergeMeta({ description: fix.name }) as never } : {}),
+        // jsonb-replace-ok: the part's own route, from its line's (partCandidates)
+        ...(fix.candidates ? { suggested_candidates: JSON.stringify(fix.candidates) as never } : {}),
+        updated_at: new Date(),
+      });
     healed++;
   }
   if (healed) console.log(`[core-scan] org ${orgId}: ${healed} pack part(s) now carry their own colour and name`);
@@ -129,6 +139,7 @@ export async function healSplitPartValuesIn(
 /** Call from onBoot. A registered pass (heal-pass.ts): the kernel's walk,
  *  budget and stagger. */
 export function registerSplitPartValuesHeal(): void {
+  // SAYS-WHY: Changed part fields use explainRepair, and the line picture lookup explains its result; its checked marker alone is retry bookkeeping.
   registerHealPass({
     name: "core-scan.heal-split-part-values",
     since: "2026-10-14T17:40:18Z",

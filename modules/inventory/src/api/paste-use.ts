@@ -5,7 +5,7 @@ import type { InventoryDB } from "../db.js";
 import { pasteReadiness, changePasteStorage } from "../paste-lifecycle.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { takeFreeStock } from "./on-hold.js";
-import { stockMoved } from "./stock-moved.js";
+import { stockMoved, stageStockMoved } from "./stock-moved.js";
 const Use = z.object({ partId: z.string().uuid(), amount_ml: z.number().finite().positive().max(1_000_000), sourceId: z.string().trim().min(1).max(200), lot: z.string().trim().min(1).max(160), revision: z.number().int().nonnegative() });
 export function registerPasteUseActions() {
  platform().actions.registerHandler("inventory.use-ready-paste", async ctx => {
@@ -34,9 +34,10 @@ export function registerPasteUseActions() {
    if (!stored.state.opened_at) await trx.updateTable("inventory_paste_storage").set({ state: changePasteStorage(stored.state, "open", new Date()), revision: stored.revision + 1, updated_at: new Date() }).where("part_id", "=", row.id).execute();
    await trx.updateTable("inventory_parts").set({ qty: sql<string>`qty - ${p.amount_ml}::numeric`, updated_at: new Date() }).where("id", "=", row.id).execute();
    await recordConsumption(trx, { partId: row.id, delta: -p.amount_ml, sourceKind: "assembly-paste", sourceId: p.sourceId, reason, byUser: ctx.userId });
-   return { changed: true, newQty: Number(row.qty) - p.amount_ml, minQty: row.min_qty == null ? null : Number(row.min_qty) };
+   const notifications = await stageStockMoved(trx, ctx.orgId, { partId: row.id, delta: -p.amount_ml, newQty: Number(row.qty) - p.amount_ml, minQty: row.min_qty == null ? null : Number(row.min_qty), reason: "Paste applied to boards", ledger: false });
+   return { notifications, changed: true, newQty: Number(row.qty) - p.amount_ml, minQty: row.min_qty == null ? null : Number(row.min_qty) };
   });
-  if (result.changed) await stockMoved(db, ctx.orgId, { partId: p.partId, delta: -p.amount_ml, newQty: result.newQty, minQty: result.minQty, reason: "Paste applied to boards", ledger: false });
+  if (result.changed) await stockMoved(db, ctx.orgId, { partId: p.partId, delta: -p.amount_ml, newQty: result.newQty, minQty: result.minQty, reason: "Paste applied to boards", ledger: false }, "notifications" in result ? result.notifications : undefined);
   return { ok: true, changed: result.changed, data: result };
  });
 }

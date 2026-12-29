@@ -111,6 +111,7 @@ export interface PlatformAuth {
    *  door that records who added a thing (the inbox's "Added by Claude").
    *  Null outside a request. */
   requestSource(): Promise<{
+    on_behalf?: boolean;
     auth_method: "session" | "api_token" | "system";
     via: string | null;
     token_name: string | null;

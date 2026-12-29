@@ -429,10 +429,12 @@ export function useNavModules(activeSlug: string): NavModules {
     // so fall back to overriding by instance:<module>:<module> for
     // default instances.
     const o = overridesByKey.get(`instance:${m.name}:${m.name}`);
-    if (!o) return { ...m, hidden: false, navOrder: null, groupLabel: null };
+    const privateDefault = instances.data?.items.some((instance) => instance.module_name === m.name && instance.is_default && instance.is_private);
+    const displayName = `${o?.display_label ?? m.displayName}${privateDefault ? " · 🔒 Private" : ""}`;
+    if (!o) return { ...m, displayName, hidden: false, navOrder: null, groupLabel: null };
     return {
       ...m,
-      displayName: o.display_label ?? m.displayName,
+      displayName,
       hidden: o.hidden,
       navOrder: o.nav_order,
       // Custom heading for this module's specialisations/instances
@@ -542,7 +544,7 @@ export function useNavModules(activeSlug: string): NavModules {
     const synth: OrgModuleListItem & { _instance?: ModuleInstance; navOrder?: number | null } = {
       name: `__instance__${inst.instance_name}`,
       version: "0.1.0",
-      displayName: display,
+      displayName: inst.is_private ? `${display} · 🔒 Private` : display,
       description: `Instance of ${inst.module_name}`,
       icon: o?.icon ?? null,
       headerAction: null,

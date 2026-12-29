@@ -96,7 +96,7 @@ function modelOf(raw: Record<string, unknown>): string | null {
   return null;
 }
 
-/** Evaluate the user's print-update rules for one printer (best-effort). */
+/** Capture finish readings before telemetry advances its saved baseline. */
 async function fireRulesFor(
   db: Kysely<DigifabDB>,
   orgId: string,
@@ -106,34 +106,32 @@ async function fireRulesFor(
   prevState: string | null,
   model: string | null,
   report?: Record<string, unknown>,
+  lastKnownAt?: Date | null,
 ): Promise<void> {
-  try {
-    // A printer printing, started at its screen or in Bambu Studio or from Cobblr: its camera feed runs.
-    if (status.state === "printing") await ensureCameraFeed(db, orgId, connId, serial).catch(() => false);
-    const link = await db
-      .selectFrom("digifab_device_links")
-      .select(["remote_device_name", "machine_label"])
-      .where("connection_id", "=", connId)
-      .where("remote_device_id", "=", serial)
-      .executeTakeFirst();
-    const deviceName = link?.machine_label || link?.remote_device_name || serial;
-    await evaluatePrintRules(db, orgId, connId, serial, {
-      deviceName,
-      state: status.state,
-      prevState,
-      percent: status.progress,
-      layer: status.layer_num,
-      total_layers: status.total_layers,
-      remaining_min: status.remaining_min,
-      model,
-      nozzle: status.temps.nozzle?.actual ?? null,
-      bed: status.temps.bed?.actual ?? null,
-      jobKey: model,
-      reason: status.state === "failed" ? failureReasonOf(report) : null,
-    });
-  } catch {
-    /* a rule failing never breaks telemetry */
-  }
+  // A printer printing, started at its screen or in Bambu Studio or from Cobblr: its camera feed runs.
+  if (status.state === "printing") await ensureCameraFeed(db, orgId, connId, serial).catch(() => false);
+  const link = await db
+    .selectFrom("digifab_device_links")
+    .select(["remote_device_name", "machine_label"])
+    .where("connection_id", "=", connId)
+    .where("remote_device_id", "=", serial)
+    .executeTakeFirst();
+  const deviceName = link?.machine_label || link?.remote_device_name || serial;
+  await evaluatePrintRules(db, orgId, connId, serial, {
+    deviceName,
+    lastKnownAt,
+    state: status.state,
+    prevState,
+    percent: status.progress,
+    layer: status.layer_num,
+    total_layers: status.total_layers,
+    remaining_min: status.remaining_min,
+    model,
+    nozzle: status.temps.nozzle?.actual ?? null,
+    bed: status.temps.bed?.actual ?? null,
+    jobKey: model,
+    reason: status.state === "failed" ? failureReasonOf(report) : null,
+  });
 }
 import { addressFromNet, rememberReportedAddress } from "./reported-address.js";
 import { buildBambuLanDriver, parseBambuLan, bambuLanMode } from "./bambu-lan.js";
@@ -157,7 +155,6 @@ interface PumpClient {
   lastState: Map<string, string>;
   printStart: Map<string, { file: string | null; at: Date }>;
   token: string;
-  dumped: Set<string>; // serials whose full report we've logged once (debug)
   // Firmware per printer, from the get_version answer (an `info` message, not a `print` one).
   firmware: Map<string, string>;
   // Commands whose answer somebody is waiting for, and how many status reports each printer has sent.
@@ -200,6 +197,7 @@ async function discover(orgId: string): Promise<{ bambu: number }> {
 
 export function startBambuPump(): void {
   if (intervalHandle) return;
+  // SAYS-WHY: Discovery only keeps the process-local watch set; slot, print and message decisions are explained by their following rules.
   platform().sweeps.register({
     name: BAMBU_DISCOVER_PASS,
     everyMs: DISCOVER_MS,
@@ -207,6 +205,7 @@ export function startBambuPump(): void {
     module: "digifab",
     visit: ({ orgId }) => discover(orgId),
   });
+  // SAYS-WHY: Discovery only keeps the process-local watch set; slot, print and message decisions are explained by their following rules.
   platform().events.on("core-devices.connection.changed", "digifab", async (payload: unknown) => {
     const p = payload as { orgId?: string; type?: string };
     if (p.orgId && p.type === "bambu") watched.add(p.orgId);
@@ -402,20 +401,22 @@ async function pollLanTelemetry(): Promise<void> {
             const devices = await buildBambuLanDriver(org.id, serial, lan).listDevices();
             const raw = devices[0]?.raw;
             if (raw && typeof raw === "object" && Object.keys(raw).length) {
-              const db = (await platform().tenants.getDb(org.id)) as Kysely<DigifabDB>;
-              touched = true;
-              const status = deriveStatus(raw as Record<string, unknown>, serial);
-              // prev state before we overwrite it — for the started/done transitions.
-              const prevRow = await db.selectFrom("digifab_bambu_status").select(["state"]).where("connection_id", "=", c.id).where("serial", "=", serial).executeTakeFirst().catch(() => undefined);
-              await putBambuStatus(db, c.id, serial, status);
-              await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(raw) as unknown as Record<string, unknown> }).where("connection_id", "=", c.id).where("serial", "=", serial).execute().catch(() => {});
-              await fireRulesFor(db, org.id, c.id, serial, status, prevRow?.state ?? null, modelOf(raw as Record<string, unknown>), raw as Record<string, unknown>);
-              await followTraysIfChanged(db, org.id, c.id, serial, raw as Record<string, unknown>);
-              if ((status.state === "completed" || status.state === "failed" || status.state === "cancelled") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
-                // A cancelled print used filament up to where it stopped, as a failed one did.
-                await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state === "completed" ? "completed" : "failed", report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
-                  .catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
-              }
+              await platform().activity.chain(() => platform().activity.decision("A fresh local printer report supplies the observed state; saved spool and update rules decide what follows.", async () => {
+                const db = (await platform().tenants.getDb(org.id)) as Kysely<DigifabDB>;
+                touched = true;
+                const status = deriveStatus(raw as Record<string, unknown>, serial);
+                // prev state before we overwrite it — for the started/done transitions.
+                const prevRow = await db.selectFrom("digifab_bambu_status").select(["state", "updated_at"]).where("connection_id", "=", c.id).where("serial", "=", serial).executeTakeFirst().catch(() => undefined);
+                await fireRulesFor(db, org.id, c.id, serial, status, prevRow?.state ?? null, modelOf(raw as Record<string, unknown>), raw as Record<string, unknown>, prevRow?.updated_at);
+                await putBambuStatus(db, c.id, serial, status);
+                await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(raw) as unknown as Record<string, unknown> }).where("connection_id", "=", c.id).where("serial", "=", serial).execute().catch(() => {});
+                await followTraysIfChanged(db, org.id, c.id, serial, raw as Record<string, unknown>);
+                if ((status.state === "completed" || status.state === "failed" || status.state === "cancelled") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
+                  // A cancelled print used filament up to where it stopped, as a failed one did.
+                  await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state === "completed" ? "completed" : "failed", report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
+                    .catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
+                }
+              }, org.id));
             }
           } catch {
             /* LAN unreachable (bridge offline / printer off) — keep the existing status */
@@ -444,7 +445,7 @@ function openClient(connId: string, orgId: string, region: string, user: string,
     clientId: `cobblr_${connId.slice(0, 8)}_${Date.now().toString(36)}`,
     protocolVersion: 4,
   });
-  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, dumped: new Set(), firmware: new Map(), answers: new Map(), reports: new Map() };
+  const pc: PumpClient = { client, orgId, region, serials: new Set(serials), accum: new Map(), lastState: new Map(), printStart: new Map(), token, firmware: new Map(), answers: new Map(), reports: new Map() };
   clients.set(connId, pc);
 
   client.on("connect", () => {
@@ -457,7 +458,7 @@ function openClient(connId: string, orgId: string, region: string, user: string,
       client.publish(`device/${serial}/request`, JSON.stringify({ info: { sequence_id: "0", command: "get_version" } }));
     }
     // Capture EVERYTHING from the cloud history (model name, cover, weight, time)
-    // — dump it to the logs once + store every task raw, keyed by task id.
+    // — store every task raw, keyed by task id.
     void dumpAndStoreCloudTasks(connId, orgId, region, token).catch((e) =>
       console.warn(`[digifab] bambu cloud-tasks dump failed (${connId}):`, (e as Error).message),
     );
@@ -494,6 +495,10 @@ function closeClient(connId: string): void {
 /** Merge a (possibly partial) report into the printer's accumulator and persist
  *  the latest derived status. */
 async function handleReport(connId: string, orgId: string, serial: string, payload: Buffer): Promise<void> {
+  return platform().activity.chain(() => platform().activity.decision("The printer’s live report supplies the observed state; saved bed, spool and update rules decide what follows.", () => handleReportInChain(connId, orgId, serial, payload), orgId));
+}
+
+async function handleReportInChain(connId: string, orgId: string, serial: string, payload: Buffer): Promise<void> {
   const pc = clients.get(connId);
   if (!pc) return;
   let msg: { print?: Record<string, unknown>; system?: Record<string, unknown> };
@@ -528,30 +533,29 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
   // roll each announced "Print started" mid-print (2026-08-29).
   //
   // Read BEFORE putBambuStatus, which overwrites the row with the new state.
+  let lastKnownAt: Date | null = null;
   let prevState = pc.lastState.get(serial);
   if (prevState === undefined) {
     const row = await db
       .selectFrom("digifab_bambu_status")
-      .select(["state"])
+      .select(["state", "updated_at"])
       .where("connection_id", "=", connId)
       .where("serial", "=", serial)
       .executeTakeFirst()
       .catch(() => undefined);
     if (row?.state) prevState = row.state;
+    lastKnownAt = row?.updated_at ?? null;
   }
 
+  const file = (typeof merged.subtask_name === "string" && merged.subtask_name) || (typeof merged.gcode_file === "string" ? (merged.gcode_file as string) : null);
+  await fireRulesFor(db, orgId, connId, serial, status, prevState ?? null, file, merged, lastKnownAt);
   await putBambuStatus(db, connId, serial, status);
   // The address the printer reports for itself (full report only; the last one seen is kept by `accum`): its camera needs it.
   const ip = addressFromNet(merged.net);
   if (ip) await rememberReportedAddress(db, connId, serial, ip).catch(() => {});
-  // Store the full live report (raw) + dump it once so we can see every field. The network block (name, hardware address) is not kept.
+  // Store the full live report (raw). The network block (name, hardware address) is not kept.
   const { net: _net, ...kept } = merged;
   await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(kept) as unknown as Record<string, unknown> }).where("connection_id", "=", connId).where("serial", "=", serial).execute().catch(() => {});
-  if (!pc.dumped.has(serial)) {
-    pc.dumped.add(serial);
-    console.log(`[bambu-dump] REPORT keys ${serial}:`, Object.keys(kept).join(","));
-    console.log(`[bambu-dump] REPORT ${serial}:`, JSON.stringify(kept).slice(0, 14000));
-  }
 
   // Record an OBSERVED print on the printing → completed/failed transition, so a
   // print started from Bambu Studio (cloud Bambu is monitor-only) still lands in
@@ -559,7 +563,6 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
   // after connect (an already-idle/finished printer) doesn't log a phantom.
   const newState = status.state ?? "";
   const prev = prevState;
-  const file = (typeof merged.subtask_name === "string" && merged.subtask_name) || (typeof merged.gcode_file === "string" ? (merged.gcode_file as string) : null);
   const startEpoch = Number(merged.gcode_start_time);
   const seen = await recordObservedTransition(db, orgId, connId, serial, {
     prev, newState, file, start: pc.printStart.get(serial),
@@ -575,7 +578,6 @@ async function handleReport(connId: string, orgId: string, serial: string, paylo
       refreshTasks: () => dumpAndStoreCloudTasks(connId, orgId, pc.region, pc.token),
     }).catch((e) => console.warn(`[digifab] print draw failed (${serial}):`, (e as Error).message));
   }
-  await fireRulesFor(db, orgId, connId, serial, status, prev ?? null, file, merged);
   await followTraysIfChanged(db, orgId, connId, serial, merged);
   if (newState) pc.lastState.set(serial, newState);
 }
@@ -612,7 +614,6 @@ export async function dumpAndStoreCloudTasks(connId: string, orgId: string, regi
     await noteHistoryState(orgId, connId, message).catch(() => {});
     throw new Error(message);
   }
-  console.log(`[bambu-dump] CLOUD TASKS ${connId}:`, JSON.stringify(raw).slice(0, 14000));
   const hits = (raw as { hits: Record<string, unknown>[] }).hits;
   await noteHistoryState(orgId, connId, null).catch(() => {});
   if (hits.length === 0) return;

@@ -9,6 +9,8 @@
 // unexpired and this person's in this workspace.
 
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
+import type { SettingStepView } from "@cobblr/platform-contract/person-settings";
+import type { PinnedStep } from "./person-setting-steps.js";
 import { ASSISTANT_SETTINGS, isAssistantSettingId } from "@cobblr/platform-contract/assistant-settings";
 import { bedRequestAsks } from "@cobblr/platform-contract/assistant-start";
 import { meta } from "../db/meta.js";
@@ -34,6 +36,7 @@ export interface ApprovalItem {
   bed?: true;
   /** Approving it wants the owner's password, or a sign-in in the last ten minutes. */
   needs_proof?: true;
+  steps?: SettingStepView[];
 }
 
 /** What waits for this person, oldest first. A request whose time is up is not listed. */
@@ -57,12 +60,13 @@ export async function listApprovals(orgId: string, userId: string, now: Date = n
       id: r.id,
       group_id: r.group_id,
       assistant: r.connection_name,
-      title: isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].asks(r.connection_name, r.args) : `${r.connection_name} asks to change ${r.setting}.`,
+      title: r.setting === "action-sequence" ? `${r.connection_name} asks for these steps in order.` : isAssistantSettingId(r.setting) ? ASSISTANT_SETTINGS[r.setting].asks(r.connection_name, r.args) : `${r.connection_name} asks to change ${r.setting}.`,
       words: r.words,
       asked_at: iso(r.created_at),
       expires_at: iso(r.expires_at),
       note: null,
       ...(settingNeedsProof(r.setting) ? { needs_proof: true as const } : {}),
+      ...(r.setting === "action-sequence" ? { steps: ((r.args as { steps?: PinnedStep[] } | null)?.steps ?? []).map((s) => s.view) } : {}),
     })),
     ...starts.map((r): ApprovalItem => ({
       kind: "start",

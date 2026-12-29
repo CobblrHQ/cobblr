@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Everything that happens AFTER a comment row exists — in one place, because it
 // existed in two and one of them was empty.
 //
@@ -134,14 +135,5 @@ export async function fanOutComment(db: Kysely<CoreDiscussionDB>, args: CommentF
     link,
   });
 
-  await platform().events.emit("core-discussion.comment.posted", {
-    orgId: args.orgId,
-    conversation_id: args.conversationId,
-    comment_id: args.commentId,
-    ...source,
-    author_user_id: args.authorUserId,
-    author_kind: args.authorKind ?? "user",
-    author_name: args.authorName,
-    body: args.body,
-  });
+  await deliverKeptEvents(args.orgId, db, [`discussion:${args.conversationId}`]);
 }

@@ -97,6 +97,8 @@ export async function applyToLinkedEntity(
       if (!result.ok) return { ...result, refused: mapped.actionId, entityId: link.entity_id };
       return { ...result, applied: mapped.actionId, entityId: link.entity_id, args: mapped.args };
     }
+    const [module, entityType] = link.entity_kind.split(":") as [string, string];
+    await platform().activity.explain({ orgId, ref: { module, entityType, entityId: link.entity_id }, said: "The device reading changed nothing.", because: { rule: "This record kind has no supported action for the device link’s selected mode.", subject: `device-link:${link.id}`, leftAlone: true, ledTo: ["The record was left as it was."] } });
     return { ok: true, skipped: true, reason: `mode '${link.mode}' on '${link.entity_kind}' not yet supported` };
   };
 
@@ -113,6 +115,7 @@ export async function applyToLinkedEntity(
       if (!stored) continue;
       records++;
       const baseKind = await platform().entities.baseKindOf(orgId, link.entity_kind);
+      // event-loss-ok: Live readings are superseded by the next sample; replaying an old reading could actuate a device on stale input.
       await platform().events.emit("core-devices.record.reading", { orgId, [sourceIdKey(baseKind)]: link.entity_id, connection, device, entityKind: link.entity_kind, entityId: link.entity_id, value: payload.value, unit: payload.unit ?? null, at: at.toISOString() });
     }
   }
@@ -178,6 +181,7 @@ export function registerActionHandlers(): void {
     if (!driver.runCommand) return { ok: false, error: "driver_has_no_commands" };
 
     const result = await driver.runCommand(command, params);
+    // event-loss-ok: The confirmed command has already run; this status notice must not replay the physical command.
     await platform().events.emit("core-devices.command.sent", {
       orgId: ctx.orgId,
       connection,

@@ -378,6 +378,7 @@ putawayRouter.post(
         })
         .returning("id")
         .executeTakeFirstOrThrow();
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.putaway.session-started", {
         orgId: ctx.org.id,
         sessionId: inserted.id,
@@ -450,6 +451,7 @@ putawayRouter.post(
       })
       .returning("id")
       .executeTakeFirstOrThrow();
+    // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
     void platform().events.emit("core-scan.putaway.session-started", {
       orgId: ctx.org.id,
       sessionId: inserted.id,
@@ -830,6 +832,7 @@ putawayRouter.post(
     }
     state.entries = nextEntries;
     await saveState(db, session.id, state);
+    // event-loss-ok: This is a transient pick-to-light gesture; replaying an old selection would light the wrong destination.
     if (entry.directive.location_id) await platform().events.emit("core-scan.putaway.destination-selected", { orgId: ctx.org.id, locationId: entry.directive.location_id });
     res.json({ entry });
   }),
@@ -968,6 +971,7 @@ putawayRouter.post(
       tokens: significantTokens(entry.name),
     };
     await saveState(db, session.id, state);
+    // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
     void platform().events.emit("core-scan.putaway.item-placed", {
       orgId: ctx.org.id,
       sessionId: session.id,
@@ -1176,6 +1180,7 @@ putawayRouter.post(
         .set({ ended_at: new Date() })
         .where("id", "=", session.id)
         .execute();
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.putaway.session-ended", {
         orgId: ctx.org.id,
         sessionId: session.id,

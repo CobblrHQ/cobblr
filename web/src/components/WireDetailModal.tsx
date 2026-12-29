@@ -117,7 +117,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
       subtitle={`${binding.source_kind} → ${binding.action_id}`}
       size="lg"
     >
-      <div className="space-y-5">
+      <div className="min-w-0 space-y-5 [overflow-wrap:anywhere]">
         {/* The wire in words first (#6110); the ids are in the list below. */}
         {said.headline && (
           <div>
@@ -126,7 +126,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
           </div>
         )}
         {/* Origin / trigger / timestamps in a definition list */}
-        <dl className="grid grid-cols-3 gap-2 text-xs">
+        <dl className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
           <Row label="Source kind">
             <code className="font-mono text-accent dark:text-cobble-300">
               {binding.source_kind}
@@ -175,7 +175,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
           <button
             type="button"
             onClick={() => { onEdit(binding); onClose(); }}
-            className="inline-flex items-center gap-1.5 rounded-md border border-line dark:border-slate-600 text-content dark:text-mortar-200 hover:bg-subtle dark:hover:bg-slate-800 text-xs font-medium px-2.5 py-1.5 transition"
+            className="min-h-11 inline-flex items-center gap-1.5 rounded-md border border-line dark:border-slate-600 text-content dark:text-mortar-200 hover:bg-subtle dark:hover:bg-slate-800 text-xs font-medium px-2.5 py-1.5 transition"
           >
             <Pencil size={13} /> Edit all fields
           </button>
@@ -191,10 +191,10 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
               value={template}
               onChange={(e) => setTemplate(e.target.value)}
               placeholder="optional - uses entity defaults if blank"
-              className="input font-mono text-xs"
+              className="input min-h-11 font-mono text-xs"
             />
           </label>
-          <label className="flex items-center gap-2 text-xs">
+          <label className="flex min-h-11 items-center gap-2 text-xs">
             <input
               type="checkbox"
               checked={enabled}
@@ -207,7 +207,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
           </label>
           {(!!binding.filter || !!binding.args) && (
             <details className="text-xs">
-              <summary className="uppercase tracking-widest text-[10px] text-faint dark:text-slate-500 cursor-pointer">
+              <summary className="min-h-11 flex items-center uppercase tracking-widest text-[10px] text-faint dark:text-slate-500 cursor-pointer">
                 Advanced (filter / args)
               </summary>
               <pre tabIndex={0} className="mt-2 p-2 rounded bg-subtle dark:bg-slate-800 font-mono text-[11px] overflow-x-auto text-content dark:text-mortar-200">
@@ -241,7 +241,7 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
                         : "border-line bg-surface dark:bg-slate-900 dark:border-slate-700")
                     }
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={
                           "text-[10px] uppercase " +
@@ -275,25 +275,25 @@ export function WireDetailModal({ open, onClose, slug, binding, onEdit }: Props)
         </div>
 
         {/* Footer actions */}
-        <div className="flex items-center justify-between pt-3 border-t border-line dark:border-slate-700">
+        <div className="flex flex-wrap gap-2 items-center justify-between pt-3 border-t border-line dark:border-slate-700">
           <button
             onClick={handleDelete}
             disabled={remove.isPending}
-            className="text-[10px] uppercase tracking-widest text-faint hover:text-ember-500 transition flex items-center gap-1"
+            className="min-h-11 text-[10px] uppercase tracking-widest text-faint hover:text-ember-500 transition flex items-center gap-1"
           >
             <Trash2 size={11} /> delete wire
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={onClose}
-              className="px-3 py-1.5 rounded-md text-sm font-medium text-content dark:text-slate-300 hover:bg-subtle dark:hover:bg-slate-800 transition"
+              className="min-h-11 px-3 py-1.5 rounded-md text-sm font-medium text-content dark:text-slate-300 hover:bg-subtle dark:hover:bg-slate-800 transition"
             >
               Close
             </button>
             <button
               onClick={() => save.mutate()}
               disabled={!dirty || save.isPending}
-              className="px-3 py-1.5 rounded-md text-sm font-medium bg-slate-700 hover:bg-slate-600 text-mortar-50 transition disabled:opacity-50"
+              className="min-h-11 px-3 py-1.5 rounded-md text-sm font-medium bg-slate-700 hover:bg-slate-600 text-mortar-50 transition disabled:opacity-50"
             >
               {save.isPending ? "Saving…" : "Save"}
             </button>

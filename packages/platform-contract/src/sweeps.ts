@@ -52,6 +52,8 @@ export interface TenantSweepVisitResult {
 }
 
 export interface TenantSweepPass {
+  /** The rule carried by changes made during this visit. */
+  why?: string;
   /** Unique across the process: `<module>.<pass>`. Also the advisory-lock
    *  name, so two api processes never walk the same pass at once. */
   name: string;

@@ -1,9 +1,11 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { readListPage, pagedAnswer, TOTAL_COLUMN } from "@cobblr/platform-contract/list-page";
 import { canPurgeDeletedRecord } from "@cobblr/platform-contract";
 // /files — upload, list, get, delete, serve.
 
+import { assertDrawnPaperReadable } from "./drawn-pdf.js";
 import { notePhotoSource } from "./photo-source.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -185,28 +187,32 @@ filesRouter.post(
     const attachStarted = performance.now();
     if (attachModule && attachType && attachId) {
       try {
-        const aRow = await db0
-          .insertInto("core_files_attachments")
-          .values({
-            file_id: fileId,
-            source_module: attachModule,
-            source_type: attachType,
-            source_id: attachId,
-            role: attachRole ?? null,
-            sort_order: 0,
-          })
-          .returning(["id", "source_module", "source_type", "source_id", "role"])
-          .executeTakeFirstOrThrow();
-        attachment = aRow;
-        await platform().events.emit("core-files.attachment.created", {
-          orgId: ctx.org.id,
-          attachmentId: aRow.id,
-          fileId,
-          source_module: aRow.source_module,
-          source_type: aRow.source_type,
-          source_id: aRow.source_id,
-          role: aRow.role,
+        const aRow = await db0.transaction().execute(async trx => {
+          const aRow = await trx
+            .insertInto("core_files_attachments")
+            .values({
+              file_id: fileId,
+              source_module: attachModule,
+              source_type: attachType,
+              source_id: attachId,
+              role: attachRole ?? null,
+              sort_order: 0,
+            })
+            .returning(["id", "source_module", "source_type", "source_id", "role"])
+            .executeTakeFirstOrThrow();
+          if (aRow) await keepEvent(trx, `core-files:${aRow.id}`, "core-files.attachment.created", {
+            orgId: ctx.org.id,
+            attachmentId: aRow.id,
+            fileId,
+            source_module: aRow.source_module,
+            source_type: aRow.source_type,
+            source_id: aRow.source_id,
+            role: aRow.role,
+          });
+          return aRow;
         });
+        attachment = aRow;
+        await deliverKeptEvents(ctx.org.id, db0, [`core-files:${aRow.id}`]);
       } catch (err) {
         if (typeof err === "object" && err && (err as { code?: string }).code === "23505") {
           attachmentError = "already_attached";
@@ -452,6 +458,20 @@ filesRouter.get(
   }),
 );
 
+/** The records a file belongs to: what it is attached to, and itself. */
+async function recordsOfFile(db: ReturnType<typeof tenantDb>, fileId: string): Promise<Array<{ kind: string; id: string }>> {
+  const rows = await db.selectFrom("core_files_attachments").select(["source_module", "source_type", "source_id"]).where("file_id", "=", fileId).execute();
+  return [{ kind: "core-files:file", id: fileId }, ...rows.map((r) => ({ kind: r.source_type.includes(":") ? r.source_type : `${r.source_module}:${r.source_type}`, id: r.source_id }))];
+}
+
+function downloadAs(name: string): string {
+  const safeName = name.replace(/[^A-Za-z0-9._-]/g, "_");
+  // The plain form for an old client, and the real name for everyone else (RFC 5987).
+  // LIKE-OK: percent-encoding for a header, no query here.
+  const realName = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `attachment; filename="${safeName}"; filename*=UTF-8''${realName}`;
+}
+
 // Combined raw + variant-shortcut route.
 //   /files/:id/raw             → original
 //   /files/:id/raw?variant=med → medium (alias: m, medium)
@@ -469,7 +489,7 @@ filesRouter.get(
     const ctx = tenantContext(req);
     const row = await db
       .selectFrom("core_files_files")
-      .select(["id", "mime_type", "filename", "variants", "deleted_at"])
+      .select(["id", "mime_type", "filename", "variants", "deleted_at", "metadata"])
       .where("id", "=", id)
       .executeTakeFirst();
     if (!row || row.deleted_at !== null) {
@@ -516,6 +536,31 @@ filesRouter.get(
           .catch(() => undefined);
       }
     }
+    if (served === "original") await assertDrawnPaperReadable(ctx.org.id, row.metadata);
+    // A file on a labelled record carries that record's label: a PDF leaves
+    // with the banner on every page, and the original leaving is written down.
+    let labelledFile = false;
+    if (served === "original") {
+      const about = await recordsOfFile(db, id);
+      const labelled = await platform().recordAccess.labelsOf(ctx.org.id, about.map((r) => r.id));
+      if (labelled.size) {
+        labelledFile = true;
+        res.setHeader("Cache-Control", "no-store");
+        res.setHeader("X-Content-Type-Options", "nosniff");
+        if (rawMime.toLowerCase() === "application/pdf") {
+          const bytes = remoteBytes ?? (await readVariantBytes(ctx.org.id, id, variants, served));
+          const stamped = bytes && (await platform().recordAccess.pdfLeaves(ctx.org.id, about, bytes, { how: "File", detail: String(row.filename) }).catch(() => null));
+          if (!stamped) {
+            res.status(422).json({ error: { code: "banner_not_possible", message: "This record is labelled, and its banner cannot be added to this PDF because the file is locked or damaged. Upload an unlocked copy." } });
+            return;
+          }
+          res.type("application/octet-stream").setHeader("Content-Disposition", downloadAs(String(row.filename || "download")));
+          res.send(Buffer.from(stamped));
+          return;
+        }
+        await platform().recordAccess.logExport(ctx.org.id, about, { how: "File", detail: String(row.filename) });
+      }
+    }
     // Stored mime_type is attacker-controlled (taken from the upload's
     // Content-Type). Serving an SVG/HTML original inline runs it same-origin →
     // reads the localStorage JWT. Only render a short allowlist of non-scriptable
@@ -524,15 +569,10 @@ filesRouter.get(
     const variantMime = inline ? rawMime : "application/octet-stream";
     res.type(variantMime);
     if (!inline) {
-      const name = String(row.filename || "download");
-      const safeName = name.replace(/[^A-Za-z0-9._-]/g, "_");
-      // The plain form for an old client, and the real name for everyone else (RFC 5987).
-      // LIKE-OK: percent-encoding for a header, no query here.
-      const realName = encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
-      res.setHeader("Content-Disposition", `attachment; filename="${safeName}"; filename*=UTF-8''${realName}`);
+      res.setHeader("Content-Disposition", downloadAs(String(row.filename || "download")));
     }
     res.setHeader("X-Content-Type-Options", "nosniff");
-    res.setHeader("Cache-Control", "private, max-age=3600");
+    if (!labelledFile) res.setHeader("Cache-Control", "private, max-age=3600");
     if (resolved.localPath) {
       res.sendFile(resolved.localPath); // local driver — fast path
     } else {
@@ -619,6 +659,7 @@ filesRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "file not found" } });
       return;
     }
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     await platform().events.emit("core-files.file.deleted", {
       orgId: ctx.org.id,
       fileId: id,

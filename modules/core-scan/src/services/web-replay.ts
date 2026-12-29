@@ -22,7 +22,7 @@
 // came from a live search, so the tile it judged was there one night and
 // gone the next.
 
-import { createHash } from "node:crypto";
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { catalogRecording, catalogReplayDir, webReplayOverlayDir } from "./catalog-replay.js";
@@ -40,7 +40,7 @@ export function webCassetteFile(kind: WebCassetteKind, query: string, dir: strin
   if (!dir) return null;
   const q = query.trim();
   const slug = q.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "query";
-  const hash = createHash("sha1").update(q).digest("hex").slice(0, 8);
+  const hash = identifierSha1(q).slice(0, 8);
   return join(dir, "web", kind, `${slug}-${hash}.json`);
 }
 

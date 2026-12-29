@@ -53,11 +53,13 @@ export function partSearchNarrow(table: string) {
   };
 }
 
-/** A search that is a record's number. It searches the text as well: #8 is a
- *  record and a screw size. */
-export function assetNumberSearch(raw: string): { n: number } | null {
-  const m = raw.match(/^#?\s*0*(\d+)\s*$/);
-  return m ? { n: Number(m[1]) } : null;
+/** A search that is a record's number, with or without the # its label prints.
+ *  Both search the text as well. `leads`: bare digits put that record first;
+ *  "#8" is a screw size as often as a record, so its record takes its place
+ *  among the names. */
+export function assetNumberSearch(raw: string): { n: number; leads: boolean } | null {
+  const m = raw.match(/^\s*(#?)\s*0*(\d+)\s*$/);
+  return m ? { n: Number(m[2]), leads: !m[1] } : null;
 }
 
 /** Apply a search `q` the one way every door does: textSearchWhere over the
@@ -102,6 +104,29 @@ export function applyPartFilters<Q extends PartsQuery>(
   if (query.filter) {
     for (const [key, val] of Object.entries(query.filter)) {
       if (val === undefined || val === null) continue;
+      if (key === "_low_stock") {
+        const enabled = val === true || val === "true" || val === "1";
+        if (!enabled && val !== false && val !== "false" && val !== "0") {
+          q = q.where(sql<boolean>`false`);
+          continue;
+        }
+        const low = sql<boolean>`${col("id")} in (
+          select stock.id from inventory_parts stock
+          left join (
+            select metadata->>'unit_of' as model_id, count(*) as n
+            from inventory_parts where qty > 0 and metadata->>'unit_of' is not null
+            group by metadata->>'unit_of'
+          ) opened on opened.model_id = stock.id::text
+          left join (
+            select part_id, sum(qty) as qty from inventory_allocations
+            where status = 'reserved' group by part_id
+          ) reserved on reserved.part_id = stock.id
+          where stock.approximate_qty is null
+            and greatest(stock.qty, 0) + coalesce(opened.n, 0) - coalesce(reserved.qty, 0) <= coalesce(stock.min_qty, 0)
+        )`;
+        q = enabled ? q.where(low) : q.where(sql<boolean>`not (${low})`);
+        continue;
+      }
       if (key === "_tag") {
         // D7: every entity carrying this tag (by name). Case-insensitive
         // match against core_tags_tags.name; sub-query joins assignments.
@@ -239,7 +264,7 @@ export function applyPartFilters<Q extends PartsQuery>(
  *  order. Apart from the search itself, which a count also uses. */
 export function exactNumberFirst<Q extends PartsQuery>(q: Q, raw: string | undefined, table = "inventory_parts"): Q {
   const asset = assetNumberSearch(raw?.trim() ?? "");
-  return asset ? (q.orderBy(sql`case when ${sql.ref(`${table}.asset_id`)} = ${asset.n} then 0 else 1 end`) as Q) : q;
+  return asset?.leads ? (q.orderBy(sql`case when ${sql.ref(`${table}.asset_id`)} = ${asset.n} then 0 else 1 end`) as Q) : q;
 }
 
 /** Apply a sort spec (`["-expires_on", "name"]`). Native columns order

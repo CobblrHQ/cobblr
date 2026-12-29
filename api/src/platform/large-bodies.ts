@@ -33,7 +33,7 @@ export const LARGE_BODIES: readonly LargeBody[] = [
   {
     name: "a Homebox export or a spreadsheet",
     methods: ["POST"],
-    path: /\/modules\/core-import\/(homebox|sheets)/,
+    path: /\/modules\/core-import\/(homebox|sheets|cutover)/,
     limit: "24mb",
     example: "POST /api/v1/orgs/:slug/modules/core-import/sheets/import",
     promisedIn: [],

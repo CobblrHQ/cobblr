@@ -43,6 +43,7 @@ export function registerEditViewAction(): void {
       .where("id", "=", view.id)
       .returningAll()
       .executeTakeFirstOrThrow();
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.updated", { orgId: ctx.orgId, viewId: row.id });
     const said = [
       ...(patch.name ? [`renamed to "${row.name}"`] : []),

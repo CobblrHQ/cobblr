@@ -10,6 +10,7 @@ build/
 .idea/
 coverage/
 _tmp/
+.lane/
 .vite/
 .VSCodeCounter/
 *.tsbuildinfo

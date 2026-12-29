@@ -1,3 +1,7 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { textHas } from "@cobblr/platform-contract/search-text";
+import { refuseUnlessInUse } from "./revisions.js";
+import { workerSessionMatches } from "@cobblr/platform-contract/worker-session";
 // Jobs on the shop floor: a planned build that was released. One body for
 // every change, shared by the routes (api/jobs.ts) and the actions
 // (api/job-actions.ts).
@@ -15,8 +19,10 @@ import type { BuildsDB } from "./db.js";
 import { assertMayGo, stopsOn, type JobStop } from "./on-hold.js";
 import { comparePlans, type AskedPlan, type OwnPlan, type RecipeStep } from "./own-plan.js";
 import { releaseDue } from "./release-changes.js";
-import { refuseUnlessInUse } from "./revisions.js";
 import { DEFAULT_POLICY, flowOf, madeBy, minutesLeft, pastScrapLimit, round3, settleStatus, type FloorPolicy, type FlowOp, type JobOpStatus, type OpFlow } from "./job-flow.js";
+
+import { freezeJobRates, freezeJobRatesForAddedStep } from "./cost-rates.js";
+import { tellJobCosts } from "./job-cost.js";
 
 type Db = Kysely<BuildsDB>;
 type Trx = Transaction<BuildsDB>;
@@ -102,7 +108,7 @@ interface Loaded {
 type BuildsPlanned = Awaited<ReturnType<typeof plannedRow>> & object;
 
 async function plannedRow(db: Db, id: string) {
-  return db.selectFrom("builds_planned").selectAll().where("id", "=", id).executeTakeFirst();
+  return db.selectFrom("builds_planned").selectAll().select(sql<string>`to_char(cost_on, 'YYYY-MM-DD')`.as("cost_on")).where("id", "=", id).executeTakeFirst();
 }
 
 export async function floorPolicy(db: Db): Promise<FloorPolicy> {
@@ -126,7 +132,7 @@ async function loadMany(db: Db, ids: readonly string[]): Promise<Map<string, Loa
   const out = new Map<string, Loaded>();
   if (!ids.length) return out;
   const rows = await db.selectFrom("builds_planned").innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id")
-    .selectAll("builds_planned").select("builds_builds.name as build_name").where("builds_planned.id", "in", ids).where("released_at", "is not", null).execute();
+    .selectAll("builds_planned").select(sql<string>`to_char(builds_planned.cost_on, 'YYYY-MM-DD')`.as("cost_on")).select("builds_builds.name as build_name").where("builds_planned.id", "in", ids).where("released_at", "is not", null).execute();
   const [opRows, qtys, times, clocks, children, policy] = await Promise.all([
     db.selectFrom("builds_operations").selectAll().where("planned_id", "in", ids).orderBy("seq").orderBy("created_at").execute(),
     db.selectFrom("builds_op_qty").select(["operation_id", "kind"]).select(sql<string>`sum(quantity)`.as("n")).where("planned_id", "in", ids).where("voided_at", "is", null).groupBy(["operation_id", "kind"]).execute(),
@@ -267,13 +273,14 @@ export interface JobFilter {
 export async function listJobs(db: Db, f: JobFilter): Promise<{ items: Job[]; total: number | null; complete: boolean }> {
   let q = db.selectFrom("builds_planned").innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id")
     .select("builds_planned.id as id").select(sql<string>`count(*) over()`.as(TOTAL_COLUMN)).where("released_at", "is not", null);
+  if (f.unreadable?.has("status")) throw new ActionRefusal("The jobs list needs status. Ask someone allowed to read job status.");
   if (f.status !== "all") q = f.status === "closed" ? q.where("builds_planned.status", "!=", "planned") : q.where("builds_planned.status", "=", "planned");
   if (f.build_id) q = q.where("builds_planned.build_id", "=", f.build_id);
-  for (const [k, v] of Object.entries(f.where ?? {})) q = v === null ? q.where(sql.ref(`builds_planned.${k}`), "is", null) : q.where(sql<boolean>`${sql.ref(`builds_planned.${k}`)}::text = ${v}`);
+  for (const [k, v] of Object.entries(f.where ?? {}).filter(([field]) => !f.unreadable?.has(field))) q = v === null ? q.where(sql.ref(`builds_planned.${k}`), "is", null) : q.where(sql<boolean>`${sql.ref(`builds_planned.${k}`)}::text = ${v}`);
   if (f.source_kind) q = q.where("builds_planned.source_kind", "=", f.source_kind);
   if (f.source_id) q = q.where("builds_planned.source_id", "=", f.source_id);
   if (f.q?.trim()) q = q.where((eb) => textSearchWhere(eb, f.q, { unreadable: f.unreadable, text: ["job_no", "customer", "customer_po", "part_label", "builds_builds.name"] })!);
-  const rows = await q.orderBy(sql`closed_at desc nulls first`).orderBy(sql`due_date asc nulls last`).orderBy("priority", "desc").orderBy("builds_planned.id")
+  const rows = await q.$if(!f.unreadable?.has("closed_at"), (qb) => qb.orderBy(sql`closed_at desc nulls first`)).$if(!f.unreadable?.has("due_date"), (qb) => qb.orderBy(sql`due_date asc nulls last`)).$if(!f.unreadable?.has("priority"), (qb) => qb.orderBy("priority", "desc")).orderBy("builds_planned.id")
     .limit(f.limit).offset(f.offset).execute();
   const page = pagedAnswer(rows, { limit: f.limit, offset: f.offset });
   const family = await loadFamilies(db, page.items.map((r) => r.id));
@@ -301,12 +308,13 @@ export interface ReadyToRelease {
 
 /** Runs another module planned for a record (an accepted estimate) that nobody has put on the floor yet:
  *  they are shown at once, with who may release them, so an accepted job is never invisible. */
-export async function readyToRelease(db: Db, q = ""): Promise<ReadyToRelease[]> {
+export async function readyToRelease(db: Db, q = "", unreadable?: ReadonlySet<string>): Promise<ReadyToRelease[]> {
+  if (unreadable?.has("status")) throw new ActionRefusal("The jobs list needs status. Ask someone allowed to read job status.");
   const rows = await db.selectFrom("builds_planned").innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id")
     .select(["builds_planned.id as id", "builds_planned.build_id as build_id", "builds_planned.qty as qty", "builds_planned.due_date as due_date", "builds_builds.name as name", "builds_builds.metadata as metadata", "builds_planned.item_rev as item_rev", "builds_planned.asked_plan as asked_plan"])
     .where("builds_planned.released_at", "is", null).where("builds_planned.status", "=", "planned").where("builds_planned.assembly", "is", null)
     .where(sql<boolean>`(builds_builds.metadata #>> '{made_for,id}' is not null or builds_planned.asked_plan is not null)`)
-    .orderBy(sql`builds_planned.due_date asc nulls last`).orderBy("builds_planned.created_at").limit(q ? 2_000 : 200).execute();
+    .$if(!unreadable?.has("due_date"), (qb) => qb.orderBy(sql`builds_planned.due_date asc nulls last`)).$if(!unreadable?.has("created_at"), (qb) => qb.orderBy("builds_planned.created_at")).orderBy("builds_planned.id").limit(q ? 2_000 : 200).execute();
   const want = q.trim().toLowerCase();
   const recipes = new Map<string, RecipeStep[]>();
   const shared = [...new Set(rows.filter((r) => r.asked_plan).map((r) => r.build_id))];
@@ -321,7 +329,12 @@ export async function readyToRelease(db: Db, q = ""): Promise<ReadyToRelease[]> 
       own_plan: r.asked_plan && r.item_rev ? comparePlans(r.asked_plan, r.item_rev, recipes.get(r.build_id) ?? [], num(r.qty)) : null,
     };
   });
-  return want ? all.filter((r) => [r.job_no, r.part, r.customer, r.customer_po].some((x) => x?.toLowerCase().includes(want))) : all;
+  return want ? all.filter((r) => [
+    { value: r.job_no, fields: ["job_no", "metadata"] },
+    { value: r.part, fields: ["part", "name", "part_label"] },
+    { value: r.customer, fields: ["customer", "customer_name", "metadata"] },
+    { value: r.customer_po, fields: ["customer_po", "metadata"] },
+  ].some(({ value, fields }) => !fields.some((field) => unreadable?.has(field)) && textHas(value, want))) : all;
 }
 
 /** The same jobs, each saying what stops it: a list never shows a job as plainly ready when the gate would refuse it. */
@@ -362,6 +375,8 @@ export async function jobLoads(db: Db, ids: string[]): Promise<Map<string, { min
 // ── one change ──
 
 interface Change {
+  day: string;
+  costJobs: Set<string>;
   trx: Trx;
   orgId: string;
   who: Who;
@@ -382,6 +397,8 @@ async function rootOf(db: Db, id: string): Promise<string | null> {
 }
 
 async function change<T>(db: Db, orgId: string, who: Who, jobId: string | null, work: (c: Change) => Promise<T>): Promise<T> {
+  const day = await platform().accounts.dayFor(null);
+  const costJobs = new Set<string>();
   const later: Change["later"] = [];
   const out = await platform().activity.transaction(orgId, db, async (trx, log) => {
     if (jobId) {
@@ -389,16 +406,20 @@ async function change<T>(db: Db, orgId: string, who: Who, jobId: string | null, 
       if (!root) throw new ActionRefusal("That job is not here.");
       await trx.selectFrom("builds_planned").select("id").where("id", "=", root).forUpdate().execute();
     }
-    return work({
-      trx, orgId, who, later,
+    const result = await work({
+      trx, orgId, who, later, day, costJobs,
       log: (action, id, diff) => log({ orgId, userId: who.userId, action, ref: { module: "builds", entityType: "job", entityId: id }, diff }),
     });
+    for (const e of later) await keepEvent(trx, `builds:${String(e.payload.buildId ?? jobId ?? e.payload.plannedId)}`, e.name, e.payload);
+    return result;
   });
-  for (const e of later) await platform().events.emit(e.name, e.payload);
+  for (const id of costJobs) await tellJobCosts(db, orgId, id);
+  await deliverKeptEvents(orgId, db, later.map(e => `builds:${String(e.payload.buildId ?? jobId ?? e.payload.plannedId)}`));
   return out;
 }
 
 async function note(c: Change, plannedId: string, e: { kind: string; operationId?: string | null; from?: string | null; to?: string | null; quantity?: number | null; reason?: string | null; system?: boolean }) {
+  c.costJobs.add(plannedId);
   await c.trx.insertInto("builds_job_events").values({
     planned_id: plannedId, operation_id: e.operationId ?? null, kind: e.kind,
     from_status: e.from ?? null, to_status: e.to ?? null,
@@ -544,12 +565,15 @@ async function jobNumber(trx: Trx, wanted?: string | null): Promise<string> {
 
 async function addOperations(trx: Trx, plannedId: string, buildId: string, ops: Array<OperationInput & { source_operation_id?: string | null }>) {
   if (!ops.length) return;
+  const sources = ops.flatMap((o) => o.source_operation_id ? [o.source_operation_id] : []);
+  const metadata = new Map((sources.length ? await trx.selectFrom("builds_operations").select(["id", "metadata", "cost_rate"]).where("id", "in", sources).execute() : []).map((o) => [o.id, o]));
   await trx.insertInto("builds_operations").values(ops.map((o, i) => ({
     build_id: buildId, planned_id: plannedId, seq: i + 1, name: o.name.trim(), description: o.description ?? null, status: "waiting",
     est_minutes: o.est_minutes == null ? null : String(o.est_minutes), setup_minutes: o.setup_minutes == null ? null : String(o.setup_minutes),
     work_centre: o.work_centre?.trim() || null, required_skill: o.required_skill?.trim() || null,
     resource_module: o.resource_module ?? null, resource_type: o.resource_type ?? null, resource_id: o.resource_id ?? null,
-    source_operation_id: o.source_operation_id ?? null, state_since: new Date(),
+    cost_rate: metadata.get(o.source_operation_id ?? "")?.cost_rate ?? null,
+    source_operation_id: o.source_operation_id ?? null, metadata: sql`${JSON.stringify(metadata.get(o.source_operation_id ?? "")?.metadata ?? {})}::jsonb`, state_since: new Date(),
   }))).execute();
 }
 
@@ -578,6 +602,7 @@ async function release(c: Change, row: BuildsPlanned, input: ReleaseInput): Prom
   if (row.assembly) throw new ActionRefusal("A board revision is released through its assembly workflow.");
   if (row.released_at) throw new ActionRefusal(`This is already on the floor as ${row.job_no}.`);
   if (row.status !== "planned") throw new ActionRefusal("Only a planned run that is still open can go to the floor.");
+  await refuseUnlessInUse(c.trx, row.build_id);
   await assertMayGo(c.orgId, row.build_id, { act: "start", plannedId: row.id, db: c.trx });
   let ops: Array<OperationInput & { source_operation_id?: string | null }> = input.operations ?? [];
   // A routing made for a record in another module (an estimate's job) says who it is for, what it is called
@@ -591,11 +616,12 @@ async function release(c: Change, row: BuildsPlanned, input: ReleaseInput): Prom
   if (!ops.length) throw new ActionRefusal("This has no operations yet. Add the steps it goes through, then release it.");
   const job_no = await jobNumber(c.trx, input.job_no ?? made?.job_no);
   await c.trx.updateTable("builds_planned").set({
-    job_no, released_at: new Date(), released_by: c.who.userId,
+    job_no, released_at: new Date(), released_by: c.who.userId, cost_on: c.day,
     customer: input.customer ?? made?.customer?.name ?? null, customer_po: input.customer_po ?? made?.customer_po ?? null, part_label: input.part_label ?? null, spec: input.spec ?? null,
     ...(input.notes !== undefined ? { notes: input.notes } : {}), updated_at: new Date(),
   }).where("id", "=", row.id).execute();
   await addOperations(c.trx, row.id, row.build_id, ops);
+  await freezeJobRates(c.trx, row.id, c.day);
   await note(c, row.id, { kind: "released", quantity: num(row.qty) });
   await c.log("job_created", row.id, { name: job_no, qty: num(row.qty) });
   c.later.push({ name: "builds.job.released", payload: { orgId: c.orgId, buildId: row.build_id, plannedId: row.id, jobId: row.id, jobNo: job_no, qty: num(row.qty), sourceKind: row.source_kind, sourceId: row.source_id } });
@@ -604,7 +630,6 @@ async function release(c: Change, row: BuildsPlanned, input: ReleaseInput): Prom
 
 /** Put a planned build on the floor: it takes a number and its own routing. */
 export async function releasePlan(db: Db, orgId: string, who: Who, plannedId: string, input: ReleaseInput): Promise<Job> {
-  // A change whose day has come may move this run to the new revision first.
   await releaseDue(db, orgId);
   await change(db, orgId, who, plannedId, async (c) => {
     const row = await plannedRow(c.trx, plannedId);
@@ -695,11 +720,12 @@ const isHold = (by: string | null): boolean => !!by && by !== "person" && by !==
 const WORKER = "workforce:worker";
 
 /** The worker somebody named, with the name they go by; refused when there is none. */
-export async function whoIs(orgId: string, userId: string | null, workerId?: string | null): Promise<Who> {
+export async function whoIs(orgId: string, userId: string | null, workerId?: string | null, session?: unknown): Promise<Who> {
   const id = workerId?.trim();
   if (!id) return { userId };
   const w = /^[0-9a-f-]{36}$/i.test(id) ? await platform().entities.lookup(orgId, WORKER, id).catch(() => null) : null;
-  if (!w) throw new ActionRefusal("That worker is not here. Sign in again.");
+  if (!w || w.fields?.active === false) throw new ActionRefusal("That worker is not here. Sign in again.");
+  if (!workerSessionMatches(session, orgId, userId, id) && !(userId && (w.fields?.user_id === userId || await platform().auth.userMayRun({ orgId, userId, actionId: "workforce:correct-clock" })))) throw new ActionRefusal("Sign in as this worker, or scan their badge or give their number and PIN.");
   return { userId, workerId: id, workerName: w.title };
 }
 
@@ -740,6 +766,7 @@ export async function startOperation(db: Db, orgId: string, who: Who, jobId: str
     if (op.status === "blocked") throw new ActionRefusal(`${op.name} is blocked${op.state_reason ? `: ${op.state_reason}` : ""}. It has to be cleared first.`);
     if (op.status === "done") throw new ActionRefusal(`${op.name} is done on ${l.row.job_no}.`);
     if (op.status === "skipped") throw new ActionRefusal(`${op.name} was skipped on ${l.row.job_no}. Reopen it to work on it.`);
+    await refuseUnlessInUse(c.trx, l.row.build_id, { finishing: true });
     await assertMayGo(orgId, l.row.build_id, { act: "start", plannedId: jobId, resources: resourcesOf(op), db: c.trx });
     if (op.available <= 0 && !(l.policy.allow_out_of_sequence && op.remaining > 0)) {
       const before = l.ops[l.ops.indexOf(op) - 1];
@@ -808,7 +835,7 @@ export async function reportOperation(db: Db, orgId: string, who: Who, jobId: st
     const op = findOperation(l.ops, named);
     if (op.status === "blocked") throw new ActionRefusal(`${op.name} is blocked${op.state_reason ? `: ${op.state_reason}` : ""}. It has to be cleared first.`);
     if (op.status === "skipped") throw new ActionRefusal(`${op.name} was skipped on ${l.row.job_no}. Reopen it to report on it.`);
-    await assertMayGo(orgId, l.row.build_id, { act: "report", plannedId: jobId, resources: resourcesOf(op), db: c.trx });
+    await assertMayGo(orgId, l.row.build_id, { act: "report", continuing: op.status === "doing" || op.minutes > 0, plannedId: jobId, resources: resourcesOf(op), db: c.trx });
     const total = round3(said.filter((x) => x.kind !== "rework").reduce((n, x) => n + x.quantity, 0));
     if (total > op.reportable) {
       throw new ActionRefusal(op.reportable > 0
@@ -880,6 +907,7 @@ export async function changeOperation(db: Db, orgId: string, who: Who, jobId: st
     const l = await openJob(c, jobId);
     const op = findOperation(l.ops, named);
     if (to === "block") {
+      if (op.status === "blocked" && isHold(op.blocked_by)) throw new ActionRefusal(`${op.name} is on hold. Release that hold first.`);
       if (!reason) throw new ActionRefusal("Say what is blocking it.");
       if (op.status === "done" || op.status === "skipped") throw new ActionRefusal(`${op.name} is ${op.status}, so there is nothing to block.`);
       await stopClocks(c, l, op);
@@ -938,11 +966,15 @@ export async function splitJob(db: Db, orgId: string, who: Who, jobId: string, s
     // check-then-insert: the count above ran under the lock on this job's family
     const child = await c.trx.insertInto("builds_planned").values({
       build_id: l.row.build_id, qty: String(qty), due_date: l.row.due_date, priority: l.row.priority, resource_label: l.row.resource_label, notes: s.reason?.trim() || null,
-      source_kind: null, source_id: null, parent_id: jobId, split_at_operation_id: op.id, job_no, released_at: new Date(), released_by: who.userId,
+      cost_on: l.row.cost_on, source_kind: null, source_id: null, parent_id: jobId, split_at_operation_id: op.id, job_no, released_at: new Date(), released_by: who.userId,
       customer: l.row.customer, customer_po: l.row.customer_po, part_label: l.row.part_label, spec: l.row.spec,
     }).returning("id").executeTakeFirstOrThrow();
     const rest = l.ops.slice(from).filter((o) => o.status !== "skipped").map((o) => ({ ...o, source_operation_id: o.id }));
     await addOperations(c.trx, child.id, l.row.build_id, [...(extra ? [{ name: extra, work_centre: op.work_centre }] : []), ...rest]);
+    if (extra) {
+      const parentRate = await c.trx.selectFrom("builds_operations").select("cost_rate").where("id", "=", op.id).executeTakeFirstOrThrow();
+      await c.trx.updateTable("builds_operations").set({ cost_rate: parentRate.cost_rate }).where("planned_id", "=", child.id).where("seq", "=", 1).execute();
+    }
     await note(c, jobId, { kind: rework ? "rework_split" : "split", operationId: op.id, quantity: qty, reason: s.reason?.trim() || null });
     await note(c, child.id, { kind: "released", quantity: qty, reason: s.reason?.trim() || null });
     await c.log("job_created", child.id, { name: job_no, qty });
@@ -978,58 +1010,33 @@ export async function closeShort(db: Db, orgId: string, who: Who, jobId: string,
 /** A step added to a build's routing (rework a failed inspection asked for, a step somebody forgot) reaches the
  *  jobs of that build that are still open, at the end of each: a released job works from its own copy of the
  *  routing, so the recipe alone would tell nobody on the floor to do it. */
-export async function stepAddedToBuild(db: Db, orgId: string, who: Who, buildId: string, step: OperationInput & { source_operation_id: string }): Promise<number> {
+export async function stepAddedToBuild(db: Db, orgId: string, who: Who, buildId: string, step: OperationInput & { source_operation_id: string }, rework = false): Promise<number> {
   const open = await db.selectFrom("builds_planned").select("id").where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").orderBy("created_at").execute();
+  const existing = await db.selectFrom("builds_operations").select("id").where("build_id", "=", buildId).where("source_operation_id", "=", step.source_operation_id).executeTakeFirst();
+  if (rework && !open.length && !existing) throw new ActionRefusal("There is no open job on the floor for rework. Release a job for this build, then decide the report again.");
+  let reached = 0;
   for (const j of open) {
-    await change(db, orgId, who, j.id, async (c) => { await appendStep(c, j.id, buildId, step); });
+    reached += await change(db, orgId, who, j.id, async (c) => {
+      const row = await plannedRow(c.trx, j.id);
+      if (!row || row.status !== "planned") return 0;
+      const already = await c.trx.selectFrom("builds_operations").select("id").where("planned_id", "=", j.id).where("source_operation_id", "=", step.source_operation_id).executeTakeFirst();
+      if (already) return 1;
+      const top = await c.trx.selectFrom("builds_operations").select(sql<number>`coalesce(max(seq), 0)`.as("m")).where("planned_id", "=", j.id).executeTakeFirst();
+      const [added] = await c.trx.insertInto("builds_operations").values({
+        build_id: buildId, planned_id: j.id, seq: num(top?.m) + 1, name: step.name.trim(), description: step.description ?? null, status: "waiting",
+        est_minutes: step.est_minutes == null ? null : String(step.est_minutes), setup_minutes: step.setup_minutes == null ? null : String(step.setup_minutes),
+        work_centre: step.work_centre?.trim() || null, required_skill: step.required_skill?.trim() || null,
+        resource_module: step.resource_module ?? null, resource_type: step.resource_type ?? null, resource_id: step.resource_id ?? null,
+        source_operation_id: step.source_operation_id, state_since: new Date(),
+      }).returning("id").execute();
+      await freezeJobRatesForAddedStep(c.trx, added!.id, step.work_centre ?? null, row.cost_on);
+      await note(c, j.id, { kind: "step_added", operationId: added!.id, reason: step.name, system: !c.who.userId });
+      await settle(c, j.id);
+      return 1;
+    });
   }
-  return open.length;
-}
-
-/** One more operation at the end of a job that is still open; null when it closed meanwhile. */
-async function appendStep(c: Change, jobId: string, buildId: string, step: OperationInput & { source_operation_id: string | null }): Promise<string | null> {
-  const row = await plannedRow(c.trx, jobId);
-  if (!row || row.status !== "planned") return null;
-  const top = await c.trx.selectFrom("builds_operations").select(sql<number>`coalesce(max(seq), 0)`.as("m")).where("planned_id", "=", jobId).executeTakeFirst();
-  const added = await c.trx.insertInto("builds_operations").values({
-    build_id: buildId, planned_id: jobId, seq: num(top?.m) + 1, name: step.name.trim(), description: step.description ?? null, status: "waiting",
-    est_minutes: step.est_minutes == null ? null : String(step.est_minutes), setup_minutes: step.setup_minutes == null ? null : String(step.setup_minutes),
-    work_centre: step.work_centre?.trim() || null, required_skill: step.required_skill?.trim() || null,
-    resource_module: step.resource_module ?? null, resource_type: step.resource_type ?? null, resource_id: step.resource_id ?? null,
-    source_operation_id: step.source_operation_id, state_since: new Date(),
-  }).returning("id").executeTakeFirstOrThrow();
-  await note(c, jobId, { kind: "step_added", operationId: added.id, reason: step.name, system: !c.who.userId });
-  await settle(c, jobId);
-  return added.id;
-}
-
-/** A step for one job only (rework): the recipe it is made to stays as it is, released or not.
- *  With several of its jobs open, the one meant has to be named. */
-export async function addJobStep(db: Db, orgId: string, who: Who, buildId: string, named: string | null, step: OperationInput): Promise<{ id: string; job_id: string; job_no: string }> {
-  const open = await db.selectFrom("builds_planned").innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id").select(["builds_planned.id as id", "job_no", "builds_builds.name as name"])
-    .where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").orderBy("builds_planned.created_at").execute();
-  const want = named?.trim().toLowerCase();
-  const hit = want ? open.filter((j) => j.id === want || j.job_no?.toLowerCase() === want) : open;
-  if (!open.length) throw new ActionRefusal("No job of this is open on the floor, so there is nothing to add the step to. Release its job first.");
-  if (hit.length !== 1) throw new ActionRefusal(`${want ? `${named!.trim()} is not an open job of ${open[0]!.name}. ` : ""}Say which job the step is for: ${open.slice(0, 10).map((j) => j.job_no).join(", ")}${open.length > 10 ? ` and ${open.length - 10} more` : ""}.`);
-  const job = hit[0]!;
-  const id = await change(db, orgId, who, job.id, (c) => appendStep(c, job.id, buildId, { ...step, source_operation_id: null }));
-  if (!id) throw new ActionRefusal(`${job.job_no} has closed, so no step can be added to it.`);
-  return { id, job_id: job.id, job_no: job.job_no ?? "" };
-}
-
-/** Take back a step added to one job, while nobody has worked on it. */
-export async function removeJobStep(db: Db, orgId: string, who: Who, jobId: string, operationId: string): Promise<void> {
-  await change(db, orgId, who, jobId, async (c) => {
-    const l = await openJob(c, jobId);
-    const op = l.ops.find((o) => o.id === operationId);
-    if (!op) throw new ActionRefusal("That step is not on this job any more.");
-    if (op.good || op.scrap || op.rework || op.split || op.minutes || op.working.length || op.status === "blocked") throw new ActionRefusal(`${op.name} has been worked on or blocked, so it stays on ${l.row.job_no}.`);
-    if (l.ops.length === 1) throw new ActionRefusal(`${op.name} is the only step ${l.row.job_no} has.`);
-    await c.trx.deleteFrom("builds_operations").where("id", "=", operationId).where("planned_id", "=", jobId).execute();
-    await note(c, jobId, { kind: "step_removed", reason: op.name });
-    await settle(c, jobId);
-  });
+  if (rework && !reached && !existing) throw new ActionRefusal("There is no open job on the floor for rework. Release a job for this build, then decide the report again.");
+  return reached;
 }
 
 export interface StoppedTimer { job_id: string; job_no: string; operation: string; minutes: number }
@@ -1182,4 +1189,27 @@ export function reportSentence(r: Report, op: { name: string }, job: Job): strin
   const next = job.operations.slice(at + 1).find((o) => o.status !== "skipped");
   const tail = job.status === "done" ? ` ${job.job_no} is closed with ${countOf(job.made, "good piece")}.` : r.good && next ? ` ${next.name} has ${next.available} ready.` : "";
   return `${op.name} on ${job.job_no}: ${said}.${tail}`;
+}
+
+export async function setJobOutsideCost(db: Db, orgId: string, who: Who, jobId: string, cost: number, expected?: number | null): Promise<{ job: string; cost: number; previous: number }> {
+  if (!Number.isFinite(cost) || cost < 0) throw new ActionRefusal("Outside work costs zero or more.");
+  return change(db, orgId, who, jobId, async (c) => {
+    const row = await plannedRow(c.trx, jobId);
+    if (!row?.released_at) throw new ActionRefusal("Choose a released floor job.");
+    if (expected != null && Number(row.outside_cost) !== expected) throw new ActionRefusal("Outside work was changed since. Read its cost before changing it again.");
+    await c.trx.updateTable("builds_planned").set({ outside_cost: String(cost) }).where("id", "=", jobId).execute();
+    await note(c, jobId, { kind: "outside_cost", reason: "Outside work cost recorded" });
+    return { job: jobId, cost, previous: Number(row.outside_cost) };
+  });
+}
+
+export async function cancelFloorJob(db: Db, orgId: string, who: Who, jobId: string, patch: Record<string, unknown>): Promise<void> {
+  await change(db, orgId, who, jobId, async (c) => {
+    const l = await openJob(c, jobId);
+    if (l.children.some((child) => child.status === "planned")) throw new ActionRefusal("This job has portions still open. Finish or cancel them first.");
+    for (const op of l.ops) await stopClocks(c, l, op);
+    await c.trx.updateTable("builds_planned").set({ ...patch, status: "cancelled", updated_at: new Date() }).where("id", "=", jobId).execute();
+    await note(c, jobId, { kind: "cancelled" });
+    if (l.row.parent_id) await settle(c, l.row.parent_id);
+  });
 }

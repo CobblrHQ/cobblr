@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-27
 docs_target: docs/user-guide/ai.md#3.22 AI providers & the AI kill-switch (operator)
+docs_published: 2026-12-29
 ---
 When an assistant can't do something itself because it needs you, it can now ask: you get a notification with exactly what it would run, on what and with which values, and it runs once if you approve.
 

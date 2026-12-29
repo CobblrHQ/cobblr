@@ -123,6 +123,17 @@ export function claimedWithNoWrite(text: string): string | null {
   );
 }
 
+/** The same for a turn whose script's changes wait on a card. It must not try
+ *  them again one by one: that would ask the person for each of them twice. */
+export function claimedWhilePlanned(text: string): string | null {
+  if (!claimedWithNoWrite(text)) return null;
+  return (
+    // changed-claim-ok: said to the model, and asked only when the turn applied nothing (agent-loop.ts, applied.length === 0)
+    "Nothing has been changed yet: the changes your script asked for are on a card, and the person has not agreed to it. Your answer says they were made. " +
+    "Say in a sentence what the card will do once they agree, and do not ask for the changes again."
+  );
+}
+
 // A turn whose every write was handed back, and that changed nothing, ends on
 // words that say so. "Lend the cordless drill to Sam until Friday" was refused
 // four rounds running and the turn ended "Lend cordless drill to Sam until

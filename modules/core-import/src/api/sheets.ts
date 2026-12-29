@@ -2,7 +2,7 @@ import { TEXT_OR_NULL } from "@cobblr/platform-contract/ai-output-schemas";
 // Bring your spreadsheet: read an uploaded workbook or a Google Sheets link
 // and say what it holds, before anything is written.
 //
-//   POST /sheets/understand  { file_b64, filename } | { url }  — never writes
+//   POST /sheets/understand  { file_b64, filename } | { url }, all_rows?  — never writes
 //   POST /sheets/plan        the same, plus { overrides }       — never writes:
 //                            where each sheet goes, what each column becomes,
 //                            and what would happen to every row
@@ -48,7 +48,9 @@ const Source = z.union([
   }),
   z.object({ url: webLink().max(2048), locale: z.string().max(35).optional() }),
 ]);
-const Body = Source;
+/** `all_rows` sends every row back, for a page that carries out its own import
+ *  from them (Accounting's opening balances). */
+const Body = z.intersection(Source, z.object({ all_rows: z.boolean().optional() }));
 
 const DestinationSchema: z.ZodType<Destination> = z.union([
   z.object({ to: z.enum(["name", "quantity", "location", "category", "tags", "photo", "disposition", "skip"]) }), // VOCAB-ENUMERATION OK: the destinations sheet-plan declares
@@ -141,12 +143,13 @@ export async function understandUpload(
   input: z.infer<typeof Source>,
   orgId: string,
   acceptLanguage: string | undefined,
+  allRows = false,
 ): Promise<SheetsUnderstanding> {
   const { source, filename, sheets } = await readUpload(input, orgId, acceptLanguage);
   return {
     source,
     filename,
-    sheets: sheets.map(({ rows, ...s }) => ({ ...s, row_count: rows.length, preview: rows.slice(0, PREVIEW_ROWS) })),
+    sheets: sheets.map(({ rows, ...s }) => ({ ...s, row_count: rows.length, preview: allRows ? rows : rows.slice(0, PREVIEW_ROWS) })),
   };
 }
 
@@ -258,7 +261,7 @@ export async function planUpload(input: z.infer<typeof PlanBody>, ctx: PlanCtx):
 }
 
 // AI-REACH: exempt reads a file a person uploads in the import sheet; an assistant holds no file to send
-// UI-REACH: legacy read-only spreadsheet analysis for import clients; the import screen uses /sheets/plan to preview destinations and changes together.
+// UI-SCREEN: /accounting
 sheetsRouter.post("/sheets/understand", (req, res, next) => {
   void (async () => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
@@ -272,7 +275,7 @@ sheetsRouter.post("/sheets/understand", (req, res, next) => {
       return;
     }
     try {
-      res.json(await understandUpload(parsed.data, orgIdOf(req), req.headers["accept-language"]));
+      res.json(await understandUpload(parsed.data, orgIdOf(req), req.headers["accept-language"], parsed.data.all_rows));
     } catch (err) {
       if (err instanceof SheetReadError) {
         res.status(err.code === "too-big" ? 413 : 400).json({ error: { code: err.code, message: err.message } });

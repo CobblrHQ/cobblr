@@ -1,6 +1,8 @@
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 
 export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
+  "filament_sources_set": "chose filament sources for",
+  "return_invoice_line_chosen": "chose the invoice line for",
   "certificate_created": "signed",
   "certificate_updated": "updated",
   "certificate_voided": "voided",
@@ -12,7 +14,9 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "hold_updated": "updated",
   "inspection_updated": "updated",
   "ncr_closed": "closed",
+  "ncr_cost_unknown": "scrapped, with no stock cost known, from",
   "ncr_created": "reported a problem:",
+  "ncr_decision_refused": "could not carry out the decision on",
   "ncr_dispositioned": "decided what happens to",
   "ncr_reopened": "reopened",
   "ncr_updated": "updated",
@@ -34,6 +38,25 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "action_predicate_reverted": "reset when you can use",
   "add": "added",
   "added_from_scan": "scanned in",
+  "account_created": "added to the chart of accounts",
+  "account_deleted": "deleted the account",
+  "account_updated": "updated the account",
+  "bank_created": "set up in the books the bank",
+  "bank_updated": "updated the bank",
+  "books_setting_changed": "changed the settings of",
+  "check_reissued": "voided a check and wrote",
+  "entry_posted": "posted to the books",
+  "entry_reversed": "reversed in the books with",
+  "item_applied": "matched in the books",
+  "item_unapplied": "took back a match on",
+  "item_voided": "voided",
+  "payee_updated": "updated",
+  "payment_run_created": "paid vendors with",
+  "period_closed": "closed the books for",
+  "period_created": "added the accounting period",
+  "period_deleted": "deleted the accounting period",
+  "period_locked": "locked the books for",
+  "period_reopened": "reopened the books for",
   "ai_defaults_cleared": "cleared a personal AI for",
   "assistant_camera_watch_answer": "answered an assistant's question about watching a camera on",
   "assistant_print_start": "had an assistant start a print on",
@@ -119,6 +142,8 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "email_changed": "changed the email address for",
   "entry_created": "created",
   "entry_deleted": "deleted",
+  "explained": "noted something on",
+  "follow_up_failed": "could not finish a follow-up for",
   "entry_updated": "updated",
   "secret_field_revealed": "revealed",
   "secret_field_copied": "copied",
@@ -197,6 +222,12 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "machine_updated": "updated",
   "versions_reported": "recorded a new reported version of",
   "version_target_set": "set the version a cohort should run:",
+  "machine_problem_reported": "reported a problem on",
+  "machine_problem_cleared": "put back in use, after a problem:",
+  "machine_problem_restored": "undid putting back in use:",
+  "machine_started_despite_problem": "started work knowing it has a problem:",
+  "job_stopped": "stopped the job",
+  "job_stop_lifted": "lifted the stop on",
   "make_created": "created",
   "firing_created": "created",
   "arm_set_up": "set up as a robot arm",
@@ -207,6 +238,8 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "arm_maintenance_changed": "changed the service state of",
   "arm_command": "sent a command to",
   "arm_tooling_changed": "changed the tooling on",
+  "arm_observation_applied": "recorded what the bridge reported about",
+  "cell_observation_applied": "recorded what the bridge reported about",
   "arm_control_revoked": "took station control away from",
   "arm_run_approved": "approved a run on",
   "arm_run_started": "started a run on",
@@ -243,6 +276,13 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "member_joined": "joined",
   "member_left": "left",
   "member_removed": "removed a member from",
+  "record_restricted": "limited who can open",
+  "record_opened_up": "let everyone here open",
+  "record_labelled": "put a sensitivity label on",
+  "record_unlabelled": "took a sensitivity label off",
+  "sensitivity_label_changed": "changed the sensitivity label",
+  "sensitivity_label_created": "made the sensitivity label",
+  "sensitivity_label_deleted": "deleted the sensitivity label",
   "member_role_changed": "changed a member\u2019s role in",
   "owner_notice_not_sent": "could not send a security notice to",
   "secret_handoff_switched_on": "switched on the secret hand-off",
@@ -322,6 +362,16 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "project_created": "created",
   "project_copied": "copied the tasks into",
   "project_updated": "updated",
+  "receipt_created": "received a customer\u2019s parts on",
+  "receipt_updated": "changed",
+  "receipt_line_updated": "changed the parts on",
+  "receipt_deleted": "deleted the receipt",
+  "receipt_invoiced": "invoiced the work on",
+  "receipt_returned": "sent parts back from",
+  "receipt_work_recorded": "recorded work on",
+  "receipt_work_undone": "took back work recorded on",
+  "cutover_practised": "practised moving the old system\u2019s records into",
+  "cutover_loaded": "moved the old system\u2019s records into",
   "receipt_added_to_stock": "added stock from",
   "receipt_already_counted": "checked stock from",
   "record_brought_back": "got back",
@@ -570,9 +620,9 @@ export function activityPresentation(e: SummaryEntry, slug: string, viewerId?: s
     const collection = text(d.collection) ?? "inventory";
     const base = collection === "inventory" ? "inventory" : `instances/${encodeURIComponent(collection)}`;
     if (!resolved) subject = { ...subject, kind: null, href: `/w/${encodeURIComponent(slug)}/${base}/recounts/${encodeURIComponent(e.entity_id)}` };
-  } else if (e.action === "hold_created" && text(d.subject)) {
+  } else if (e.action === "hold_created") {
     // What was stopped and why: on the hold's own page its number says neither.
-    summary = `${actor} put ${text(d.subject)} on hold${text(d.reason) ? `: ${text(d.reason)}` : ""}`;
+    summary = `${actor} put ${text(d.subject) || title} on hold${text(d.reason) ? `: ${text(d.reason)}` : ""}`;
   } else if (e.action === "assistant_script_run") {
     const n = typeof d.calls === "number" && Number.isInteger(d.calls) && d.calls > 0 ? d.calls : 0;
     const failed = typeof d.failed === "number" && Number.isInteger(d.failed) && d.failed > 0 ? `, ${d.failed} failed` : "";
@@ -581,6 +631,9 @@ export function activityPresentation(e: SummaryEntry, slug: string, viewerId?: s
   } else if (e.action === "part_redated" && text(d.said)) {
     // Why a date moved, in the row itself: "Strawberries moved to the fridge: good until 2026-10-24".
     summary = `${title} ${text(d.said)}`;
+  } else if ((e.action === "explained" || e.action === "follow_up_failed") && text(d.said)) {
+    // What Cobblr did or did not do, already said by whoever did it (#10067).
+    summary = text(d.said)!;
   } else if (e.action === "record_sent") {
     verb = "sent";
     summary = `Sent from ${text(d.from) ?? "another workspace"} by ${actor}: ${title}`;

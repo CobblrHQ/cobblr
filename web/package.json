@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/web",
-  "version": "0.0.9",
+  "version": "0.0.10",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,8 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@cobblr/accounting": "workspace:*",
     "@cobblr/builds": "workspace:*",
     "@cobblr/core-file-preview": "workspace:*",
+    "@cobblr/customer-material": "workspace:*",
     "@cobblr/inventory": "workspace:*",
     "@cobblr/knowledge": "workspace:*",
     "@cobblr/labels": "workspace:*",

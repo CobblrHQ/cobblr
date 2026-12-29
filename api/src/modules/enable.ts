@@ -8,6 +8,8 @@
 // up where it left off because each migration tracks itself in the
 // tenant DB's own `migrations` table.
 
+import { coverNewTables } from "../platform/record-access.js";
+import { healMissingDefaults } from "./heal-missing-defaults.js";
 import { resolve } from "node:path";
 import { readdirSync } from "node:fs";
 import { sql } from "kysely";
@@ -227,6 +229,7 @@ export async function enableModuleForOrg(
     lastMigration = result.latest;
     migrationCount = result.total;
     newestBreaking = result.breaking.reduce<string | null>((a, b) => newerName(a, b), null);
+    if (result.applied.length) await coverNewTables(orgId);
   }
 
   // Two enables of one module at once (a double press, a retried request)
@@ -248,6 +251,8 @@ export async function enableModuleForOrg(
     .executeTakeFirst();
   clearEnabledModulesCache(orgId);
   if (!inserted) return { alreadyEnabled: true, migrationsApplied: migrationsApplied.length, lastMigration };
+  // Switched on again: it is no longer a module that was turned off.
+  await meta.deleteFrom("org_modules_turned_off").where("org_id", "=", orgId).where("module_name", "=", moduleName).execute();
 
   // Provision/refresh the DB-level isolation role(s). Re-ensures ALL of
   // the org's sandboxed modules so cross-module `reads` grants land
@@ -378,21 +383,34 @@ export async function disableModuleForOrg(orgId: string, moduleName: string): Pr
       );
     }
   }
-  await meta
-    .deleteFrom("module_field_defs")
-    .where("org_id", "=", orgId)
-    .where("source_module", "=", moduleName)
-    .execute();
-  await meta
-    .deleteFrom("entity_action_bindings")
-    .where("org_id", "=", orgId)
-    .where("source_module", "=", moduleName)
-    .execute();
-  await meta
-    .deleteFrom("org_modules")
-    .where("org_id", "=", orgId)
-    .where("module_name", "=", moduleName)
-    .execute();
+  // One transaction: the api dying between the three deletes left a module
+  // showing as on with its fields and wires gone (DATA-28). A module every
+  // workspace is born with is also remembered as turned off, or the boot
+  // reconcile would turn it back on (DATA-22).
+  await meta.transaction().execute(async (trx) => {
+    await trx
+      .deleteFrom("module_field_defs")
+      .where("org_id", "=", orgId)
+      .where("source_module", "=", moduleName)
+      .execute();
+    await trx
+      .deleteFrom("entity_action_bindings")
+      .where("org_id", "=", orgId)
+      .where("source_module", "=", moduleName)
+      .execute();
+    await trx
+      .deleteFrom("org_modules")
+      .where("org_id", "=", orgId)
+      .where("module_name", "=", moduleName)
+      .execute();
+    if (entry && isDefaultModule(entry)) {
+      await trx
+        .insertInto("org_modules_turned_off")
+        .values({ org_id: orgId, module_name: moduleName })
+        .onConflict((oc) => oc.columns(["org_id", "module_name"]).doNothing())
+        .execute();
+    }
+  });
   // On then off leaves the workspace as it was: the empty default collection
   // enable made goes too (a re-enable makes it again).
   await releaseEmptyDefaultInstance(orgId, moduleName);
@@ -531,6 +549,7 @@ async function migrateOrgModule(orgId: string, moduleName: string): Promise<bool
     directory: migrationsDir,
     scope: `tenant ${orgId} / module ${moduleName}`,
   });
+  if (result.applied.length) await coverNewTables(orgId);
   await recordModuleMarker(orgId, moduleName, result);
   return result.applied.length > 0;
 }
@@ -679,9 +698,67 @@ function catchUpDeferred(orgId: string): Promise<boolean> {
 // the migration's own opens (inside migratingOrg) go straight through. Set
 // by the walk when it leaves one, not at load: nothing else needs it.
 function deferredOpenGate(orgId: string): Promise<void> | null {
-  if (!deferred.has(orgId) && !deferredInFlight.has(orgId)) return null;
+  const healing = reconcilePending.has(orgId) || reconcileInFlight.has(orgId);
+  const migrating = deferred.has(orgId) || deferredInFlight.has(orgId);
+  if (!healing && !migrating) return null;
   if (migratingOrg.getStore() === orgId) return null;
-  return catchUpDeferred(orgId).then(() => undefined);
+  return (async () => {
+    if (healing) await healOrgDefaults(orgId);
+    if (migrating) await catchUpDeferred(orgId);
+  })();
+}
+
+// The default-module reconcile is bounded the same way (DATA-23): a release that
+// adds one autoEnable module used to hold the server closed while every
+// workspace was opened in turn, with no budget. What the boot pass does not
+// reach is finished after listen, and a workspace asked for before then is
+// healed first by the same open gate.
+const BOOT_RECONCILE_BUDGET_MS = 30_000;
+const reconcilePending = new Set<string>();
+const reconcileInFlight = new Map<string, Promise<void>>();
+
+function healOrgDefaults(orgId: string): Promise<void> {
+  const running = reconcileInFlight.get(orgId);
+  if (running) return running;
+  if (!reconcilePending.delete(orgId)) return Promise.resolve();
+  const p = migratingOrg
+    .run(orgId, async () => {
+      try {
+        const added = await enableDefaultModulesForOrg(orgId);
+        if (added.length) console.log(`[reconcile] org ${orgId}: enabled ${added.join(", ")}`);
+      } catch (err) {
+        notePassFailure("reconcileDefaultModules", orgId, err);
+        console.error(`[reconcile] default-module heal failed for org ${orgId}:`, err);
+      } finally {
+        await evictTenantPool(orgId).catch(() => {});
+      }
+    })
+    .finally(() => reconcileInFlight.delete(orgId));
+  reconcileInFlight.set(orgId, p);
+  return p;
+}
+
+/** Finish what the boot reconcile left, after listen, four workspaces at a
+ *  time and only while no request waits for a connection. */
+export async function drainDefaultModuleReconcile(opts: { waiting?: () => boolean; maxYieldMs?: number } = {}): Promise<number> {
+  const waiting = opts.waiting ?? requestsWaiting;
+  const maxYieldMs = opts.maxYieldMs ?? 30_000;
+  let healed = 0;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      const yieldFrom = Date.now();
+      while (waiting() && Date.now() - yieldFrom < maxYieldMs) await sleep(YIELD_STEP_MS);
+      const next = reconcilePending.values().next();
+      if (next.done) return;
+      await healOrgDefaults(next.value);
+      healed++;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(CATCH_UP_WORKERS, walkWorkers(), reconcilePending.size) }, worker));
+  await Promise.all(reconcileInFlight.values());
+  if (healed) console.log(`[cobblr-api] default-module reconcile after listen: ${healed} workspace(s)`);
+  return healed;
 }
 
 /** Requests are waiting for a connection, workspace or meta: the catch-up waits. */
@@ -965,9 +1042,18 @@ export async function premigrateModules(orgId: string, names: readonly string[])
   for (const n of names) add(n);
   if (![...wanted.values()].some((e) => e.manifest.schema)) return [];
   const pool = await getTenantPool(orgId);
-  return migrateConcurrently([...wanted.values()], (entry) =>
+  const waves = await migrateConcurrently([...wanted.values()], (entry) =>
     runMigrations({ pool, directory: resolve(entry.rootPath, entry.manifest.schema!.migrationsDir), scope: moduleMigrationScope(orgId, entry.manifest.name) }),
   );
+  // Here and not at the enable that follows, which finds nothing left to apply.
+  await coverNewTables(orgId);
+  return waves;
+}
+
+/** The default modules this workspace's people switched off. */
+async function turnedOffModules(orgId: string): Promise<Set<string>> {
+  const rows = await meta.selectFrom("org_modules_turned_off").select("module_name").where("org_id", "=", orgId).execute();
+  return new Set(rows.map((r) => r.module_name));
 }
 
 export async function enableDefaultModulesForOrg(
@@ -978,8 +1064,9 @@ export async function enableDefaultModulesForOrg(
   _signedUpBy?: string,
 ): Promise<string[]> {
   const enabled: string[] = [];
+  const off = await turnedOffModules(orgId);
   const foundationals = listEntries().filter(
-    (e) => isDefaultModule(e) && !isTrialDenied(e.manifest.name),
+    (e) => isDefaultModule(e) && !isTrialDenied(e.manifest.name) && !off.has(e.manifest.name),
   );
 
   // Sort foundationals so any with deps run AFTER their deps. (Today
@@ -1039,7 +1126,7 @@ export async function enableDefaultModulesForOrg(
  *  costs ONE in-memory check and opens no tenant pool; only orgs genuinely
  *  missing a capability open their pool + migrate. Boot-time, so pools are
  *  evicted unconditionally after each heal. */
-export async function reconcileDefaultModules(): Promise<{ orgsHealed: number; modulesAdded: number }> {
+export async function reconcileDefaultModules(opts: { budgetMs?: number } = {}): Promise<{ orgsHealed: number; modulesAdded: number }> {
   // One rule for what a workspace is born with, the one signup uses: a
   // foundational flag off the curated list is not a default, and counting it
   // here opened every workspace's pool on every boot for a module signup
@@ -1071,24 +1158,37 @@ export async function reconcileDefaultModules(): Promise<{ orgsHealed: number; m
     s.add(r.module_name);
   }
 
+  const offRows = await meta.selectFrom("org_modules_turned_off").select(["org_id", "module_name"]).execute();
+  const offByOrg = new Map<string, Set<string>>();
+  for (const r of offRows) {
+    let s = offByOrg.get(r.org_id);
+    if (!s) { s = new Set(); offByOrg.set(r.org_id, s); }
+    s.add(r.module_name);
+  }
+
   let orgsHealed = 0;
   let modulesAdded = 0;
-  for (const org of orgs) {
-    const have = byOrg.get(org.id) ?? new Set<string>();
-    if (wanted.every((m) => have.has(m))) continue; // complete — no tenant pool opened
+  // Out of time: the rest is finished after listen (drainDefaultModuleReconcile),
+  // and a workspace asked for first is healed by the open gate.
+  const left = await healMissingDefaults(orgs.map((o) => o.id), byOrg, offByOrg, wanted, opts.budgetMs ?? BOOT_RECONCILE_BUDGET_MS, async (orgId) => {
     try {
-      const added = await enableDefaultModulesForOrg(org.id);
+      const added = await enableDefaultModulesForOrg(orgId);
       if (added.length) {
         orgsHealed++;
         modulesAdded += added.length;
-        console.log(`[reconcile] org ${org.id}: enabled ${added.join(", ")}`);
+        console.log(`[reconcile] org ${orgId}: enabled ${added.join(", ")}`);
       }
     } catch (err) {
-      notePassFailure("reconcileDefaultModules", org.id, err);
-      console.error(`[reconcile] default-module heal failed for org ${org.id}:`, err);
+      notePassFailure("reconcileDefaultModules", orgId, err);
+      console.error(`[reconcile] default-module heal failed for org ${orgId}:`, err);
     } finally {
-      await evictTenantPool(org.id).catch(() => {});
+      await evictTenantPool(orgId).catch(() => {});
     }
+  });
+  for (const id of left) reconcilePending.add(id);
+  if (reconcilePending.size) {
+    setTenantOpenGate(deferredOpenGate);
+    console.log(`[cobblr-api] default-module reconcile: ${reconcilePending.size} workspace(s) left for after listen`);
   }
   return { orgsHealed, modulesAdded };
 }

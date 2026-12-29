@@ -1,3 +1,4 @@
+import { ensurePortalPublication } from "../platform/portal-field-publication.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { setViewerVisibility, ViewerVisibilityInput } from "../platform/viewer-visibility.js";
 // /orgs/:slug/portal-config + /orgs/:slug/permissions
@@ -143,6 +144,7 @@ portalRouter.put(
         });
         return;
       }
+      await ensurePortalPublication(req.tenant!.org.id);
       await meta
         .updateTable("orgs")
         .set({

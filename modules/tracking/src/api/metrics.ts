@@ -139,6 +139,7 @@ metricsRouter.post(
       throw e;
     });
     if (!row) return void refuseTakenName(res, parsed.data.name);
+    // event-loss-ok: The measurement and goal are read from saved metrics; this is an optional progress notice.
     void platform().events.emit("tracking.metric.created", { orgId: ctx.org.id, metricId: row.id });
     res.status(201).json({ ...row, goal_value: num(row.goal_value), latest_value: null, measurement_count: 0, progress: null });
   }),
@@ -238,6 +239,7 @@ metricsRouter.delete(
       return row;
     });
     if (!gone) return void res.status(404).json({ error: { code: "not_found", message: "Metric not found." } });
+    // event-loss-ok: The measurement and goal are read from saved metrics; this is an optional progress notice.
     void platform().events.emit("tracking.metric.deleted", { orgId: ctx.org.id, metricId: req.params.id });
     res.status(204).end();
   }),

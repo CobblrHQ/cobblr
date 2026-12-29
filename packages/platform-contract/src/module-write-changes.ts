@@ -21,6 +21,35 @@ export type ModuleWriteChanges = "records" | "workspace";
 /** Each module's write routes ("VERB /path" under /modules/<name>, every
  *  parameter spelled `:x`), split by what they change. */
 export const MODULE_WRITES: Record<string, { records: readonly string[]; workspace: readonly string[] }> = {
+  "accounting": {
+    records: [
+      "DELETE /matches/:x",
+      "POST /bills",
+      "POST /checks/:x/void",
+      "POST /checks/print",
+      "POST /entries",
+      "POST /entries/:x/reverse",
+      "POST /items/:x/credit",
+      "POST /items/:x/refund",
+      "POST /items/:x/void",
+      "POST /matches",
+      "POST /opening",
+      "POST /opening/check",
+      "POST /payments",
+      "POST /runs",
+    ],
+    workspace: [
+      "DELETE /accounts/:x",
+      "DELETE /periods/:x",
+      "PATCH /accounts/:x",
+      "POST /accounts",
+      "POST /periods",
+      "POST /periods/:x/status",
+      "PUT /banks",
+      "PUT /payees",
+      "PUT /settings",
+    ],
+  },
   "assets": {
     records: [
       "DELETE /assets/:x",
@@ -56,8 +85,11 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /builds/:x/operations",
       "POST /builds/:x/operations/:x/quantities",
       "POST /builds/:x/operations/:x/time",
+      "POST /builds/:x/stop",
+      "POST /builds/:x/stop/lift",
       "POST /jobs",
       "POST /jobs/:x/close-short",
+      "POST /jobs/:x/outside-cost",
       "POST /jobs/:x/operations/:x/change",
       "POST /jobs/:x/operations/:x/pause",
       "POST /jobs/:x/operations/:x/report",
@@ -70,6 +102,9 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /workers/:x/stop-timers",
     ],
     workspace: [
+      "POST /cost-rates",
+      "POST /cost-rates/:x/undo",
+      "PATCH /floor/estimate-markup",
       "PATCH /floor/rules",
     ],
   },
@@ -90,6 +125,9 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /chat/writes/:x/undo",
       "POST /invoke",
       "POST /match-to-catalog",
+      "POST /plans",
+      "POST /plans/:x/apply",
+      "POST /plans/:x/undo",
       "POST /providers/:x/test",
       "PUT /chat/conversation",
       "PUT /chat/prefs",
@@ -215,6 +253,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
   },
   "core-import": {
     records: [
+      "POST /cutover/read",
       "POST /homebox",
       "POST /homebox/preview",
       "POST /sheets/import",
@@ -222,7 +261,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /sheets/plan",
       "POST /sheets/understand",
     ],
-    workspace: [],
+    workspace: ["POST /cutover/run", "POST /cutover/runs/:x/discard"],
   },
   "core-integrations": {
     records: [
@@ -329,6 +368,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
   "core-public-surfaces": {
     records: [],
     workspace: [
+      "POST /:x/:x/publish-fields",
       "DELETE /pages/:x",
       "DELETE /surfaces/:x",
       "PATCH /pages/:x",
@@ -345,6 +385,23 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /tick",
     ],
     workspace: [],
+  },
+  // Who may open a record is protection, not content: a token that edits
+  // records can add a label, which closes one, and never lift or change what
+  // closes it.
+  "core-record-access": {
+    records: [
+      "POST /records/:x/:x/labels",
+      "POST /records/:x/:x/printed",
+    ],
+    workspace: [
+      "DELETE /labels/:x",
+      "DELETE /records/:x/:x/labels/:x",
+      "DELETE /records/:x/:x/rule",
+      "POST /labels",
+      "PUT /labels/:x",
+      "PUT /records/:x/:x/rule",
+    ],
   },
   "core-scan": {
     records: [
@@ -506,6 +563,19 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
     ],
     workspace: [],
   },
+  "customer-material": {
+    records: [
+      "DELETE /receipts/:x",
+      "PATCH /lines/:x",
+      "PATCH /receipts/:x",
+      "POST /receipts",
+      "POST /receipts/:x/invoice",
+      "POST /receipts/:x/returns",
+      "POST /work",
+      "POST /work/undo",
+    ],
+    workspace: [],
+  },
   "digifab": {
     records: [
       "DELETE /jobs/:x",
@@ -636,6 +706,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "PUT /fleet/:x/:x/bed/removal-switch",
       "PUT /fleet/:x/:x/position",
       "PUT /fleet/layout",
+      "PUT /jobs/:x/filament-sources",
       "PUT /laser/profiles/:x",
       "PUT /loaded/:x/slots",
       "PUT /planned/order",
@@ -817,6 +888,9 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "DELETE /machines/:x",
       "PATCH /machines/:x",
       "POST /machines",
+      "POST /machines/:x/problem",
+      "POST /machines/:x/problem/clear",
+      "POST /machines/:x/problem/restore",
       "POST /machines/:x/split",
       "POST /machines/:x/split-one",
       "POST /machines/:x/unit-of",
@@ -932,6 +1006,7 @@ export const MODULE_WRITES: Record<string, { records: readonly string[]; workspa
       "POST /orders/:x/payments",
       "POST /orders/:x/reinstate",
       "POST /orders/:x/returns",
+      "POST /orders/:x/returns/:x/invoice-line",
       "POST /orders/:x/ship",
       "POST /orders/:x/start-work",
       "POST /orders/:x/undo-delivery-close",

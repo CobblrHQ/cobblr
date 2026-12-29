@@ -1,3 +1,4 @@
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 // A fact about a model is filled into every row of that model (#6013).
 //
 // Two Bambu Lab P1Ps waited in the owner's inbox, bought from different
@@ -165,7 +166,7 @@ const FILLED_STAMP = { by: "inference", from: "model" } as const;
  *  many rows it changed. */
 export async function spreadModelFacts(
   db: Kysely<ModelFactsDB>,
-  opts: { kind: string; key: string; defs: readonly ScopedFieldDef[]; known: ReadonlyMap<string, KnownFact>; exceptId?: string },
+  opts: { orgId?: string; kind: string; key: string; defs: readonly ScopedFieldDef[]; known: ReadonlyMap<string, KnownFact>; exceptId?: string },
 ): Promise<number> {
   if (!opts.known.size) return 0;
   const rows = await db
@@ -183,7 +184,7 @@ export async function spreadModelFacts(
     for (const c of candidates) if (c && typeof c === "object" && c.kind === opts.kind) for (const f of fillFromModelFacts(c, opts.defs, opts.known, person)) filled.add(f);
     if (!filled.size) continue;
     const stamps = Object.fromEntries([...filled].map((f) => [f, FILLED_STAMP]));
-    await db
+    const repairWrite1 = await db
       .updateTable("core_scan_inbox_items")
       .set({
         // jsonb-replace-ok: the row's own candidate list, re-read just above and changed only in empty fields
@@ -193,6 +194,7 @@ export async function spreadModelFacts(
       .where("id", "=", r.id)
       .where("status", "=", "pending")
       .execute();
+    await explainRepair(opts.orgId, "core-scan:item", r.id, "Confirmed facts about this model filled empty suggestions; values a person supplied were left alone.", null, { model_facts_filled: true }, repairWrite1);
     changed++;
   }
   return changed;
@@ -230,6 +232,6 @@ export async function applyModelFacts(
   const known = await readModelFacts(db, kind, key);
   const filled = fillFromModelFacts(top!, defs, known, person);
   for (const f of filled) opts.provenance[f] = FILLED_STAMP;
-  const spread = learned.length ? await spreadModelFacts(db, { kind, key, defs, known, exceptId: opts.itemId }) : 0;
+  const spread = learned.length ? await spreadModelFacts(db, { orgId, kind, key, defs, known, exceptId: opts.itemId }) : 0;
   return { filled, learned, spread };
 }

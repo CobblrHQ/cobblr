@@ -33,14 +33,16 @@ const tool: WorkspaceTool = {
     if (entityType) q.push(`entity_type=${encodeURIComponent(entityType)}`);
     const entityKind = st ? st.k : args.entity_kind;
     const entityId = st ? st.i : args.entity_id;
-    if (entityKind && entityId) { q.push(`entity_kind=${encodeURIComponent(String(entityKind))}`, `entity_id=${encodeURIComponent(String(entityId))}`); }
+    // Each is sent as given: the route answers for the record or says why not.
+    if (entityKind) q.push(`entity_kind=${encodeURIComponent(String(entityKind))}`);
+    if (entityId) q.push(`entity_id=${encodeURIComponent(String(entityId))}`);
     if (st) q.push(`before=${encodeURIComponent(st.b)}`);
     const res = await api.request("GET", `/activity?${q.join("&")}`);
     if (res.status >= 400) return toolFail(apiErrorMessage(res, "couldn't read the activity log"));
-    const rows = (res.body as { items?: ActivityRow[] }).items ?? [];
+    const { items: rows = [], ignored } = res.body as { items?: ActivityRow[]; ignored?: string[] };
     const last = rows[rows.length - 1];
     const next = rows.length === limit && last?.id != null
-      ? { b: String(last.id), ...(actions ? { a: actions } : {}), ...(entityType ? { e: entityType } : {}), ...(entityKind && entityId ? { k: String(entityKind), i: String(entityId) } : {}), l: limit }
+      ? { b: String(last.id), ...(actions ? { a: actions } : {}), ...(entityType ? { e: entityType } : {}), ...(entityKind ? { k: String(entityKind) } : {}), ...(entityId ? { i: String(entityId) } : {}), l: limit }
       : null;
     const items = rows.map((a) => ({
       summary: a.summary,
@@ -64,7 +66,7 @@ const tool: WorkspaceTool = {
       by: a.actor?.display_name ?? a.actor?.email ?? (a.auth_method === "system" ? "the system" : null),
       ...(a.token?.name ? { via_token: a.token.name } : {}),
     }));
-    return toolOk({ items, ...pageEnd("list_activity", next) });
+    return toolOk({ items, ...(ignored ? { ignored_filters: ignored } : {}), ...pageEnd("list_activity", next) });
   },
 };
 

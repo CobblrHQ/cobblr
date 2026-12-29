@@ -111,6 +111,7 @@ export function registerMachinesWriter(): void {
         })
         .returning("id")
         .executeTakeFirstOrThrow();
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       void platform().events.emit("machines.machine.created", { orgId, machineId: inserted.id });
       return inserted.id;
     },
@@ -124,6 +125,7 @@ export function registerMachinesWriter(): void {
     async update(orgId, id, fields) {
       const db = (await platform().tenants.getDb(orgId)) as Kysely<MachinesDB>;
       await db.updateTable("machines_machines").set(patchOf(checked(fields, false)) as never).where("id", "=", id).execute();
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       void platform().events.emit("machines.machine.updated", { orgId, machineId: id });
     },
 
@@ -132,6 +134,7 @@ export function registerMachinesWriter(): void {
     async updateIf(orgId, id, fields, version) {
       const db = (await platform().tenants.getDb(orgId)) as Kysely<MachinesDB>;
       const v = await updateRowAt(db, "machines_machines", id, patchOf(checked(fields, false)), version);
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       if (v) void platform().events.emit("machines.machine.updated", { orgId, machineId: id });
       return v;
     },
@@ -139,6 +142,7 @@ export function registerMachinesWriter(): void {
     async delete(orgId, id) {
       const db = (await platform().tenants.getDb(orgId)) as Kysely<MachinesDB>;
       await db.deleteFrom("machines_machines").where("id", "=", id).execute();
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       void platform().events.emit("machines.machine.deleted", { orgId, machineId: id });
     },
 
@@ -156,6 +160,7 @@ export function registerMachinesWriter(): void {
         .set({ state: DISPOSITION_LABELS[how.disposition], updated_at: new Date() } as never)
         .where("id", "=", id)
         .execute();
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       void platform().events.emit("machines.machine.updated", { orgId, machineId: id });
     },
 
@@ -172,6 +177,7 @@ export function registerMachinesWriter(): void {
         .where("id", "=", id)
         .execute();
       await mergeRowMetadata(db, "machines_machines", id, { [PRIOR_STATE]: null });
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       void platform().events.emit("machines.machine.updated", { orgId, machineId: id });
     },
 

@@ -58,9 +58,9 @@ export function modeCapabilities(mode: string): { monitor: boolean; control: boo
     case "cloud":
       return { monitor: true, control: true, available: true, note: "Live status, temps & progress, plus chamber light and pause/resume/stop over the cloud. Jog, home, set-temp, starting a print and the camera need LAN. Bambu blocks raw G-code over the cloud. Add per-printer LAN access (hybrid) to unlock those without giving up cloud telemetry." };
     case "lan":
-      return { monitor: true, control: true, available: true, note: "Full control (start, pause, cancel, jog, home, set temps, live camera) over your LAN via the Cobblr edge-bridge. Needs Developer Mode (LAN access code) on the printer and a bridge on the same network." };
+      return { monitor: true, control: true, available: true, note: "Full control (start, pause, cancel, jog, home, set temps, live camera) over your LAN via the Cobblr edge-bridge. Available commands depend on the printer and firmware." };
     case "hybrid":
-      return { monitor: true, control: true, available: true, note: "Best of both: cloud login for live status anywhere, plus per-printer LAN access (edge-bridge + Developer Mode) for full control and the camera. Cloud keeps reporting even when the bridge is offline." };
+      return { monitor: true, control: true, available: true, note: "Cloud login for live status, plus the configured bridge connection for supported file transfers, controls and camera. Available commands depend on the printer and firmware." };
     default:
       return { monitor: false, control: false, available: false, note: "Unknown mode." };
   }
@@ -190,6 +190,7 @@ bambuRouter.post("/create", asyncHandler(async (req, res) => {
       creds,
       config,
     });
+    // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
     void platform().events.emit("digifab.connection.created", { orgId: ctx.org.id, rowId: row.id });
   }
   sessions.delete(parsed.data.session); // one-shot

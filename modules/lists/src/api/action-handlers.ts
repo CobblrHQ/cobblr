@@ -1,3 +1,4 @@
+import { eventTransaction, keepEvent } from "@cobblr/platform-contract/event-outbox";
 // lists action handlers. `lists:add-item` is the wire target that
 // lets ANY event auto-append to a list — the integration that makes
 // "inventory.stock.low → shopping list" (and expiry → shopping list) work.
@@ -80,7 +81,7 @@ export function registerListActionHandlers(): void {
       listId = last.list_id;
     }
     const itemTitle = title;
-    const outcome = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
+    const outcome = await eventTransaction(ctx.orgId, db, async (trx, log) => {
       let selectedListId = listId;
       if (!selectedListId) {
         const wantTitle = (args.listTitle ?? "Shopping list").trim();
@@ -141,11 +142,9 @@ export function registerListActionHandlers(): void {
         ref: { module: "lists", entityType: "item", entityId: row.id },
         diff: { name: row.title, list_id: row.list_id },
       });
+      await keepEvent(trx, `lists:${row.id}`, "lists.item.added", { orgId: ctx.orgId, listId: row.list_id, itemId: row.id, viaWire: Boolean(ctx.event?.trigger_type && ctx.event.trigger_type !== "user-invoked") });
       return { ok: true, added: true, itemId: row.id, listId: selectedListId, summary: `"${row.title}" added to ${listName}` };
     });
-    if ("added" in outcome && outcome.added) {
-    void platform().events.emit("lists.item.added", { orgId: ctx.orgId, listId: outcome.listId, itemId: outcome.itemId, viaWire: Boolean(ctx.event?.trigger_type && ctx.event.trigger_type !== "user-invoked") });
-    }
     return outcome;
   });
 

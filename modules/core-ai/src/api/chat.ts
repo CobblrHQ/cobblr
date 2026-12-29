@@ -63,20 +63,26 @@ import {
   getTool,
   resolveCreatePath,
   resolveUpdatePath,
+  withBatchPositions,
   withKindsTitleField,
+  apiErrorMessage,
   resolveDeletePath,
   fetchKinds,
   KINDS_AS_THEIR_READER,
+  fieldsByRole,
   workspaceLinks,
   type KindRec,
   type WorkspaceApi,
   requestHeaders,
 } from "@cobblr/workspace-tools";
-import { CODE_MODE_TOOLS, codeDoorHeaders } from "@cobblr/code-mode";
+import { CHAT_CODE_TOOLS, codeDoorHeaders, type KeptPlan } from "@cobblr/code-mode";
 import { actionToolCall } from "./action-tool-call.js";
 import { SCRIPT_MODELS, scriptsFor } from "./script-models.js";
 import { chatScripts } from "./chat-scripts.js";
-import { runAgentLoop, type AgentLoopDeps, type AgentLoopOutcome, type AppliedWrite, alikeAskedFor, callKey } from "./agent-loop.js";
+import { applyScriptPlan, autoMayApply, buildScriptPlan, INBOX_ITEM, type ApplyDeps, type BuildDeps } from "./script-plan.js";
+import { isScriptPlan, outcomeHeadline, outcomeText, PLAN_LINES_MAX, scriptPlanText, type LineOutcome, type PlannedCall, type ScriptPlan } from "@cobblr/platform-contract/script-plan";
+import { planHeaders } from "@cobblr/platform-contract/plan-door";
+import { runAgentLoop, type AgentLoopDeps, type ScriptInside, type AgentLoopOutcome, type AppliedWrite, alikeAskedFor, callKey } from "./agent-loop.js";
 import type { Request } from "express";
 import type { Kysely } from "kysely";
 import type { CoreAiDB } from "../db.js";
@@ -84,9 +90,9 @@ import { alreadyRelayed, relayedWritesOf, relayKeyOf, relayQueueOf } from "./rel
 import { serializeByKey } from "./serialize-by-key.js";
 import { recordsFromToolResult, withMentions, type ChatMention } from "./mentions.js";
 import { changesByTurn, createTurn, emitTurnEvent, finishTurn, readTurn, eventsAfter, openTurnFor, subscribe, sweepTurns } from "./turns.js";
-import { answerOffer, claimOffer, offerAnsweredSentence, readConversation, readOffers, sweepOffers, withOffers, writeConversation } from "./offers.js";
+import { keepPlan, failPlan, savePlanProgress, startPlanLine, finishPlanLine, answerOffer, claimOffer, claimPlan, offerAnsweredSentence, planRefusedSentence, readConversation, readOffers, sweepOffers, withOffers, writeConversation } from "./offers.js";
 import { recordRound } from "../providers/replay.js";
-import { performWrite, performWrites, undoWrite, undoableOf, mayUndoWrite, type WriteRequest, type WriteOutcome } from "./chat-ledger.js";
+import { performWrite, performWrites, stateHash, stateOf, undoWrite, undoableOf, mayUndoWrite, type WriteRequest, type WriteOutcome } from "./chat-ledger.js";
 import type { ToolCall, ChatTurn } from "../providers/tool-wire.js";
 import { summariseAction, type ActionCopy } from "./action-summary.js";
 import { actionArgValues, writeValues } from "./write-values.js";
@@ -143,6 +149,13 @@ export function autoWriteMustHold(ws: WriteRequest[], action?: ActionConsent | n
  *  200 a learned command is allowed. */
 const BULK_RECORD_CAP = 200;
 
+/** Which catalog entry each inbox item was matched to (#6888), as the filing
+ *  tool takes it: left out, the item files without the entry that was chosen. */
+function catalogPicks(v: unknown): { catalog_candidates?: Record<string, string> } {
+  const picks = Object.fromEntries(Object.entries(v && typeof v === "object" ? v : {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+  return Object.keys(picks).length ? { catalog_candidates: picks } : {};
+}
+
 function writeRequestOf(call: ToolCall): WriteRequest | null {
   const a = call.args ?? {};
   const kind = typeof a.kind === "string" ? a.kind : typeof a.entity_kind === "string" ? a.entity_kind : "";
@@ -154,7 +167,7 @@ function writeRequestOf(call: ToolCall): WriteRequest | null {
       return typeof a.name === "string" && a.name.trim() ? { tool: "create", via: "add_thing", entity_kind: "", args: a } : null;
     case "file_inbox_items":
       return Array.isArray(a.ids) && a.ids.length && typeof a.list === "string" && a.list.trim()
-        ? { tool: "create", via: "file_inbox", entity_kind: "", args: { ids: a.ids, list: a.list } }
+        ? { tool: "create", via: "file_inbox", entity_kind: "", args: { ids: a.ids, list: a.list, ...catalogPicks(a.catalog_candidates) } }
         : null;
     case "change_scan_item": {
       // A step with a way back (an edit, a discard, a lookup again, a combine)
@@ -299,6 +312,11 @@ async function chatPrefsOf(req: Parameters<typeof tenantDb>[0]): Promise<ChatToo
   }
 }
 
+/** Whether this person's chat may change things, and how (its Changes setting). */
+export async function writeModeOf(req: Parameters<typeof tenantDb>[0]): Promise<WriteMode> {
+  return (await chatPrefsOf(req)).write_mode;
+}
+
 export interface ToolDefsOpts {
   services?: boolean;
   "scan-stations"?: boolean;
@@ -314,7 +332,7 @@ export function toolDefsFor(
   prefs: ChatToolPrefs,
   opts: ToolDefsOpts = {},
 ): Array<{ name: string; description: string; parameters: unknown }> {
-  const scripts = opts.scripts ? CODE_MODE_TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) })) : [];
+  const scripts = opts.scripts ? CHAT_CODE_TOOLS.map((t) => ({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) })) : [];
   return chatToolList(prefs, opts, scripts);
 }
 
@@ -343,7 +361,7 @@ async function createPathFor(c: Ctx, kind: string): Promise<string | null> {
   return resolveCreatePath(kind, list);
 }
 
-interface Ctx {
+export interface Ctx {
   slug: string;
   /** Workspace display name ("Log it or Frog it") for prose; slug is for routing. */
   orgName: string;
@@ -360,6 +378,9 @@ interface Ctx {
    *  assistant see what the person wrote for themselves (a part's notes,
    *  #4798). Only ever more of what the person can already read. */
   reader?: "assistant";
+  /** Headers every call carries that say what it is for (a plan's, an outside
+   *  assistant's door). Each can only take power away. */
+  marks?: Record<string, string>;
 }
 export function ctxOf(req: Parameters<typeof tenantContext>[0]): Ctx {
   const org = tenantContext(req).org;
@@ -388,7 +409,7 @@ async function callApi(
   try {
     r = await platform().selfFetch(`${c.base}/orgs/${c.slug}${path}`, {
       method,
-      headers: { ...headers, "content-type": "application/json", authorization: c.auth, ...(c.client ? { "x-cobblr-client": c.client } : {}), ...(c.reader ? { "x-cobblr-reader": c.reader } : {}) },
+      headers: { ...headers, ...c.marks, "content-type": "application/json", authorization: c.auth, ...(c.client ? { "x-cobblr-client": c.client } : {}), ...(c.reader ? { "x-cobblr-reader": c.reader } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch (err) {
@@ -542,7 +563,7 @@ async function actionPlan(
   args: Record<string, unknown>,
   on: { kind: string; id: string } | null,
   before: PlanStepBefore[] = [],
-): Promise<{ plan: { title: string; lines: string[] } } | { error: string } | null> {
+): Promise<{ plan: import("@cobblr/platform-contract/module-actions").ActionPlan } | { error: string } | null> {
   try {
     const r = await callApi(c, "POST", "/actions/plan", {
       actionId,
@@ -554,9 +575,9 @@ async function actionPlan(
     // through validateWrite, and if the model still cannot plan it, the person
     // reads the reason instead of a card that names only the action.
     if (typeof r.body.error === "string" && r.body.error) return { error: r.body.error };
-    const plan = r.body.plan as { title?: unknown; lines?: unknown } | null | undefined;
+    const plan = r.body.plan as import("@cobblr/platform-contract/module-actions").ActionPlan | null | undefined;
     if (!plan || typeof plan.title !== "string" || !Array.isArray(plan.lines)) return null;
-    return { plan: { title: plan.title, lines: plan.lines.filter((l): l is string => typeof l === "string") } };
+    return { plan: { ...plan, title: plan.title, lines: plan.lines.filter((l): l is string => typeof l === "string") } };
   } catch {
     return null;
   }
@@ -627,7 +648,16 @@ async function labelOf(wsApi: WorkspaceApi, kind: string, id: string): Promise<s
 async function asOnePlan(c: Ctx, result: unknown, asked: string): Promise<unknown> {
   if (!result || typeof result !== "object") return result;
   const r = result as Record<string, unknown>;
-  const cards = cardsOf(r);
+  const all = cardsOf(r);
+  // A script's plan is one card already, with its own way of running.
+  const scripted = all.filter((x) => isScriptPlan(x.proposal));
+  if (scripted.length) {
+    const rest = all.filter((x) => !isScriptPlan(x.proposal));
+    if (rest.length < 2) return result;
+    const one = (await asOnePlan(c, withCards(r, rest), asked)) as Record<string, unknown>;
+    return withCards(one, [...cardsOf(one), ...scripted]);
+  }
+  const cards = all;
   if (cards.length === 0) return result;
   const whole = WHOLE.test(asked);
   let changed = false;
@@ -679,8 +709,11 @@ export async function proposalOf(
   call: ToolCall,
   /** The person's own words, to tell a value they gave from one Cobb chose. */
   said = "",
+  /** It uses a record an earlier line of a plan makes, so its action cannot
+   *  say yet what it will touch. */
+  waits = false,
 ): Promise<{ summary: string; proposal: Record<string, unknown> } | { error: string }> {
-  const out = await proposalFor(c, wsApi, kinds, call, said);
+  const out = await proposalFor(c, wsApi, kinds, call, said, waits);
   if ("error" in out) return out;
   const then = setsOffSentence((await setsOff(wsApi, writeRequestsOf(call))) ?? []);
   return then ? { ...out, summary: out.summary + then } : out;
@@ -692,6 +725,7 @@ async function proposalFor(
   kinds: KindRec[],
   call: ToolCall,
   said: string,
+  waits: boolean,
 ): Promise<{ summary: string; proposal: Record<string, unknown> } | { error: string }> {
   const a = call.args ?? {};
   const titleOf = async (k: string, id: string): Promise<string | null> => {
@@ -700,6 +734,12 @@ async function proposalFor(
   };
   const kind = typeof a.kind === "string" ? a.kind : typeof a.entity_kind === "string" ? a.entity_kind : "";
   switch (call.name) {
+    case "undo_script_plan": {
+      const id = String(a.plan ?? "");
+      const r = await wsApi.request("GET", `/modules/core-ai/plans/${encodeURIComponent(id)}`);
+      if (r.status >= 400) return { error: "There is no plan here for you." };
+      return { summary: `Undo the whole plan: ${String(r.body.summary ?? "script changes")}`, proposal: { kind: "undo_plan", id, title: r.body.summary } };
+    }
     case "create_record": {
       if (!kind || !resolveCreatePath(kind, kinds)) return { error: `I can't create "${kind || "that"}" from chat yet.` };
       // The last door: a create missing what its kind requires is no card,
@@ -740,7 +780,7 @@ async function proposalFor(
       if (ids.length > 50) names.push(`and ${ids.length - 50} more`);
       return {
         summary: `File ${ids.length === 1 ? "1 inbox item" : `${ids.length} inbox items`} into ${label}`,
-        proposal: { kind: "file", ids, list, list_label: label, lines: names },
+        proposal: { kind: "file", ids, list, list_label: label, lines: names, ...catalogPicks(a.catalog_candidates) },
       };
     }
     case "change_scan_item": {
@@ -846,7 +886,7 @@ async function proposalFor(
       // change ("Move 5 records from Pantry into Tea") and lists every record,
       // never only the action's name. An action with no planner keeps the
       // sentence summariseAction makes from its label and arguments.
-      const planned = await actionPlan(c, actionId, argValues, kind && id ? { kind, id } : null);
+      const planned = waits ? null : await actionPlan(c, actionId, argValues, kind && id ? { kind, id } : null);
       // The planner could not: say why, and show no card. This is the last
       // door, after validateWrite has already handed the model the same
       // reason; a card here would be the bare label the rule forbids.
@@ -979,8 +1019,15 @@ async function runTurn(
   // ones its words name (`mentions`), so a read answer opens what it names
   // the way a write's card does. See mentions.ts.
   const reads: ChatMention[] = [];
-  const out = await answerTurn(req, parsed, system, c, orgId, reads, onEvent, turnId);
-  return withMentions(out, reads);
+  const scripted: { plan: ScriptPlan | null } = { plan: null };
+  const out = await answerTurn(req, parsed, system, c, orgId, reads, scripted, onEvent, turnId);
+  return withMentions(withScriptPlan(out, scripted.plan), reads);
+}
+
+/** The turn's answer with its script's plan as a card, after any others. */
+export function withScriptPlan(out: Record<string, unknown>, plan: ScriptPlan | null): Record<string, unknown> {
+  if (!plan || !["reply", "proposal", "proposals"].includes(String(out.type))) return out;
+  return withCards(out, [...cardsOf(out), { summary: plan.title, proposal: { ...plan } }]);
 }
 
 async function answerTurn(
@@ -990,6 +1037,8 @@ async function answerTurn(
   c: Ctx,
   orgId: string,
   reads: ChatMention[],
+  /** The plan the turn's script asked for, left here for its card. */
+  scripted: { plan: ScriptPlan | null },
   onEvent?: AgentLoopDeps["onEvent"],
   turnId?: string,
 ): Promise<Record<string, unknown>> {
@@ -1131,6 +1180,49 @@ async function answerTurn(
     const kept = phrased && !(phrased.tool_calls ?? []).length ? keptThePlan(stripStageDirections(String(phrased.content ?? "")), plan) : null;
     return { type: "reply", text: kept ?? sayWhatCobbCanDo(plan) };
   }
+  /** What a script asked to change: a card for the person, or, on Auto, done
+   *  now when every line is one Auto applies on its own. A second script's
+   *  plan takes the place of the first: a script written again asks for the
+   *  same changes again. */
+  const planOfScript = async (calls: PlannedCall[], mayApplyWrites: ScriptInside["mayApplyWrites"]): Promise<KeptPlan & { applied: AppliedWrite[] }> => {
+    const kinds = await kindsOnce();
+    const deps = await scriptPlanDeps({ ...c, marks: planHeaders() }, orgId, kinds, askedFor);
+    const plan = await planOfCalls(calls, "chat", deps, kinds);
+    const none = { ok: true, applied: [] as AppliedWrite[] };
+    if (plan.steps.every((s) => s.check.state === "refused")) return { ...none, ok: false, text: scriptPlanText(plan, null) };
+    const alone = (call: PlannedCall): boolean => {
+      const asCall = { id: `line-${call.line}`, name: call.tool, args: call.args };
+      const action = call.tool === "invoke_action" ? deps.actionOf(String(call.args.action_id ?? "")) : null;
+      return !autoWriteMustHold(writeRequestsOf(asCall), action) && mayApplyUnasked(askedFor, asCall, kinds);
+    };
+    const givenUp = !!turnId && turnsGivenUp.has(turnId);
+    if (prefs.write_mode !== "auto" || givenUp || !autoMayApply(plan, calls, { room: AUTO_WRITE_CAP - autoWrites, appliesAlone: alone })) {
+      const replaced = scripted.plan !== null;
+      scripted.plan = plan;
+      return { ...none, text: `${scriptPlanText(plan, null)}${replaced ? " It takes the place of the plan from your earlier script." : ""}` };
+    }
+    if (!mayApplyWrites(calls.map((call) => ({ id: `line-${call.line}`, name: call.tool, args: call.args })))) {
+      return { ...none, ok: false, text: "This script asks for the same change more often than the person did, or again after it was made. None of this script was done. If the change was already made, answer with that; otherwise send the script again with each change once." };
+    }
+    autoWrites += new Set(calls.map((x) => x.batch ?? x.line)).size;
+    const offerId = await keepPlan(ldb, userId, turnId ?? null, plan);
+    if (!(await claimPlan(ldb, userId, offerId))) throw new Error("The plan could not be started.");
+    let lines: LineOutcome[];
+    try {
+      lines = await applyScriptPlan(plan, new Set(), deps.apply({ auto: true, userId, db: ldb, offerId, prompt: askedFor, ...(turnId ? { turnId } : {}) }));
+      await answerOffer(ldb, userId, offerId, lines.some((l) => l.state === "done") ? "confirmed" : "failed", { ok: lines.some((l) => l.state === "done"), message: outcomeHeadline(lines), lines });
+    } catch (err) {
+      await failPlan(ldb, userId, offerId).catch(() => undefined);
+      throw err;
+    }
+    const applied = lines
+      .filter((l) => l.state === "done")
+      .map((l) => {
+        const asked = calls.find((x) => x.line === l.line)!;
+        return { call: { id: `line-${l.line}`, name: asked.tool, args: asked.args }, result: asOutcome(l) };
+      });
+    return { ok: applied.length > 0, applied, text: `The script's changes were applied, because Changes is on Auto.\n${outcomeText(lines)}` };
+  };
   let outcome: AgentLoopOutcome;
   try {
     outcome = await runAgentLoop(turnsForTheModel(parsed.data.messages) as ChatTurn[], {
@@ -1173,6 +1265,8 @@ async function answerTurn(
               api: scriptApi,
               slug: c.slug,
               sent,
+              mayChange: prefs.write_mode !== "off",
+              keepPlan: planOfScript,
               onRead: noteRead,
             }),
           }
@@ -1724,7 +1818,7 @@ chatRouter.post(
       const changed = () => changesByTurn(tenantDb(req), blockingTurn).catch(() => 0);
       try {
         const answer = await asOnePlan(c, withDeleteThisCard(withPlanCard(await runTurn(req, parsed, system, c, orgId, undefined, blockingTurn), hit, asked), asked, parsed.data.selection), asked);
-        res.json(await withOffers(tenantDb(req), sessionUserId(req) ?? "", null, answerWithChanges(answer, await changed())));
+        res.json(await withOffers(tenantDb(req), sessionUserId(req) ?? "", null, answerWithChanges(answer, await changed()), tenantContext(req).org.id));
       } catch (err) {
         const status = err instanceof TurnError ? err.status : 502;
         const msg = err instanceof Error ? err.message : String(err);
@@ -1737,7 +1831,7 @@ chatRouter.post(
         // A plan worked out before the model was asked does not need it: the
         // reply is the refusal, and the card is still the plan.
         if (hit) {
-          res.json(await withOffers(tenantDb(req), sessionUserId(req) ?? "", null, replyDespiteRefusal(human, hit, asked)));
+          res.json(await withOffers(tenantDb(req), sessionUserId(req) ?? "", null, replyDespiteRefusal(human, hit, asked), tenantContext(req).org.id));
           return;
         }
         res.status(status).json({
@@ -1789,7 +1883,7 @@ chatRouter.post(
         );
         // Every offer the turn makes is kept as a record before the turn is
         // finished, so the card a reload draws is the one this turn drew.
-        await finishTurn(tdb, turnId, { ok: true, result: await withOffers(tdb, userId, turnId, await asOnePlan(c, withDeleteThisCard(withPlanCard(result, hit, asked), asked, parsed.data.selection), asked)) });
+        await finishTurn(tdb, turnId, { ok: true, result: await withOffers(tdb, userId, turnId, await asOnePlan(c, withDeleteThisCard(withPlanCard(result, hit, asked), asked, parsed.data.selection), asked), orgId) });
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         if (!(err instanceof TurnError) || err.status === 502) console.error(`[core-ai] chat failed: ${msg}`);
@@ -1800,7 +1894,7 @@ chatRouter.post(
         if (hit) {
           // The plan needed no model; the turn ends on it, with the refusal as
           // what the reply says.
-          await finishTurn(tdb, turnId, { ok: true, result: await withOffers(tdb, userId, turnId, replyDespiteRefusal(human, hit, asked)) }).catch(() => {});
+          await finishTurn(tdb, turnId, { ok: true, result: await withOffers(tdb, userId, turnId, replyDespiteRefusal(human, hit, asked), orgId) }).catch(() => {});
           return;
         }
         await finishTurn(tdb, turnId, {
@@ -1887,7 +1981,7 @@ const RunRecordShape = z.object({
               tool: z.string().max(80),
               kind: z.string().max(80).optional(),
               text: z.string().max(200),
-              state: z.enum(["done", "failed"]),
+              state: z.enum(["done", "failed", "planned"]),
               why: z.string().max(200).optional(),
               times: z.number().int().min(1).max(1_000).optional(),
             }),
@@ -1946,7 +2040,7 @@ chatRouter.post(
       name: body.data.tool,
       args: body.data.args as Record<string, unknown>,
     });
-    if (ws.length === 0) {
+    if (ws.length === 0 && body.data.tool !== UNDO_PLAN) {
       res.status(400).json({
         error: { code: "not_a_write", message: `${body.data.tool} is not a record write` },
       });
@@ -1987,6 +2081,8 @@ interface RelayedWrite {
   turn: Awaited<ReturnType<typeof openTurnFor>>;
 }
 
+const UNDO_PLAN = "undo_script_plan";
+
 async function offerOrApply(req: Request, res: Response, write: RelayedWrite): Promise<void> {
   const { tool, args, ws, writeMode, db, userId, turn } = write;
   // The same change again in one turn is the first one, not a second.
@@ -2013,7 +2109,8 @@ async function offerOrApply(req: Request, res: Response, write: RelayedWrite): P
   // path makes, on that turn: "this connection has no way to show you a
   // confirm step" was never true of it (the owner, 2026-10-02, on the
   // Claude bridge). The model is told it was offered and nothing changed.
-  let hold = writeMode !== "auto" || (ws[0]?.tool !== "action" && autoWriteMustHold(ws));
+  // Putting a whole plan back touches everything it did, so a person says so.
+  let hold = tool === UNDO_PLAN || writeMode !== "auto" || (ws[0]?.tool !== "action" && autoWriteMustHold(ws));
   // The person's words are on the turn when there is one: a change they
   // did not ask for waits for them, whatever the relayed assistant read
   // (asked-for-a-change.ts). With no turn there is nothing of theirs to
@@ -2107,6 +2204,7 @@ chatRouter.post(
         run: RunRecordShape.optional(),
         write: z.boolean().optional(),
         ok: z.boolean().optional(),
+        planned: z.boolean().optional(),
         summary: z.string().max(400).optional(),
         args: z.record(z.unknown()).optional(),
       })
@@ -2563,6 +2661,7 @@ chatRouter.post(
 
 // ── POST /chat/execute — run a confirmed proposal ──
 const ExecStep = z.union([
+  z.object({ kind: z.literal("undo_plan"), id: z.string().uuid() }),
   z.object({ kind: z.literal("create"), entity_kind: z.string(), fields: z.record(z.unknown()) }),
   z.object({
     kind: z.literal("update"),
@@ -2598,9 +2697,188 @@ const ExecStep = z.union([
     list: z.string().min(1),
     list_label: z.string().optional(),
     lines: z.array(z.string()).optional(),
+    catalog_candidates: z.record(z.string()).optional(),
   }),
 ]);
 type ExecStepT = z.infer<typeof ExecStep>;
+
+/** An agreed change as the ledger's own write. */
+function writeOfStep(step: Exclude<ExecStepT, { kind: "build" | "undo_plan" }>): WriteRequest {
+  switch (step.kind) {
+    case "create":
+      return { tool: "create", entity_kind: step.entity_kind, fields: step.fields };
+    case "update":
+      return { tool: "update", entity_kind: step.entity_kind, entity_id: step.entity_id, fields: step.fields };
+    case "delete":
+      return { tool: "delete", entity_kind: step.entity_kind, entity_id: step.entity_id };
+    case "file":
+      return { tool: "create", via: "file_inbox", entity_kind: "", args: { ids: step.ids, list: step.list, ...catalogPicks(step.catalog_candidates) } };
+    case "change_scan":
+      return { tool: "update", via: "change_scan", entity_kind: "", args: step.args };
+    case "put_back":
+      return { tool: "update", via: "put_back_scan", entity_kind: "", args: { id: step.id, ...(step.revision ? { revision: step.revision } : {}) } };
+    case "add":
+      return { tool: "create", via: "add_thing", entity_kind: "", args: step.args };
+    case "action":
+      return { tool: "action", entity_kind: step.entity_kind ?? "", entity_id: step.entity_id, action_id: step.action_id, args: step.args };
+  }
+}
+
+interface RegisteredAction extends ActionCopy {
+  id: string;
+  internal?: boolean;
+  has_plan?: boolean;
+}
+
+export interface ScriptPlanDeps {
+  build: BuildDeps;
+  actionOf(id: string): RegisteredAction | null;
+  apply(o: { auto: boolean; userId: string; db: ReturnType<typeof tenantDb>; prompt?: string; turnId?: string; offerId?: string }): ApplyDeps;
+}
+
+/** What a script's plan is built and applied with, for whoever `c` is: every
+ *  request it makes is theirs, and carries `c.marks`. */
+export async function scriptPlanDeps(c: Ctx, orgId: string, kinds: KindRec[], said = ""): Promise<ScriptPlanDeps> {
+  const real = chatWorkspaceApi(c);
+  // One read of the registry for the plan, never the chat's own memory of it:
+  // an outside connection is listed fewer actions than the person is.
+  const registry = await real
+    .request("GET", "/registered-actions?include_internal=1")
+    .then((r) => (r.status < 400 ? ((r.body.items as RegisteredAction[] | undefined) ?? []) : []))
+    .catch(() => [] as RegisteredAction[]);
+  const actionOf = (id: string) => registry.find((a) => a.id === id) ?? null;
+  // A record an earlier line makes answers as if it were there, so a later
+  // line can say its name.
+  const made = new Map<number, Record<string, unknown>>();
+  const wsApi: WorkspaceApi = {
+    ...real,
+    request: async (method, path, body, opts) => {
+      const line = method === "GET" ? /^\/entities\/[^/]+\/plan(?:%3A|:)(\d+)$/i.exec(path) : null;
+      if (!line) return real.request(method, path, body, opts);
+      const fields = made.get(Number(line[1]));
+      if (!fields) return { status: 404, body: {} };
+      return { status: 200, body: { id: `plan:${line[1]}`, title: String(fields.title ?? fields.name ?? "the new record"), fields } };
+    },
+  };
+  const stateNow = async (kind: string, id: string): Promise<string | null> => {
+    if (kind === INBOX_ITEM) {
+      const r = await real.request("GET", `/modules/core-scan/inbox/${encodeURIComponent(id)}`);
+      if (r.status >= 400) return null;
+      const row = r.body as { updated_at?: unknown };
+      return stateHash(typeof row.updated_at === "string" ? row.updated_at : row);
+    }
+    const now = await stateOf(real, orgId, kind, id);
+    return now ? stateHash(now) : null;
+  };
+  const build: BuildDeps = {
+    tools: WRITE_NAMES,
+    async propose(call, waits) {
+      const a = call.args ?? {};
+      if (call.name === "invoke_action") {
+        const typed = String(a.action_id ?? "");
+        const internal = internalActionRefusal(typed, registry);
+        if (internal) return { error: internal };
+        const id = resolveActionId(typed, registry.map((x) => x.id));
+        const known = id ? actionOf(id) : null;
+        if (!id || !known) return { error: `there is no action called "${typed}" that can be run from here` };
+        a.action_id = id;
+        const fixed = reconcileActionArgs(known.args_schema, a.args);
+        if (fixed) a.args = fixed.args;
+        const wrong = missingActionArgs(id, known.args_schema, a.args) ?? undeclaredActionArgs(id, known.args_schema, a.args);
+        if (wrong) return { error: wrong };
+      }
+      if (call.name === "update_record") {
+        // A value said by role is a field of this kind, as the tool itself
+        // reads it: named here, so the line shows it and Apply writes it.
+        const byRole = fieldsByRole(String(a.kind ?? ""), kinds, (a.roles as Record<string, unknown> | undefined) ?? {});
+        if (byRole.refused.length) return { error: byRole.refused.map((r) => `${r.name}: ${r.reason}`).join("; ") };
+        a.fields = { ...byRole.fields, ...((a.fields as Record<string, unknown> | undefined) ?? {}) };
+        delete a.roles;
+        if (!Object.keys(a.fields as object).length) return { error: "it names no field to change" };
+      }
+      const off = outsideChoices(call, kinds);
+      if (off) return { error: off };
+      const out = await proposalOf(c, wsApi, kinds, call, said, waits);
+      const line = Number(call.id.replace("line-", ""));
+      if (!("error" in out) && call.name === "create_record") made.set(line, (a.fields as Record<string, unknown> | undefined) ?? {});
+      if (!("error" in out) && call.name === "add_thing") made.set(line, { name: a.name });
+      return out;
+    },
+    action: async (id) => actionOf(id),
+    async tryAction(p) {
+      const r = await real.request("POST", "/actions/invoke", {
+        actionId: p.action_id,
+        ...(p.entity_kind ? { entityKind: p.entity_kind } : {}),
+        ...(p.entity_id ? { entityId: p.entity_id } : {}),
+        ...(p.args ? { args: p.args } : {}),
+        dry_run: true,
+      });
+      return r.status < 400 ? null : apiErrorMessage(r, "it would be refused");
+    },
+    stateOf: stateNow,
+  };
+  return {
+    build,
+    actionOf,
+    apply: (o) => ({
+      start: async (line) => !o.offerId || await startPlanLine(o.db, o.userId, o.offerId, line),
+      finish: async (line, result) => { if (o.offerId) await finishPlanLine(o.db, o.userId, o.offerId, line, result); },
+      progress: async (lines) => { if (o.offerId) await savePlanProgress(o.db, o.userId, o.offerId, lines); },
+      async checkAction(p) {
+        if (actionOf(String(p.action_id))?.has_plan && !p.plan) return "Ask for a fresh preview of what this action would change.";
+        if (!p.plan) return null;
+        const fresh = await actionPlan(c, String(p.action_id), (p.args as Record<string, unknown>) ?? {}, p.entity_kind && p.entity_id ? { kind: String(p.entity_kind), id: String(p.entity_id) } : null);
+        return fresh && "plan" in fresh && stateHash(fresh.plan) === stateHash(p.plan) ? null : "What this action would change has changed. Ask for a fresh plan.";
+      },
+      stateOf: stateNow,
+      async valuesNow(kind, id, names) {
+        const r = await real.request("GET", `/entities/${encodeURIComponent(kind)}/${encodeURIComponent(id)}`);
+        const fields = r.status < 400 ? (r.body as { fields?: Record<string, unknown> }).fields : undefined;
+        return fields ? Object.fromEntries(names.map((n) => [n, fields[n] ?? null])) : null;
+      },
+      async run(proposal, opened, line) {
+        const step = ExecStep.safeParse(proposal);
+        if (!step.success || (step.data.kind === "build" || step.data.kind === "undo_plan")) return { ok: false, message: "That line could not be read back." };
+        const data = step.data;
+        return platform().tenants.withDb(orgId, (db) => performWrite(chatWorkspaceApi(c, data.kind === "update" ? opened : undefined), db as ReturnType<typeof tenantDb>, o.userId, writeOfStep(data), {
+          auto: o.auto,
+          ...(o.offerId && line ? { planKey: { offer_id: o.offerId, line } } : {}),
+          orgId,
+          ...(o.prompt ? { prompt: o.prompt } : {}),
+          ...(o.turnId ? { turnId: o.turnId } : {}),
+        }));
+      },
+    }),
+  };
+}
+
+/** A script's lines as a plan, each batch in its list's own order. */
+export async function planOfCalls(calls: readonly PlannedCall[], door: ScriptPlan["door"], deps: ScriptPlanDeps, kinds: KindRec[]): Promise<ScriptPlan> {
+  const placed = new Map<number, Record<string, unknown>>();
+  for (const first of new Set(calls.map((x) => x.batch).filter((x): x is number => x !== undefined))) {
+    const rows = calls.filter((x) => x.batch === first);
+    withBatchPositions(String(rows[0]!.args.kind ?? ""), kinds, rows.map((x) => (x.args.fields as Record<string, unknown> | undefined) ?? {})).forEach((fields, i) => placed.set(rows[i]!.line, fields));
+  }
+  return buildScriptPlan(
+    calls.map((x) => (placed.has(x.line) ? { ...x, args: { ...x.args, fields: placed.get(x.line) } } : x)),
+    door,
+    deps.build,
+  );
+}
+
+/** A done line as a write's own outcome, for the card with its Undo. */
+function asOutcome(l: LineOutcome): WriteOutcome {
+  return {
+    ok: true,
+    message: l.said,
+    ...(l.ledger_id ? { ledger_id: l.ledger_id } : {}),
+    ...(l.parts?.length ? { parts: l.parts } : {}),
+    undoable: l.undoable === true,
+    ...(l.entity ? { entity: l.entity } : {}),
+    ...(l.touched ? { touched: l.touched } : {}),
+    ...(l.destination ? { destination: l.destination } : {}),
+  };
+}
 
 // One request's changes as one card (one-plan.ts): its steps, run in order.
 const ExecProposal = z.union([
@@ -2622,6 +2900,8 @@ const ExecBody = z.object({
   // request. Optional, and only ever used as a label on the ledger row.
   prompt: z.string().max(2000).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   proposal: ExecProposal.optional(),
+  /** Lines of a script's plan the person took out before agreeing. */
+  leave_out: z.array(z.number().int().min(1)).max(PLAN_LINES_MAX).optional(),
 });
 
 // AI-REACH: exempt — the person's Confirm on a proposal; an assistant that
@@ -2638,6 +2918,41 @@ chatRouter.post(
     const odb = tenantDb(req);
     const offerId = parsed.data.offer_id;
     let p = parsed.data.proposal;
+    // A script's plan runs only as it was kept, line by line.
+    if (!offerId && isScriptPlan((req.body as { proposal?: unknown }).proposal)) {
+      res.status(400).json({ error: { code: "bad_body", message: "A plan runs from the copy kept here. Reload the page and try again." } });
+      return;
+    }
+    const [kept] = offerId ? await readOffers(odb, me, [offerId]) : [];
+    if (offerId && kept && isScriptPlan(kept.proposal)) {
+      const plan = kept.proposal;
+      const claimed = plan.door === "chat" ? await claimPlan(odb, me, offerId) : null;
+      if (!claimed) {
+        const [was] = await readOffers(odb, me, [offerId]);
+        const message = plan.door !== "chat" ? "That plan belongs to the assistant that made it, which applies it itself." : planRefusedSentence(was?.status ?? "cancelled");
+        res.status(409).json({ ok: false, message, offer: was ?? null, error: { code: "offer_answered", message } });
+        return;
+      }
+      try {
+        const orgId = tenantContext(req).org.id;
+        const kinds = await fetchKinds(chatWorkspaceApi(c)).catch(() => [] as KindRec[]);
+        const deps = await scriptPlanDeps({ ...c, marks: planHeaders() }, orgId, kinds);
+        const ran = await applyScriptPlan(plan, new Set(parsed.data.leave_out ?? []), deps.apply({ auto: false, userId: me, db: odb, offerId, ...(parsed.data.prompt ? { prompt: parsed.data.prompt } : {}) }));
+        // Why a line stopped is read by the person who agreed to it.
+        const lines = ran.map((l) => (l.state === "not-done" && l.said ? { ...l, said: forAPerson(l.said, kinds) } : l));
+        const ok = lines.some((l) => l.state === "done" || l.state === "waiting");
+        const applied = lines
+          .filter((l) => l.state === "done")
+          .flatMap((l) => appliedSummaries([{ call: { id: `line-${l.line}`, name: plan.steps.find((x) => x.line === l.line)?.tool ?? "", args: {} }, result: asOutcome(l) }]));
+        const out = { ok, message: outcomeHeadline(lines), lines, ...(applied.length ? { applied } : {}) };
+        await answerOffer(odb, me, offerId, ok ? "confirmed" : "failed", out).catch(() => undefined);
+        sendWriteOutcome(res, out);
+      } catch (err) {
+        await failPlan(odb, me, offerId).catch(() => undefined);
+        throw err;
+      }
+      return;
+    }
     if (offerId) {
       // The offer kept when it was made is what runs. Claimed first, so a
       // second press (another tab, a double click) finds it answered.
@@ -2674,56 +2989,10 @@ chatRouter.post(
     // → the AI change ledger (before-image captured, undo available). One
     // path, confirmed or auto — the ONLY way chat writes happen.
     const runOne = async (step: ExecStepT): Promise<WriteOutcome & { status?: number }> => {
-      if (step.kind === "create" || step.kind === "update" || step.kind === "delete") {
-        if (step.kind === "update" && !step.opened) return { ok: false, message: "That change was offered before its current values were kept. Ask again to review the record before confirming." };
-        return performWrite(
-          chatWorkspaceApi(c, step.kind === "update" ? step.opened : undefined),
-          tenantDb(req),
-          me,
-          {
-            tool: step.kind,
-            entity_kind: step.entity_kind,
-            ...(step.kind !== "create" ? { entity_id: step.entity_id } : {}),
-            ...(step.kind !== "delete" ? { fields: step.fields } : {}),
-          },
-          { auto: false, orgId: tenantContext(req).org.id, ...prompt },
-        );
-      }
-      if (step.kind === "file") {
-        return performWrite(
-          chatWorkspaceApi(c),
-          tenantDb(req),
-          me,
-          { tool: "create", via: "file_inbox", entity_kind: "", args: { ids: step.ids, list: step.list } },
-          { auto: false, orgId: tenantContext(req).org.id, ...prompt },
-        );
-      }
-      if (step.kind === "change_scan") {
-        return performWrite(
-          chatWorkspaceApi(c),
-          tenantDb(req),
-          me,
-          { tool: "update", via: "change_scan", entity_kind: "", args: step.args },
-          { auto: false, orgId: tenantContext(req).org.id, ...prompt },
-        );
-      }
-      if (step.kind === "put_back") {
-        return performWrite(
-          chatWorkspaceApi(c),
-          tenantDb(req),
-          me,
-          { tool: "update", via: "put_back_scan", entity_kind: "", args: { id: step.id, ...(step.revision ? { revision: step.revision } : {}) } },
-          { auto: false, orgId: tenantContext(req).org.id, ...prompt },
-        );
-      }
-      if (step.kind === "add") {
-        return performWrite(
-          chatWorkspaceApi(c),
-          tenantDb(req),
-          me,
-          { tool: "create", via: "add_thing", entity_kind: "", args: step.args },
-          { auto: false, orgId: tenantContext(req).org.id, ...prompt },
-        );
+      if (step.kind === "undo_plan") {
+        const r = await callApi(c, "POST", `/modules/core-ai/plans/${step.id}/undo`, {});
+        const results = (r.body.results ?? []) as Array<{ message: string }>;
+        return { ok: r.status < 400 && r.body.ok === true, message: results.map((x) => x.message).join(" ") || apiErrorMessage(r, "Nothing was put back.") };
       }
       if (step.kind === "build") {
         // Apply the validated design-workspace draft (install re-validates +
@@ -2740,14 +3009,12 @@ chatRouter.post(
             (created > 0 ? `, plus ${created} starter record${created === 1 ? "" : "s"} created.` : "."),
         };
       }
-      // action — ledgered too (recorded, not undoable).
-      return performWrite(
-        chatWorkspaceApi(c),
-        tenantDb(req),
-        me,
-        { tool: "action", entity_kind: step.entity_kind ?? "", entity_id: step.entity_id, action_id: step.action_id, args: step.args },
-        { auto: false, ...prompt },
-      );
+      if (step.kind === "update" && !step.opened) return { ok: false, message: "That change was offered before its current values were kept. Ask again to review the record before confirming." };
+      return performWrite(chatWorkspaceApi(c, step.kind === "update" ? step.opened : undefined), tenantDb(req), me, writeOfStep(step), {
+        auto: false,
+        orgId: tenantContext(req).org.id,
+        ...prompt,
+      });
     };
     try {
       if (p.kind === "plan") {

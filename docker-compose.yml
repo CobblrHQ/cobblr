@@ -72,6 +72,11 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-only-do-not-use-in-prod-must-be-overridden}
       SESSION_TTL_DAYS: ${SESSION_TTL_DAYS:-30}
       TENANT_CREDS_ENCRYPTION_KEY: ${TENANT_CREDS_ENCRYPTION_KEY:-dev-only-32-byte-key-replace-me!!}
+      # Keys that were replaced and still open something (docs/operations/PRODUCTION_DEPLOY.md, "Key rotation").
+      TENANT_CREDS_PREVIOUS_KEYS: ${TENANT_CREDS_PREVIOUS_KEYS:-}
+      # FIPS mode (docs/operations/FIPS.md). Off unless set to true.
+      COBBLR_FIPS_PREPARE: ${COBBLR_FIPS_PREPARE:-}
+      COBBLR_FIPS_MODE: ${COBBLR_FIPS_MODE:-}
       # Web Push (#5267): unset, the server makes and keeps its own key pair.
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY_FILE: ${VAPID_PRIVATE_KEY_FILE:-}
@@ -93,6 +98,7 @@ services:
       GOOGLE_OAUTH_AUTH_URL: ${GOOGLE_OAUTH_AUTH_URL:-}
       GOOGLE_OAUTH_TOKEN_URL: ${GOOGLE_OAUTH_TOKEN_URL:-}
       BACKUP_OAUTH_BROKER_URL: ${BACKUP_OAUTH_BROKER_URL:-}
+      EGRESS_ALLOW_LOCAL: ${EGRESS_ALLOW_LOCAL:-}
       BACKUP_BROKER_SHARED_SECRET: ${BACKUP_BROKER_SHARED_SECRET:-}
       # CORS allowlist for the web origin in production. Empty in
       # dev = reflect-any-origin (preserves local-host UX).
@@ -269,6 +275,10 @@ services:
       COBBLR_SHARED_DB_PEER: ${COBBLR_SHARED_DB_PEER:-}
       # Bound the activity log on a public host; unset keeps every row.
       ACTIVITY_LOG_RETENTION_DAYS: ${ACTIVITY_LOG_RETENTION_DAYS:-}
+      INBOUND_EMAIL_BODY_RETENTION_DAYS: ${INBOUND_EMAIL_BODY_RETENTION_DAYS:-}
+      INBOUND_EMAIL_RETENTION_DAYS: ${INBOUND_EMAIL_RETENTION_DAYS:-}
+      QUEUE_DONE_RETENTION_DAYS: ${QUEUE_DONE_RETENTION_DAYS:-}
+      QUEUE_FAILED_RETENTION_DAYS: ${QUEUE_FAILED_RETENTION_DAYS:-}
       COBBLR_DISABLE_EXPERIMENTAL_MODULES: ${COBBLR_DISABLE_EXPERIMENTAL_MODULES:-}
       COBBLR_DISABLE_MODULES: ${COBBLR_DISABLE_MODULES:-}
       # A new workspace's database copied from one kept migrated (api/src/db/workspace-template.ts); off unless true.

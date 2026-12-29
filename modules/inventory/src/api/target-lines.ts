@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // A consumer's LINE drawing on a consumable: one requirement of a pattern
 // (its Main Color, its Contrast A) served by its own balls.
 //
@@ -317,16 +318,19 @@ export async function releaseLine(orgId: string, ref: LineRef): Promise<{ releas
   const db = await tenant(orgId);
   const held = await lineAllocations(db, ref, ["reserved"]);
   const kept: { part_id: string; left: number }[] = [];
+  await db.transaction().execute(async trx => {
   for (const a of held) {
     const empty = a.unit_of != null && Number(a.part_qty) <= 0;
-    await db
+    await trx
       .updateTable("inventory_allocations")
       .set(empty ? { status: "consumed", consumed_at: new Date() } : { status: "released", released_at: new Date() })
       .where("id", "=", a.id)
       .execute();
     if (a.unit_of && !empty) kept.push({ part_id: a.part_id, left: Number(a.part_qty) });
   }
-  if (held.length) platform().events.emit("inventory.stock.changed", { orgId, partId: held[0]!.unit_of ?? held[0]!.part_id, delta: 0 });
+  if (held.length) await keepEvent(trx, `inventory:${held[0]!.unit_of ?? held[0]!.part_id}`, "inventory.stock.changed", { orgId, partId: held[0]!.unit_of ?? held[0]!.part_id, delta: 0 });
+  });
+  await deliverKeptEvents(orgId, db, held.map(row => `inventory:${row.unit_of ?? row.part_id}`));
   return { released: held.length, kept };
 }
 

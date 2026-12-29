@@ -226,6 +226,10 @@ async function pullOnce(db: Kysely<ProjectsDB>, orgId: string, designId: string,
     }
   }
 
+  await platform().activity.explain({ orgId, ref: { module: "projects", entityType: "project", entityId: designId },
+    said: attached ? "A photo from the attached pattern was added." : "No pattern photo was added.",
+    because: { rule: attached ? "The pattern contained a photograph above the quality threshold and the design had no photo." : hero ? "A photo was already present, so the automatic read left it alone." : "No extracted image met the photograph quality threshold.",
+      leftAlone: !attached, subject: `pattern-photo:${fileId}`, about: ["image_path"] } });
   return record(db, designId, fileId, {
     images,
     scored,
@@ -310,6 +314,7 @@ export async function usePatternPhoto(
  *  renders a PDF page and resizes it, so it schedules itself: the bus runs
  *  subscribers inline and the attach that raised the event is answered first. */
 export function registerPatternPhotoSubscriber(): void {
+  // SAYS-WHY: The selected or withheld photograph is explained on the design; native file writes retain their existing history, and candidate thumbnails only support the choice.
   platform().events.on("core-files.attachment.created", "projects.pattern-photo.auto-pull", async (raw: unknown) => {
     const p = raw as {
       orgId?: string;

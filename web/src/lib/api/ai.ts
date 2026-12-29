@@ -1,6 +1,7 @@
 import { errorSentence } from "@cobblr/platform-web";
 import type { BasicPrior } from "@cobblr/platform-contract/basics-limits";
 import { randomId } from "@cobblr/platform-contract/random-id";
+import type { LineOutcome, ScriptPlan } from "@cobblr/platform-contract/script-plan";
 import type { ConnectionVerification } from "@cobblr/platform-contract/connection-verification";
 import type { AiConnectionTest, AiDefaultJobId, AiReportedModels } from "@cobblr/platform-contract";
 import type { ProposalValue } from "../proposal-values";
@@ -428,7 +429,7 @@ export interface AiChatOfferState {
   summary: string;
   proposal: AiChatProposal;
   status: "open" | "confirming" | "confirmed" | "failed" | "cancelled" | "replaced";
-  outcome: { ok?: boolean; message?: string } | null;
+  outcome: { ok?: boolean; message?: string; lines?: LineOutcome[] } | null;
 }
 
 export interface AiChatResponse {
@@ -495,6 +496,7 @@ export interface AiChatResponse {
 }
 
 export type AiChatProposal =
+  | { kind: "undo_plan"; id: string }
   | { kind: "create"; entity_kind: string; fields: Record<string, unknown>; values?: ProposalValue[] }
   | { kind: "update"; entity_kind: string; entity_id: string; fields: Record<string, unknown>; entity_label?: string; values?: ProposalValue[] }
   | { kind: "delete"; entity_kind: string; entity_id: string; entity_label?: string }
@@ -521,15 +523,22 @@ export type AiChatProposal =
    *  run, each worded after the ones before it, and one Confirm (#4574). */
   | {
       kind: "plan";
+      from?: undefined;
       title: string;
       steps: Array<{ summary: string; proposal: Exclude<AiChatProposal, { kind: "plan" }>; undoable?: boolean | null }>;
-    };
+    }
+  /** What a script asked to change: its lines run on their own terms and can
+   *  be left out one by one (#10145). */
+  | ScriptPlan;
 
 /** A message to Cobb, and a Confirm on what it offered, ask for something now:
  *  never kept offline to be sent by a later page (ASKS_NOW_HEADER, #4115). */
 const NOW = { [ASKS_NOW_HEADER]: "1" };
 
 export const aiApi = {
+  scriptPlans: (slug: string) => request<{ items: Array<{ id: string; summary: string; status: string; expires_at: string }> }>("GET", `/orgs/${slug}/modules/core-ai/plans`),
+  scriptPlan: (slug: string, id: string) => request<{ id: string; summary: string; status: string; proposal: ScriptPlan; outcome: { lines?: LineOutcome[] } | null }>("GET", `/orgs/${slug}/modules/core-ai/plans/${id}`),
+  answerScriptPlan: (slug: string, id: string, undo: boolean, leaveOut: number[]) => request<{ ok: boolean; text?: string; results?: Array<{ line: number; summary: string; ok: boolean; message: string }> }>("POST", `/orgs/${slug}/modules/core-ai/plans/${id}/${undo ? "undo" : "apply"}`, { leave_out: leaveOut }),
 
   /** The person's own default AI per job: each job's steps, their AI
    *  connections with the models each can do each job with, and the
@@ -833,7 +842,7 @@ export const aiApi = {
       { Accept: "application/json" },
     ),
   /** `prompt`: what was asked, the ledger row's label for this write. */
-  aiChatExecute: (slug: string, proposal: AiChatProposal, prompt?: string, offerId?: string) =>
+  aiChatExecute: (slug: string, proposal: AiChatProposal, prompt?: string, offerId?: string, leaveOut?: readonly number[]) =>
     request<{
       ok: boolean;
       message: string;
@@ -843,8 +852,12 @@ export const aiApi = {
       undoable?: boolean;
       /** A plan's steps that ran, each a done card with its own undo. */
       applied?: Array<{ summary: string; ledger_id?: string; undoable?: boolean; entity?: { kind: string; id?: string; label?: string }; touched?: Array<{ kind: string; id: string; label: string }>; destination?: { kind: string; label: string } }>;
+      /** A script's plan: what became of each line. */
+      lines?: LineOutcome[];
     }>("POST", `/orgs/${slug}/modules/core-ai/chat/execute`, {
-      proposal,
+      // A script's plan runs from the copy the server keeps, and only that.
+      ...(proposal.kind === "plan" && proposal.from === "script" ? {} : { proposal }),
+      ...(leaveOut?.length ? { leave_out: leaveOut } : {}),
       ...(offerId ? { offer_id: offerId } : {}),
       ...(prompt ? { prompt: prompt.slice(0, 2000) } : {}),
     }, NOW),

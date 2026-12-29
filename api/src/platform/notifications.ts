@@ -1,3 +1,6 @@
+import { storeNotice, type NoticePart, type NoticeOrigin } from "./notice-claims.js";
+import { holdLateNotice } from "./late-notices.js";
+import type { NoticeObservation } from "@cobblr/platform-contract/notifications";
 // Notification dispatcher. Modules call dispatch(); this writes the
 // notification row, looks up the user's enabled channels for the
 // event type, fans out, and updates delivered_via on success.
@@ -9,6 +12,8 @@ import { defaultFor, workspaceDefaults } from "./notification-defaults.js";
 import { isCapped, notePaused, takeSendSlot } from "./channel-send-cap.js";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
+import { currentBecause, currentChainId, startedChainId } from "../lib/request-context.js";
+import { explain } from "./explain.js";
 import { orgMemberIds } from "./memberships.js";
 import { inAudience } from "./notification-audience.js";
 import { isMember } from "@cobblr/platform-contract/membership";
@@ -37,6 +42,7 @@ import { canDeliverDiscordDm, discordConnectionState } from "./discord-connectio
 import type { DeliveryOutcomes } from "@cobblr/platform-contract/delivery-outcome";
 import { type AttentionDeclaration, type NotificationDestination } from "@cobblr/platform-contract";
 import { deliverInboxChannels, saveInboxNotice } from "./notification-inbox.js";
+import { heldInside, hiddenFrom, hiddenForUser } from "./record-access.js";
 import { linkForAskingNotice } from "./asking-notice-link.js";
 import { defaultEnabled, tierOf, type PrefChannel } from "./notification-catalog.js";
 import { storedPictureId } from "./notification-picture.js";
@@ -85,7 +91,10 @@ function meetsThreshold(
 }
 
 export type DispatchParams = NotificationDestination & AttentionDeclaration & {
+  observation?: NoticeObservation;
   idempotencyKey?: string;
+  lateParts?: NoticePart[];
+  origins?: NoticeOrigin[];
   retryIncomplete?: boolean;
   orgId: string;
   userId: string;
@@ -119,9 +128,30 @@ export interface DispatchResult {
   deliveredVia: NotificationChannel[];
 }
 
+async function noteNotificationDecision(p: DispatchParams, rule: string, leftAlone: boolean): Promise<void> {
+  const refs = p.module && p.entityType && p.entityId
+    ? [{ module: p.module, entityType: p.entityType, entityId: p.entityId }]
+    : (p.subjects ?? []).map((subject) => {
+      const [module, entityType] = subject.kind.split(":");
+      return { module: module!, entityType: entityType!, entityId: subject.id };
+    });
+  const unique = new Map(refs.map((ref) => [`${ref.module}:${ref.entityType}:${ref.entityId}`, ref]));
+  for (const ref of unique.values()) {
+    await explain({ orgId: p.orgId, ref, said: leftAlone ? "A message was held back." : "A message was prepared.",
+      because: { rule: currentBecause()?.rule ?? rule, ledTo: [rule], leftAlone, subject: `notice:${p.eventType}` } });
+  }
+}
+
+/** Asked for on purpose and not sent again: that is part of why nothing arrived. */
+async function noteRepeat(p: DispatchParams): Promise<void> {
+  if (!startedChainId() || !p.module || !p.entityType || !p.entityId) return;
+  await explain({ orgId: p.orgId, ref: { module: p.module, entityType: p.entityType, entityId: p.entityId }, said: "A message was not sent again.", because: { rule: "The same message had been sent before.", leftAlone: true, subject: `again:${p.eventType}` } })
+    .catch((err) => console.error("[notify] noting a repeat failed:", (err as Error).message));
+}
+
 export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   if (p.retryIncomplete && !p.idempotencyKey) throw new Error("Retryable delivery needs an idempotency key");
-  const priority: NotificationPriority = p.priority ?? "normal";
+  const priority: NotificationPriority = p.observation?.urgency === "safety" ? "urgent" : p.priority ?? "normal";
 
   // 0. A dispatch() notification is WORKSPACE-scoped (it is filed under a
   //    specific org and carries that workspace's content). It must reach only
@@ -147,6 +177,16 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     them fan out over the member list and a tenth would too; the one door
   //     every workspace notification passes through is this one.
   if (!(await inAudience(p.orgId, p.eventType, p.userId))) {
+    await noteNotificationDecision(p, "This notification kind goes only to the workspace's chosen audience.", true);
+    return { notificationId: "", deliveredVia: [] };
+  }
+
+  // 0c. And never about a record this person may not open.
+  const inherited = (p.subjects ?? []).map((subject) => subject.id);
+  // A summary of late updates is about every record its parts are about.
+  const gathered = (p.lateParts ?? []).flatMap((part) => part.about ?? []);
+  const sourceIds = [...new Set([...(p.entityId ? [p.entityId] : []), ...inherited, ...gathered])];
+  if (sourceIds.length && (await hiddenFrom(p.orgId, p.userId, sourceIds)).size > 0) {
     return { notificationId: "", deliveredVia: [] };
   }
 
@@ -155,6 +195,10 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     // to say about, and saying it anyway is how the same fact arrives twice.
     throw new Error(`a scheduled notification (${p.eventType}) names no subject`);
   }
+  if (p.observation?.kind === "late" && p.observation.urgency === "ordinary") {
+    return { notificationId: await holdLateNotice("workspace", p), deliveredVia: [] };
+  }
+
   // A notice with buttons asks a question, and a tap on it opens the place
   // that answers it, never the dashboard (#9995, asking-notice-link.ts).
   const questionLink = linkForAskingNotice(p);
@@ -283,6 +327,14 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     effective.splice(0, effective.length, ...applyKindChoice(effective, kindChoice, can));
   }
 
+  // A record that stays in the workspace is told of only inside it: the bell,
+  // and a push that says no more than that there is something to look at.
+  if (sourceIds.length && effective.length && (await heldInside(p.orgId, sourceIds)).size > 0) {
+    const inside = effective.filter((e) => e.channel === "in_app" || e.channel === "browser_push");
+    effective.splice(0, effective.length, ...(inside.length ? inside : [{ channel: "in_app" as const, config: null }]));
+    p = { ...p, private: true };
+  }
+
   // A row is inbox delivery, so a binding rejected by enablement or priority
   // must also suppress storage when no other channel needs the row.
   const inAppMuted = winningByChannel.has("in_app") && !effective.some((e) => e.channel === "in_app");
@@ -298,21 +350,23 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     return trx.insertInto("notifications")
     .values({
       id: notificationId,
-      dedupe_key: p.idempotencyKey ?? null,
-      org_id: p.orgId,
-      user_id: p.userId,
-      event_type: p.eventType,
-      module_name: p.module ?? null,
-      entity_type: p.entityType ?? null,
-      entity_id: p.entityId ?? null,
-      message: p.message,
-      link_url: p.link_url ?? null,
+      dedupe_key: notice.idempotencyKey ?? null,
+      ...(notice.origins?.length ? { origins: JSON.stringify(notice.origins) } : {}),
+      org_id: notice.orgId,
+      user_id: notice.userId,
+      event_type: notice.eventType,
+      module_name: notice.module ?? null,
+      entity_type: notice.entityType ?? null,
+      entity_id: notice.entityId ?? null,
+      access_subjects: sourceIds,
+      message: notice.message,
+      link_url: notice.link_url ?? null,
       priority,
       // Stored for the same reason as `actions` below: the bell reads the row,
       // and a card that only ever existed in flight left the app's own inbox
       // saying "something happened" while the Discord DM showed what.
       // jsonb-object-ok: one small document, written once at dispatch.
-      card: p.card ? (JSON.stringify(p.card) as never) : null,
+      card: notice.card ? (JSON.stringify(notice.card) as never) : null,
       // jsonb-object-ok: the stored file's id and its description, written once at dispatch.
       picture: picture ? (JSON.stringify(picture) as never) : null,
       // Stored, not merely rendered: a press comes back carrying an ID, and
@@ -322,17 +376,25 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
       // ARRAY (lint:jsonb-array-writes): node-pg renders a JS array as a
       // Postgres array literal, which jsonb rejects at runtime while
       // typechecking perfectly.
-      actions: (p.actions?.length ? JSON.stringify(p.actions) : null) as never,
+      actions: (notice.actions?.length ? JSON.stringify(notice.actions) : null) as never,
       // Muted in-app but still carried by another channel: the row stays (that
       // channel's buttons and held sends read it) but raises no unread dot.
       read_at: inAppMuted ? new Date() : null,
+      ...(currentChainId() ? { chain_id: currentChainId() } : {}),
     })
     .returning(["id", "delivered_via"])
     .executeTakeFirstOrThrow();
   });
-  if (!saved.row) return { notificationId: saved.toldIn ?? "", deliveredVia: [] };
+  if (!saved.row) {
+    if (saved.eventTold) await noteRepeat(p);
+    else await noteNotificationDecision(p, "These subjects have already been included in today's message, so they were not sent again.", true);
+    return { notificationId: saved.toldIn ?? "", deliveredVia: [] };
+  }
   const inserted = saved.row;
-  if (!saved.fresh && !p.retryIncomplete) return { notificationId: inserted.id, deliveredVia: [] };
+  if (!saved.fresh && !p.retryIncomplete) {
+    await noteRepeat(p);
+    return { notificationId: inserted.id, deliveredVia: [] };
+  }
   if (saved.replay) p = { ...p, message: saved.replay.message, card: saved.replay.card ?? undefined, actions: saved.replay.actions ?? undefined };
   const completed = new Set(inserted.delivered_via);
   if (saved.fresh) {
@@ -350,6 +412,12 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   //     The notification row is already written (step 1), unconditionally, so
   //     the bell and the history never change shape because of a window. Only
   //     the push channels defer.
+  // What became of each channel, for the person who asks. A retry adds to what the earlier try wrote.
+  const outcomes: Record<string, string> = saved.fresh ? {} : { ...(await meta.selectFrom("notifications").select("outcomes").where("id", "=", inserted.id).executeTakeFirst())?.outcomes };
+  const keepOutcomes = async (): Promise<void> => {
+    // jsonb-object-ok: outcomes so far survive a restart before the next pass.
+    await meta.updateTable("notifications").set({ outcomes: JSON.stringify(outcomes) }).where("id", "=", inserted.id).execute();
+  };
   /** Channels still owed after this try; `retryIncomplete` asks for them again. */
   const owed = new Set<NotificationChannel>();
   const fanOut = async (chosen: typeof effective): Promise<void> => {
@@ -384,6 +452,7 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
         });
         await trx.updateTable("notifications").set({ delivered_via: [...completed, channel as NotificationChannel] }).where("id", "=", inserted.id).execute();
       });
+      outcomes[channel] = "waiting";
       completed.add(channel as NotificationChannel);
     } catch (err) {
       // A bucket that cannot be written must not swallow the notification: fall
@@ -422,9 +491,11 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
         });
         await trx.updateTable("notifications").set({ delivered_via: [...completed, e.channel] }).where("id", "=", inserted.id).execute();
       });
+      outcomes[e.channel] = "waiting";
       completed.add(e.channel);
       if (slot.firstOver) await notePaused({ orgId: p.orgId, userId: p.userId, channel: e.channel, slot });
     } catch (err) {
+      outcomes[e.channel] ??= "refused";
       console.error(`[notify] holding over-cap ${e.channel} failed:`, err);
       owed.add(e.channel);
     }
@@ -455,7 +526,11 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
     });
   });
 
-  for (const r of results) (r.ok ? completed : owed).add(r.name);
+  for (const r of results) {
+    (r.ok ? completed : owed).add(r.name);
+    outcomes[r.name] = r.ok ? "accepted" : "refused";
+  }
+  await keepOutcomes();
   };
 
   // What goes to somebody as a Discord message goes to their registered phone too, and no more, unless they
@@ -480,8 +555,13 @@ export async function dispatch(p: DispatchParams): Promise<DispatchResult> {
   await fanOut(phoneFirst ? effective.filter((e) => e.channel !== "discord_dm" && (e.channel !== "browser_push" || !told())) : effective);
   if (phoneFirst && !told()) await fanOut(effective.filter((e) => e.channel === "discord_dm"));
   if (phoneFirst && told()) { owed.delete("browser_push"); owed.delete("discord_dm"); }
+  if (phoneFirst && completed.has("browser_push") && !completed.has("discord_dm")) {
+    outcomes.discord_dm = "on-phone";
+    await keepOutcomes();
+  }
   if (p.retryIncomplete && owed.size > 0) throw new Error("Notification delivery remains pending");
   const deliveredVia = [...completed];
+  await noteNotificationDecision(p, effective.length ? "The saved delivery choices were applied; each recipient can read their own channel outcomes." : "No delivery channel was enabled for this notification.", !effective.length);
   return { notificationId: inserted.id, deliveredVia };
 }
 
@@ -577,6 +657,10 @@ export async function resolveAccountPrefs(
 }
 
 export interface NotifyAccountParams {
+  idempotencyKey?: string;
+  lateParts?: NoticePart[];
+  origins?: NoticeOrigin[];
+  observation?: NoticeObservation;
   userId: string;
   /** Only these channels, still each as the person set it. An AI-share offer
    *  is in the bell as an approval card with Approve and Deny (#6911); its
@@ -675,6 +759,10 @@ async function accountSendSlot(
 export async function notifyAccount(
   args: NotifyAccountParams,
 ): Promise<{ notificationId: string | null; deliveredVia: PrefChannel[]; outcomes: DeliveryOutcomes }> {
+  if (args.observation?.kind === "late" && args.observation.urgency === "ordinary") {
+    return { notificationId: await holdLateNotice("account", args), deliveredVia: [], outcomes: {} };
+  }
+  if (args.observation?.urgency === "safety") args = { ...args, priority: "urgent" };
   const resolved = await resolveAccountPrefs(args.userId, args.notificationType);
   const prefs = args.only
     ? (Object.fromEntries(Object.entries(resolved).map(([k, v]) => [k, v && args.only!.includes(k as PrefChannel)])) as typeof resolved)
@@ -686,30 +774,35 @@ export async function notifyAccount(
   let notificationId: string | null = null;
 
   // in_app — the row's existence IS the delivery (the bell reads the table).
-  if (prefs.in_app) {
-    const inserted = await meta
+  if (prefs.in_app || args.idempotencyKey || args.lateParts?.length) {
+    const stored = await storeNotice(args.representativeOrgId, args.userId, args, (db, notice) => db
       .insertInto("notifications")
       .values({
-        org_id: args.representativeOrgId,
-        user_id: args.userId,
-        event_type: args.notificationType,
-        module_name: args.module ?? null,
+        org_id: notice.representativeOrgId,
+        user_id: notice.userId,
+        event_type: notice.notificationType,
+        dedupe_key: notice.idempotencyKey ?? null,
+        ...(notice.origins?.length ? { origins: JSON.stringify(notice.origins) } : {}),
+        module_name: notice.module ?? null,
+        ...(currentChainId() ? { chain_id: currentChainId() } : {}),
         entity_type: null,
         entity_id: null,
-        message: args.message,
-        link_url: args.link_url ?? null,
-        priority: args.priority ?? "normal",
-        delivered_via: ["in_app"],
+        message: notice.message,
+        link_url: notice.link_url ?? null,
+        priority: notice.priority ?? "normal",
+        delivered_via: prefs.in_app ? ["in_app"] : [],
+        read_at: prefs.in_app ? null : new Date(),
         // jsonb-object-ok: one small document, written once, as dispatch does.
-        card: args.card ? (JSON.stringify(args.card) as never) : null,
-      })
-      .returning("id")
-      .executeTakeFirstOrThrow();
+        card: notice.card ? (JSON.stringify(notice.card) as never) : null,
+      }).onConflict((oc) => oc.columns(["org_id", "user_id", "dedupe_key"]).doNothing()).returning("id").executeTakeFirst());
+    args = stored.notice;
+    const inserted = stored.inserted;
+    if (!inserted) return { notificationId: stored.existingId ?? null, deliveredVia: [], outcomes: {} };
     sometimesPrune(args.userId);
     announceNotificationChange(args.userId, { kind: "new", id: inserted.id });
     notificationId = inserted.id;
-    deliveredVia.push("in_app");
-    outcomes.in_app = "sent";
+    if (prefs.in_app) deliveredVia.push("in_app");
+    outcomes.in_app = prefs.in_app ? "sent" : "opted-out";
   } else {
     outcomes.in_app = "opted-out";
   }
@@ -869,6 +962,8 @@ export interface NotificationListItem {
   /** When the thing the buttons decide has been decided: how, and when. Its
    *  buttons are gone (notification-subjects.ts). */
   settled: Settled | null;
+  /** What set it off: "Why?" opens that chain (#10067). */
+  chain_id: string | null;
 }
 
 export async function listForUser(
@@ -892,9 +987,11 @@ export async function listForUser(
       "actions",
       "read_at",
       "created_at",
+      "chain_id",
       "org_id",
       "entity_type",
       "entity_id",
+      "access_subjects",
     ])
     .where("user_id", "=", userId)
     .where("org_id", "=", orgId)
@@ -911,7 +1008,10 @@ export async function listForUser(
   if (c?.id && /^[0-9a-f-]{36}$/i.test(c.id)) {
     q = q.where(sql<boolean>`(date_trunc('milliseconds', created_at), id) < (${c.at}, ${c.id}::uuid)`);
   }
-  return (await settleForDisplay(await q.execute())).map(({ org_id: _o, entity_type: _t, entity_id: _i, ...rest }) => rest);
+  const projected = q.select(sql<boolean>`(select record_access_on from orgs where orgs.id = notifications.org_id)`.as("record_access_on"));
+  const rows = await readVisibleNoticePage(userId, limit, () => projected.execute(), (last) => projected
+    .where(sql<boolean>`(date_trunc('milliseconds', created_at), id) < (${last.created_at}, ${last.id}::uuid)`).execute());
+  return (await settleForDisplay(rows)).map(({ org_id: _o, entity_type: _t, entity_id: _i, ...rest }) => rest);
 }
 
 export async function markRead(notificationId: string, userId: string): Promise<void> {
@@ -940,11 +1040,13 @@ export async function unreadCount(userId: string, orgId: string): Promise<number
   const row = await meta
     .selectFrom("notifications")
     .select(({ fn }) => fn.countAll<string>().as("c"))
+    .select(sql<NoticeRef[]>`coalesce(jsonb_agg(jsonb_build_object('id', id, 'org_id', org_id, 'entity_id', entity_id, 'access_subjects', access_subjects))
+      filter (where exists (select 1 from orgs where orgs.id = notifications.org_id and orgs.record_access_on)), '[]'::jsonb)`.as("protected_refs"))
     .where("user_id", "=", userId)
     .where("org_id", "=", orgId)
     .where("read_at", "is", null)
     .executeTakeFirstOrThrow();
-  return Number(row.c);
+  return visibleNoticeCount(userId, Number(row.c), row.protected_refs ?? []);
 }
 
 // ─────── Cross-workspace variants for /me/notifications ─────────────
@@ -982,11 +1084,13 @@ export async function listForUserAcrossOrgs(
       "n.actions as actions",
       "n.read_at as read_at",
       "n.created_at as created_at",
+      "n.chain_id as chain_id",
       "n.org_id as org_id",
       "o.name as org_name",
       "o.slug as org_slug",
       "n.entity_type as entity_type",
       "n.entity_id as entity_id",
+      "n.access_subjects as access_subjects",
     ])
     .where("n.user_id", "=", userId)
     // The same order and cursor as one workspace's list (listForUser): on the
@@ -1001,7 +1105,10 @@ export async function listForUserAcrossOrgs(
   if (c?.id && /^[0-9a-f-]{36}$/i.test(c.id)) {
     q = q.where(sql<boolean>`(date_trunc('milliseconds', n.created_at), n.id) < (${c.at}, ${c.id}::uuid)`);
   }
-  return (await settleForDisplay(await q.execute())).map(({ entity_type: _t, entity_id: _i, ...rest }) => rest);
+  const projected = q.select("o.record_access_on");
+  const rows = await readVisibleNoticePage(userId, limit, () => projected.execute(), (last) => projected
+    .where(sql<boolean>`(date_trunc('milliseconds', n.created_at), n.id) < (${last.created_at}, ${last.id}::uuid)`).execute());
+  return (await settleForDisplay(rows)).map(({ entity_type: _t, entity_id: _i, ...rest }) => rest);
 }
 
 export async function unreadCountAcrossOrgs(userId: string): Promise<number> {
@@ -1011,10 +1118,12 @@ export async function unreadCountAcrossOrgs(userId: string): Promise<number> {
       j.onRef("m.org_id", "=", "n.org_id").on("m.user_id", "=", userId),
     )
     .select(({ fn }) => fn.countAll<string>().as("c"))
+    .select(sql<NoticeRef[]>`coalesce(jsonb_agg(jsonb_build_object('id', n.id, 'org_id', n.org_id, 'entity_id', n.entity_id, 'access_subjects', n.access_subjects))
+      filter (where exists (select 1 from orgs where orgs.id = n.org_id and orgs.record_access_on)), '[]'::jsonb)`.as("protected_refs"))
     .where("n.user_id", "=", userId)
     .where("n.read_at", "is", null)
     .executeTakeFirstOrThrow();
-  return Number(row.c);
+  return visibleNoticeCount(userId, Number(row.c), row.protected_refs ?? []);
 }
 
 /** Back to unread: "I read it and I still have to do it". */
@@ -1063,8 +1172,8 @@ export async function pruneRead(userId: string): Promise<number> {
 
 function sometimesPrune(userId: string): void {
   if (Math.random() >= 0.05) return;
-  // Claims are only read for today; a week is long past any day a producer names.
-  void sql`delete from notification_subject_claims where claimed_at < now() - interval '7 days'`
+  // Calendar claims are read for a day, an event's own key for as long as anything may still retry it.
+  void sql`delete from notification_subject_claims where claimed_at < now() - case when day = 'event' then interval '90 days' else interval '7 days' end`
     .execute(meta)
     .catch((err) => console.error("[notifications] claim prune failed:", (err as Error).message));
   void pruneRead(userId).catch((err) => console.error("[notifications] retention prune failed:", (err as Error).message));
@@ -1144,4 +1253,31 @@ export async function notifyPlatformAdmins(p: {
     }
   }
   return delivered;
+}
+
+interface NoticeRef { id: string; org_id: string; entity_id: string | null; access_subjects?: string[] }
+
+async function visibleNotices<T extends NoticeRef & { record_access_on?: boolean }>(userId: string, rows: T[]): Promise<Array<Omit<T, "record_access_on" | "access_subjects">>> {
+  const hidden = new Map<string, ReadonlySet<string>>();
+  for (const row of rows) if (row.record_access_on && !hidden.has(row.org_id)) hidden.set(row.org_id, await hiddenForUser(row.org_id, userId, rows.filter((ref) => ref.org_id === row.org_id).flatMap((ref) => [ref.id, ...(ref.entity_id ? [ref.entity_id] : []), ...(ref.access_subjects ?? [])])));
+  return rows.filter((row) => !hidden.get(row.org_id)?.has(row.id) && !(row.entity_id && hidden.get(row.org_id)?.has(row.entity_id)) && !(row.access_subjects ?? []).some((id) => hidden.get(row.org_id)?.has(id)))
+    .map(({ record_access_on: _on, access_subjects: _subjects, ...row }) => row);
+}
+
+async function visibleNoticeCount(userId: string, total: number, refs: NoticeRef[]): Promise<number> {
+  const visible = await visibleNotices(userId, refs.map((ref) => ({ ...ref, record_access_on: true })));
+  return total - refs.length + visible.length;
+}
+
+async function readVisibleNoticePage<T extends NoticeRef & { record_access_on?: boolean; created_at: Date | string }>(
+  userId: string, limit: number, first: () => Promise<T[]>, after: (last: T) => Promise<T[]>,
+): Promise<Array<Omit<T, "record_access_on" | "access_subjects">>> {
+  const visible: Array<Omit<T, "record_access_on" | "access_subjects">> = [];
+  let rows = await first();
+  while (rows.length) {
+    visible.push(...await visibleNotices(userId, rows));
+    if (visible.length >= limit || rows.length < limit) break;
+    rows = await after(rows[rows.length - 1]!);
+  }
+  return visible.slice(0, limit);
 }

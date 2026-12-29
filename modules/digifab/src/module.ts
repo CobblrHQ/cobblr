@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.66.1",
+  version: "0.67.2",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -56,8 +56,11 @@ export default defineModule({
       (await import("./core/utilisation.js")).registerUtilisation();
       (await import("./core/alarms.js")).registerAlarmEscalation();
       for (const family of (await import("./families/index.js")).FAMILIES) await family.onBoot?.();
+      // What a printer's history also shows: its prints and its bed (printer-story.ts).
+      (await import("./printer-story.js")).registerPrinterStory();
       const { registerPollWorker } = await import("./poll-worker.js");
       registerPollWorker();
+      (await import("./pending-job-notices.js")).registerPendingJobNotices();
     (await import("./large-format/supplies.js")).registerSupplyPolling();
       const { registerLaserRunPoolsHeal } = await import("./heal-laser-run-pools.js");
       registerLaserRunPoolsHeal();
@@ -76,6 +79,7 @@ export default defineModule({
       // A good build output is stamped credited only on builds' word, and asked again until it is.
       const { registerOutputCredit } = await import("./output-credit.js");
       registerOutputCredit();
+      (await import("./outcome-follow-ups.js")).registerOutcomeFollowUps();
       // Background warmer for the printer file cache — a self-perpetuating queue
       // loop that keeps each printer's file list + thumbnails warm in the DB, so
       // the UI reads warm data and the machine is never hit on a modal open.
@@ -432,6 +436,7 @@ export default defineModule({
         effect: "physical",
         argsSchema: {
           job_id: { label: "Job", type: "text" },
+          despite_problem: { label: "Start it knowing the machine has an open problem (who did is kept on the problem)", type: "boolean" },
         },
       },
       {
@@ -491,6 +496,49 @@ export default defineModule({
           job: { label: "Which job (its file name or id)", type: "text", required: true },
           priority: { label: "Priority, 0 to 100 (higher goes first)", type: "number", oneOf: "change" },
           max_attempts: { label: "How many tries, 1 to 10", type: "number", oneOf: "change" },
+        },
+      },
+      { // ACTION-TEMPLATE: job-filament-sources.ts shares validation for ordinary and pool choices.
+        group: "make",
+        // UI-SCREEN: /digifab, a queued job's filament sources beside Send
+        id: "digifab:set-material-sources",
+        changes: "records",
+        // ADMIN-ONLY: the page gates source changes with digifab:operate, since they control a machine.
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        label: "Choose a print's filament sources",
+        description: "Read a Bambu job's file filaments and known loaded trays, or save a source for each file filament before it starts. Leave filament_sources out to read. Entries are {filament: zero-based file index, source: external} or {filament, source: ams, unit: zero-based AMS, tray: 0 to 3}. Never guess a tray. acknowledge_material explicitly accepts known empty or different material after checking it. This saves choices only; the existing Start approval is still required.",
+        scope: "workspace",
+        invokeHandler: "digifab.set-material-sources",
+        userInvokable: true,
+        examples: ["use AMS 1 tray 3 for the bracket's first filament", "what is loaded for this queued print?"],
+        argsSchema: {
+          job: { label: "Job file name or id", type: "text", required: true },
+          filament_sources: { label: "One source per file filament, in file order", type: "json" },
+          acknowledge_material: { label: "I checked the known empty or different material and accept it", type: "boolean" },
+          acknowledged_contents: { label: "The review's acknowledgement value, required when accepting its material warnings; read again after changing sources", type: "text" },
+        },
+      },
+      { // ACTION-TEMPLATE: job-filament-sources.ts shares validation for ordinary and pool choices.
+        group: "make",
+        // UI-SCREEN: /digifab, a pool job's filament sources
+        id: "digifab:set-pool-material-sources",
+        changes: "records",
+        // ADMIN-ONLY: the page gates source changes with digifab:operate, since they control a machine.
+        runBy: "admin",
+        grantedAs: "digifab:operate",
+        effect: "physical",
+        label: "Choose sources for a print in an automatic pool",
+        description: "Change the filament sources of a pool job. A pool job can start as soon as the sources fit, so this action always asks a person first. Pass one source per used file filament, with zero-based filament, unit and tray indices. Saving sources on an ordinary queued job uses digifab:set-material-sources instead.",
+        scope: "workspace",
+        invokeHandler: "digifab.set-pool-material-sources",
+        userInvokable: true,
+        examples: ["use AMS 1 tray 3 for this pool print"],
+        argsSchema: {
+          job: { label: "Job file name or id", type: "text", required: true },
+          filament_sources: { label: "One source per used file filament, in file order", type: "json", required: true },
+          acknowledge_material: { label: "I checked the loaded material and accept its warnings", type: "boolean" },
+          acknowledged_contents: { label: "The review's acknowledgement value when accepting material warnings", type: "text" },
         },
       },
       {
@@ -984,8 +1032,10 @@ export default defineModule({
         argsSchema: {
           connection: { label: "The Bambu connection (its name)", type: "text" },
           device: { label: "The printer (its name or serial number)", type: "text", required: true },
+          filament_sources: { label: "Each file filament: {filament, source: external} or {filament, source: ams, unit, tray}, zero-based; card contents cannot be checked from the cloud", type: "json" },
           file: { label: "The file on the card (a .3mf name)", type: "text", required: true },
           bed_clear: { label: "The bed is clear (required when the printer has just finished or failed a print, unless a bed-clear verdict is recorded)", type: "boolean" },
+          despite_problem: { label: "Start it knowing the machine has an open problem (who did is kept on the problem)", type: "boolean" },
         },
       },
       { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
@@ -1164,5 +1214,5 @@ export default defineModule({
     ],
   },
 
-  subscribes: ["services.job.done", "services.job.failed", "builds.output.credited"],
+  subscribes: ["services.job.done", "services.job.failed", "builds.output.credited", "digifab.job.outcome"],
 });

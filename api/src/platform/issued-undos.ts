@@ -123,6 +123,7 @@ export async function returnIssuedUndo(id: string): Promise<void> {
 }
 
 export function registerIssuedUndosSweep(): void {
+  // SAYS-WHY: Expires spent Undo grants, not record changes.
   platform().sweeps.register({
     name: "platform.issued-undos",
     everyMs: 6 * 60 * 60 * 1000,

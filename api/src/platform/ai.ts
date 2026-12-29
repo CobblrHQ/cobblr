@@ -1,3 +1,4 @@
+import { keptFromAssistants, recordsNamedIn } from "./record-access.js";
 import { withGenerationCheck, withListedModel } from "@cobblr/platform-contract/ai-verify";
 import { withOwnKeysOnly } from "@cobblr/platform-contract/ai-keys";
 import { connectionDoubt } from "@cobblr/platform-contract/connection-verification";
@@ -645,11 +646,16 @@ export function mayAskAnotherProvider(err: unknown, req: { provider_id?: string;
   return !!reason && (REASONS_ANOTHER_PROVIDER_MAY_ANSWER as readonly string[]).includes(reason);
 }
 
+/** A call about a record whose audience or label keeps it inside. */
+type InvokeRequest = Parameters<PlatformAi["invoke"]>[0] & { keepLocal?: true };
+
 /** The single entry point. It asks the provider this workspace chose for the
  *  job; when that one fails for a provider-side reason, it asks the next one
  *  the workspace lists for the job, in the workspace's order, up to three.
  *  The answer says who answered and who was asked first (#3819). */
-export const invoke: PlatformAi["invoke"] = async (req) => {
+export const invoke: PlatformAi["invoke"] = async (asked) => {
+  const kept = await keptFromAssistants(asked.orgId, recordsNamedIn(asked));
+  let req: InvokeRequest = kept.size ? { ...asked, provider_id: undefined, credential_id: undefined, keepLocal: true } : asked;
   if (AI_JOB_PRIVACY[req.capability] === "personal") req = { ...req, privacy: "personal", provider_id: undefined };
   if (req.privacy !== "personal" && typeof req.input.image_b64 === "string") {
     const classified = await readPersonalDocument({ bytes: Buffer.from(req.input.image_b64, "base64"), mime: String(req.input.image_media_type || "image/jpeg") });
@@ -673,7 +679,10 @@ export const invoke: PlatformAi["invoke"] = async (req) => {
     mayAskAnother: (err) => mayAskAnotherProvider(err, req),
     isCandidateFailure: (err) => refusalCodeOf(err) === "provider_error",
     finish: (err, asked) => withAttempts(err, [...asked]),
-  }));
+  })).catch((err: unknown) => {
+    if (req.keepLocal && refusalCodeOf(err) === "no_provider") throw aiRefusal("no_provider", "This record was left out of outside AI because its access settings keep it inside the workspace.");
+    throw err;
+  });
   const answered_after = tried.length ? tried.map(({ rowId: _rowId, requested: _requested, ...a }) => a) : undefined;
   if (answered_after) {
     console.warn(
@@ -692,12 +701,12 @@ export const invoke: PlatformAi["invoke"] = async (req) => {
 /** A call that found nothing to serve this person, when the AI routed here is
  *  someone else's own: refused as that (not_shared), the reason the
  *  availability check gives too, so a scan's row and the banner agree (#8855). */
-async function askInOrderSaying<T>(req: { orgId: string; userId?: string | null; privacy?: string }, ask: () => Promise<T>): Promise<T> {
+async function askInOrderSaying<T>(req: { orgId: string; userId?: string | null; privacy?: string; keepLocal?: true }, ask: () => Promise<T>): Promise<T> {
   try {
     return await ask();
   } catch (err) {
     const code = refusalCodeOf(err);
-    if (req.privacy === "personal" || (code !== "no_provider" && code !== "not_entitled")) throw err;
+    if (req.keepLocal || req.privacy === "personal" || (code !== "no_provider" && code !== "not_entitled")) throw err;
     const kept = await aiKeptByItsOwner(req.orgId, req.userId ?? null).catch(() => null);
     if (!kept) throw err;
     throw aiRefusal("not_shared", `no provider available: the AI here is ${kept.ownerName}'s own connection, which answers only their calls`);
@@ -758,12 +767,12 @@ function withinDeadline<T>(work: Promise<T>, deadline: AiCallDeadline, providerI
  *  and `aiChainFor` walks it to list the whole order, so the order a person
  *  is shown is the order the router uses, by construction (#3842). */
 async function nextCandidate(
-  req: Pick<Parameters<PlatformAi["invoke"]>[0], "orgId" | "userId" | "capability" | "provider_id" | "model" | "credential_id" | "costPolicy" | "privacy">,
+  req: Pick<InvokeRequest, "orgId" | "userId" | "capability" | "provider_id" | "model" | "credential_id" | "costPolicy" | "privacy" | "keepLocal">,
   tried: readonly TriedProvider[],
 ): Promise<{ row: ProviderRow; model: string; picked: boolean; personalCredentials?: Record<string, unknown>; personal: ResolvedPersonalProvider | null; fromYourDefaults?: true; fromWorkspace?: true }> {
   const triedPersonal = new Set(tried.filter((t) => t.rowId.startsWith("personal:")).map((t) => t.rowId.slice("personal:".length)));
   const triedWorkspace = new Set(tried.filter((t) => !t.rowId.startsWith("personal:")).map((t) => t.provider_id));
-  const personalDocument = req.privacy === "personal" || AI_JOB_PRIVACY[req.capability] === "personal";
+  const personalDocument = req.privacy === "personal" || AI_JOB_PRIVACY[req.capability] === "personal" || !!req.keepLocal;
   if (personalDocument) {
     for (const [id, provider] of providers) if (provider.locality !== "local") triedWorkspace.add(id);
     if (req.provider_id && triedWorkspace.has(req.provider_id)) throw aiRefusal("no_provider", "Personal documents can only be read by a local model.");
@@ -778,7 +787,7 @@ async function nextCandidate(
   // A workspace whose owner consented to one cloud connection reading its
   // personal documents (#5621) asks exactly that one first; when it cannot
   // answer, the read stays on this machine. No other cloud is ever asked.
-  if (personalDocument && !req.provider_id && !req.credential_id) {
+  if (personalDocument && !req.keepLocal && !req.provider_id && !req.credential_id) {
     const reader = await personalDocumentsReader(req.orgId);
     const consented = reader ? await consentedReaderCandidate(req, reader, tried) : null;
     if (consented) return consented;
@@ -1145,13 +1154,17 @@ export async function aiChainFor(
 }
 
 const invokeRaw = async (
-  req: Parameters<PlatformAi["invoke"]>[0],
+  req: InvokeRequest,
   tried: readonly TriedProvider[] = [],
   current: { rowId?: string; providerId?: string; model?: string; requested?: string; label?: string } = {},
 ): Promise<Omit<Awaited<ReturnType<PlatformAi["invoke"]>>, "text">> => {
   const next = await nextCandidate(req, tried);
   const { row, picked } = next;
-  const personalCredentials = next.personalCredentials;
+  const personalCredentials = next.personalCredentials ?? (req.keepLocal && row.credentials_enc
+    ? await integrationsImpl.decryptCredentials(req.orgId, row.credentials_enc) : undefined);
+  if (req.keepLocal && !aiAnswersHere(providers.get(row.provider_id)!, personalCredentials)) {
+    throw aiRefusal("no_provider", "This record's access settings require AI inside the workspace.");
+  }
   // A provider that lists its models has its "latest" resolved here, before
   // the cache key, the entitlement check and the log see the model: every
   // one of them names the model the call actually sends (#5417).

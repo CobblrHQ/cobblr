@@ -15,7 +15,7 @@
 // removing a line left the flag behind. A cancelled order is left, as nothing it holds is owed either way.
 
 import { canBeAName } from "@cobblr/platform-contract/readable-text";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely } from "kysely";
 import type { SalesDB } from "./db.js";
@@ -54,7 +54,8 @@ async function settlePaidOrder(db: Kysely<SalesDB>, orgId: string, orderId: stri
     if (!(money.owed > 0) || money.impossible_lines > 0) return false;
     const recorded = await db.selectFrom("sales_payments").select("id").where("order_id", "=", orderId).executeTakeFirst();
     if (recorded) {
-      await db.updateTable("sales_orders").set({ paid: false } as never).where("id", "=", orderId).execute();
+      const repairWrite1 = await db.updateTable("sales_orders").set({ paid: false } as never).where("id", "=", orderId).execute();
+    await explainRepair(orgId, "sales:order", orderId, "The saved sales record contained an invalid name or payment state; repaired that older record.", null, { paid: false } as never, repairWrite1);
       return true;
     }
     await platform().activity.transaction(orgId, db, async (trx, log) => {
@@ -70,13 +71,15 @@ export async function healSaleRecords(db: Kysely<SalesDB>, orgId: string, since:
   for (const row of await db.selectFrom("sales_customers").select(["id", "name", "email", "phone"]).where("created_at", "<", since).execute()) {
     const patch = repairedCustomer(row);
     if (!patch) continue;
-    await db.updateTable("sales_customers").set(patch).where("id", "=", row.id).execute();
+    const repairWrite2 = await db.updateTable("sales_customers").set(patch).where("id", "=", row.id).execute();
+    await explainRepair(orgId, "sales:customer", row.id, "The saved sales record contained an invalid name or payment state; repaired that older record.", row, patch, repairWrite2);
     healed++;
   }
   for (const row of await db.selectFrom("sales_orders").select(["id", "customer_name"]).where("customer_name", "is not", null).where("created_at", "<", since).execute()) {
     const name = repairedCustomerName(row.customer_name);
     if (name === row.customer_name) continue;
-    await db.updateTable("sales_orders").set({ customer_name: name } as never).where("id", "=", row.id).execute();
+    const repairWrite3 = await db.updateTable("sales_orders").set({ customer_name: name } as never).where("id", "=", row.id).execute();
+    await explainRepair(orgId, "sales:order", row.id, "The saved sales record contained an invalid name or payment state; repaired that older record.", row, { customer_name: name } as never, repairWrite3);
     healed++;
   }
   const paid = await db.selectFrom("sales_orders").select(["id", "status", "paid", "metadata"]).where("paid", "=", true).where("created_at", "<", since).execute();

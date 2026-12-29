@@ -23,17 +23,20 @@ export async function creditPendingOutput(db: Kysely<DigifabDB>, orgId: string, 
   const good = Number(job?.outcome_good_qty ?? 0);
   if (!job?.linked_build_id || !job.build_consumed_at || job.build_reversed_at || !job.build_output_deferred || job.build_output_at || !(good > 0)) return false;
   // Awaited: whoever gave the verdict re-reads stock the moment it answers.
+  // event-loss-ok: The persisted pending-output stamp re-emits until builds confirms the idempotent credit; a lost attempt is retried.
   await platform().events.emit("digifab.job.build_output", { orgId, jobId, buildId: job.linked_build_id, qty: good });
   return true;
 }
 
 export function registerOutputCredit(): void {
+  // SAYS-WHY: The build credit action records the idempotent stock move through stock-write.ts; build_output_at only acknowledges that existing receipt.
   platform().events.on("builds.output.credited", "digifab", async (payload: unknown) => {
     const { orgId, jobId } = (payload ?? {}) as { orgId?: string; jobId?: string };
     if (!orgId || !jobId) return;
     const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
     await db.updateTable("digifab_jobs").set({ build_output_at: new Date(), updated_at: new Date() }).where("id", "=", jobId).where("build_output_at", "is", null).execute();
   });
+  // SAYS-WHY: The build credit action records the idempotent stock move through stock-write.ts; build_output_at only acknowledges that existing receipt.
   platform().sweeps.register(narrowSweep({
     name: "digifab.output-credit", module: "digifab", everyMs: 10 * 60_000, firstAfterMs: 60_000,
     visit: async ({ orgId, db }) => {

@@ -3,6 +3,11 @@ import { requireAuth } from "../../auth/middleware.js";
 import { requireRole } from "../../auth/capability.js";
 import { withTenant } from "../../middleware/tenant.js";
 import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { uploadedFile, UPLOAD_CEILING_BYTES } from "@cobblr/platform-contract/upload";
+import { uploadMiddleware } from "../../platform/uploads.js";
+import { answerOnce } from "../../platform/request-replays.js";
+import type { OwnerSettingInput } from "../../platform/person-setting-steps.js";
+import { ownSettingsApi } from "../../platform/own-settings-api.js";
 import { OWNER_MAY_ALLOW, OWNER_WORDS_SWITCHES } from "@cobblr/platform-contract/assistant-start";
 import { declineStartRequest, startStartRequest, waitingStartRequests } from "../../platform/assistant-start-requests.js";
 import { answerSetStartSwitch, connectionsWithSwitch } from "../../platform/assistant-start.js";
@@ -108,13 +113,34 @@ assistantConnectionsRouter.post("/:slug/assistant-approvals/answer", requireAuth
 
 for (const [verb, answer] of [["approve", approveSettingRequest], ["decline", declineSettingRequest]] as const) {
   // AI-REACH: exempt: the owner's own answer to a setting an assistant asked for. An assistant that could approve would unlock itself, so this answers only a person's own signed-in session (requireAPerson) and no tool reaches it (assistant-setting-requests.ts).
-  assistantConnectionsRouter.post(`/:slug/assistant-setting-requests/:id/${verb}`, requireAuth, withTenant, async (req, res, next) => {
+  assistantConnectionsRouter.post(`/:slug/assistant-setting-requests/:id/${verb}`, requireAuth, withTenant, uploadMiddleware({ maxBytes: UPLOAD_CEILING_BYTES, noun: "backup" }), async (req, res, next) => {
     try {
       // ROLE: any member, for a request left for them, in their own session
       if (!(await requireAPerson(req, res))) return;
-      const done = await answer(String(req.params.id), req.tenant!.org.id, req.session!.id);
+      res.setHeader("Cache-Control", "no-store");
+      answerOnce();
+      const credentials: Record<string, Record<string, unknown>> = {};
+      if (req.body?.owner_credentials !== undefined) {
+        let given: unknown = req.body.owner_credentials;
+        if (typeof given === "string") {
+          try { given = JSON.parse(given); } catch { return void res.status(400).json({ error: { code: "invalid_input", message: "Enter credentials as a JSON object for each step." } }); }
+        }
+        if (!given || typeof given !== "object" || Array.isArray(given) || Object.entries(given).some(([key, value]) => !/^\d$/.test(key) || !value || typeof value !== "object" || Array.isArray(value))) return void res.status(400).json({ error: { code: "invalid_input", message: "Enter credentials as a JSON object for each step." } });
+        Object.assign(credentials, given);
+      }
+      const ownerInput: OwnerSettingInput = {
+        credentials,
+        archive: uploadedFile(req) ?? undefined,
+        call: ownSettingsApi(req),
+      };
+      const proof = typeof req.body?.current_password === "string" ? { password: req.body.current_password.slice(0, 200) } : {};
+      const done = verb === "approve"
+        ? await approveSettingRequest(String(req.params.id), req.tenant!.org.id, req.session!.id, undefined, proof, ownerInput)
+        : await answer(String(req.params.id), req.tenant!.org.id, req.session!.id);
       if (!done.ok && isProofCode(done.code)) return void res.status(403).json({ error: { code: done.code, message: done.message } });
-      res.status(done.ok ? 200 : 409).json(done.ok ? { ok: true, message: done.message } : { error: { code: "not_changed", message: done.message } });
+      if (!done.ok && done.code === "owner_input_needed") return void res.status(400).json({ error: { code: done.code, message: done.message } });
+      if (!done.ok && done.owner_results === undefined) return void res.status(409).json({ error: { code: "not_changed", message: done.message } });
+      res.json({ ok: done.ok, message: done.message, ...(done.owner_results?.length ? { owner_results: done.owner_results } : {}) });
     } catch (err) {
       next(err);
     }

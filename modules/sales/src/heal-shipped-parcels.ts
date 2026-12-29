@@ -10,7 +10,7 @@
 // that way after the update, as if it had not gone out. The parcel carries what was taken out, with the order's own carrier,
 // tracking number and ship date.
 
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { Kysely } from "kysely";
 import type { SalesDB } from "./db.js";
 import { withOrderLock } from "./order-lock.js";
@@ -43,11 +43,15 @@ export async function healShippedParcels(db: Kysely<SalesDB>, orgId: string, sin
     .where(({ not, exists, selectFrom }) => not(exists(selectFrom("sales_order_parcels").select("sales_order_parcels.id").whereRef("sales_order_parcels.order_id", "=", "sales_orders.id"))))
     .execute();
   let healed = 0;
-  for (const o of orders) if (await parcelOf(db, orgId, o.id)) healed++;
+  for (const o of orders) if (await parcelOf(db, orgId, o.id)) {
+    await explainRepair(orgId, "sales:order", o.id, "This order shipped before parcels were recorded; its shipped lines now belong to the recorded parcel.", null, { parcel_recorded: true });
+    healed++;
+  }
   return healed;
 }
 
 export function registerShippedParcelsHeal(): void {
+  // SAYS-WHY: A missing parcel is created through parcelOf and then explainRepair records that actual repair on its order.
   registerHealPass({
     name: "sales.shipped-order-parcels",
     since: "2026-11-17T06:00:00Z",

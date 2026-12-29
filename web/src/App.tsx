@@ -16,6 +16,7 @@ import { OPEN_RECORD_ROUTE } from "@cobblr/platform-contract/instance-detail";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { lazyShellHost } from "./lib/lazyShellHost";
 const VaultPage = lazy(() => import("./pages/VaultPage").then((m) => ({ default: m.VaultPage })));
+const ScriptPlanPage = lazy(() => import("./pages/ScriptPlanPage").then((m) => ({ default: m.ScriptPlanPage })));
 const AssistantChangePage = lazy(() => import("./pages/AssistantChangePage").then((m) => ({ default: m.AssistantChangePage })));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
 const LentOutPage = lazy(() => import("./pages/LentOutPage").then((m) => ({ default: m.LentOutPage })));
@@ -36,7 +37,9 @@ const KnowledgeUI = lazy(() => import("@cobblr/knowledge/ui").then((m) => ({ def
 const QualityUI = lazy(() => import("@cobblr/quality/ui").then((m) => ({ default: m.QualityUI })));
 const BuildsUI = lazy(() => import("@cobblr/builds/ui").then((m) => ({ default: m.BuildsUI })));
 const EstimatesUI = lazy(() => import("@cobblr/estimates/ui").then((m) => ({ default: m.EstimatesUI })));
+const CustomerMaterialUI = lazy(() => import("@cobblr/customer-material/ui").then((m) => ({ default: m.CustomerMaterialUI })));
 const SalesUI = lazy(() => import("@cobblr/sales/ui").then((m) => ({ default: m.SalesUI })));
+const AccountingUI = lazy(() => import("@cobblr/accounting/ui").then((m) => ({ default: m.AccountingUI })));
 const TrackingUI = lazy(() => import("@cobblr/tracking/ui").then((m) => ({ default: m.TrackingUI })));
 const WorkforceUI = lazy(() => import("@cobblr/workforce/ui").then((m) => ({ default: m.WorkforceUI })));
 // Side-effect import: registers the UNIVERSAL file renderers (svg, …).
@@ -193,6 +196,7 @@ const OAuthConsentPage = lazy(() => import("./pages/OAuthConsentPage").then((m) 
 const ApiRecipesPage = lazy(() => import("./pages/ApiRecipesPage").then((m) => ({ default: m.ApiRecipesPage })));
 const QueuePage = lazy(() => import("./pages/QueuePage").then((m) => ({ default: m.QueuePage })));
 const LinksPage = lazy(() => import("./pages/LinksPage").then((m) => ({ default: m.LinksPage })));
+const RecordAccessPage = lazy(() => import("./pages/RecordAccessPage").then((m) => ({ default: m.RecordAccessPage })));
 const SharingPage = lazy(() => import("./pages/SharingPage").then((m) => ({ default: m.SharingPage })));
 const SuggestionsPage = lazy(() => import("./pages/SuggestionsPage").then((m) => ({ default: m.SuggestionsPage })));
 const ViewAsPage = lazy(() => import("./pages/ViewAsPage").then((m) => ({ default: m.ViewAsPage })));
@@ -217,6 +221,7 @@ const CatalogMatchPage = lazy(() => import("./pages/CatalogMatchPage").then((m) 
 const RecordActionsPage = lazy(() => import("./pages/RecordActionsPage").then((m) => ({ default: m.RecordActionsPage })));
 const WaysOfWorkingPage = lazy(() => import("./pages/WaysOfWorkingPage").then((m) => ({ default: m.WaysOfWorkingPage })));
 const PresentationPage = lazy(() => import("./pages/PresentationPage").then((m) => ({ default: m.PresentationPage })));
+const CutoverPage = lazy(() => import("./pages/CutoverPage").then((m) => ({ default: m.CutoverPage })));
 const IntegrationsPage = lazy(() => import("./pages/IntegrationsPage").then((m) => ({ default: m.IntegrationsPage })));
 const AiPage = lazy(() => import("./pages/AiPage").then((m) => ({ default: m.AiPage })));
 // Generic renderer for hosted-only settings panels (billing/Slack live in the
@@ -894,11 +899,29 @@ function MemberOrgScopedRoutes() {
             }
           />
           <Route
+            path="/customer-material/*"
+            element={
+              <>
+                <CustomerMaterialUI orgSlug={activeSlug} getToken={getToken} />
+                <div className="max-w-4xl"><WorksWith module="customer-material" orgSlug={activeSlug} /></div>
+              </>
+            }
+          />
+          <Route
             path="/sales/*"
             element={
               <>
                 <SalesUI orgSlug={activeSlug} getToken={getToken} />
                 <div className="max-w-4xl"><WorksWith module="sales" orgSlug={activeSlug} /></div>
+              </>
+            }
+          />
+          <Route
+            path="/accounting/*"
+            element={
+              <>
+                <AccountingUI orgSlug={activeSlug} getToken={getToken} />
+                <div className="max-w-4xl"><WorksWith module="accounting" orgSlug={activeSlug} /></div>
               </>
             }
           />
@@ -1023,6 +1046,7 @@ function MemberOrgScopedRoutes() {
             <Route path="/configuration/presentation" element={<PresentationPage />} />
             <Route path="/configuration/ways-of-working" element={<WaysOfWorkingPage />} />
             <Route path="/configuration/integrations" element={<IntegrationsPage />} />
+            <Route path="/configuration/cutover" element={<CutoverPage />} />
             <Route path="/configuration/ai" element={<AiPage />} />
             <Route path="/configuration/connect-assistant" element={<ConnectAssistantPage />} />
             <Route path="/configuration/assistant" element={<AssistantSettingsPage />} />
@@ -1048,6 +1072,7 @@ function MemberOrgScopedRoutes() {
             <Route path="/configuration/api-recipes" element={<ApiRecipesPage />} />
             <Route path="/configuration/queue" element={<QueuePage />} />
             <Route path="/configuration/links" element={<LinksPage />} />
+            <Route path="/configuration/record-access" element={<RecordAccessPage />} />
             <Route path="/configuration/sharing" element={<SharingPage />} />
             <Route path="/suggestions" element={<SuggestionsPage />} />
             {/* Settings FAMILY pages that live outside /configuration/* render
@@ -1068,6 +1093,7 @@ function MemberOrgScopedRoutes() {
             <Route path="/fields" element={<FieldsAndFormsPage />} />
             <Route path="/activity" element={<ActivityPage />} />
             <Route path="/approvals" element={<ApprovalsPage />} />
+            <Route path="/approvals/plans/:id" element={<ScriptPlanPage />} />
             <Route path="/approvals/changes/:id" element={<AssistantChangePage />} />
             <Route path="/stocktakes/:id" element={<StocktakePage />} />
           </Route>

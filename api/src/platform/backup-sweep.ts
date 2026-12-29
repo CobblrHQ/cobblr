@@ -26,6 +26,7 @@ export async function claimDueDestinations(now: Date): Promise<string[]> {
     where id in (
       select id from backup_destinations
       where enabled and schedule <> 'off' and (next_run_at is null or next_run_at <= ${now})
+        and not exists (select 1 from orgs o where o.id = backup_destinations.org_id and o.dropping_at is not null)
       order by next_run_at nulls first
       limit ${MAX_PER_SWEEP}
       for update skip locked

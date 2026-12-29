@@ -121,6 +121,7 @@ export async function restoreSendFileSource(orgId: string, userId: string, input
 }
 
 export function registerSendFileSourceRecovery(): void {
+  // SAYS-WHY: restoreRows uses the native writer and logs the recovered source; transfer state only records that receipt.
   platform().sweeps.register({
     name: "platform.send-file-source-recovery", everyMs: 60_000,
     async candidates() {

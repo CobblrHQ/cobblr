@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // /attachments — polymorphic "this file is the X of that entity".
 //
 // One row per (file, entity, role). role is open-ended free text;
@@ -50,28 +51,32 @@ attachmentsRouter.post(
     }
 
     try {
-      const row = await db
-        .insertInto("core_files_attachments")
-        .values({
-          file_id: parsed.data.file_id,
-          source_module: parsed.data.source_module,
-          source_type: parsed.data.source_type,
-          source_id: parsed.data.source_id,
-          role: parsed.data.role ?? null,
-          sort_order: parsed.data.sort_order ?? 0,
-        })
-        .returningAll()
-        .executeTakeFirstOrThrow();
-      const insertedAt = performance.now();
-      await platform().events.emit("core-files.attachment.created", {
-        orgId: ctx.org.id,
-        attachmentId: row.id,
-        fileId: row.file_id,
-        source_module: row.source_module,
-        source_type: row.source_type,
-        source_id: row.source_id,
-        role: row.role,
+      const row = await db.transaction().execute(async trx => {
+        const row = await trx
+          .insertInto("core_files_attachments")
+          .values({
+            file_id: parsed.data.file_id,
+            source_module: parsed.data.source_module,
+            source_type: parsed.data.source_type,
+            source_id: parsed.data.source_id,
+            role: parsed.data.role ?? null,
+            sort_order: parsed.data.sort_order ?? 0,
+          })
+          .returningAll()
+          .executeTakeFirstOrThrow();
+        if (row) await keepEvent(trx, `core-files:${row.id}`, "core-files.attachment.created", {
+          orgId: ctx.org.id,
+          attachmentId: row.id,
+          fileId: row.file_id,
+          source_module: row.source_module,
+          source_type: row.source_type,
+          source_id: row.source_id,
+          role: row.role,
+        });
+        return row;
       });
+      const insertedAt = performance.now();
+      await deliverKeptEvents(ctx.org.id, db, [`core-files:${row.id}`]);
       const persistMs = Math.round(insertedAt - started), subscribersMs = Math.round(performance.now() - insertedAt);
       res.append("Server-Timing", `persist;dur=${persistMs}, subscribers;dur=${subscribersMs}`);
       console.info(`[files] attachment timing: ${JSON.stringify({ persist_ms: persistMs, subscribers_ms: subscribersMs, total_ms: Math.round(performance.now() - started) })}`);
@@ -189,6 +194,7 @@ attachmentsRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "attachment not found" } });
       return;
     }
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     await platform().events.emit("core-files.attachment.deleted", {
       orgId: ctx.org.id,
       attachmentId: row.id,

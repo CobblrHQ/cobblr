@@ -5,6 +5,7 @@ import type { DigifabDB } from "../../db.js";
 import { recoverPrintThis } from "./print-this.js";
 
 export function registerMakeRecovery(): void {
+  // SAYS-WHY: print-this.ts records recovered make steps and calls the same guarded start path; native record and service changes inherit this recovery rule.
   platform().sweeps.register(narrowSweep({
     name: "digifab.make-recovery", module: "digifab", everyMs: 60_000, firstAfterMs: 30_000,
     visit: async ({ orgId, db }) => recoverPrintThis(orgId, db as Kysely<DigifabDB>),

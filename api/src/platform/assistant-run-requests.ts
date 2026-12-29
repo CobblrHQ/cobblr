@@ -13,6 +13,7 @@
 import { createHash } from "node:crypto";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
+import { personSettingAction } from "@cobblr/platform-contract/person-settings";
 import { serviceMovesAMachine } from "@cobblr/platform-contract/service-consent";
 import { platform } from "@cobblr/platform-contract";
 import { signSession } from "../auth/jwt.js";
@@ -100,6 +101,7 @@ const callOf = (a: Args) => ({ actionId: a.action_id, args: a.action_args ?? {},
 export async function prepareRun(orgId: string, userId: string, given: Args, deps: RunDeps = realRunDeps): Promise<{ ok: true; args: Args; subject: string } | { ok: false; code: string; message: string }> {
   const refuse = (code: string, message: string) => ({ ok: false as const, code, message });
   const actionId = String(given.action_id ?? "");
+  if (personSettingAction(actionId)) return refuse("owner_card_needed", "Ask for this with platform:request-setting-change and steps. Its private input and one-time answer belong only to the owner.");
   const actionArgs = given.action_args && typeof given.action_args === "object" && !Array.isArray(given.action_args) ? (given.action_args as Args) : {};
   const kind = typeof given.entity_kind === "string" ? given.entity_kind : "";
   const id = typeof given.entity_id === "string" ? given.entity_id : "";
@@ -121,7 +123,7 @@ export async function prepareRun(orgId: string, userId: string, given: Args, dep
   };
 }
 
-export async function applyRun(orgId: string, userId: string, args: Args | null, deps: RunDeps = realRunDeps): Promise<{ ok: true; summary: string } | { ok: false; message: string }> {
+export async function applyRun(orgId: string, userId: string, args: Args | null, deps: RunDeps = realRunDeps, ownInvoke?: RunDeps["invoke"]): Promise<{ ok: true; summary: string } | { ok: false; message: string }> {
   const a = args ?? {};
   const never = await notAskable(String(a.action_id ?? ""), (a.action_args ?? null) as Args | null);
   if (never) return { ok: false, message: never };
@@ -129,7 +131,7 @@ export async function applyRun(orgId: string, userId: string, args: Args | null,
     const rec = await deps.record(orgId, userId, a.entity_kind, a.entity_id);
     if (!rec || hash(rec) !== a.seen) return { ok: false, message: `${a.on ? `“${String(a.on)}”` : "The record"} changed since this was asked, so nothing was done. The assistant can ask again with it as it is now.` };
   }
-  const ran = await deps.invoke(orgId, userId, callOf(a));
+  const ran = await (ownInvoke ?? deps.invoke)(orgId, userId, callOf(a));
   const no = failure(ran);
   if (no) return { ok: false, message: `Not done: ${no}` };
   const said = ran.body.result?.summary ?? ran.body.result?.message;

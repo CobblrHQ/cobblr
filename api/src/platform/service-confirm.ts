@@ -19,7 +19,7 @@ import { meta } from "../db/meta.js";
 import { raiseJobCard, settleJobCards } from "./service-cards.js";
 import { onServiceConfirmTrigger, registerServiceConfirmTrigger, serviceConfirmTriggers } from "@cobblr/platform-contract/service-consent";
 import { confirmHashOf, policyFor, ServiceRefused } from "./service-gate.js";
-import { emit, startQueuedJob } from "./services.js";
+import { emit, startQueuedJob, keepServiceEvents } from "./services.js";
 import { ORG_ROLES, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 
 /** The action a confirm card's button runs (platform-actions.ts). */
@@ -106,14 +106,18 @@ export async function confirmServiceJob(orgId: string, jobId: string, userId: st
     return;
   }
 
-  const moved = await db
+  const moved = await db.transaction().execute(async trx => {
+  const moved = await trx
     .updateTable("core_services_jobs")
     .set({ status: "queued", confirmed_by: userId, updated_at: new Date() })
     .where("id", "=", jobId)
     .where("status", "=", "awaiting_confirm")
     .where("confirm_hash", "=", now)
-    .returning(["id"])
+    .returningAll()
     .executeTakeFirst();
+    if (moved) await keepServiceEvents(trx, orgId, moved);
+    return moved;
+  });
   // The other card was pressed first: it is already on its way.
   if (!moved) throw new ServiceRefused("not_waiting", "This job was already started.");
   await emit(orgId, { id: row.id, capability: row.capability, status: "queued", caused_by_job: row.caused_by_job, hop: row.hop });
@@ -121,13 +125,17 @@ export async function confirmServiceJob(orgId: string, jobId: string, userId: st
 }
 
 async function expireOne(orgId: string, db: Kysely<Db>, row: Pick<JobRow, "id" | "capability" | "caused_by_job" | "hop">): Promise<void> {
-  const r = await db
+  const r = await db.transaction().execute(async trx => {
+  const r = await trx
     .updateTable("core_services_jobs")
     .set({ status: "cancelled", error: sql`${JSON.stringify(EXPIRED)}::jsonb` as never, message: EXPIRED.message, finished_at: new Date(), updated_at: new Date() })
     .where("id", "=", row.id)
     .where("status", "=", "awaiting_confirm")
-    .executeTakeFirst();
-  if (Number(r.numUpdatedRows ?? 0) > 0) await emit(orgId, { id: row.id, capability: row.capability, status: "cancelled", caused_by_job: row.caused_by_job, hop: row.hop });
+    .returningAll().executeTakeFirst();
+    if (r) await keepServiceEvents(trx, orgId, r);
+    return r;
+  });
+  if (r) await emit(orgId, { id: row.id, capability: row.capability, status: "cancelled", caused_by_job: row.caused_by_job, hop: row.hop });
 }
 
 /** Cancel every job in this workspace that has waited past its window.
@@ -283,14 +291,18 @@ export async function fireConfirmTriggers(orgId: string, event: string, value: s
     const files = await db.selectFrom("core_services_job_files").select(["name", "sha256"]).where("job_id", "=", t.job_id).where("direction", "=", "in").execute();
     const nowHash = confirmHashOf({ capability: row.capability, input: row.input ?? null, fileHashes: Object.fromEntries(files.map((f) => [f.name, f.sha256 ?? ""])), connectionId: row.connection_id });
     if (nowHash !== t.confirm_hash || nowHash !== row.confirm_hash) continue;
-    const moved = await db
+    const moved = await db.transaction().execute(async trx => {
+    const moved = await trx
       .updateTable("core_services_jobs")
       .set({ status: "queued", confirmed_by: t.armed_by, updated_at: new Date() })
       .where("id", "=", t.job_id)
       .where("status", "=", "awaiting_confirm")
       .where("confirm_hash", "=", nowHash)
-      .returning(["id"])
+      .returningAll()
       .executeTakeFirst();
+      if (moved) await keepServiceEvents(trx, orgId, moved);
+      return moved;
+    });
     if (!moved) continue;
     await emit(orgId, { id: row.id, capability: row.capability, status: "queued", caused_by_job: row.caused_by_job, hop: row.hop });
     await startQueuedJob(orgId, row.id);
@@ -317,6 +329,7 @@ export function registerServiceConfirm(): void {
     },
   });
   onServiceConfirmTrigger((t) => {
+    // SAYS-WHY: services.ts emit records the saved job policy; notifications.dispatch records waiting, expiry and card delivery outcomes. Pending-confirm rows are only retry indexes.
     platform().events.on(t.event, "platform", (payload) => {
       const p = payload as Record<string, unknown>;
       const orgId = typeof p.orgId === "string" ? p.orgId : null;
@@ -324,6 +337,7 @@ export function registerServiceConfirm(): void {
       if (orgId && (typeof value === "string" || typeof value === "number")) void fireConfirmTriggers(orgId, t.event, String(value)).catch(() => {});
     });
   });
+  // SAYS-WHY: services.ts emit records the saved job policy; notifications.dispatch records waiting, expiry and card delivery outcomes. Pending-confirm rows are only retry indexes.
   platform().events.on("services.job.updated", "platform", (payload) => {
     const p = payload as { orgId?: string; jobId?: string; status?: string };
     if (!p.orgId || !p.jobId) return;
@@ -343,6 +357,7 @@ export function registerServiceConfirm(): void {
       void settleJobCards(p.orgId, p.jobId, "confirm").catch(() => {});
     }
   });
+  // SAYS-WHY: services.ts emit records the saved job policy; notifications.dispatch records waiting, expiry and card delivery outcomes. Pending-confirm rows are only retry indexes.
   platform().sweeps.register({
     name: "platform.service-confirm-expiry",
     everyMs: 15 * 60_000,

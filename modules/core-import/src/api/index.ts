@@ -6,11 +6,13 @@
 // inventory's CSV rides in one { csv } body).
 
 import { Router } from "express";
+import { cutoverRouter } from "./cutover.js";
 import { homeboxRouter } from "./homebox-import.js";
 import { sheetsRouter } from "./sheets.js";
 
 const router = Router({ mergeParams: true });
 router.use("/", homeboxRouter);
 router.use("/", sheetsRouter);
+router.use("/", cutoverRouter);
 
 export default router;

@@ -107,6 +107,7 @@ export function registerLabelsHandlers(): void {
       .returning(["id", "description"])
       .executeTakeFirstOrThrow();
 
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     platform().events.emit("labels.print.queued", {
       orgId: ctx.orgId,
       queueId: inserted.id,

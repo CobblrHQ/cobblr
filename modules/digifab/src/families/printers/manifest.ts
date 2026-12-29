@@ -467,6 +467,7 @@ export const printersManifest: FamilyManifest = {
       examples: ["print the bracket.stl in black PETG", "print this model in PLA"],
       invokeHandler: "digifab.print-this",
       argsSchema: {
+        filament_sources: { label: "File filaments in order: {filament, source: external} or {filament, source: ams, unit, tray}, zero-based", type: "json" },
         file_id: { label: "Model file", type: "text", oneOf: "what-to-print" },
         make_id: { label: "Make", type: "text", oneOf: "what-to-print" },
         prompt: { label: "What to make", type: "text", oneOf: "what-to-print" },

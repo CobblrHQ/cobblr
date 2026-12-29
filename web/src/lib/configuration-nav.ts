@@ -54,10 +54,12 @@ import {
   ScanLine,
   Share2,
   Shield,
+  ShieldAlert,
   Sliders,
   Sparkles,
   Terminal,
   Trash2,
+  Truck,
   Users,
 } from "lucide-react";
 import { foldForSearch } from "@cobblr/platform-contract/search-text";
@@ -439,6 +441,16 @@ export const CONFIG_DESTINATIONS: ConfigDestination[] = [
   },
   {
     section: "people",
+    icon: ShieldAlert,
+    label: "Record access",
+    description:
+      "Sensitivity labels such as CUI: who can open a labelled record, the banner it carries on screen and paper, and a log of every copy that left.",
+    to: "/configuration/record-access",
+    module: "core-record-access",
+    keywords: ["cui", "itar", "export controlled", "classified", "confidential", "restrict", "label", "banner", "sensitivity"],
+  },
+  {
+    section: "people",
     icon: LayoutGrid,
     label: "Member portal",
     description:
@@ -512,6 +524,16 @@ export const CONFIG_DESTINATIONS: ConfigDestination[] = [
       "move in",
       "switch",
     ],
+  },
+  {
+    section: "connections",
+    icon: Truck,
+    label: "Move a business here",
+    description:
+      "Bring customers, vendors, parts, stock, customers' own parts and open orders over from the system you use now. Practise on a copy until the totals match, then do it once for real.",
+    to: "/configuration/cutover",
+    module: "core-import",
+    keywords: ["cutover", "migrate", "erp", "switch", "opening stock", "open orders", "templates", "practice"],
   },
   {
     section: "connections",

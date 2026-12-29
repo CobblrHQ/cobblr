@@ -83,6 +83,7 @@ export function registerLocationsWriter(): void {
         .returning("id")
         .executeTakeFirstOrThrow();
       });
+      // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
       void platform().events.emit("core-locations.location.created", {
         orgId,
         locationId: inserted.id,
@@ -164,6 +165,7 @@ export function registerLocationsWriter(): void {
           .where("id", "=", id)
           .execute();
       });
+      // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
       void platform().events.emit("core-locations.location.updated", { orgId, locationId: id });
     },
 

@@ -3,6 +3,7 @@ type: feature
 scope: sales
 date: 2026-12-22
 docs_target: docs/user-guide/sales.md#Weekly reports
+docs_published: 2026-12-29
 ---
 
 A customer now keeps their people, places, terms, credit limit and notes with follow-ups, and Sales has the five weekly reports a shop runs (open orders, late orders, what is owed, on-time delivery and margin per order), each with a CSV.

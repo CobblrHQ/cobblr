@@ -91,6 +91,7 @@ export async function applyReportedVersions(orgId: string, machineId: string, r:
       const from = before[`${f}_version`];
       const to = diff[`${f}_version`] as string | undefined;
       if (!from || !to) continue;
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       await platform().events.emit("machines.machine.version_changed", { orgId, machineId, field: f, from, to, source: "reported", at: seen.toISOString() });
     }
   }

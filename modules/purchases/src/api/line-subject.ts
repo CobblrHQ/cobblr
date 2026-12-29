@@ -15,6 +15,7 @@ import { fieldCurrency } from "@cobblr/platform-contract/money";
 // order opens the printer.
 import { sql } from "kysely";
 import {
+  ActionRefusal,
   mapRoledFacts,
   platform,
   roledFactsPatch,
@@ -71,6 +72,8 @@ export function orderFacts(e: OrderEvidence): RoledFacts {
  *  opens the order. Returns the field names written. A field a person set is
  *  left alone; a field this workspace does not have is simply not there. */
 export async function stampFromOrder(orgId: string, subject: LineSubject, e: OrderEvidence, opts: { ensureFields?: boolean } = {}): Promise<string[]> {
+  const owned = await platform().entities.snapshot(orgId, subject.kind, subject.id).catch(() => null);
+  if ((owned as Record<string, unknown> | null)?.owner_name) return [];
   const facts = orderFacts(e);
   // A claim is a person asking for the thing's page to say where it came from, so
   // it must have somewhere to put that: a workspace that never switched the
@@ -87,7 +90,7 @@ export async function stampFromOrder(orgId: string, subject: LineSubject, e: Ord
   if (Object.keys(patch).length === 0) return [];
   // The whole row, not the projected lookup: what the record holds now and
   // who put it there are both in metadata, which a lookup does not expose.
-  const row = await platform().entities.snapshot(orgId, subject.kind, subject.id).catch(() => null);
+  const row = owned;
   if (!row) return [];
   const rawMeta = (row as { metadata?: unknown }).metadata;
   const meta = (typeof rawMeta === "string" ? JSON.parse(rawMeta) : (rawMeta ?? {})) as Record<string, unknown>;
@@ -183,6 +186,12 @@ export async function unlinkBoughtIn(orgId: string, subject: LineSubject, orderI
   });
 }
 
+export async function assertShopOwnedSubject(orgId: string, subject: LineSubject | null, isPart?: boolean): Promise<void> {
+  if (!subject || !(isPart ?? (await platform().entities.baseKindOf(orgId, subject.kind)) === "inventory:part")) return;
+  const stock = await platform().entities.snapshot(orgId, subject.kind, subject.id);
+  if ((stock as Record<string, unknown> | null)?.owner_name) throw new ActionRefusal("Purchase lines name stock owned by the shop.");
+}
+
 /** Claim (or, with null, release) one line for a record: the line's subject,
  *  `part_id` kept for a part so its readers are unchanged, the bought-in link,
  *  and the thing's fields filled from the order. One place, for the claim
@@ -205,6 +214,7 @@ export async function claimLine(args: {
     .executeTakeFirst();
   if (!before) return null;
   const isPart = subject ? (await platform().entities.baseKindOf(orgId, subject.kind)) === "inventory:part" : false;
+  await assertShopOwnedSubject(orgId, subject, isPart);
   const title = subject ? await subjectTitle(orgId, subject) : null;
   const write = async (trx: typeof db, log?: (p: import("@cobblr/platform-contract").ActivityLogParams) => Promise<void>) => {
     const updated = await trx

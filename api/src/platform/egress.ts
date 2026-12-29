@@ -24,7 +24,7 @@ import { lookup } from "node:dns/promises";
 import net from "node:net";
 import { pinnedRedirectingFetch, type PinnedFetchArgs } from "@cobblr/platform-net";
 import { platform } from "@cobblr/platform-contract";
-import { isPrivateIp, isLinkLocalIp } from "@cobblr/platform-contract/private-ip";
+import { isDangerousIp, isLoopbackIp, isPrivateIp, isLinkLocalIp } from "@cobblr/platform-contract/private-ip";
 
 /** A redirect chain longer than this is refused rather than followed. */
 const MAX_REDIRECTS = 5;
@@ -48,10 +48,34 @@ const isStrict = (): boolean => platform().ai.getEndpointPolicy() === "strict";
 export const isLinkLocal = isLinkLocalIp;
 export const isPrivate = isPrivateIp;
 
+export const LOCAL_ALLOW_VAR = "EGRESS_ALLOW_LOCAL";
+
+/** Whether the operator named this address (host or host:port, comma-separated) as one on this server itself that outbound requests may reach. */
+export function localAddressAllowed(url: URL, list: string | undefined): boolean {
+  const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+  const port = url.port || (url.protocol === "https:" ? "443" : "80");
+  return (list ?? "")
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+    .some((e) => {
+      const m = /^(\[[^\]]+\]|[^:]+)(?::(\d+))?$/.exec(e);
+      if (!m) return false;
+      return m[1]!.replace(/^\[|\]$/g, "") === host && (!m[2] || m[2] === port);
+    });
+}
+
 /** Pure policy decision (the testable core). `strict` = block private (the cloud
  *  egress policy); else LAN is allowed (self-host). Returns a block reason, or null. */
-export function egressBlockReason(ip: string, opts: { strict: boolean; allowed: boolean }): string | null {
+export function egressBlockReason(ip: string, opts: { strict: boolean; allowed: boolean; localAllowed?: boolean }): string | null {
   if (isLinkLocal(ip)) return `blocked link-local/metadata host ${ip}`;
+  // Every mode: loopback and the other never-reachable ranges (a hosted instance's private ranges follow below). IPv6 ULA (fc00::/7) is a home network's own range, so only the strict rule holds it.
+  if (!opts.strict && isDangerousIp(ip) && !/^f[cd]/i.test(ip)) {
+    if (isLoopbackIp(ip) && opts.localAllowed) return null;
+    return isLoopbackIp(ip)
+      ? `blocked loopback host ${ip}; to reach a service on this server itself, add its address to ${LOCAL_ALLOW_VAR} (for example 127.0.0.1:8123)`
+      : `blocked host ${ip}`;
+  }
   if (opts.strict && isPrivate(ip) && !opts.allowed) {
     return `blocked private/internal host ${ip} on a hosted instance — reach local sources via an edge connector, not a direct address`;
   }
@@ -87,7 +111,8 @@ async function validateEgressHop(orgId: string, url: URL): Promise<{ address: st
         }
       }
     }
-    const reason = egressBlockReason(address, { strict, allowed });
+    // Read here, not through env.ts: loading that validates the whole environment and exits, and this guard is imported by code and tests that have none.
+    const reason = egressBlockReason(address, { strict, allowed, localAllowed: localAddressAllowed(url, process.env[LOCAL_ALLOW_VAR]) });
     if (reason) throw new AddressRefusedError(`egress: ${reason}`);
   }
   return addrs[0]!;

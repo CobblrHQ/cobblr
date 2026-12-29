@@ -3,6 +3,7 @@ type: feature
 scope: sales
 date: 2026-12-23
 docs_target: docs/modules/ways-of-working.md#What each role sees
+docs_published: 2026-12-29
 ---
 
 Each role can have its own field names, you can lay out your printed quote, purchase order, packing slip, certificate and traveler, and order lines can be entered and received by keyboard or barcode scanner.

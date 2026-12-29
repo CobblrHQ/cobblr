@@ -40,6 +40,10 @@ export function deliveryCanClose(
 }
 
 export async function closeDeliveredOrder(db: Kysely<SalesDB>, orgId: string, orderId: string): Promise<boolean> {
+  return platform().activity.decision("The workspace allows automatic closing, and this shipped order is paid, fully fulfilled, and delivered.", () => closeDeliveredOrderWithReason(db, orgId, orderId), orgId);
+}
+
+async function closeDeliveredOrderWithReason(db: Kysely<SalesDB>, orgId: string, orderId: string): Promise<boolean> {
   if (!(await readDeliveryCloseSetting(db))) return false;
   const afterCommit: Array<() => Promise<void>> = [];
   const closed = await platform().activity.transaction(orgId, db, async (trx, log) => {
@@ -54,7 +58,7 @@ export async function closeDeliveredOrder(db: Kysely<SalesDB>, orgId: string, or
       .where(sql<boolean>`not ${holdsImpossibleLine}`)
       .returningAll().executeTakeFirst();
     if (!row) return null;
-    await orderHappened(trx, orgId, orderId, { kind: "status", from_status: "shipped", to_status: "closed", detail: { automatic: "delivery" }, by_user: null }, afterCommit, log);
+    await orderHappened(trx, orgId, orderId, { kind: "status", from_status: "shipped", to_status: "closed", detail: { automatic: "delivery" }, by_user: null }, afterCommit, log, db);
     return row;
   });
   if (!closed) return false;
@@ -78,7 +82,7 @@ export async function undoDeliveryClose(db: Kysely<SalesDB>, orgId: string, user
     const row = await trx.updateTable("sales_orders").set({ status: "shipped", auto_closed_at: null, auto_close_undone: true, updated_at: new Date() })
       .where("id", "=", orderId).where("status", "=", "closed").where("auto_closed_at", "is not", null).returningAll().executeTakeFirst();
     if (!row) return row;
-    await orderHappened(trx, orgId, orderId, { kind: "status", from_status: "closed", to_status: "shipped", detail: { automatic_close_undone: true }, by_user: userId }, afterCommit, log);
+    await orderHappened(trx, orgId, orderId, { kind: "status", from_status: "closed", to_status: "shipped", detail: { automatic_close_undone: true }, by_user: userId }, afterCommit, log, db);
     return row;
   });
   if (!row) return false;
@@ -87,6 +91,7 @@ export async function undoDeliveryClose(db: Kysely<SalesDB>, orgId: string, user
 }
 
 export function registerDeliveryCloseHeal(): void {
+  // SAYS-WHY: history.ts orderHappened writes the close transition with the delivered-and-paid rule through the activity transaction.
   registerHealPass({ name: "sales.heal-delivery-close-default", since: "2026-10-04T07:55:01Z", shim: "modules/sales/src/close-delivered.ts", module: "sales",
     visit: async ({ db }) => ensureDeliveryCloseDefault(db as Kysely<SalesDB>),
   });

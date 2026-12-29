@@ -76,6 +76,7 @@ export async function takeReturnStep(orgId: string, userId: string | null, order
       diff: { return_id: ret.id, item: ret.item, qty: Number(ret.qty), stage: ret.stage, from: outcome.from, refund_amount: ret.refund_amount == null ? null : Number(ret.refund_amount), source },
     });
   }
+  // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
   await platform().events.emit("purchases.order.return_recorded", { orgId, orderId, stage: ret?.stage ?? body.stage, returnId: ret?.id ?? null });
   if (source === "email" && (outcome.moved || outcome.created || !ret)) await cardTheOwner(db, orgId, orderId, body, ret);
   return outcome;

@@ -57,8 +57,9 @@ function listOf(door: Door, sent: ReadonlyArray<{ name: string; description: str
 
 /** Every list, at its longest: every module on, a token with no limits. */
 export function servedLists(): ServedList[] {
-  const everything = { services: true, "scan-stations": true, modules: null };
-  const chatScripts = CODE_MODE_TOOL_WORDS.map((t) => ({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) }));
+  const everything = { services: true, "scan-stations": true, scripts: true, modules: null };
+  // The tool that applies a plan is for an outside assistant: in the chat the person answers a card.
+  const chatScripts = CODE_MODE_TOOL_WORDS.filter((t) => !t.changes).map((t) => ({ name: t.name, description: t.description, parameters: jsonSchemaOf(t.params) }));
   const bare = (t: WorkspaceTool) => t.name;
   const prefixed = (t: WorkspaceTool) => mcpToolName(t.name);
   const stdio = stdioToolList(OWN_TOOL_WORDS, CODE_MODE_TOOL_WORDS, workspaceArg)
@@ -156,7 +157,7 @@ export function readServerSources(root = "."): ServerSources {
 /** The stdio server's two loops, up to the call that registers. A loop over
  *  anything else, or a spec made of anything else, is in no count. */
 const COUNTED_LOOPS = [
-  "for (const codeTool of CODE_MODE_TOOLS) { const spec = stdioToolOf(codeTool, workspaceArg); server",
+  "for (const codeTool of CODE_MODE_TOOLS) { if (codeTool.changes && grant.access === \"look\") continue; const spec = stdioToolOf(codeTool, workspaceArg); server",
   "for (const tool of WORKSPACE_TOOLS) { if (!offersWorkspaceTool(tool, grant)) continue; const spec = stdioRegistryTool(tool, workspaceArg); server",
 ];
 

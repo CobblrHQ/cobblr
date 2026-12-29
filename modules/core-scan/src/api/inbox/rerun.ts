@@ -286,6 +286,7 @@ rerunRouter.post(
             console.error("[core-scan] hint picture search failed:", e.message),
           );
         }
+        // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
         void platform().events.emit("core-scan.scan.enriched", { orgId: ctx.org.id, itemId: id });
         await matchItem({ orgId: ctx.org.id, userId: uidHint, orgSlug: ctx.org.slug, token, baseUrl: baseUrlHint, itemId: id, force: true }).catch((e: Error) =>
           console.error("[core-scan] hint re-run match threw:", e.message),
@@ -554,6 +555,7 @@ rerunRouter.post(
           }
           // Identity actually (re)landed → let the wires react. A queued
           // identify raises the event when its answer lands (hosted-identify-job.ts).
+          // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
           if (outcome !== "identify-queued") void platform().events.emit("core-scan.scan.enriched", { orgId: ctx.org.id, itemId: id });
         }
         await matchItem({
@@ -887,6 +889,7 @@ rerunRouter.post(
           force: true,
           ...readCtx,
         });
+        // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
         if (outcome !== "is-receipt" && outcome !== "identify-queued") void platform().events.emit("core-scan.scan.enriched", { orgId: ctx.org.id, itemId: id });
       } catch (err) {
         console.error("[core-scan] read after first-look answer failed:", (err as Error).message);

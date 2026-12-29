@@ -275,7 +275,8 @@ export async function restoreIntakeOrder(db: Kysely<SalesDB>, orgId: string, ins
   }));
 }
 export function registerIntakeSweep() {
-  platform().sweeps.register(narrowSweep({ name: "sales.order-intake", module: "sales", everyMs: 60_000, visit: async ({ orgId, db }) => {
+  // SAYS-WHY: create-order.ts records each new imported order with the configured source rule; an unchanged duplicate does not create another order.
+  platform().sweeps.register(narrowSweep({ name: "sales.order-intake", why: "The enabled sales intake imports each unseen source order once using its saved SKU mapping.", module: "sales", everyMs: 60_000, visit: async ({ orgId, db }) => {
     const sales = db as Kysely<SalesDB>;
     const rows = await sales.selectFrom("sales_settings").select("key").where("key", "like", "order_intake:%").execute();
     for (const row of rows) await intakeRound(sales, orgId, row.key.slice("order_intake:".length));

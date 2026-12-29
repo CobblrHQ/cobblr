@@ -176,6 +176,7 @@ export async function releaseExpiredHolds(db: Kysely<SalesDB>, orgId: string, to
 }
 
 export function registerHoldSweep(): void {
+  // SAYS-WHY: history.ts orderHappened records the hold release with the expiry rule; its existing receipt prevents releasing it twice.
   platform().sweeps.register(narrowSweep({
     name: "sales.holds",
     everyMs: 60 * 60 * 1000,

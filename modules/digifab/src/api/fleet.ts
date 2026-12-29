@@ -1,3 +1,4 @@
+import { FilamentSourcesSchema } from "@cobblr/platform-contract/filament-sources";
 import { deviceSerial } from "../drivers/types.js";
 import { poolGroupCondition } from "../pool-groups.js";
 import { personMarksBedClear } from "../bed-person.js";
@@ -7,6 +8,7 @@ import { floorBeds } from "../bed-read.js";
 import { bedHistory } from "../bed-state.js";
 import { freshReadingOf, markBedClear, readBedFor, recordPartsFor, runClearThisBed, setBedRemoval } from "./bed-actions.js";
 import { machineHoldRefusal } from "../core/holds.js";
+import { machineProblemRefusal } from "../machine-problem-gate.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { isStopControl, RUN_MACHINES } from "../motion-gate.js";
 import { CONTROL_UNKNOWN_NOTE, recordStopOnJob, sendPrinterControl } from "../control-guard.js";
@@ -422,35 +424,7 @@ fleetRouter.post(
       // The plate's outcome: parts count as made here, on good, and never at
       // send (#4050). A whole-plate scrap reverses the build inside it.
       await recordJobOutcome(db, orgId, att.job_id, outcome === "good" ? "good" : "scrap", "bed-clear", counts);
-      const job = await db
-        .selectFrom("digifab_jobs")
-        .select(["id", "linked_task_id", "linked_machine_id"])
-        .where("id", "=", att.job_id)
-        .executeTakeFirst();
-      if (job) {
-        if (outcome === "good") {
-          // Fire the held-back consequential effect: close the linked task.
-          // Awaited: the verdict answers and the page refetches the task and
-          // the machine right away, so what this wire moves must be moved
-          // before the answer leaves (#2826 audit; emit never rejects).
-          await platform().events.emit("digifab.print.confirmed", {
-            orgId,
-            jobId: job.id,
-            linkedTaskId: job.linked_task_id,
-            linkedMachineId: job.linked_machine_id,
-          });
-        } else {
-          // A scrapped print still melted its filament: no grams go back on any
-          // spool (#7890). Only the print count comes back off the machine.
-          // Awaited: the count is what the page reads next.
-          await platform().events.emit("digifab.print.reversed", {
-            orgId,
-            jobId: job.id,
-            linkedMachineId: job.linked_machine_id,
-            prints: -1,
-          });
-        }
-      }
+
     }
 
     // The person's verdict is the bed being Clear, and their word that the newest print's parts came off (bed-person.ts).
@@ -865,7 +839,7 @@ fleetRouter.post(
 );
 
 // Start a file ALREADY on the printer's storage (from the file list) — no upload.
-const PrintBody = z.object({ name: z.string().min(1).max(300), bed_clear: z.boolean().optional() });
+const PrintBody = z.object({ filament_sources: optionalField(FilamentSourcesSchema), name: z.string().min(1).max(300), bed_clear: z.boolean().optional(), despite_problem: z.boolean().optional() });
 // AI-REACH: exempt — starts a file already on the printer, a physical Start;
 // the assistant proposes a Bambu card start through digifab:print-from-card,
 // which a person confirms, and the rest stays a person's press at the machine
@@ -878,6 +852,10 @@ fleetRouter.post(
     if (!parsed.success) return void res.status(400).json({ error: { code: "bad_body", message: "file name required" } });
     const held = await machineHoldRefusal(tenantDb(req), req.params.connectionId!, req.params.deviceId!);
     if (held) return void res.status(409).json({ error: { code: "machine_held", message: held } });
+    const knowing = { despite_problem: parsed.data.despite_problem === true, userId: sessionUser(req)?.id ?? null };
+    const checkProblem = () => machineProblemRefusal(tenantDb(req), tenantContext(req).org.id, { connection_id: req.params.connectionId!, target_device: req.params.deviceId! }, `started the file ${parsed.data.name}`, knowing);
+    const problem = await checkProblem();
+    if (problem) return void res.status(409).json({ error: { code: "machine_problem", message: problem } });
     const driver = await fileDriverFor(tenantDb(req), tenantContext(req).org.id, req.params.connectionId!, req.params.deviceId!);
     if (!driver?.printFile) return void res.status(501).json({ error: { code: "unsupported", message: "this printer can't start an on-disk file here" } });
     const key = { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! };
@@ -888,7 +866,11 @@ fleetRouter.post(
       if (!said.ok) return void res.status(409).json({ error: { code: said.code, message: said.message } });
     }
     const bedClear = parsed.data.bed_clear === true || await clearedSinceLastEnd(db, key);
-    const r = await startCardPrintThroughGate(db, key, parsed.data.name, () => driver.printFile!(req.params.deviceId!, parsed.data.name, { bedClear }), sessionUser(req)?.id ?? null);
+    const r = await startCardPrintThroughGate(db, key, parsed.data.name, async () => {
+      const refusal = await checkProblem();
+      if (refusal) throw new ReviewRequired(refusal);
+      return driver.printFile!(req.params.deviceId!, parsed.data.name, { bedClear, filament_sources: parsed.data.filament_sources ?? undefined });
+    }, sessionUser(req)?.id ?? null);
     if (!r.ok && r.code === "bed_not_clear") return void res.status(409).json({ error: { code: "bed_not_clear", message: r.message } });
     if (!r.ok && r.code === "start_unknown") return void res.status(202).json({ start_unknown: true, error: { code: "start_unknown", message: CHECK_PRINTER_NOTE } });
     if (!r.ok) return void res.status(502).json({ error: { code: "print_failed", message: r.result.detail ?? "the printer didn't accept the print" } });

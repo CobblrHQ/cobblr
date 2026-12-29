@@ -24,6 +24,7 @@ import { peopleApi } from "./api/people";
 import { printApi } from "./api/print";
 import { publicSurfacesApi } from "./api/public-surfaces";
 import { purchasesApi } from "./api/purchases";
+import { recordAccessApi } from "./api/record-access";
 import { recordsApi } from "./api/records";
 import { scanApi } from "./api/scan";
 import { searchApi } from "./api/search";
@@ -64,6 +65,7 @@ export const lazyAreas = {
   ...printApi,
   ...publicSurfacesApi,
   ...purchasesApi,
+  ...recordAccessApi,
   ...recordsApi,
   ...scanApi,
   ...searchApi,

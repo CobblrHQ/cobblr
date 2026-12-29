@@ -1,3 +1,4 @@
+import { eventTransaction, keepEvent } from "@cobblr/platform-contract/event-outbox";
 // lists CRUD — lists + their items. Mounted at
 //   /api/v1/orgs/:slug/modules/lists/
 // Routes:
@@ -92,6 +93,7 @@ listsRouter.post(
       });
       return row;
     });
+    // event-loss-ok: The list and claim are read from saved rows; buying and taking a purchase back have separate retained events, so this activity notice is optional.
     void platform().events.emit("lists.list.created", { orgId: ctx.org.id, listId: row.id });
     res.status(201).json(row);
   }),
@@ -258,6 +260,7 @@ listsRouter.delete(
         ref: { module: "lists", entityType: "list", entityId: req.params.id! },
       });
     });
+    // event-loss-ok: The list and claim are read from saved rows; buying and taking a purchase back have separate retained events, so this activity notice is optional.
     void platform().events.emit("lists.list.deleted", { orgId: ctx.org.id, listId: req.params.id });
     res.status(204).end();
   }),
@@ -316,7 +319,7 @@ listsRouter.post(
     // the list must exist (and scopes to this tenant DB)
     const list = await db.selectFrom("lists_lists").select("id").where("id", "=", parsed.data.list_id).executeTakeFirst();
     if (!list) return void res.status(404).json({ error: { code: "not_found", message: "List not found." } });
-    const row = await platform().activity.transaction(tenantContext(req).org.id, db, async (trx, log) => {
+    const row = await eventTransaction(tenantContext(req).org.id, db, async (trx, log) => {
       const row = await trx
         .insertInto("lists_items")
         .values({
@@ -335,9 +338,9 @@ listsRouter.post(
         ref: { module: "lists", entityType: "item", entityId: row.id },
         diff: { name: row.title, list_id: row.list_id },
       });
+      await keepEvent(trx, `lists:${row.id}`, "lists.item.added", { orgId: ctx.org.id, listId: row.list_id, itemId: row.id });
       return row;
     });
-    void platform().events.emit("lists.item.added", { orgId: ctx.org.id, listId: row.list_id, itemId: row.id });
     res.status(201).json(row);
   }),
 );
@@ -412,7 +415,10 @@ listsRouter.patch(
       patch.claimed_by_name = parsed.data.claimed ? (who?.display_name || who?.email || null) : null;
       patch.claimed_at = parsed.data.claimed ? new Date() : null;
     }
-    const { row, claimNoop, unchanged } = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+    const eventRef = (({ ...((before.metadata as Record<string, unknown> | null) ?? {}), ...metaPatch }) as { source_ref?: { kind?: string; id?: string } }).source_ref;
+    const eventRefBaseKind = eventRef?.kind && eventRef.id ? await platform().entities.baseKindOf(ctx.org.id, eventRef.kind) : null;
+    const eventUnitKnown = own?.unit ? await platform().units.resolve(ctx.org.id, own.unit).catch(() => null) : null;
+    const { row, claimNoop, unchanged } = await eventTransaction(ctx.org.id, db, async (trx, log) => {
       let update = trx.updateTable("lists_items").set(patch).where("id", "=", req.params.id!);
       if (changingClaim) {
         // The ownership check must see the row when it is written, not the earlier read.
@@ -443,6 +449,80 @@ listsRouter.patch(
         diff: parsed.data as Record<string, unknown>,
         before,
       });
+      if (row) {
+      if (parsed.data.checked !== undefined) {
+        // If this line was seeded from another entity (carries a source_ref) and
+        // is being CHECKED (bought), surface that entity's id under the wire
+        // engine's <kindSuffix>Id convention — for WHATEVER kind seeded it, via
+        // the shared sourceIdKey() helper, no per-kind branch. A food-cluster wire
+        // (source_kind inventory:part) reads `partId` and restocks; a future
+        // source kind works the same with zero changes here. On uncheck — or a
+        // line with no source_ref — the key is absent and the wire engine resolves
+        // no source entity and fires nothing (a clean no-op).
+        const meta = (row.metadata as { source_ref?: { kind?: string; id?: string }; restocks?: boolean } | null) ?? {};
+        const ref = meta.source_ref;
+        // Through the BASE kind for the same reason the wire engine reads it that
+        // way: a line seeded from an INSTANCE record carries `supplies:item`,
+        // which would publish `itemId` while the listening wire reads `partId`.
+        // Both ends have to agree on the module's key, not the instance's.
+        const sourceKey =
+          parsed.data.checked && eventRefBaseKind && ref?.id ? sourceIdKey(eventRefBaseKind) : undefined;
+        // Awaited: the wires on this event MOVE stock (adjust-stock, the
+        // cadence purchase), and the client re-reads that stock the moment this
+        // route answers (the row's inventory badge, the Groceries page). A
+        // fire-and-forget emit let the answer beat the restock, the same shape
+        // as the digifab cancel race (#2826). the saved event is retried if delivery fails.
+        // A tick that states no amount (the assistant, the API) buys what the
+        // line says, as the phone's tick does (#8860).
+        const statedAmount = parsed.data.quantity ?? own?.value;
+        await keepEvent(trx, `lists:${row.id}`, "lists.item.checked", {
+          orgId: ctx.org.id,
+          listId: row.list_id,
+          itemId: row.id,
+          checked: parsed.data.checked,
+          ...(sourceKey ? { [sourceKey]: ref!.id, sourceRef: ref } : {}),
+          // `quantity`: how many the person said they got. An action whose
+          // amount is a wire's fixed arg (adjust-stock's delta, record-event's
+          // qty_delta) takes a stated quantity over it; see those handlers.
+          ...(parsed.data.checked && statedAmount !== undefined ? { quantity: statedAmount } : {}),
+          // The unit it was written in, when the workspace knows it, so 1 kg
+          // lands on a pantry item kept in g as 1000; a word it does not know
+          // ("boxes") is a count and goes without (#7867).
+          ...(parsed.data.checked && statedAmount !== undefined && own?.unit && eventUnitKnown ? { unit: own.unit } : {}),
+          // Whatever a tick does to the record it counts once per line: a
+          // mis-tap and a second tick is still one purchase (the wires' adjust
+          // and record steps read these to refuse the repeat).
+          ...(sourceKey ? { once: true, reversible: true, sourceKind: "lists:item", sourceId: row.id } : {}),
+          // The line was put there to buy again: the record's own module adds
+          // it back to stock (#6062), and who checked it is who restocked.
+          ...(sourceKey && meta.restocks === true ? { restocks: true, actorId: sessionUser(req)?.id ?? null } : {}),
+        });
+      }
+      if (parsed.data.checked === false && before?.checked) {
+        // Taking a tick back says the line was not bought after all: the record
+        // it restocked and the purchase it filed go back with it. A separate
+        // event, because a wire hung on "checked" must never fire on an untick.
+        const ref = ((row.metadata as { source_ref?: { kind?: string; id?: string } } | null) ?? {}).source_ref;
+        if (eventRefBaseKind && ref?.id) {
+          await keepEvent(trx, `lists:${row.id}`, "lists.item.unchecked", {
+            orgId: ctx.org.id,
+            listId: row.list_id,
+            itemId: row.id,
+            [sourceIdKey(eventRefBaseKind)]: ref.id,
+            sourceRef: ref,
+            actorId: sessionUser(req)?.id ?? null,
+          });
+        }
+      }
+      // A correction that makes the line a different thing: whatever record the
+      // old words pointed at is no longer what is being bought (#7866). Said to
+      // the modules that own those records; an unticked line only, a ticked one
+      // is the record of what was bought.
+      if (parsed.data.title !== undefined && before && !before.checked && !row.checked && sameWords(before.title) !== sameWords(row.title)) {
+        const sourceRef = ((row.metadata as { source_ref?: { kind?: string; id?: string } } | null) ?? {}).source_ref;
+        await keepEvent(trx, `lists:${row.id}`, "lists.item.renamed", { orgId: ctx.org.id, listId: row.list_id, itemId: row.id, from: before.title, to: row.title, ...(sourceRef?.id ? { sourceRef } : {}) });
+      }
+      }
       return { row, claimNoop, unchanged: false };
     });
     if (unchanged && row) return void res.json({ ...row, claimed_by_me: false });
@@ -450,82 +530,8 @@ listsRouter.patch(
       if (changingClaim) return void res.status(409).json({ error: { code: "claim_conflict", message: "This item's claim has changed. Refresh the list before trying again." } });
       return void res.status(404).json({ error: { code: "not_found", message: "Item not found." } });
     }
-    if (parsed.data.checked !== undefined) {
-      // If this line was seeded from another entity (carries a source_ref) and
-      // is being CHECKED (bought), surface that entity's id under the wire
-      // engine's <kindSuffix>Id convention — for WHATEVER kind seeded it, via
-      // the shared sourceIdKey() helper, no per-kind branch. A food-cluster wire
-      // (source_kind inventory:part) reads `partId` and restocks; a future
-      // source kind works the same with zero changes here. On uncheck — or a
-      // line with no source_ref — the key is absent and the wire engine resolves
-      // no source entity and fires nothing (a clean no-op).
-      const meta = (row.metadata as { source_ref?: { kind?: string; id?: string }; restocks?: boolean } | null) ?? {};
-      const ref = meta.source_ref;
-      // Through the BASE kind for the same reason the wire engine reads it that
-      // way: a line seeded from an INSTANCE record carries `supplies:item`,
-      // which would publish `itemId` while the listening wire reads `partId`.
-      // Both ends have to agree on the module's key, not the instance's.
-      const refBaseKind =
-        ref?.kind && ref.id ? await platform().entities.baseKindOf(ctx.org.id, ref.kind) : null;
-      const sourceKey =
-        parsed.data.checked && refBaseKind && ref?.id ? sourceIdKey(refBaseKind) : undefined;
-      // Awaited: the wires on this event MOVE stock (adjust-stock, the
-      // cadence purchase), and the client re-reads that stock the moment this
-      // route answers (the row's inventory badge, the Groceries page). A
-      // fire-and-forget emit let the answer beat the restock, the same shape
-      // as the digifab cancel race (#2826). emit never rejects.
-      // A tick that states no amount (the assistant, the API) buys what the
-      // line says, as the phone's tick does (#8860).
-      const statedAmount = parsed.data.quantity ?? own?.value;
-      await platform().events.emit("lists.item.checked", {
-        orgId: ctx.org.id,
-        listId: row.list_id,
-        itemId: row.id,
-        checked: parsed.data.checked,
-        ...(sourceKey ? { [sourceKey]: ref!.id, sourceRef: ref } : {}),
-        // `quantity`: how many the person said they got. An action whose
-        // amount is a wire's fixed arg (adjust-stock's delta, record-event's
-        // qty_delta) takes a stated quantity over it; see those handlers.
-        ...(parsed.data.checked && statedAmount !== undefined ? { quantity: statedAmount } : {}),
-        // The unit it was written in, when the workspace knows it, so 1 kg
-        // lands on a pantry item kept in g as 1000; a word it does not know
-        // ("boxes") is a count and goes without (#7867).
-        ...(parsed.data.checked && statedAmount !== undefined && own?.unit && (await platform().units.resolve(ctx.org.id, own.unit).catch(() => null)) ? { unit: own.unit } : {}),
-        // Whatever a tick does to the record it counts once per line: a
-        // mis-tap and a second tick is still one purchase (the wires' adjust
-        // and record steps read these to refuse the repeat).
-        ...(sourceKey ? { once: true, reversible: true, sourceKind: "lists:item", sourceId: row.id } : {}),
-        // The line was put there to buy again: the record's own module adds
-        // it back to stock (#6062), and who checked it is who restocked.
-        ...(sourceKey && meta.restocks === true ? { restocks: true, actorId: sessionUser(req)?.id ?? null } : {}),
-      });
-    }
-    if (parsed.data.checked === false && before?.checked) {
-      // Taking a tick back says the line was not bought after all: the record
-      // it restocked and the purchase it filed go back with it. A separate
-      // event, because a wire hung on "checked" must never fire on an untick.
-      const ref = ((row.metadata as { source_ref?: { kind?: string; id?: string } } | null) ?? {}).source_ref;
-      const refBaseKind = ref?.kind && ref.id ? await platform().entities.baseKindOf(ctx.org.id, ref.kind) : null;
-      if (refBaseKind && ref?.id) {
-        await platform().events.emit("lists.item.unchecked", {
-          orgId: ctx.org.id,
-          listId: row.list_id,
-          itemId: row.id,
-          [sourceIdKey(refBaseKind)]: ref.id,
-          sourceRef: ref,
-          actorId: sessionUser(req)?.id ?? null,
-        });
-      }
-    }
-    // A correction that makes the line a different thing: whatever record the
-    // old words pointed at is no longer what is being bought (#7866). Said to
-    // the modules that own those records; an unticked line only, a ticked one
-    // is the record of what was bought.
-    if (parsed.data.title !== undefined && before && !before.checked && !row.checked && sameWords(before.title) !== sameWords(row.title)) {
-      const sourceRef = ((row.metadata as { source_ref?: { kind?: string; id?: string } } | null) ?? {}).source_ref;
-      await platform().events.emit("lists.item.renamed", { orgId: ctx.org.id, listId: row.list_id, itemId: row.id, from: before.title, to: row.title, ...(sourceRef?.id ? { sourceRef } : {}) });
-    }
     if (parsed.data.claimed !== undefined && !claimNoop) {
+      // event-loss-ok: The list and claim are read from saved rows; buying and taking a purchase back have separate retained events, so this activity notice is optional.
       void platform().events.emit("lists.item.claimed", {
         orgId: ctx.org.id,
         listId: row.list_id,
@@ -563,6 +569,7 @@ listsRouter.delete(
       return row;
     });
     if (row) {
+      // event-loss-ok: The list and claim are read from saved rows; buying and taking a purchase back have separate retained events, so this activity notice is optional.
       void platform().events.emit("lists.item.removed", { orgId: ctx.org.id, listId: row.list_id, itemId: row.id });
     }
     res.status(204).end();

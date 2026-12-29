@@ -1,3 +1,4 @@
+import { withHiddenPriceDerivatives } from "@cobblr/platform-contract/field-scope-projection";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { changesOf, changesIn, DERIVED_FIELDS, type ActivityChange } from "@cobblr/platform-contract/activity-changes";
 import { isStoredSecret, secretHistoryDiff } from "@cobblr/platform-contract/secret-field";
@@ -33,6 +34,7 @@ export function restoreImage(current: Record<string, unknown>, diff: unknown, hi
 }
 
 export function publicHistoryDiff(diff: unknown, hidden: ReadonlySet<string>): unknown {
+  hidden = withHiddenPriceDerivatives(hidden);
   if (!diff || typeof diff !== "object" || diff instanceof Date) return diff;
   if (Array.isArray(diff)) return diff.map((value) => publicHistoryDiff(value, hidden));
   const out = Object.fromEntries(Object.entries(historyBag(diff))

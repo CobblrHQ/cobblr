@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // The overdue sweep: what turns a deadline that came and went into a signal
 // that gets louder, once per step (household-accountability.md section 3).
 //
@@ -54,6 +55,7 @@ interface SignalsDB {
 }
 
 export function startOverdueSweeper(): void {
+  // SAYS-WHY: visitWorkspace explains each deadline tier on its record before saving the tier and reminders.
   platform().sweeps.register(narrowSweep({
     name: OVERDUE_PASS,
     everyMs: TICK_MS,
@@ -120,11 +122,7 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
     }
     // The wire fires only for a signal that was recorded: write first, so a
     // crash between the two says it twice at worst, never silently never.
-    await tdb
-      .insertInto("core_recurrence_overdue_signals")
-      .values({ entity_kind: r.kind, entity_id: r.id, tier, due_on: r.dueOn, last_emitted: new Date() })
-      .onConflict((oc) => oc.columns(["entity_kind", "entity_id", "tier"]).doUpdateSet({ due_on: r.dueOn, last_emitted: new Date() }))
-      .execute();
+
 
     // Who has it, as a login: a person with no account has no channel, and
     // the household hears instead (the wires read the absence).
@@ -143,8 +141,19 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
     // The one event carries the tier; the per-tier names are the same signal
     // for a wire that is about one step (the defaults are: a wire is keyed on
     // its kind, action and event, so three tiers need three events).
-    void platform().events.emit(OVERDUE_EVENT, payload);
-    void platform().events.emit(tier === "due" ? "core-recurrence.overdue.due" : tier === "late" ? "core-recurrence.overdue.late" : "core-recurrence.overdue.stale", payload);
+    const [module, entityType] = baseKind.split(":") as [string, string];
+    await platform().activity.explain({ orgId, ref: { module, entityType, entityId: r.id },
+      said: "A saved deadline reached its next reminder tier.", because: { rule: "The record is unfinished and its deadline reached a tier not already announced for this date.", subject: "deadline-tier", about: ["due_on"], saw: { after: { tier } } } });
+    await tdb.transaction().execute(async trx => {
+    await trx
+      .insertInto("core_recurrence_overdue_signals")
+      .values({ entity_kind: r.kind, entity_id: r.id, tier, due_on: r.dueOn, last_emitted: new Date() })
+      .onConflict((oc) => oc.columns(["entity_kind", "entity_id", "tier"]).doUpdateSet({ due_on: r.dueOn, last_emitted: new Date() }))
+      .execute();
+    await keepEvent(trx, `${r.kind}:${r.id}`, OVERDUE_EVENT, payload);
+    await keepEvent(trx, `${r.kind}:${r.id}`, tier === "due" ? "core-recurrence.overdue.due" : tier === "late" ? "core-recurrence.overdue.late" : "core-recurrence.overdue.stale", payload);
+    });
+    await deliverKeptEvents(orgId, tdb, [`${r.kind}:${r.id}`]);
     emitted++;
   }
 

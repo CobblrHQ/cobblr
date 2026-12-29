@@ -25,8 +25,8 @@ export function FloorPage({ api, slug, camera }: { api: BuildsApi; slug: string;
   const maySetRules = useCan("builds:set-floor-rules");
   const rules = useQuery({ queryKey: ["builds-floor-rules", slug], queryFn: () => api.floorRules() });
   const queue = useQuery({
-    queryKey: ["builds-floor", slug, centre, waiting, mine ? worker?.id ?? "me" : ""],
-    queryFn: () => api.floorQueue({ work_centre: centre || undefined, waiting, ...(mine ? { mine: true, worker_id: worker?.id } : {}) }),
+    queryKey: ["builds-floor", slug, centre, waiting, mine ? worker?.id ?? "me" : "", mine ? worker?.worker_session : null],
+    queryFn: () => api.floorQueue({ work_centre: centre || undefined, waiting, ...(mine ? { mine: true, worker_id: worker?.id, worker_session: worker?.worker_session } : {}) }),
     refetchInterval: REFRESH_MS, placeholderData: keepPreviousData,
   });
   const centres = queue.data?.work_centres ?? [];
@@ -109,12 +109,12 @@ export function WorkCentreStation({ api, slug, centre, camera }: { api: BuildsAp
   const refresh = () => { for (const k of ["builds-job", "builds-floor"]) void qc.invalidateQueries({ queryKey: [k] }); };
   const op = on && job.data ? job.data.operations.find((o) => o.id === on.op) ?? job.data.operations.find((o) => o.work_centre?.toLowerCase() === centre.toLowerCase() && o.status !== "done" && o.status !== "skipped") : undefined;
   const leave = () => { setWorker(null); setOn(null); };
-  const clock = useFloorWrite((way: "in" | "out") => api.clock(way, worker!.id), refresh, (r, way) => { if (way === "out") leave(); else setWorker({ ...worker!, clocked_in_at: new Date().toISOString() }); return r.summary ?? null; });
+  const clock = useFloorWrite((way: "in" | "out") => api.clock(way, worker!.id, worker!.worker_session), refresh, (r, way) => { if (way === "out") leave(); else setWorker({ ...worker!, clocked_in_at: new Date().toISOString() }); return r.summary ?? null; });
   const needsBadge = rules.data?.workers === true && !worker;
   return (
     <main id="main-content" className="mx-auto max-w-4xl space-y-4 p-4 pl-[max(1rem,var(--inset-left))] pr-[max(1rem,var(--inset-right))] sm:p-6">
       <header className="flex flex-wrap items-center gap-3">
-        <h1 className="flex-1 min-w-0 text-2xl font-semibold text-content dark:text-mortar-100 [overflow-wrap:anywhere]">{centre}</h1>
+        <h1 className="basis-full sm:basis-0 sm:flex-1 min-w-0 text-2xl font-semibold text-content dark:text-mortar-100 [overflow-wrap:anywhere]">{centre}</h1>
         {worker && <><span className="text-base text-content dark:text-mortar-100" data-testid="station-worker">{worker.name}</span>{!worker.clocked_in_at && <button type="button" className={PRIMARY} disabled={clock.isPending} onClick={() => clock.mutate("in")}>Clock in</button>}{worker.clocked_in_at && <button type="button" className={SECONDARY} disabled={clock.isPending} onClick={() => clock.mutate("out")}>Clock out</button>}<button type="button" className={SECONDARY} onClick={leave}>Sign out</button></>}
         <Link className={SECONDARY} to="/builds/floor">Floor</Link>
       </header>

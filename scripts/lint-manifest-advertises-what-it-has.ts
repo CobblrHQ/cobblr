@@ -49,6 +49,8 @@ function* walk(dir: string): Generator<string> {
     const p = join(dir, name);
     if (statSync(p).isDirectory()) yield* walk(p);
     else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)) yield p;
+    // A row trigger keeps its event in SQL, on the write itself.
+    else if (/\/migrations\/[^/]+\.sql$/.test(p)) yield p;
   }
 }
 
@@ -96,6 +98,10 @@ function declaredEvents(src: string): Array<{ name: string; line: number }> {
 
 function emitted(name: string, manifest: string): boolean {
   for (const [f, t] of sources) {
+    if (f.endsWith(".sql")) {
+      if (t.includes("core_activity_log_keep_event(") && t.includes(`'${name}'`)) return true;
+      continue;
+    }
     if (f === manifest || /\.test\.tsx?$/.test(f)) continue;
     if (t.includes(`"${name}"`) || t.includes(`'${name}'`) || t.includes(`\`${name}\``)) return true;
   }

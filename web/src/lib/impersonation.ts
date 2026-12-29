@@ -63,6 +63,19 @@ export function getImpersonation(): ImpersonationSession | null {
   }
 }
 
+/** What the server answers a private account call with (api/src/auth/view-as.ts). */
+export const VIEW_AS_UNAVAILABLE = "Not available while viewing as somebody.";
+
+/** Would the server refuse this account call because the tab is a View as? Its own rule
+ *  (viewAsRoute, api/src/auth/view-as.ts): of the viewed person's account, only who they are
+ *  and what they may do. Refused here, no page writes to it or reads it by an oversight. */
+export function refusedForViewedAccount(method: string, path: string): boolean {
+  const clean = path.split("?")[0]!.replace(/\/$/, "");
+  if (clean !== "/me" && !clean.startsWith("/me/")) return false;
+  const read = method.toUpperCase() === "GET" || method.toUpperCase() === "HEAD";
+  return !(read && (clean === "/me" || clean === "/me/capabilities")) && getImpersonationToken() !== null;
+}
+
 /** Just the token, for the api client (kept import-light so api.ts ⇏ React). */
 export function getImpersonationToken(): string | null {
   return getImpersonation()?.token ?? null;

@@ -1,3 +1,4 @@
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 // A TYPE collection and the collection of things of that type, read as one:
 // Filament Types and Spools are one Filament page, a card per type with its
 // spools as rows. The pair is generic: any inventory instance whose config
@@ -147,6 +148,7 @@ export async function addChild(
       });
   }
   await platform().pairings.create({ orgId, sourceKind: PART, sourceId: created.id, targetKind: PART, targetId: type.id, relationshipKind: fam.rel, createdBy: userId });
+  // event-loss-ok: Child creation and pairing commit through separate seams; this caller has no owning transaction. Family reconciliation can rediscover an unpaired child.
   await platform().events.emit("inventory.part.created", { orgId, partId: created.id });
   return created.id;
 }
@@ -154,6 +156,7 @@ export async function addChild(
 /** A new type in the type collection, from the fields given. */
 export async function addType(db: Kysely<InventoryDB>, orgId: string, fam: Family, t: { name: string; manufacturer?: string | null; metadata?: Record<string, unknown> }): Promise<Row> {
   const row = await insertType(db, fam, t);
+  // event-loss-ok: Type creation is an autocommit catalogue insert, with no owning transaction to append to. The saved type remains discoverable by its family key.
   await platform().events.emit("inventory.part.created", { orgId, partId: row.id });
   return row;
 }
@@ -213,27 +216,22 @@ export function settledFields(row: PartRow, fam: Family): Record<string, unknown
   return JSON.stringify(next) === JSON.stringify(md) ? null : next;
 }
 
-async function settle(db: Kysely<InventoryDB>, row: PartRow, fam: Family): Promise<boolean> {
+async function settle(orgId: string, db: Kysely<InventoryDB>, row: PartRow, fam: Family): Promise<boolean> {
   const next = settledFields(row, fam);
   if (!next) return false;
-  await db.updateTable("inventory_parts").set({ metadata: sql`${JSON.stringify(next)}::jsonb` as never }).where("id", "=", row.id).execute();
+  const wrote = await db.updateTable("inventory_parts").set({ metadata: sql`${JSON.stringify(next)}::jsonb` as never }).where("id", "=", row.id)
+    .where(sql<boolean>`coalesce(metadata, '{}'::jsonb) = ${JSON.stringify(row.metadata ?? {})}::jsonb`).returning("id").executeTakeFirst();
+  if (!wrote) return false;
+  const before = coerceMetadata(row.metadata);
+  const changed = Object.fromEntries(Object.entries(next).filter(([key, value]) => JSON.stringify(value) !== JSON.stringify(before[key])));
+  for (const key of Object.keys(before)) if (!(key in next)) changed[key] = null;
+  await explainRepair(orgId, PART, row.id, "Supported name facts fill empty type fields; colour formats are normalized without overriding a person's choice.", before, changed);
   row.metadata = next;
   return true;
 }
 
-/** One heal of a family at a time, per workspace database: the page reads
- *  /family/all from two places at once (the page and its dashboard tile), and
- *  two heals that each saw "no spool under this type" each made one, which is
- *  how one physical spool became two rows (#3990). The transaction only holds
- *  the lock; the heal's own writes go through the pool as before.
- *
- *  Reads in this process wait their turn HERE, before they take a connection
- *  (#4047). Waiting on the advisory lock holds a pooled connection, and the
- *  heal's own queries need more from the same pool, so as many reads at once
- *  as the pool holds (3 in CI, 5 in production) left the heal no connection:
- *  its queries timed out, the route caught that, and a read answered with a
- *  scanned type and no spool under it. The advisory lock stays for a heal in
- *  another process; in this one at most one heal of a family ever waits on it. */
+/** One family heal at a time across processes. The session lock leaves no
+ * transaction open while native record, placement and pairing writers run. */
 //  Coalesced, not queued: at most one heal of a family runs and one waits
 //  behind it, and every later caller shares the waiting one. The waiting one
 //  is needed (a record written after the running heal read its snapshot is
@@ -243,10 +241,7 @@ type HealSlot = { running: Promise<number>; queued?: Promise<number> };
 const heals = new Map<string, HealSlot>();
 
 function runHeal(key: string, orgId: string, db: Kysely<InventoryDB>, fam: Family): Promise<number> {
-  const running = db.transaction().execute(async (trx) => {
-    await sql`select pg_advisory_xact_lock(hashtext(${`inventory-family-heal:${fam.parent}`}))`.execute(trx);
-    return healFamilyLocked(orgId, db, fam);
-  });
+  const running = platform().exclusive.serial(`inventory-family-heal:${orgId}:${fam.parent}`, () => healFamilyLocked(orgId, db, fam));
   const slot: HealSlot = { running };
   heals.set(key, slot);
   void running.catch(() => undefined).finally(() => {
@@ -293,7 +288,7 @@ async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Fam
   const types = (await db.selectFrom("inventory_parts").selectAll().where("instance", "=", fam.parent as never).where("archived", "=", false).execute()) as unknown as PartRow[];
   const things = (await db.selectFrom("inventory_parts").selectAll().where("instance", "=", fam.child as never).where("archived", "=", false).execute()) as unknown as PartRow[];
   let healed = 0;
-  for (const r of [...types, ...things]) if (await settle(db, r, fam)) healed++;
+  for (const r of [...types, ...things]) if (await settle(orgId, db, r, fam)) healed++;
   const kids = await childrenOf(orgId, fam, types.map((t) => t.id));
   const claimed = new Set([...kids.values()].flat());
   const childUnit = await collectionUnit(orgId, fam.child);
@@ -305,7 +300,10 @@ async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Fam
     const counted = things.filter((t) => t.unit == null || t.unit === "each");
     if (counted.length) {
       await db.updateTable("inventory_parts").set({ unit: childUnit as never }).where("id", "in", counted.map((t) => t.id)).execute();
-      for (const t of counted) t.unit = childUnit;
+      for (const t of counted) {
+        await explainRepair(orgId, PART, t.id, "The collection's counted records use its configured unit; the quantity was not changed.", { unit: t.unit }, { unit: childUnit });
+        t.unit = childUnit;
+      }
       healed += counted.length;
       console.log(`[inventory] org ${orgId}: ${counted.length} ${fam.child} counted "each" now in ${childUnit}`);
     }
@@ -336,6 +334,8 @@ async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Fam
         .where("id", "=", t.id)
         .execute();
     }
+    await explainRepair(orgId, PART, id, "An older type record also held a scanned physical item; recorded one child item rather than inventing copies from its count.", null, { name: t.name, qty: 1, unit: childUnit });
+    if (count > 1) await explainRepair(orgId, PART, t.id, "The older type count may include repeated scans. Extra physical copies require confirmation before creating them.", null, { spools_to_confirm: Math.min(count - 1, MOST_FROM_ONE_ROW) });
     healed++;
     console.log(`[inventory] org ${orgId}: ${fam.parent} "${t.name}" held ${count}; filed one ${fam.childNoun ?? "thing"} under it${count > 1 ? `, ${count - 1} more to confirm` : ""}`);
   }
@@ -351,8 +351,13 @@ async function healFamilyLocked(orgId: string, db: Kysely<InventoryDB>, fam: Fam
     const already = await platform().pairings.findBySources({ orgId, sourceKind: PART, sourceIds: [s.id], targetKind: PART, relationshipKind: fam.rel });
     if (already.length) continue;
     const { type, made } = await inTypeTurn(orgId, fam.parent, () => typeForThing(db, fam, s));
-    if (made) await platform().events.emit("inventory.part.created", { orgId, partId: type.id });
+    if (made) {
+      // event-loss-ok: Family repair is rediscovered from saved child records on the next reconcile. This notice only refreshes the automatically created type.
+      await platform().events.emit("inventory.part.created", { orgId, partId: type.id });
+      await explainRepair(orgId, PART, type.id, "An item had no matching type, so its supported shared fields supplied a new type record.", null, { name: type.name });
+    }
     await platform().pairings.create({ orgId, sourceKind: PART, sourceId: s.id, targetKind: PART, targetId: type.id, relationshipKind: fam.rel, createdBy: null });
+    await explainRepair(orgId, PART, s.id, "This item had no type link; linked it to the type matching its shared fields.", null, { type_id: type.id });
     healed++;
     console.log(`[inventory] org ${orgId}: ${fam.child} "${s.name}" had no type; filed it under "${type.name}"`);
   }

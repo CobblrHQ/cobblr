@@ -54,6 +54,7 @@ export async function dispatchToPrinter(
   const driver = await configuredDriver(orgId, row);
   try {
     const result = await driver.print(doc, opts);
+    // event-loss-ok: The printer command has already answered; losing this optional status notice cannot start or repeat a print.
     void platform().events.emit("core-print.job.submitted", {
       orgId,
       printerId: row.id,
@@ -62,6 +63,7 @@ export async function dispatchToPrinter(
     });
     return result;
   } catch (e) {
+    // event-loss-ok: The printer command has already answered; losing this optional status notice cannot start or repeat a print.
     void platform().events.emit("core-print.job.failed", {
       orgId,
       printerId: row.id,

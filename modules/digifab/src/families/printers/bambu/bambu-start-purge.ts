@@ -2,7 +2,7 @@
 // start G-code pushes 50 + 50 + 5 mm of filament through the nozzle over the chute before every print, and the amount
 // is only in the file. Cobblr edits that one block when it sends the file, so nobody has to change it on the screen.
 // Anything it does not recognise is left byte for byte as it was (Bambu's own purge) and says so.
-import { createHash } from "node:crypto";
+import { deviceProtocolMd5, NotApprovedError } from "@cobblr/platform-contract/approved-crypto";
 import { unzipSync, zipSync, type Zippable } from "fflate";
 import { zipUnpacksWithin } from "@cobblr/platform-contract/zip-capped";
 import { FULL_PURGE_MM } from "./bambu-purge.js";
@@ -105,7 +105,7 @@ export function setStartPurge(gcode: string, mm: number): PurgeEdit {
 /** A sliced plate and its previews, unpacked: far past any real one. */
 const UNPACKED_MAX_BYTES = 768 * 1024 * 1024;
 
-const md5 = (b: Uint8Array) => createHash("md5").update(b).digest("hex").toUpperCase();
+const md5 = (b: Uint8Array) => deviceProtocolMd5(b, "This printer's file").toUpperCase();
 
 export type ThreeMfEdit =
   | { ok: true; bytes: Uint8Array; edited: boolean }
@@ -115,6 +115,15 @@ export type ThreeMfEdit =
 export function setStartPurgeIn3mf(bytes: Uint8Array, mm: number, unpackedMax = UNPACKED_MAX_BYTES): ThreeMfEdit {
   if (mm === FULL_PURGE_MM) return { ok: true, bytes, edited: false };
   if (!zipUnpacksWithin(bytes, unpackedMax)) return { ok: false, why: "the file unpacks to more than Cobblr opens" };
+  try {
+    return withStartPurge(bytes, mm);
+  } catch (e) {
+    if (e instanceof NotApprovedError) return { ok: false, why: "its checksum is MD5, which FIPS mode does not allow" };
+    throw e;
+  }
+}
+
+function withStartPurge(bytes: Uint8Array, mm: number): ThreeMfEdit {
   let files: Record<string, Uint8Array>;
   try { files = unzipSync(bytes); } catch { return { ok: false, why: "the file is not a readable .3mf" }; }
   const plates = Object.keys(files).filter((n) => /^Metadata\/plate_\d+\.gcode$/.test(n));

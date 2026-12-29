@@ -74,6 +74,8 @@ for (const file of walk(join(ROOT, "modules"))) {
       const value = m[1]!.trim();
       // Sanctioned: a merge helper, or raw SQL against the live row.
       if (/mergeMeta\(|identityMeta\(|dropMeta\(|^sql`/.test(value)) continue;
+      // Or a name bound to one of those: the merge is built before the transaction that writes it opens.
+      if (/^[A-Za-z_$][\w$]*$/.test(value) && new RegExp(`\\b(?:const|let)\\s+${value.replace(/\$/g, "\\$")}\\s*=\\s*(?:mergeMeta|identityMeta|dropMeta)\\(`).test(src)) continue;
       const line = src.slice(0, region.start + m.index!).split("\n").length;
       offenders.push({ file, line, text: `suggested_metadata: ${value}`.slice(0, 96) });
     }

@@ -1,3 +1,4 @@
+import { keepDeletedList, forgetDeletedList } from "./record-access.js";
 import { handedRecord } from "./handed-record.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
@@ -25,6 +26,8 @@ const keyOf = (orgId: string, kind: string, id: string) => `${orgId}:${kind}:${i
 const cutoff = () => new Date(Date.now() - DELETED_RECORD_DAYS * 86_400_000);
 
 export function registerParticipant(name: string, participant: DeletionParticipant): void { participants.set(name, participant); }
+export function participantsOf(): DeletionParticipant[] { return [...participants.values()]; }
+export function participantEntries(): Array<[string, DeletionParticipant]> { return [...participants.entries()]; }
 export function registerLifecycle(kind: string, lifecycle: Lifecycle): void { lifecycles.set(kind, lifecycle); }
 
 function captureFor(key: string): Capture | undefined {
@@ -51,6 +54,7 @@ export async function keep(orgId: string, kind: string, id: string, image: Recor
     if (details !== undefined) await sql`update deleted_records set details = ${JSON.stringify(details)}::jsonb where id = ${entryId} and org_id = ${orgId}`.execute(await dbOf());
     return entryId;
   }
+  await keepDeletedList(orgId, id, image.instance);
   const savedId = randomUUID();
   await sql`insert into deleted_records (id, org_id, entity_kind, entity_id, name, instance, deleted_by, image, details, related, ready, deleted_at)
     values (${savedId}, ${orgId}, ${kind}, ${id}, ${String(image.name ?? image.title ?? image.filename ?? "Untitled")},
@@ -66,7 +70,7 @@ export async function keep(orgId: string, kind: string, id: string, image: Recor
 export async function get(orgId: string, kind: string, id: string): Promise<DeletedRecordImage | null> {
   kind = await baseKindOf(orgId, kind);
   const r = (await sql<Kept>`select * from deleted_records where org_id = ${orgId} and entity_kind = ${kind} and entity_id = ${id} and deleted_at > ${cutoff()}`.execute(await dbOf())).rows[0];
-  return r ? { id: r.id, image: r.image, details: r.details, deletedBy: r.deleted_by, deletedAt: r.deleted_at } : null;
+  return r ? { id: r.id, image: r.image, details: r.details, related: r.related, deletedBy: r.deleted_by, deletedAt: r.deleted_at } : null;
 }
 export async function retainedIds(orgId: string, kind: string, ids: readonly string[]): Promise<string[]> {
   if (!ids.length) return [];
@@ -75,10 +79,11 @@ export async function retainedIds(orgId: string, kind: string, ids: readonly str
     and entity_id in (${sql.join(ids)}) and deleted_at > ${cutoff()}`.execute(await dbOf())).rows.map((r) => r.entity_id);
 }
 
-export async function forget(orgId: string, kind: string, id: string): Promise<void> {
+export async function forget(orgId: string, kind: string, id: string, restored = false): Promise<void> {
   kind = await baseKindOf(orgId, kind);
   if (captures.getStore()?.restoring) return;
   await sql`delete from deleted_records where org_id = ${orgId} and entity_kind = ${kind} and entity_id = ${id}`.execute(await dbOf());
+  if (restored) await forgetDeletedList(orgId, id);
 }
 
 export async function captureDelete<T>(orgId: string, kind: string, id: string, work: () => Promise<T>): Promise<{ value: T; deletionId?: string }> {
@@ -100,14 +105,14 @@ export async function captureDelete<T>(orgId: string, kind: string, id: string, 
       try {
         const value = await work();
         const current = await writer.snapshot(orgId, id);
-        if (current && !current.deleted_at) { await forget(orgId, kind, id); return { value }; }
+        if (current && !current.deleted_at) { await forget(orgId, kind, id, true); return { value }; }
         related.participantAfter = {};
         for (const [name, participant] of participants) if (participant.snapshotAfter) related.participantAfter[name] = await participant.snapshotAfter(orgId, { kind: related.kind!, id }, snapshot ?? { image });
         await sql`update deleted_records set ready = true, related = ${JSON.stringify(related)}::jsonb where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
         return { value, deletionId };
       } catch (err) {
         const now = await writer.snapshot(orgId, id);
-        if (now && !now.deleted_at) await forget(orgId, kind, id);
+        if (now && !now.deleted_at) await forget(orgId, kind, id, true);
         else await sql`update deleted_records set ready = true where id = ${deletionId} and org_id = ${orgId}`.execute(await dbOf());
         throw err;
       }
@@ -154,7 +159,7 @@ export async function restore(orgId: string, kind: string, id: string, expectedI
       await participant.restore(orgId, { kind: row.related.kind ?? kind, id }, image, row.related.participantAfter?.[name]);
     }
     captures.getStore()!.restoring = false;
-    await forget(orgId, kind, id);
+    await forget(orgId, kind, id, true);
     await platform().activity.log({ orgId, userId: currentActor()?.userId ?? null, action: "record_restored", ref: { module: kind.split(":")[0] ?? null, entityType: kind.split(":")[1] ?? kind, entityId: id }, diff: { name: row.name } });
     return true;
   }).catch((err: unknown) => {
@@ -166,12 +171,12 @@ export async function restore(orgId: string, kind: string, id: string, expectedI
   });
 }
 
-export async function listDeleted(orgId: string, userId: string, role: string, offset = 0, kind?: string): Promise<{ items: unknown[]; hasMore: boolean }> {
+export async function listDeleted(orgId: string, userId: string, role: string, offset = 0, kind?: string, search = ""): Promise<{ items: unknown[]; hasMore: boolean }> {
   const resolved = kind ? await resolveKind(orgId, kind) : null;
   const filter = resolved ? sql`and d.entity_kind = ${resolved.base} ${resolved.instance ? sql`and d.instance = ${resolved.instance}` : sql``}` : sql``;
   const rows = (await sql<Kept & { deleted_by_name: string | null; source: string | null }>`select d.*, u.display_name as deleted_by_name, coalesce(i.display_name, k.display_name_plural) as source from deleted_records d
     left join users u on u.id = d.deleted_by left join entity_kinds k on k.id = d.entity_kind
-    left join workspace_module_instances i on i.org_id = d.org_id and i.instance_name = d.instance where d.org_id = ${orgId} and d.ready and d.deleted_at > ${cutoff()} ${filter}
+    left join workspace_module_instances i on i.org_id = d.org_id and i.instance_name = d.instance where d.org_id = ${orgId} and d.ready and d.deleted_at > ${cutoff()} ${filter} and position(lower(${search.trim()}) in lower(d.name)) > 0
     order by d.deleted_at desc, d.id limit 101 offset ${offset}`.execute(await platformDb())).rows;
   return { items: rows.slice(0, 100).map((r) => ({ id: r.id, kind: r.entity_kind, entity_id: r.entity_id, name: r.name,
     instance: r.instance, source: r.source ?? "this workspace", deleted_by: r.deleted_by_name, deleted_at: r.deleted_at,
@@ -214,6 +219,7 @@ export async function deleteForever(orgId: string, entryId: string, userId: stri
 }
 
 export function registerDeletedRecordsSweep(): void {
+  // SAYS-WHY: Expires only deleted snapshots under the existing retention rule; active records are unchanged.
   platform().sweeps.register({ name: "platform.deleted-records", everyMs: 6 * 60 * 60 * 1000, drainMs: 60_000,
     visit: async ({ orgId, now }) => {
       const rows = (await sql<Kept>`select * from deleted_records where org_id = ${orgId}
@@ -226,7 +232,7 @@ export function registerDeletedRecordsSweep(): void {
             const writer = await getHistoryWriterFor(orgId, fresh.entity_kind);
             if (!writer) return;
             const current = await writer.snapshot(orgId, fresh.entity_id);
-            if (current && !current.deleted_at) { await forget(orgId, fresh.entity_kind, fresh.entity_id); return; }
+            if (current && !current.deleted_at) { await forget(orgId, fresh.entity_kind, fresh.entity_id, true); return; }
             await sql`update deleted_records set ready = true where id = ${row.id} and org_id = ${orgId}`.execute(await dbOf());
           }
           if (new Date(fresh.deleted_at).getTime() > now.getTime() - DELETED_RECORD_DAYS * 86_400_000) return;

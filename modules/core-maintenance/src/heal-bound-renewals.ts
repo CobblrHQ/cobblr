@@ -31,5 +31,6 @@ export async function healBoundRenewals(orgId: string, db: Kysely<CoreMaintenanc
   return seeded;
 }
 export function registerBoundRenewalsHeal(): void {
+  // SAYS-WHY: bound-renewal.ts explains the created schedule and changed binding policy after the transaction commits.
   registerHealPass({ name: "core-maintenance.bound-renewals", since: "2026-10-08T18:06:14Z", shim: "modules/core-maintenance/src/heal-bound-renewals.ts", module: "core-maintenance", visit: ({ orgId, db }) => healBoundRenewals(orgId, db as Kysely<CoreMaintenanceDB>) });
 }

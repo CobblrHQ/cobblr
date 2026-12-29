@@ -300,6 +300,7 @@ export async function release(trx: Db, log: Log, who: Who, c: Change): Promise<R
 /** Say what was released: what an automation and another module start from. */
 export async function announceReleased(orgId: string, out: Released): Promise<void> {
   for (const r of out.revisions)
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     await platform().events.emit("builds.item_revision.released", { orgId, partId: r.to.part_id, partName: r.to.part_name, revisionId: r.to.id, rev: r.to.rev, replaces: r.from, effectiveDate: r.to.effective_date, changeId: out.change.id, change: changeName(out.change) });
 }
 

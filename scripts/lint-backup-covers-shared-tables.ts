@@ -21,8 +21,9 @@
 //
 // THE BOUNDARY. A table with no `org_id` of its own, reached only through a
 // parent (tag_assignments through tags), is its parent's business and is not
-// listed; a restore of the parent brings it or the parent's entry says why
-// not. Nothing has tested that boundary with a real miss yet.
+// listed unless its policy explicitly follows an event receipt. Those children
+// must have the event_id foreign key in the migrations; restoring the parent
+// alone would lose which actions still need a decision.
 //
 // PROVE IT RED: delete `entity_pairings` from the list and run it.
 //
@@ -40,6 +41,7 @@ interface Found {
 }
 const withOrg = new Map<string, Found>();
 const dropped = new Set<string>();
+const receiptChildren = new Set<string>();
 const lineOf = (src: string, index: number) => src.slice(0, index).split("\n").length;
 
 for (const name of readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()) {
@@ -49,6 +51,7 @@ for (const name of readdirSync(DIR).filter((f) => f.endsWith(".sql")).sort()) {
   for (const m of code.matchAll(/create table (?:if not exists )?([a-z0-9_]+)\s*\(([\s\S]*?)\n\s*\);/gi)) {
     const table = m[1]!.toLowerCase();
     dropped.delete(table);
+    if (/event_id\s+uuid[^,]*references\s+wire_event_receipts\s*\(id\)/i.test(m[2]!)) receiptChildren.add(table);
     if (/(^|[\s,(])org_id\s/im.test(m[2]!)) withOrg.set(table, { file, line: lineOf(src, m.index!) });
   }
   for (const m of code.matchAll(/alter table (?:if exists )?(?:only )?([a-z0-9_]+)[^;]*?add column (?:if not exists )?org_id\b/gi)) {
@@ -71,7 +74,9 @@ for (const [table, at] of withOrg) {
   }
 }
 for (const table of Object.keys(SHARED_WORKSPACE_TABLES)) {
-  if (!withOrg.has(table)) {
+  const policy = SHARED_WORKSPACE_TABLES[table]!;
+  const child = policy.travels === "backup" && policy.eventChild && receiptChildren.has(table) && withOrg.has("wire_event_receipts") && !dropped.has(table);
+  if (!withOrg.has(table) && !child) {
     problems.push(
       `${REGISTRY}  ${table} is listed but ${dropped.has(table) ? "a migration drops it" : "no platform migration creates it with an org_id"}; remove the entry`,
     );

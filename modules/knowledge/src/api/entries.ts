@@ -96,6 +96,7 @@ entriesRouter.post(
       });
       return row;
     });
+    // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
     void platform().events.emit("knowledge.entry.created", { orgId: ctx.org.id, entryId: row.id });
     res.status(201).json(row);
   }),
@@ -157,6 +158,7 @@ entriesRouter.patch(
       return row;
     });
     if (!row) return void res.status(404).json({ error: { code: "not_found", message: "Entry not found." } });
+    // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
     void platform().events.emit("knowledge.entry.updated", { orgId: ctx.org.id, entryId: row.id });
     res.json(row);
   }),
@@ -189,6 +191,7 @@ entriesRouter.delete(
     });
     if (row && "kept" in row) return void res.status(409).json({ error: { code: "controlled_document", message: "This document was released, so it is kept as a record. Make it obsolete instead, and it no longer shows where work is done." } });
     if (!row) return void res.status(404).json({ error: { code: "not_found", message: "Entry not found." } });
+    // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
     void platform().events.emit("knowledge.entry.deleted", { orgId: ctx.org.id, entryId: row.id });
     res.status(204).end();
   }),
@@ -242,6 +245,7 @@ entriesRouter.post(
         before: exists,
       });
     });
+    // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
     void platform().events.emit("knowledge.entry.updated", { orgId: ctx.org.id, entryId: exists.id });
     res.json({ image_path });
   }),

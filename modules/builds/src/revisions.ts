@@ -54,11 +54,19 @@ export async function refuseIfLocked(db: Db, buildId: string): Promise<void> {
   throw new ActionRefusal(`Revision ${r.rev} of ${r.part_name} was sent for approval. Take its change back to work on it.`);
 }
 
-/** Before a person plans or makes one. An old revision may still finish the
- *  jobs planned to it; nothing new starts on it, or on one nobody approved. */
-export async function refuseUnlessInUse(db: Db, buildId: string, o: { planning?: boolean } = {}): Promise<void> {
+/** Whether a build's recipe is one nobody may change now. */
+export async function isLocked(db: Db, buildId: string): Promise<boolean> {
   const r = await revisionOf(db, buildId);
-  if (!r || r.status === "released") return;
+  return !!r && r.status !== "draft";
+}
+
+/** Before a person plans or makes one. An old revision may still finish the
+ *  jobs planned to it; nothing new starts on it, or on one nobody approved.
+ *  planning refuses obsolete revisions; finishing lets an already released job
+ *  start its remaining operations after its revision becomes obsolete. */
+async function checkInUse(db: Db, buildId: string, o: { planning?: boolean; finishing?: boolean } = {}): Promise<void> {
+  const r = await revisionOf(db, buildId);
+  if (!r || r.status === "released" || (o.finishing && r.status === "obsolete")) return;
   const now = await releasedRevision(db, r.part_id);
   if (r.status !== "obsolete") throw new ActionRefusal(`Revision ${r.rev} of ${r.part_name} is not released yet.${now ? ` Revision ${now.rev} is the one in use.` : ""}`);
   if (!o.planning && (await db.selectFrom("builds_planned").select("id").where("build_id", "=", buildId).where("status", "=", "planned").executeTakeFirst())) return;
@@ -120,4 +128,20 @@ export async function copyRecipe(trx: Db, buildId: string, revisionId: string): 
       'id', gen_random_uuid(), 'build_id', ${id}::uuid, 'status', 'todo', 'created_at', now(), 'updated_at', now()))).*
     from builds_operations o where o.build_id = ${buildId}::uuid and (to_jsonb(o) ->> 'planned_id') is null`.execute(trx);
   return id;
+}
+
+export async function refuseUnlessInUse(db: Db, buildId: string, o: { planning?: boolean; finishing?: boolean } = {}): Promise<void> {
+  const refusal = await platform().recordAccess.enforcingRead(null, db, async (systemDb) => {
+    try { await checkInUse(systemDb as Db, buildId, o); return null; }
+    catch (error) {
+      if (error instanceof ActionRefusal) return error;
+      throw error;
+    }
+  });
+  if (!refusal) return;
+  const hidden = await platform().recordAccess.unreadableFields();
+  if (!["rev", "part_name", "status"].some((field) => hidden.has(field)) && await revisionOf(db, buildId)) {
+    await checkInUse(db, buildId, o);
+  }
+  throw new ActionRefusal("This revision is not available for this work. Ask someone allowed to review released revisions.");
 }

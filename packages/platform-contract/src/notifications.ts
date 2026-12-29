@@ -1,3 +1,8 @@
+export interface NoticeObservation {
+  kind: "live" | "late";
+  urgency: "ordinary" | "safety";
+}
+
 /** Where a notice that asks a question, and has no page of its own, opens: the
  *  inbox that holds its card (#9995). Never "no link" for a notice with buttons. */
 export const NOTIFICATION_INBOX_PATH = "/me/notifications";
@@ -181,6 +186,7 @@ export interface PlatformNotifications {
      * channel.
      */
     picture?: { path: string; alt?: string };
+    observation?: NoticeObservation;
     /**
      * The message or card carries a person's private content: a personal
      * document, a secret field (#5243). A push to their phone or computer then

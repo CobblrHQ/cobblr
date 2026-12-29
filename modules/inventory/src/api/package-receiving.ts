@@ -2,12 +2,12 @@ import { createHash } from "node:crypto";
 import { Router } from "express";
 import { sql, type Kysely } from "kysely";
 import { z } from "zod";
-import { ActionRefusal, platform } from "@cobblr/platform-contract";
+import { ActionRefusal, platform, type EventDelivery } from "@cobblr/platform-contract";
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { MslSchema, initialStorage } from "../stock-storage.js";
 import { instanceOf, tenantContext, sessionUser, type InventoryDB } from "../db.js";
 import { familiesOf } from "./families.js";
-import { stockMoved } from "./stock-moved.js";
+import { stockMoved, stageStockMoved, type StockNotifications } from "./stock-moved.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 
@@ -70,6 +70,15 @@ export function registerPackageReceiving() {
     const receiptKey = createHash("sha256").update(`${fam.child}\0${p.receipt_key ?? rawCode}`).digest("hex");
     const labelHash = createHash("sha256").update(rawCode).digest("hex");
     const db = await platform().tenants.getDb(ctx.orgId) as Kysely<InventoryDB>;
+    let notifications: StockNotifications | undefined;
+    let createdDelivery: EventDelivery | undefined;
+    let packageDelivery: EventDelivery | undefined;
+    const packagePayload = (r: { part_id: string; type_id: string; quantity: number }) => ({
+      orgId: ctx.orgId, receiptKey, partId: r.part_id, typeId: r.type_id, mpn: identity.trim(), manufacturer, quantity: r.quantity,
+      distributor: typeof fields.distributor === "string" ? fields.distributor : null,
+      purchaseOrder: typeof fields.purchase_order === "string" ? fields.purchase_order : null,
+      receivedBy: ctx.userId ?? null,
+    });
     const received = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
       await sql`select pg_advisory_xact_lock(hashtextextended(${`receipt:${receiptKey}`}, 0))`.execute(trx);
       await sql`select pg_advisory_xact_lock(hashtextextended(${`${fam.parent}:${identity.toLowerCase()}`}, 0))`.execute(trx);
@@ -110,25 +119,22 @@ export function registerPackageReceiving() {
       await recordConsumption(trx, { partId: part.id, delta: quantity.data, reason: "Package received", sourceKind: "inventory:package-receipt", sourceId: receiptKey, byUser: ctx.userId ?? null });
       if (typeCreated) await log({ orgId: ctx.orgId, userId: ctx.userId ?? null, action: "part_created", ref: { module: "inventory", entityType: "part", entityId: type.id }, diff: { name: identity } });
       await log({ orgId: ctx.orgId, userId: ctx.userId ?? null, action: p.partId ? "part_restocked" : "part_created", ref: { module: "inventory", entityType: "part", entityId: part.id }, diff: { name: identity, qty: quantity.data } });
-      return { part_id: part.id, type_id: type.id, quantity: quantity.data, already_received: false, type_created: typeCreated, newQty: p.partId ? Number(part.qty) + quantity.data : quantity.data, minQty: part.min_qty == null ? null : Number(part.min_qty) };
+      const result = { part_id: part.id, type_id: type.id, quantity: quantity.data, already_received: false, type_created: typeCreated, newQty: p.partId ? Number(part.qty) + quantity.data : quantity.data, minQty: part.min_qty == null ? null : Number(part.min_qty) };
+      notifications = await stageStockMoved(trx, ctx.orgId, { partId: part.id, delta: result.quantity, newQty: result.newQty, minQty: result.minQty, reason: "Package received", ledger: false });
+      if (!p.partId) createdDelivery = await platform().events.stage?.(trx, "inventory.part.created", { orgId: ctx.orgId, partId: part.id });
+      packageDelivery = await platform().events.stage?.(trx, "inventory.package.received", packagePayload(result), { id: `package:${receiptKey}`, completed: [], acknowledge: async () => {} });
+      return result;
     });
     await platform().pairings.create({ orgId: ctx.orgId, sourceKind: "inventory:part", sourceId: received.part_id, targetKind: "inventory:part", targetId: received.type_id, relationshipKind: fam.rel, createdBy: ctx.userId ?? null });
     if (!p.partId && p.location_id) await platform().placement.place({ orgId: ctx.orgId, containee: { kind: "inventory:part", id: received.part_id }, container: { kind: "core-locations:location", id: p.location_id } });
     if (!received.already_received) {
-      await stockMoved(db, ctx.orgId, { partId: received.part_id, delta: received.quantity, newQty: received.newQty, minQty: received.minQty, reason: "Package received", ledger: false });
-      if (!p.partId) await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: received.part_id });
+      await stockMoved(db, ctx.orgId, { partId: received.part_id, delta: received.quantity, newQty: received.newQty, minQty: received.minQty, reason: "Package received", ledger: false }, notifications);
+      if (!p.partId) await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: received.part_id }, createdDelivery);
     }
-    // Told on every read of the label, not only the first: the package commits
-    // before this event goes out, so a restart in between would otherwise leave
-    // the order line uncounted for good. The order counts a receipt key once.
-    // The label names who sold it and the buyer's PO, so whoever recorded the
-    // order can mark its line received without a second, manual step.
-    await platform().events.emit("inventory.package.received", {
-      orgId: ctx.orgId, receiptKey, partId: received.part_id, typeId: received.type_id, mpn: identity.trim(), manufacturer, quantity: received.quantity,
-      distributor: typeof fields.distributor === "string" ? fields.distributor : null,
-      purchaseOrder: typeof fields.purchase_order === "string" ? fields.purchase_order : null,
-      receivedBy: ctx.userId ?? null,
-    });
+    // Told on every read of the label. The package is saved by now and the sweep retries a failed automation, so a
+    // failure here is logged and never answers the person that receiving failed.
+    try { await platform().events.emit("inventory.package.received", packagePayload(received), packageDelivery ?? { id: `package:${receiptKey}`, completed: [], acknowledge: async () => {} }); }
+    catch (error) { console.error("[inventory.receive-package] an automation on this package failed:", error); }
     return { ok: true, changed: !received.already_received, data: received };
   });
 }

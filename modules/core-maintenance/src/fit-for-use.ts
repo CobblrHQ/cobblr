@@ -106,20 +106,20 @@ export function registerFitForUseAction(): void {
 }
 
 interface MeasureQuery {
-  act: string;
+  act?: string;
   refs: readonly { kind: string; id: string }[];
   db?: unknown;
 }
 
 /** What platform().blocks reads: a gauge out of calibration stops `measure`. */
 export async function measureBlocks(orgId: string, q: MeasureQuery) {
-  if (q.act !== "measure") return [];
+  if (q.act && q.act !== "measure") return [];
   const db = (q.db ?? (await platform().tenants.getDb(orgId))) as Db;
   return (await fitness(db, orgId, q.refs.map((r) => r.id)))
     .filter((f) => f.state !== "ok")
     .map((f) => {
       const on = q.refs.find((r) => r.id === f.id)!;
-      return { source: on, on, acts: ["measure"], qty: null, lot: null, sentence: f.sentence! };
+      return { kind: "not-fit-for-use", source: { kind: "core-maintenance:schedule", id: f.schedule_id }, on, acts: ["measure"] as const, qty: null, lot: null, sentence: f.sentence!, since: null, clearedBy: "Someone allowed to record the required maintenance.", mayOverride: false as const };
     });
 }
 

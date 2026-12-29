@@ -1,3 +1,8 @@
+import { machineProblemRefusal, knowingOf, type StartKnowing } from "../machine-problem-gate.js";
+import { FilamentSourcesSchema } from "@cobblr/platform-contract/filament-sources";
+import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { readJobFilamentSources } from "../read-job-filament-sources.js";
+import { mountJobFilamentSources } from "./job-filament-sources.js";
 import { familyControlling, requireFamilyProcess, unwatchedOnStart } from "../core/families.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { stopLargePrint } from "../large-format/service.js";
@@ -38,8 +43,11 @@ async function resinStop(db: Kysely<DigifabDB>, orgId: string, driver: MachineDr
 }
 
 export const jobsRouter = Router({ mergeParams: true });
+mountJobFilamentSources(jobsRouter);
 
 const JOB_COLS = [
+  "filament_sources",
+  "filament_sources_acknowledged",
   "embroidery_run",
   "id",
   "connection_id",
@@ -85,6 +93,7 @@ const JOB_COLS = [
 ] as const;
 
 const JobCreate = z.object({
+  filament_sources: optionalField(FilamentSourcesSchema),
   // Optional when `target_pool` is set — a pool job is unassigned until the
   // worker picks a free member (then it stamps the connection).
   connection_id: z.string().uuid().optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
@@ -158,7 +167,7 @@ jobsRouter.get(
         .orderBy("started_at", "desc")
         .execute();
       const ext = obs.map((o) => ({
-        embroidery_run: false, id: o.id, connection_id: o.connection_id, file_ref: o.file_ref ?? "(started on the printer)",
+        filament_sources: [], filament_sources_acknowledged: false, embroidery_run: false, id: o.id, connection_id: o.connection_id, file_ref: o.file_ref ?? "(started on the printer)",
         target_device: o.serial, target_tag: null, target_pool: null,
         material_part_id: null, material_grams: null, material_type: null, material_grams_by_tool: null, material_drawn: null, material_pending: false, cost_amount: null, cost_currency: null, cost_detail: null, remote_file_id: null, remote_job_id: null,
         status: "printing", priority: 0, attempts: 0, max_attempts: 1, progress: null, eta_sec: null,
@@ -210,6 +219,7 @@ jobsRouter.post(
       const row = await trx
         .insertInto("digifab_jobs")
         .values({
+          filament_sources: JSON.stringify(parsed.data.filament_sources ?? []),
           connection_id: pool ? null : (parsed.data.connection_id ?? null),
           file_ref: parsed.data.file_ref,
           target_device: parsed.data.target_device ?? null,
@@ -310,6 +320,10 @@ jobsRouter.post("/:id/prepare", asyncHandler(async (req, res) => {
   if (!job) return void res.status(404).json({ error: { code: "not_found", message: "No such job." } });
   if (job.status !== "queued" || job.remote_job_id || job.send_token || job.target_pool || !job.connection_id) return void res.status(409).json({ error: { code: "not_ready", message: "Choose a queued job on one connection to review." } });
   const driver = await buildDriverById(db, orgId, job.connection_id);
+  if (driver?.filamentSourceKind === "bambu") {
+    const file = job.file_id ? await platform().files.read(orgId, job.file_id) : null;
+    return void res.json({ review: null, filamentSources: await readJobFilamentSources(db, orgId, job, driver, file?.filename ?? job.file_ref, file?.bytes ?? new Uint8Array()) });
+  }
   if (!driver || !await driver.jobReviewRequired?.()) return void res.json({ review: null });
   const stationToken = typeof req.body?.stationToken === "string" ? req.body.stationToken : "";
   const station = stationToken && job.target_device ? await db.selectFrom("digifab_stations").select("id").where("token_hash", "=", stationTokenHash(stationToken)).where("connection_id", "=", job.connection_id).where("remote_device_id", "=", job.target_device).where("revoked_at", "is", null).executeTakeFirst() : null;
@@ -357,15 +371,15 @@ jobsRouter.post(
     // The admin tier, or an operator: the action's own gate, at every door (#6672).
     if (!(await requireCapability(req, res, "digifab:send"))) return;
     const ctx = tenantContext(req);
-    const body = z.object({ approval: JobApprovalSchema.optional() }).safeParse(req.body ?? {});
+    const body = z.object({ approval: JobApprovalSchema.optional(), despite_problem: z.boolean().optional() }).safeParse(req.body ?? {});
     if (!body.success) return void badBody(res, body.error);
-    const r = await sendAndWatch(tenantDb(req), ctx.org.id, req.params.id!, body.data.approval);
+    const r = await sendAndWatch(tenantDb(req), ctx.org.id, req.params.id!, body.data.approval, undefined, { despite_problem: body.data.despite_problem === true, userId: sessionUser(req)?.id ?? null });
     if (!r.ok) {
       if (r.code === "send_failed") return void res.status(502).json({ error: { code: r.code, message: r.message } });
       if (r.code === "start_unknown") return void res.status(202).json({ status: "sent", start_unknown: true, error: { code: r.code, message: r.message } });
       return void res.status(r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message } });
     }
-    res.json({ status: r.status, remote_job_id: r.remoteJobId, placement: r.placement, uploaded_bytes: r.uploadedBytes, unwatched: r.unwatched });
+    res.json({ status: r.status, remote_job_id: r.remoteJobId, placement: r.placement, uploaded_bytes: r.uploadedBytes, filament_sources: r.filament_sources, filament_source_note: r.filament_source_note, filament_source_warnings: r.filament_source_warnings, unwatched: r.unwatched });
   }),
 );
 
@@ -385,8 +399,8 @@ const SEND_REFUSALS: Record<string, string> = {
  *  page's button (the route above) and the digifab:send action alike, so the
  *  action's physical effect is the only way a job reaches a machine (Services
  *  §9, §14.3). */
-export async function sendAndWatch(db: Parameters<typeof sendJob>[0], orgId: string, jobId: string, approval?: JobApproval, batchPermit?: import("../batch-start-permit.js").BatchStartPermit, beforeSubmit?: () => Promise<void>) {
-  const r = await sendJob(db, orgId, jobId, approval, batchPermit, beforeSubmit);
+export async function sendAndWatch(db: Parameters<typeof sendJob>[0], orgId: string, jobId: string, approval?: JobApproval, batchPermit?: import("../batch-start-permit.js").BatchStartPermit, knowing?: import("../machine-problem-gate.js").StartKnowing, beforeSubmit?: () => Promise<void>) {
+  const r = await sendJob(db, orgId, jobId, approval, batchPermit, knowing, beforeSubmit);
   if (!r.ok) {
     if(r.code==="send_failed"&&r.shouldPoll)await enqueuePoll(orgId,jobId);
     // A refusal that carries its own sentence says it; the table covers the rest.
@@ -410,16 +424,16 @@ export function registerSendAction(): void {
     if (!jobId) return { ok: false, error: "which job to send is needed (job_id)" };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Parameters<typeof sendJob>[0];
     const approved = JobApprovalSchema.safeParse(a.approval);
-    const r = await sendAndWatch(db, ctx.orgId, jobId, approved.success ? approved.data : undefined);
+    const r = await sendAndWatch(db, ctx.orgId, jobId, approved.success ? approved.data : undefined, undefined, { despite_problem: a.despite_problem === true, userId: ctx.userId ?? null });
     if (!r.ok) return { ok: false, error: r.message, code: r.code };
-    return { ok: true, job_id: jobId, status: r.status, remote_job_id: r.remoteJobId, ...(r.unwatched ? { unwatched: r.unwatched, summary: r.unwatched } : {}) };
+    return { ok: true, job_id: jobId, status: r.status, remote_job_id: r.remoteJobId, ...(r.unwatched ? { unwatched: r.unwatched } : {}), ...(r.filament_sources ? { filament_sources: r.filament_sources, filament_source_warnings: r.filament_source_warnings } : {}), ...(r.filament_source_note || r.unwatched ? { summary: [r.filament_source_note, r.unwatched].filter(Boolean).join(" ") } : {}) };
   });
 }
 
 // ── re-pick a printer for an awaiting-assignment job (F-14) ──
 // The job's already uploaded; this re-submits it to an explicit, validated
 // device so a stuck job recovers in place instead of delete-and-recreate.
-const AssignBody = z.object({ device_id: z.string().min(1).max(200) });
+const AssignBody = z.object({ device_id: z.string().min(1).max(200), despite_problem: z.boolean().optional() });
 // AI-REACH: exempt — re-submits an uploaded job to a printer, which starts it;
 // Start stays a person's press (digifab:send always asks first)
 jobsRouter.post(
@@ -430,7 +444,7 @@ jobsRouter.post(
     const parsed = AssignBody.safeParse(req.body);
     if (!parsed.success) return void badBody(res, parsed.error);
     const ctx = tenantContext(req);
-    const r = await assignJob(tenantDb(req), ctx.org.id, req.params.id!, parsed.data.device_id);
+    const r = await assignJob(tenantDb(req), ctx.org.id, req.params.id!, parsed.data.device_id, { despite_problem: parsed.data.despite_problem === true, userId: sessionUser(req)?.id ?? null });
     if (!r.ok && r.code === "start_unknown") return void res.status(202).json({ start_unknown: true, error: { code: r.code, message: r.message } });
     if (!r.ok) {
       const status = r.code === "not_found" ? 404 : 409;
@@ -519,10 +533,10 @@ jobsRouter.post(
       await kickAssign(ctx.org.id);
       return void res.json({ status: "queued", pooled: true });
     }
-    const r = await sendAndWatch(db, ctx.org.id, job.id);
+    const r = await sendAndWatch(db, ctx.org.id, job.id, undefined, undefined, knowingOf(req.body, sessionUser(req)?.id ?? null));
     if (!r.ok) {
       // Left queued — the user can fix the cause and Send manually.
-      return void res.json({ status: "queued", sent: false, reason: r.code });
+      return void res.json({ status: "queued", sent: false, reason: r.code, message: r.message });
     }
     res.json({ status: r.status, sent: true, remote_job_id: r.remoteJobId });
   }),
@@ -576,6 +590,7 @@ jobsRouter.post(
       const clone = await trx
         .insertInto("digifab_jobs")
         .values({
+          filament_sources: JSON.stringify(src.filament_sources ?? []),
           connection_id: src.target_pool ? null : src.connection_id,
           file_ref: src.file_ref,
           target_device: src.target_pool ? null : src.target_device,
@@ -610,11 +625,11 @@ jobsRouter.post(
       await kickAssign(ctx.org.id);
       return void res.json({ job: clone, status: "queued", pooled: true });
     }
-    const r = await sendAndWatch(db, ctx.org.id, clone.id);
+    const r = await sendAndWatch(db, ctx.org.id, clone.id, undefined, undefined, knowingOf(req.body, sessionUser(req)?.id ?? null));
     if (!r.ok) {
       // Clone stays queued (e.g. its stored file was deleted) — visible in the
       // queue with the reason, sendable manually once fixed.
-      return void res.json({ job: clone, status: "queued", sent: false, reason: r.code });
+      return void res.json({ job: clone, status: "queued", sent: false, reason: r.code, message: r.message });
     }
     res.json({ job: clone, status: r.status, sent: true, remote_job_id: r.remoteJobId });
   }),
@@ -791,7 +806,7 @@ jobsRouter.post(
 // the driver can't (a fabrication-only / SD-card manager). ──
 /** Pause or resume a running job at its manager. Pause is also the
  *  assistant's Stop with pause (#5091); resume is the page's alone. */
-export async function controlJobById(db: ReturnType<typeof tenantDb>, orgId: string, jobId: string, action: "pause" | "resume"): Promise<JobReply> {
+export async function controlJobById(db: ReturnType<typeof tenantDb>, orgId: string, jobId: string, action: "pause" | "resume", knowing?: StartKnowing): Promise<JobReply> {
   const job = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
   if (!job) return reply(404, { error: { code: "not_found", message: "no such job" } });
   if (TERMINAL.has(job.status)) return reply(409, { error: { code: "already_terminal", message: `job is ${job.status}` } });
@@ -800,6 +815,10 @@ export async function controlJobById(db: ReturnType<typeof tenantDb>, orgId: str
   const driver = await buildDriverById(db, orgId, job.connection_id);
   const manager = await managerName(orgId, job.connection_id);
   const doing = action === "pause" ? "pausing the print" : "resuming the print";
+  if (action === "resume") {
+    const refusal = await machineProblemRefusal(db, orgId, job, "resumed this job", knowing);
+    if (refusal) return reply(409, { error: { code: "machine_problem", message: refusal } });
+  }
   let unanswered = false;
   if (byPrinter) {
     const sent = await sendPrinterControl(db, { connectionId: job.connection_id, deviceId: job.target_device!, id: action, driver });
@@ -833,7 +852,7 @@ async function controlJob(req: import("express").Request, res: import("express")
   // Pause is the assistant's Stop: its route gates on digifab:stop (#5170);
   // resume is the page's alone: the admin tier, or an operator (#6672).
   if (gate && !(await requireCapability(req, res, "digifab:operate"))) return;
-  const out = await controlJobById(tenantDb(req), tenantContext(req).org.id, req.params.id!, action);
+  const out = await controlJobById(tenantDb(req), tenantContext(req).org.id, req.params.id!, action, knowingOf(req.body, sessionUser(req)?.id ?? null));
   res.status(out.status).json(out.body);
 }
 // AI-ACTION: digifab:stop

@@ -1,5 +1,6 @@
 import { Router } from "express";
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { sql, type Kysely } from "kysely";
 import { ActionRefusal, platform, type ActionInvokeContext } from "@cobblr/platform-contract";
@@ -59,32 +60,36 @@ async function check(ctx: ActionInvokeContext, args: z.infer<typeof Check>) {
 }
 async function stockRecord(ctx: ActionInvokeContext, db: Kysely<BuildsDB>, id: string, kind: "blank" | "stencil", style?: "framed" | "frameless", partId?: string) {
   return platform().exclusive.serial(`builds:revision-stock:${ctx.orgId}:${id}:${kind}`, async () => {
-    const { build, spec } = await revision(db, id);
-    const field = kind === "blank" ? "blank_part_id" : "stencil_id";
-    const targetKind = kind === "blank" ? spec.blank_kind : spec.stencil_kind;
-    if (spec[field]) {
-      if (partId && spec[field] !== partId || style && spec.stencil_style !== style) throw new ActionRefusal("This revision already has a different stencil. Make a new revision for the change.");
-      if (await platform().entities.lookup(ctx.orgId, targetKind, spec[field]!, { userId: ctx.userId ?? undefined })) return spec[field]!;
-    }
-    const stockKind = await platform().entities.resolveKind(ctx.orgId, targetKind);
-    if (!stockKind.instance) throw new ActionRefusal("Choose a named stock collection for this board revision.");
-    const writer = await platform().entities.getWriter(ctx.orgId, targetKind);
-    if (!writer?.createKeyed) throw new ActionRefusal("This stock collection cannot recover board preparation safely.");
-    if (partId && !await platform().entities.lookup(ctx.orgId, targetKind, partId, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Choose stock from this revision's stencil collection.");
-    const source = spec[field] ? `${id}:${kind}:replace:${spec[field]}` : `${id}:${kind}`;
-    const intended = { targetKind, source, ...(partId ? { partId } : {}), ...(style ? { style } : {}), fields: { instance: stockKind.instance, name: `${build.name}, ${kind === "blank" ? "blank" : `${style} stencil`}`, qty: 0, unit: "each", metadata: { board_revision_source: source, board_revision_id: id, stage: kind, ...(style ? { stencil_style: style } : {}) } } };
-    await db.transaction().execute(async trx => {
-      const locked = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
-      const current = specOf(locked.metadata)!;
-      const old = current.stock_intents?.[kind];
-      if (old && old.source === source) {
-        if (old.partId !== partId || old.style !== style || old.targetKind !== targetKind) throw new ActionRefusal("Recover this revision's original stock preparation first.");
-        return old;
+    for (let tries = 0; tries < 20; tries++) {
+      const { build, spec } = await revision(db, id);
+      const field = kind === "blank" ? "blank_part_id" : "stencil_id";
+      const targetKind = kind === "blank" ? spec.blank_kind : spec.stencil_kind;
+      if (spec[field]) {
+        if (partId && spec[field] !== partId || style && spec.stencil_style !== style) throw new ActionRefusal("This revision already has a different stencil. Make a new revision for the change.");
+        if (await platform().entities.lookup(ctx.orgId, targetKind, spec[field]!, { userId: ctx.userId ?? undefined })) return spec[field]!;
       }
-      await trx.updateTable("builds_builds").set({ metadata: platform().db.mergeJsonb("metadata", { assembly: { ...current, stock_intents: { ...current.stock_intents, [kind]: intended } } }), updated_at: new Date() } as never).where("id", "=", id).execute();
-      return intended;
-    });
-    return (await deliverBoardStock(ctx, db, id, kind))!;
+      const stockKind = await platform().entities.resolveKind(ctx.orgId, targetKind);
+      if (!stockKind.instance) throw new ActionRefusal("Choose a named stock collection for this board revision.");
+      const writer = await platform().entities.getWriter(ctx.orgId, targetKind);
+      if (!writer?.createKeyed) throw new ActionRefusal("This stock collection cannot recover board preparation safely.");
+      if (partId && !await platform().entities.lookup(ctx.orgId, targetKind, partId, { userId: ctx.userId ?? undefined })) throw new ActionRefusal("Choose stock from this revision's stencil collection.");
+      const source = spec[field] ? `${id}:${kind}:replace:${spec[field]}` : `${id}:${kind}`;
+      const intended = { targetKind, source, ...(partId ? { partId } : {}), ...(style ? { style } : {}), fields: { instance: stockKind.instance, name: `${build.name}, ${kind === "blank" ? "blank" : `${style} stencil`}`, qty: 0, unit: "each", metadata: { board_revision_source: source, board_revision_id: id, stage: kind, ...(style ? { stencil_style: style } : {}) } } };
+      const prepared = await db.transaction().execute(async trx => {
+        const locked = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
+        if (!isDeepStrictEqual(locked, build)) return false;
+        const current = spec;
+        const old = current.stock_intents?.[kind];
+        if (old) {
+          if (old.source !== source || old.partId !== partId || old.style !== style || old.targetKind !== targetKind) throw new ActionRefusal("Recover this revision's original stock preparation first.");
+          return true;
+        }
+        await trx.updateTable("builds_builds").set({ metadata: platform().db.mergeJsonb("metadata", { assembly: { ...current, stock_intents: { ...current.stock_intents, [kind]: intended } } }), updated_at: new Date() } as never).where("id", "=", id).execute();
+        return true;
+      });
+      if (prepared) return (await deliverBoardStock(ctx, db, id, kind))!;
+    }
+    throw new ActionRefusal("This board revision kept changing while its stock was checked. Try again.");
   });
 }
 
@@ -126,6 +131,7 @@ export function registerBoardRevisionActions() {
       await platform().files.attach(ctx.orgId, { fileId: file.fileId, source_module: "builds", source_type: "build", source_id: saved.build_id, role });
     }
     if (!saved.already_imported) {
+      // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
       await platform().events.emit("builds.build.created", { orgId: ctx.orgId, buildId: saved.build_id });
     }
     return { ok: true, changed: !saved.already_imported, data: saved };
@@ -180,7 +186,12 @@ export async function deliverBoardStock(ctx: Pick<ActionInvokeContext, "orgId" |
     const stockId = intent.partId ?? await writer.createKeyed(ctx.orgId, { field: "board_revision_source", metadata: true }, intent.source, intent.fields);
     await db.transaction().execute(async trx => {
       const locked = await trx.selectFrom("builds_builds").selectAll().where("id", "=", id).forUpdate().executeTakeFirstOrThrow();
-      const current = specOf(locked.metadata)!;
+      const current = specOf(locked.metadata);
+      if (!current || !isDeepStrictEqual(current.stock_intents?.[kind], intent)
+        || current[field] !== spec[field]
+        || (kind === "blank" ? current.blank_kind : current.stencil_kind) !== intent.targetKind) {
+        throw new ActionRefusal("This revision's stock preparation changed. Reload it before retrying.");
+      }
       const stock_intents = { ...current.stock_intents };
       delete stock_intents[kind];
       const next = { ...current, stock_intents, [field]: stockId, ...(intent.style ? { stencil_style: intent.style } : {}) };

@@ -244,6 +244,7 @@ shipmentEventRouter.post(
         }
       }
       // So purchases can announce THIS order now rather than at its next tick.
+      // event-loss-ok: Carrier and receipt sweeps read the saved shipment state; this hint only asks them for an earlier pass.
       void platform().events.emit("core-scan.shipment.observed", {
         orgId: ctx.org.id,
         orderId: batch.purchases_order_id,

@@ -1,3 +1,4 @@
+import { PublicFieldPublication } from "../components/PublicFieldPublication";
 // /configuration/surfaces — list + revoke public-share URLs for the
 // workspace. Each surface points at a saved view (or one entity);
 // anyone with the token can read it without an account.
@@ -284,6 +285,7 @@ function EditSurfaceModal({
 
   return (
     <Modal open onClose={onClose} title={`Edit ${surface.name}`}>
+      <PublicFieldPublication slug={slug} id={surface.id} />
       <form
         onSubmit={(e) => {
           e.preventDefault();

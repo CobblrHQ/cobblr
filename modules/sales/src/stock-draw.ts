@@ -3,6 +3,7 @@ import { sql, type Kysely, type Selectable } from "kysely";
 import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import { stockWrite } from "@cobblr/platform-contract/stock-write";
 import { orderHappened } from "./history.js";
+import { unitCostNow } from "@cobblr/platform-contract/stock-cost";
 import type { SalesDB } from "./db.js";
 
 type Draw = Selectable<SalesDB["sales_stock_draws"]>;
@@ -94,7 +95,7 @@ async function finishDraw(db: Kysely<SalesDB>, orgId: string, userId: string | n
         .where("id", "=", draw.line_id).where("order_id", "=", draw.order_id).execute();
       await trx.deleteFrom("sales_returns").where("id", "=", String(ask.return_id)).execute();
     }
-    await trx.updateTable("sales_stock_draws").set({ completed: true }).where("id", "=", draw.id).execute();
+    await trx.updateTable("sales_stock_draws").set({ completed: true, moved_qty: String(moved) }).where("id", "=", draw.id).execute();
     if (draw.kind === "draw" && moved > 0) await orderHappened(trx, orgId, draw.order_id, {
       kind: "stock", detail: { taken: [{ part_id: draw.part_id, qty: moved }] }, by_user: userId,
     }, afterCommit, log);
@@ -116,10 +117,27 @@ export async function moveWithReceipt(
   db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string,
   line: { id: string; part_id: string }, kind: StockMoveKind, qty: number, qtyBefore: number, ask: ReturnAsk = {},
 ): Promise<Moved & { id: string }> {
-  const draw: Draw = { id: randomUUID(), order_id: orderId, line_id: line.id, part_id: line.part_id, qty_before: String(qtyBefore), qty: String(qty), completed: false, kind, ask };
+  let unit: number | null;
+  if (kind === "draw" || kind === "reinstate") unit = await unitCostNow(platform(), orgId, line.part_id, userId);
+  else {
+    const prior = await db.selectFrom("sales_stock_draws").select(["kind", "qty", "moved_qty", "unit_cost", "id"]).where("line_id", "=", line.id).where("completed", "=", true).execute();
+    if (kind === "unreturn") {
+      const returned = prior.find(p => p.id === ask.return_id);
+      unit = returned?.unit_cost == null ? null : Number(returned.unit_cost);
+    } else {
+      let quantity = 0, cost = 0;
+      for (const p of prior) {
+        if (p.unit_cost == null) continue;
+        const q = (PUTS_BACK.has(p.kind) ? -1 : 1) * Number(p.moved_qty ?? p.qty);
+        quantity += q; cost += q * Number(p.unit_cost);
+      }
+      unit = quantity > 0 ? Math.max(0, cost / quantity) : null;
+    }
+  }
+  const draw = { id: randomUUID(), order_id: orderId, line_id: line.id, part_id: line.part_id, qty_before: String(qtyBefore), qty: String(qty), completed: false, kind, ask, unit_cost: unit == null ? null : String(unit) };
   // Persist the key before crossing the module boundary.
   await db.insertInto("sales_stock_draws").values({ ...draw, ask: sql`${JSON.stringify(ask)}::jsonb` as never }).execute();
-  return { ...(await finishDraw(db, orgId, userId, draw)), id: draw.id };
+  return { ...(await finishDraw(db, orgId, userId, { ...draw, moved_qty: null, created_at: new Date() })), id: draw.id };
 }
 
 export async function drawStock(db: Kysely<SalesDB>, orgId: string, userId: string | null, orderId: string, line: { id: string; part_id: string; qty_fulfilled: number }, qty: number): Promise<number> {

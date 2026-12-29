@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // A sales order's parcels (#9505): one box of an order, with its own tracking
 // number, carrier and date, and the lines and counts it carries.
 //
@@ -11,7 +12,6 @@
 // Ship do: two people pressing at once must not put one unit in two boxes.
 
 import { sql, type Kysely } from "kysely";
-import { platform } from "@cobblr/platform-contract";
 import type { SalesDB, SalesOrderStatus } from "./db.js";
 import { orderHappened } from "./history.js";
 import { shipRefusal } from "./on-hold.js";
@@ -152,7 +152,7 @@ export async function recordParcelUnderLock(db: Kysely<SalesDB>, orgId: string, 
     await orderHappened(db, orgId, orderId, { kind: "status", from_status: "fulfilled", to_status: "shipped", by_user: args.userId });
     status = "shipped";
     shipped = true;
-    void platform().events.emit("sales.order.shipped", { orgId, orderId, carrier, trackingNumber: tracking });
+    await deliverKeptEvents(orgId, db, [`sales:${orderId}`]);
   }
   return { ok: true, parcel_id: parcelId, created: !existing, shipped, status, lines, carrier, tracking_number: tracking };
 }

@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
 import { registerDeletedAttachments } from "../deletion-participant.js";
 import { purgeFile, restoreFile } from "../purge.js";
@@ -13,7 +14,7 @@ import { purgeFile, restoreFile } from "../purge.js";
 import { DrawnPdf, RecordRestoreRefused } from "@cobblr/platform-contract";
 import { readableFilename } from "./filename.js";
 import { sameBytes } from "./intake.js";
-import { drawHere, noteDrawnFrom } from "./drawn-pdf.js";
+import { assertDrawnPaperReadable, drawHere, noteDrawnFrom } from "./drawn-pdf.js";
 import { notePhotoSource, photoSourceOf } from "./photo-source.js";
 import { photoSourceLabel } from "@cobblr/platform-contract/photo-source";
 import { randomUUID } from "node:crypto";
@@ -85,13 +86,14 @@ export function registerFileResolvers(): void {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreFilesDB>;
     const row = await db
       .selectFrom("core_files_files")
-      .select(["filename", "mime_type", "variants"])
+      .select(["filename", "mime_type", "variants", "metadata"])
       .where("id", "=", fileId)
       .where("deleted_at", "is", null)
       .executeTakeFirst();
     if (!row) return null;
     const buf = await readVariantBytes(orgId, fileId, row.variants as FileVariants, variant);
     if (!buf) return null;
+    if (variant === "original") await assertDrawnPaperReadable(orgId, row.metadata);
     return {
       bytes: new Uint8Array(buf),
       filename: row.filename,
@@ -105,13 +107,14 @@ export function registerFileResolvers(): void {
   // Used by the graduation import to COPY a photo into the new workspace.
   // A workspace being deleted: every file it ever stored, soft-deleted ones
   // included, before its database (which holds the list) is dropped.
-  platform().files.registerWorkspaceEraser(async (orgId) => {
-    const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreFilesDB>;
-    const rows = await db.selectFrom("core_files_files").select("id").execute();
-    await eraseWorkspaceFiles(
-      orgId,
-      rows.map((r) => r.id),
-    );
+  platform().files.registerWorkspaceEraser(async (orgId, opts) => {
+    // With the database gone there is no list: the whole folder goes.
+    let ids: string[] = [];
+    if (!opts?.databaseGone) {
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreFilesDB>;
+      ids = (await db.selectFrom("core_files_files").select("id").execute()).map((r) => r.id);
+    }
+    await eraseWorkspaceFiles(orgId, ids, opts);
   });
 
   platform().files.registerWorkspaceFolderLister(listLocalWorkspaceFolders);
@@ -190,20 +193,32 @@ export function registerFileResolvers(): void {
       .where((eb) => (role === null ? eb("role", "is", null) : eb("role", "=", role)))
       .executeTakeFirst();
     if (existing) return { attachmentId: existing.id, existed: true };
-    const row = await db
-      .insertInto("core_files_attachments")
-      .values({
-        file_id: spec.fileId,
-        source_module: spec.source_module,
-        source_type: spec.source_type,
-        source_id: spec.source_id,
-        role,
-        sort_order: spec.sort_order ?? 0,
-      })
-      // Attached twice at once (a double drop): the first one stands.
-      .onConflict((oc) => oc.columns(["file_id", "source_module", "source_type", "source_id", "role"]).doNothing())
-      .returningAll()
-      .executeTakeFirst();
+    const row = await db.transaction().execute(async trx => {
+      const row = await trx
+        .insertInto("core_files_attachments")
+        .values({
+          file_id: spec.fileId,
+          source_module: spec.source_module,
+          source_type: spec.source_type,
+          source_id: spec.source_id,
+          role,
+          sort_order: spec.sort_order ?? 0,
+        })
+        // Attached twice at once (a double drop): the first one stands.
+        .onConflict((oc) => oc.columns(["file_id", "source_module", "source_type", "source_id", "role"]).doNothing())
+        .returningAll()
+        .executeTakeFirst();
+      if (row) await keepEvent(trx, `core-files:${row.id}`, "core-files.attachment.created", {
+        orgId,
+        attachmentId: row.id,
+        fileId: row.file_id,
+        source_module: row.source_module,
+        source_type: row.source_type,
+        source_id: row.source_id,
+        role: row.role,
+      });
+      return row;
+    });
     if (!row) {
       const first = await db
         .selectFrom("core_files_attachments")
@@ -216,15 +231,7 @@ export function registerFileResolvers(): void {
         .executeTakeFirstOrThrow();
       return { attachmentId: first.id, existed: true };
     }
-    await platform().events.emit("core-files.attachment.created", {
-      orgId,
-      attachmentId: row.id,
-      fileId: row.file_id,
-      source_module: row.source_module,
-      source_type: row.source_type,
-      source_id: row.source_id,
-      role: row.role,
-    });
+    await deliverKeptEvents(orgId, db, [`core-files:${row.id}`]);
     return { attachmentId: row.id, existed: false };
   });
 
@@ -238,6 +245,7 @@ export function registerFileResolvers(): void {
       .returning(["id", "file_id", "source_module", "source_type", "source_id", "role"])
       .executeTakeFirst();
     if (!row) return false;
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     await platform().events.emit("core-files.attachment.deleted", {
       orgId,
       attachmentId: row.id,
@@ -257,6 +265,7 @@ export function registerFileResolvers(): void {
   platform().files.registerRemover(async (orgId, fileId) => {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreFilesDB>;
     const deleted = await db.updateTable("core_files_files").set({ deleted_at: new Date() }).where("id", "=", fileId).where("deleted_at", "is", null).returning("id").executeTakeFirst();
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     if (deleted) await platform().events.emit("core-files.file.deleted", { orgId, fileId });
     return purgeFile(db, orgId, fileId);
   });

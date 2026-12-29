@@ -18,6 +18,7 @@ import { createPool } from "./client-error-guard.js";
 import { appliedBudget, IDLE_RELEASE_MS } from "./connection-budget.js";
 import { markPersonServed, personServedRecently } from "./person-pool-idle.js";
 import { poolCounts, type PoolCounts } from "./pool-stats.js";
+import { readAsCurrent } from "../platform/record-access.js";
 import { connectThroughEnds, createConnectionLimit, poolIsIdle } from "./tenant-connection-limit.js";
 
 interface CachedTenant {
@@ -161,6 +162,8 @@ let lastOverrunLog = 0;
 // The api's workspace connections, held to its share of the server: the cap
 // above bounds pools, this bounds what they hold together (tenant-connection-limit.ts).
 const tenantConnections = createConnectionLimit({
+  // The row policies read who is asking off the connection (platform/record-access.ts).
+  onCheckout: readAsCurrent,
   limit: () => MAX_TENANT_POOLS * TENANT_POOL_MAX,
   pools: () => [...livePools.entries()].sort((a, b) => (lastAccess.get(a[0]) ?? 0) - (lastAccess.get(b[0]) ?? 0)),
   evictable: (orgId) => Date.now() - (rawAt.get(orgId) ?? 0) >= RELEASE_GRACE_MS,
@@ -241,6 +244,9 @@ async function openTenant(orgId: string): Promise<CachedTenant> {
     host,
     port,
     database: org.db_name,
+    // Older servers still emit ordinary notifications; only an upgraded
+    // connection asks native row triggers to retain their replacement.
+    options: `${process.env.PGOPTIONS || ""} -c cobblr.producer_org=${orgId}`.trim(),
     user: creds.user,
     password: creds.password,
     // Per-tenant connection cap. Total tenant connections ≈ (live pools) × this.

@@ -167,6 +167,7 @@ export async function invokeSavedConnector(
     await deps.enqueue(orgId, { ...job, attempt: attempt + 1 }, runAt);
     return { kind: "queued", connectorId: row.connector_id, runAt, because: "retry", error };
   }
+  // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
   void platform().events.emit(ok ? "core-integrations.connector.invoked" : "core-integrations.connector.failed", {
     orgId,
     rowId,

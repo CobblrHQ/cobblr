@@ -14,7 +14,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "tracking",
-  version: "0.2.4",
+  version: "0.2.6",
   displayName: "Tracking",
   description:
     "Log a number over time toward a goal (weight, runs, a budget) and see the trend.",

@@ -89,8 +89,9 @@ function rowsOf(body: unknown): number {
 
 // A list whose default page is smaller than what enabling every module already
 // writes: both workspaces filled one page, so the feed read as no growth and
-// went unmeasured (/activity pages 25; enabling the modules logs more, 2026-10-08).
-const PAGE: Record<string, string> = { "/activity": "?limit=200" };
+// went unmeasured (/activity pages 100 at most; enabling the modules logs more, 2026-10-08,
+// 2026-12-29). So the feed is asked for the seed's own lines, never the enabling.
+const PAGE: Record<string, string> = { "/activity": "?limit=100&actions=part_created,location_created,order_created,task_created,project_created,asset_created,list_created,vendor_created,customer_created" };
 
 async function read(s: TestSession, route: string): Promise<{ status: number; rows: number; probe: Probe | null }> {
   // This request owns its cold caches: a background read cannot warm the small

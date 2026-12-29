@@ -35,6 +35,21 @@ export interface ActivityEntry {
    *  under its label, old → new, a photo as a photo. Empty for anything else. */
   said?: SaidChange[];
   restorable?: boolean;
+  /** What set this off; lines and messages of one start share it. */
+  chain_id?: string | null;
+}
+
+/** One line of "what happened here", a sentence written by the api. */
+export interface StoryLine {
+  at: string;
+  said: string;
+  why: string | null;
+  led_to: string[];
+  chain_id: string | null;
+  from: "history" | "message" | "module";
+  entry_id: number | null;
+  times: number;
+  href?: string | null;
 }
 
 /** A picture in a record's history: never named by its path on the line. */
@@ -98,6 +113,8 @@ export const activityApi = {
       `/me/activity${qs.toString() ? `?${qs.toString()}` : ""}`,
     );
   },
+  whatHappened: (slug: string, of: { kind: string; id: string; from?: string } | { chain: string }) =>
+    request<{ items: StoryLine[]; truncated: boolean; empty?: string }>("GET", `/orgs/${slug}/what-happened?${new URLSearchParams(of as Record<string, string>)}`),
   restoreHistoryVersion: (slug: string, entryId: number, body: { kind: string; entity_id: string; expected_latest_id: number }) =>
     request<{ ok: true }>("POST", `/orgs/${slug}/activity/${entryId}/restore`, body),
   listActivity: (
@@ -111,6 +128,8 @@ export const activityApi = {
       entityId?: string;
       /** One record's history. */
       entity?: { kind: string; id: string };
+      /** Also the lines that say why something happened, or did not. */
+      reasons?: boolean;
       limit?: number;
       /** Entries older than this id: the next page. */
       before?: number;
@@ -121,6 +140,7 @@ export const activityApi = {
       params.set("entity_kind", opts.entity.kind);
       params.set("entity_id", opts.entity.id);
     }
+    if (opts.reasons) params.set("reasons", "1");
     if (opts.actions?.length) params.set("actions", opts.actions.join(","));
     if (opts.authMethods?.length) params.set("auth_methods", opts.authMethods.join(","));
     if (opts.apiTokenId) params.set("api_token_id", opts.apiTokenId);

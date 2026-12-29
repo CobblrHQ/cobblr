@@ -10,7 +10,6 @@ import { collectionLabelFor } from "@cobblr/platform-contract/kind-label";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useInventory } from "./context";
 import type { AllocationStatus } from "./api";
-import { withArticle } from "@cobblr/platform-contract/plural";
 import { errorSentence } from "@cobblr/platform-web";
 
 export function AllocationsPanel({ partId }: { partId: string }) {
@@ -130,7 +129,7 @@ function ReserveForm({ partId }: { partId: string }) {
       <div className="text-[10px] uppercase tracking-widest text-faint dark:text-slate-500">
         Reserve for…
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <NumberInput
           step="any"
           min="0"
@@ -139,16 +138,16 @@ function ReserveForm({ partId }: { partId: string }) {
           placeholder="qty"
           className="input w-20 shrink-0"
         />
-        <div className="flex-1 min-w-0">
+        <div className="min-w-0 flex-1 basis-40">
           <EntityPicker selected={target} onSelect={setTarget} onClear={() => setTarget(null)} />
         </div>
       </div>
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <input
           value={reason}
           onChange={(e) => setReason(e.target.value)}
           placeholder="optional reason"
-          className="input flex-1 text-xs"
+          className="input min-w-0 flex-1 basis-40 text-xs"
         />
         <button
           type="submit"
@@ -185,7 +184,7 @@ export function EntityPicker({
   onSelect: (e: PickedEntity) => void;
   onClear: () => void;
 }) {
-  const { api, orgSlug } = useInventory();
+  const { api } = useInventory();
   const [q, setQ] = useState("");
   const [debounced, setDebounced] = useState("");
   const [open, setOpen] = useState(false);
@@ -198,28 +197,6 @@ export function EntityPicker({
     queryFn: () => api.searchEntities(debounced),
     enabled: debounced.trim().length >= 2,
   });
-
-  // Word the search hint in THIS workspace's vocabulary rather than hardcoded
-  // generic nouns: pull the workspace's instance names (Yarn, Designs, Hooks…)
-  // and name a few, so a yarn+design workspace reads "search a design,
-  // project…" not "task, project". Falls back to a noun-free prompt (never a
-  // hardcoded specific noun) when the list isn't available.
-  const instances = useQuery({
-    queryKey: ["reserve-noun-instances", orgSlug],
-    queryFn: () => api.listWorkspaceInstances(),
-    staleTime: 60_000,
-    enabled: !!orgSlug,
-  });
-  const nouns = Array.from(
-    new Set(
-      (instances.data?.items ?? [])
-        .map((i) => i.display_name.trim().toLowerCase())
-        .filter(Boolean),
-    ),
-  );
-  const searchHint = nouns.length
-    ? `search ${withArticle(nouns.slice(0, 3).join(", "))}…`
-    : "search anything to reserve for…";
 
   if (selected) {
     return (
@@ -247,8 +224,8 @@ export function EntityPicker({
           setOpen(true);
         }}
         onFocus={() => setOpen(true)}
-        placeholder={searchHint}
-        aria-label={searchHint}
+        placeholder="what for?"
+        aria-label="What to reserve it for"
       />
       {open && debounced.trim().length >= 2 && (
         <ul className="absolute z-20 mt-1 w-full max-h-56 overflow-auto rounded-md border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 shadow-lg">

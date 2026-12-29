@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // platform().services: the one door to outside work (services.md §10).
 //
 // A call of a capability is always a job, a row in the workspace's own
@@ -20,8 +21,10 @@
 // or a log line. Errors from a hop keep the status and the service's error
 // code, never a header or a body.
 
+import { currentChainId, runChain } from "../lib/request-context.js";
+import { explain } from "./explain.js";
 import { isDeepStrictEqual } from "node:util";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { gateServiceJob } from "./service-gate.js";
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
@@ -327,7 +330,7 @@ function toJob(r: JobsTable, files: JobFilesTable[]): ServiceJob {
     confirmed_by: r.confirmed_by,
     caused_by_job: r.caused_by_job,
     hop: r.hop,
-    attach_to: (r.attach_to as ServiceJob["attach_to"]) ?? null,
+    attach_to: attachmentShown(r.attach_to),
     service_version: r.service_version,
     created_at: new Date(r.created_at).toISOString(),
     updated_at: new Date(r.updated_at).toISOString(),
@@ -359,7 +362,7 @@ export function readingStatsFor(orgId: string): ReadingStat[] {
 }
 
 async function runEphemeral(orgId: string, def: BuiltInServiceDef, input: unknown, connectionId: string | null, door: { origin: ServiceDoor; userId: string | null }): Promise<ServiceJobRef> {
-  const id = `${EPHEMERAL_PREFIX}${crypto.randomUUID()}`;
+  const id = `${EPHEMERAL_PREFIX}${randomUUID()}`;
   const started = new Date().toISOString();
   let status: ServiceJobStatus = "done";
   let output: unknown = null;
@@ -409,20 +412,45 @@ async function readJob(orgId: string, jobId: string): Promise<ServiceJob | null>
 }
 
 export async function emit(orgId: string, job: { id: string; capability: string; status: ServiceJobStatus; caused_by_job: string | null; hop: number; attach_to?: unknown; output?: unknown }): Promise<void> {
+  const provided = job.attach_to as { chain_id?: unknown } | null | undefined;
+  const attachment = typeof provided?.chain_id === "string" ? provided : (await (await tdb(orgId)).selectFrom("core_services_jobs").select("attach_to").where("id", "=", job.id).executeTakeFirst())?.attach_to ?? job.attach_to;
+  const chain = (attachment as { chain_id?: unknown } | null)?.chain_id;
+  return runChain(() => emitInChain(orgId, { ...job, attach_to: attachment }), typeof chain === "string" ? chain : undefined);
+}
+
+async function emitInChain(orgId: string, job: { id: string; capability: string; status: ServiceJobStatus; caused_by_job: string | null; hop: number; attach_to?: unknown; output?: unknown }): Promise<void> {
   // The record the job was for, when it was for one: a wire on these events
   // that acts on that record reads it here (a job is not a record itself).
+  const attachTo = attachToOf(job.attach_to);
+  if (attachTo) {
+    const [module, entityType] = attachTo.kind.split(":") as [string, string];
+    const rules: Partial<Record<ServiceJobStatus, string>> = {
+      awaiting_confirm: "The saved consent rule requires approval before this service runs.",
+      needs_input: "The service asked for information and is waiting rather than guessing.",
+      done: "The service reported completion with a checked result.",
+      failed: "The service reported a failure or exhausted its allowed route.",
+      queued: "The saved route accepted this work for its next turn.",
+      running: "The chosen service accepted the job; its result is still awaited.",
+      cancelled: "The request was cancelled or its unanswered approval expired.",
+    };
+    await explain({ orgId, ref: { module, entityType, entityId: attachTo.id },
+      said: `A service job is ${job.status.replace(/_/g, " ")}.`,
+      because: { rule: rules[job.status] ?? "The service job changed state according to its saved routing policy.", subject: `service:${job.id}`,
+        leftAlone: ["awaiting_confirm", "needs_input", "cancelled", "failed", "skipped"].includes(job.status) } });
+  }
+  await deliverKeptEvents(orgId, await tdb(orgId), [`services:${job.id}`]);
+}
+
+
+export async function keepServiceEvents(trx: unknown, orgId: string, job: { id: string; capability: string; status: string; caused_by_job: string | null; hop: number; attach_to?: unknown; output?: unknown }): Promise<void> {
   const attachTo = attachToOf(job.attach_to);
   const payload = { orgId, jobId: job.id, capability: job.capability, status: job.status, causedByJob: job.caused_by_job, hop: job.hop, ...(attachTo ? { attachTo } : {}),
     // What a finished job answered, schema-checked already: the next step's
     // input reads it as {{event.output.<field>}}.
     ...(job.status === "done" && job.output != null ? { output: job.output } : {}) };
-  try {
-    await platform().events.emit("services.job.updated", payload);
-    if (job.status === "done") await platform().events.emit("services.job.done", payload);
-    else if (job.status === "failed") await platform().events.emit("services.job.failed", payload);
-    else if (job.status === "needs_input") await platform().events.emit("services.job.needs_input", payload);
-  } catch (err) {
-    console.warn(`[services] job ${job.id}: event not emitted: ${(err as Error).message}`);
+  await keepEvent(trx, `services:${job.id}`, "services.job.updated", payload);
+  if (job.status === "done" || job.status === "failed" || job.status === "needs_input") {
+    await keepEvent(trx, `services:${job.id}`, `services.job.${job.status}`, payload);
   }
 }
 
@@ -451,6 +479,15 @@ async function keepOutput(orgId: string, row: JobsTable, bytes: Uint8Array, meta
  *  Files refused says so, so what asked can offer the Vault. */
 function failureOf(err: unknown): ServiceError {
   return isPersonalDocumentRefused(err) ? failure("personal_document", (err as Error).message) : failure("internal", (err as Error).message.slice(0, 300));
+}
+
+/** The attachment as the job's readers see it: everything but the chain the
+ *  history keeps on it. `vault_user` stays, or a finished copy kept in a
+ *  person's Vault reads as a shared file. */
+function attachmentShown(raw: unknown): ServiceJob["attach_to"] {
+  if (!raw || typeof raw !== "object") return null;
+  const { chain_id: _chain, ...shown } = raw as Record<string, unknown>;
+  return Object.keys(shown).length ? (shown as unknown as ServiceJob["attach_to"]) : null;
 }
 
 function attachToOf(raw: unknown): { kind: string; id: string } | null {
@@ -544,7 +581,8 @@ export async function invokeAs(
   const existing = await db.selectFrom("core_services_jobs").select(["id", "status"]).where("idempotency_key", "=", idempotencyKey).executeTakeFirst();
   if (existing) return { id: existing.id, status: existing.status };
 
-  const inserted = await db
+  const inserted = await db.transaction().execute(async trx => {
+    const inserted = await trx
     .insertInto("core_services_jobs")
     .values({
       capability,
@@ -559,21 +597,26 @@ export async function invokeAs(
       confirm_hash: verdict.confirm_hash,
       caused_by_job: req.causedByJob ?? null,
       hop: verdict.hop,
-      attach_to: destination ? (sql`${JSON.stringify(destination)}::jsonb` as never) : null,
+      attach_to: sql`${JSON.stringify({ ...destination, chain_id: currentChainId() ?? randomUUID() })}::jsonb` as never,
       idempotency_key: idempotencyKey,
       last_progress_at: new Date(),
       manifest_version: route.connection && !route.connection.adapter ? route.connection.manifestVersion : null,
     } as never)
     .onConflict((oc) => oc.column("idempotency_key").doNothing())
-    .returning(["id", "status"])
+    .returningAll()
     .executeTakeFirst();
+    if (inserted) {
+      const fileRows = Object.entries(files).map(([name, fileId]) => ({ job_id: inserted.id, name, direction: "in" as const, file_id: fileId, sha256: fileHashes[name] ?? null }));
+      if (fileRows.length) await trx.insertInto("core_services_job_files").values(fileRows).execute();
+      await keepServiceEvents(trx, orgId, inserted as JobsTable);
+    }
+    return inserted;
+  });
   if (!inserted) {
     // Two identical calls at once: the other one won.
     const won = await db.selectFrom("core_services_jobs").select(["id", "status"]).where("idempotency_key", "=", idempotencyKey).executeTakeFirstOrThrow();
     return { id: won.id, status: won.status };
   }
-  const fileRows = Object.entries(files).map(([name, fileId]) => ({ job_id: inserted.id, name, direction: "in" as const, file_id: fileId, sha256: fileHashes[name] ?? null }));
-  if (fileRows.length) await db.insertInto("core_services_job_files").values(fileRows).execute();
 
   await emit(orgId, { id: inserted.id, capability, status: verdict.status, caused_by_job: req.causedByJob ?? null, hop: verdict.hop });
   if (verdict.status !== "queued") return { id: inserted.id, status: verdict.status };
@@ -671,10 +714,15 @@ async function update(orgId: string, jobId: string, patch: Partial<Record<keyof 
     // A job that moved is no longer stalled.
     if (!("stalled_at" in patch)) set.stalled_at = sql`case when ${any} then null else stalled_at end`;
   }
-  let q = db.updateTable("core_services_jobs").set(set as never).where("id", "=", jobId);
+  return db.transaction().execute(async trx => {
+    const before = await trx.selectFrom("core_services_jobs").select(["status", "progress", "message"]).where("id", "=", jobId).forUpdate().executeTakeFirst();
+    let q = trx.updateTable("core_services_jobs").set(set as never).where("id", "=", jobId);
   if (guard?.gen !== undefined) q = q.where("attempt", "=", guard.gen);
   if (guard?.live) q = q.where("status", "not in", ["done", "failed", "cancelled"]);
-  return ((await q.returningAll().executeTakeFirst()) as JobsTable | undefined) ?? null;
+    const next = ((await q.returningAll().executeTakeFirst()) as JobsTable | undefined) ?? null;
+    if (next && before && (before.status !== next.status || before.progress !== next.progress || before.message !== next.message)) await keepServiceEvents(trx, orgId, next);
+    return next;
+  });
 }
 
 async function finish(orgId: string, row: JobsTable, status: "done" | "failed" | "cancelled", patch: Partial<Record<keyof JobsTable, unknown>>): Promise<void> {
@@ -1095,7 +1143,8 @@ export async function skippable(orgId: string, jobId: string): Promise<boolean> 
 export async function skipJob(orgId: string, jobId: string, userId: string): Promise<void> {
   if (!(await skippable(orgId, jobId))) throw new ServiceRefusal("bad_request", "This step cannot be skipped: what comes after it needs its answer.");
   const db = await tdb(orgId);
-  const row = (await db
+  await db.transaction().execute(async trx => {
+    const row = (await trx
     .updateTable("core_services_jobs")
     .set({ skipped_by: userId, skipped_at: new Date(), updated_at: new Date() } as never)
     .where("id", "=", jobId)
@@ -1105,8 +1154,10 @@ export async function skipJob(orgId: string, jobId: string, userId: string): Pro
   if (!row) return;
   const attachTo = attachToOf(row.attach_to);
   const payload = { orgId, jobId: row.id, capability: row.capability, status: "done", causedByJob: row.caused_by_job, hop: row.hop, skipped: true, ...(attachTo ? { attachTo } : {}) };
-  await platform().events.emit("services.job.skipped", payload);
-  await platform().events.emit("services.job.done", payload);
+  await keepEvent(trx, `services:${row.id}`, "services.job.skipped", payload);
+  await keepEvent(trx, `services:${row.id}`, "services.job.done", payload);
+  });
+  await deliverKeptEvents(orgId, db, [`services:${jobId}`]);
 }
 
 /** Every job in the chain `jobId` belongs to, from the one that started it. */
@@ -1173,7 +1224,7 @@ export async function forgetReadings(db: Kysely<ServicesDB>, now: Date): Promise
         .where("j.status", "=", "done")
         .where("j.origin", "in", ["module", "wire"])
         .where("j.finished_at", "<", cutoff)
-        .where("j.attach_to", "is", null)
+        .where(sql<boolean>`j.attach_to->>'kind' is null and j.attach_to->>'vault_user' is null`)
         .where((w) => w.not(w.exists(w.selectFrom("core_services_job_files as f").select("f.job_id").whereRef("f.job_id", "=", "j.id").where("f.direction", "=", "out"))))
         .where((w) => w.not(w.exists(w.selectFrom("core_services_jobs as c").select("c.id").whereRef("c.caused_by_job", "=", "j.id"))))
         .limit(RETENTION_PAGE),
@@ -1186,6 +1237,7 @@ let retentionRegistered = false;
 export function registerServicesRetention(): void {
   if (retentionRegistered) return;
   retentionRegistered = true;
+  // SAYS-WHY: Only expires completed unattached machine readings with no outputs or descendants; active records and their history are untouched.
   platform().sweeps.register({
     name: RETENTION_PASS,
     everyMs: 6 * 3600_000,

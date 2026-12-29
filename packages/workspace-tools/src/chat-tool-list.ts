@@ -13,6 +13,8 @@ export interface ChatToolSpec {
 export interface ChatToolOptions {
   services?: boolean;
   "scan-stations"?: boolean;
+  /** The chat's model runs scripts, so it reads the plans they left. */
+  scripts?: boolean;
   modules?: ReadonlySet<string> | null;
 }
 

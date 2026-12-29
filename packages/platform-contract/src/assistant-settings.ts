@@ -10,7 +10,7 @@
 // decision made here, one row, and the api's registry (assistant-setting-
 // requests.ts) must give it an `apply` or the types refuse to compile.
 
-export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "secret-recipient", "run-action", "registered-change"] as const;
+export const ASSISTANT_SETTING_IDS = ["may-start-prints", "notification-channels", "secret-recipient", "run-action", "registered-change", "action-sequence"] as const;
 export type AssistantSettingId = (typeof ASSISTANT_SETTING_IDS)[number];
 
 export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
@@ -19,6 +19,14 @@ export function isAssistantSettingId(v: unknown): v is AssistantSettingId {
 
 /** What the owner reads about each setting an assistant may ask for. */
 export const ASSISTANT_SETTINGS: Record<AssistantSettingId, { label: string; asks: (who: string, args: unknown) => string; alreadyOn: string }> = {
+  "action-sequence": {
+    label: "Ordered settings steps",
+    asks: (who, args) => {
+      const steps = (args as { steps?: Array<{ view: { label: string; values: string[] } }> } | null)?.steps ?? [];
+      return `${who} asks you to run these steps in order, once: ${steps.map((s, i) => `${i + 1}. ${s.view.label}: ${s.view.values.join("; ")}`).join(". ")}. A failed step stops the rest. Private input is entered only on the Approvals page.`;
+    },
+    alreadyOn: "Those steps were already answered.",
+  },
   "registered-change": {
     label: "Workspace change",
     asks: (_who, args) => String((args as { summary?: unknown } | null)?.summary ?? "A workspace change"),

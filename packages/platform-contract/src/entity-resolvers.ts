@@ -142,6 +142,7 @@ export interface EntityViewer {
   userId?: string;
   role?: string;
   publicRead?: boolean;
+  publishedFields?: import("@cobblr/platform-contract/public-field-publication").PublishedFields | null;
   system?: true;
   /** The person's own assistant reading on their behalf (Cobb, MCP as that
    *  member): it also sees the kind's assistantReadableFields on records of

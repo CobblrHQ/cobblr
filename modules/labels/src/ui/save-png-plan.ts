@@ -14,6 +14,7 @@
 // in three places. So this is the ONE derivation, and it is pure so the three
 // facts above can be asserted as outcomes rather than trusted.
 
+import { captionOnPaper } from "../sensitive-caption.js";
 import type { LabelContent } from "@cobblr/platform-web";
 
 export interface QueuedForPng {
@@ -21,6 +22,7 @@ export interface QueuedForPng {
   module_name: string;
   entity_type: string;
   description: string | null;
+  sensitivity?: string | null;
   qr_payload: string;
   qty: number;
 }
@@ -85,7 +87,7 @@ export function planLabelPngs(input: {
     return {
       content: {
         qrPayload: input.liveUrl(it.qr_payload),
-        caption: it.description || undefined,
+        caption: captionOnPaper({ ...it, description: it.description ?? "" }) || undefined,
         centerCode: code || undefined,
       },
       name: labelFileStem(it.description, input.codes[it.entity_id]),

@@ -24,12 +24,14 @@ export {
 export {
   fetchKinds,
   KINDS_AS_THEIR_READER,
+  fieldsByRole,
   resolveCreatePath,
   recordCreateRefusal,
   resolveUpdatePath,
   resolveDeletePath,
   summarizeKind,
   LEGACY_CREATE_PATHS,
+  withBatchPositions,
   withKindsTitleField,
   type KindRec,
 } from "./kinds.js";

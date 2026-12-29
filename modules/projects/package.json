@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/projects",
-  "version": "0.3.43",
+  "version": "0.5.1",
   "private": true,
   "type": "module",
   "main": "dist/module.js",

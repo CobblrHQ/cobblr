@@ -1,7 +1,8 @@
 #!/usr/bin/env tsx
 // A transaction must not await a second connection while holding its first.
 // Pool acquisition times out while every caller holds a connection and waits
-// for another. Inspect syntax, including one same-file helper call. A helper
+// for another. Inspect transaction and assemblyPreflight commit callbacks,
+// including one same-file helper call. A helper
 // receiving the transaction uses that connection; a reason immediately above
 // an offending await documents a deliberate boundary or required redesign.
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -30,7 +31,7 @@ function each(node: ts.Node, visit: (node: ts.Node) => void): void {
   ts.forEachChild(node, child => each(child, visit));
 }
 export function check(file: string, src: string): Violation[] {
-  if (!src.includes("transaction")) return [];
+  if (!src.includes("transaction") && !src.includes("assemblyPreflight")) return [];
   const sf = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true, file.endsWith("tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
   const lines = src.split("\n");
   const helpers = new Map<string, ts.FunctionLikeDeclaration>();
@@ -95,10 +96,15 @@ export function check(file: string, src: string): Violation[] {
     scan(body);
   }
   each(sf, node => {
-    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "execute") return;
-    const transaction = node.expression.expression;
-    if (!ts.isCallExpression(transaction) || !ts.isPropertyAccessExpression(transaction.expression) || transaction.expression.name.text !== "transaction") return;
-    const callback = node.arguments[0];
+    if (!ts.isCallExpression(node)) return;
+    let callback: ts.Expression | undefined;
+    if (ts.isIdentifier(node.expression) && node.expression.text === "assemblyPreflight") callback = node.arguments[3];
+    else {
+      if (!ts.isPropertyAccessExpression(node.expression) || node.expression.name.text !== "execute") return;
+      const transaction = node.expression.expression;
+      if (!ts.isCallExpression(transaction) || !ts.isPropertyAccessExpression(transaction.expression) || transaction.expression.name.text !== "transaction") return;
+      callback = node.arguments[0];
+    }
     if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return;
     const param = callback.parameters[0];
     if (param && ts.isIdentifier(param.name)) inspect(callback.body, param.name.text, new Map(), 0);

@@ -20,7 +20,7 @@ export function registerConfirmOrderAction(): void {
       await trx.updateTable("sales_orders")
         .set({ status: "confirmed", updated_at: new Date(), ...(due ? { due_date: due } : {}), ...(po ? { metadata: sql`metadata || ${JSON.stringify({ customer_po: po })}::jsonb` } : {}) } as never)
         .where("id", "=", now.id).execute();
-      await orderHappened(trx, ctx.orgId, now.id, { kind: "status", from_status: "draft", to_status: "confirmed", by_user: ctx.userId }, afterCommit, log);
+      await orderHappened(trx, ctx.orgId, now.id, { kind: "status", from_status: "draft", to_status: "confirmed", by_user: ctx.userId }, afterCommit, log, db);
       return { ok: true as const, orderId: now.id, summary: `Order ${now.order_number ?? ""} confirmed.`.replace("  ", " ") };
     });
     for (const publish of afterCommit) await publish();

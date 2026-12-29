@@ -32,6 +32,7 @@ interface TenantDB {
 
 /** Call from module onBoot: registers the daily pass. Idempotent. */
 export async function startRetentionWorker(): Promise<void> {
+  // SAYS-WHY: Prunes only expired view counters, never records, messages or machine work.
   platform().sweeps.register({
     name: RETENTION_PASS,
     everyMs: SWEEP_INTERVAL_MS,

@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { refuseOrderStop } from "../production-stops.js";
 import { Router } from "express";
 import { randomUUID } from "node:crypto";
@@ -156,12 +157,10 @@ export async function deliverInspection(ctx: ActionInvokeContext, db: Kysely<Bui
    if (outputs.length) await trx.insertInto("builds_run_outputs").values(outputs).execute();
    await trx.updateTable("builds_planned").set({ status: "done", assembly: { ...a, state: "tested", finish_stock_intent: undefined, finish_intent: undefined, finished: { run_id: intent.run_id, output_kind: intent.output_kind, output_id: intent.output_id, accepted: intent.accepted, rejected: intent.rejected, by: ctx.userId, at: new Date().toISOString() } }, updated_at: new Date() }).where("id", "=", row.id).execute();
    await log({ orgId: ctx.orgId, userId: ctx.userId, action: "build_completed", ref: { module: "builds", entityType: "build", entityId: row.build_id }, diff: { accepted: intent.accepted, rejected: intent.rejected, order_id: id, run_id: intent.run_id } });
+   await keepEvent(trx, `builds:${row.build_id}`, "builds.planned.completed", { orgId: ctx.orgId, plannedId: id, buildId: row.build_id });
+   await keepEvent(trx, `builds:${row.build_id}`, "builds.build.completed", { orgId: ctx.orgId, buildId: row.build_id, qtyBuilt: intent.accepted, viaWire: false });
    return true;
   });
-  if (changed) {
-   const order = await assemblyOrder(db, id);
-   await platform().events.emit("builds.planned.completed", { orgId: ctx.orgId, plannedId: id, buildId: order.build_id });
-   await platform().events.emit("builds.build.completed", { orgId: ctx.orgId, buildId: order.build_id, qtyBuilt: intent.accepted, viaWire: false });
-  }
+  if (changed) await deliverKeptEvents(ctx.orgId, db, [`builds:${pending.build_id}`]);
   return changed;
 }

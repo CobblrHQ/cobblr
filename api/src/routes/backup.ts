@@ -1,5 +1,13 @@
+import { bankSecretsTable, captureBankSecrets, restoreBankSecrets } from "../platform/backup-bank-secrets.js";
 import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
+import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { restoreFreshBackup } from "../platform/fresh-backup-restore.js";
+import { handoffProofRefusal } from "../platform/secret-handoff.js";
+import { currentActor } from "../lib/request-context.js";
+import { ownSettingsApi } from "../platform/own-settings-api.js";
+import type { OwnerSettingInput } from "../platform/person-setting-steps.js";
 // EGRESS-FILE: operator-configured - the accepted trial source, the OAuth broker and Google's token endpoint are the operator's settings or written in the code
+import { asWorkspaceItself, hiddenFromThisRequest, turnOnRecordAccess } from "../platform/record-access.js";
 import { forgetHealSettled } from "../platform/heal-shim-log.js";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { tryHoldExclusive } from "../platform/exclusive.js";
@@ -32,8 +40,8 @@ import { listEntries } from "../modules/registry.js";
 import { advanceRestoredSequences } from "./backup-sequences.js";
 import { leaveOut } from "../platform/take-provenance.js";
 import { uploadMiddleware } from "../platform/uploads.js";
-import { UPLOAD_CEILING_BYTES, uploadedFile } from "@cobblr/platform-contract/upload";
-import { Router, type Response } from "express";
+import { UPLOAD_CEILING_BYTES, uploadedFile, type UploadedFile } from "@cobblr/platform-contract/upload";
+import { Router, type Request, type Response } from "express";
 import { ZipArchive } from "archiver";
 import type { Client } from "pg";
 import { createClient } from "../db/client-error-guard.js";
@@ -53,6 +61,7 @@ import { env } from "../env.js";
 import {
   listBackupDrivers,
   getBackupDriver,
+  changeBackupDestination,
   runDestination,
   listDestinationBackups,
   deleteOlderBackup,
@@ -65,7 +74,7 @@ import {
   GOOGLE_AUTH_URL,
   GOOGLE_TOKEN_URL,
 } from "../platform/backup-destinations.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import * as activity from "../platform/activity.js";
 import { captureBlueprint, applyBlueprint } from "./blueprint.js";
@@ -79,6 +88,7 @@ import { backupBudget, BackupBusyError, BACKUP_BUSY_RETRY_SEC } from "./backup-h
 import { capturePlatformRows, platformIdMap, restorePlatformRows, restoreBinaryValue, swapIds } from "../platform/backup-platform-rows.js";
 import { prepareFileDetails, restoreFileDetails } from "./backup-file-details.js";
 import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
+import { finishConsent, startConsent } from "../platform/consent-binding.js";
 
 // Tables the generic dump/restore must never touch:
 //  - `migrations`  — the tenant migration runner's bookkeeping; the fresh
@@ -145,6 +155,7 @@ async function workspaceSettingsOf(orgId: string): Promise<Record<string, unknow
 /** Put a backup's settings on the workspace being restored into. */
 async function applyWorkspaceSettings(orgId: string, raw: unknown): Promise<number> {
   const picked = pickWorkspaceSettings(raw);
+  picked.portal_published_fields ??= {};
   const cols = Object.keys(picked);
   if (cols.length === 0) return 0;
   const set: Record<string, unknown> = {};
@@ -250,7 +261,20 @@ export interface BuiltBackup {
   missing: MissingFile[];
 }
 
-export async function buildBackupZip(
+export function buildBackupZip(...args: Parameters<typeof buildZip>): ReturnType<typeof buildZip> {
+  // A backup with a record missing is not a backup, whoever asked for it.
+  return asWorkspaceItself(() => buildZip(...args));
+}
+
+/** The whole workspace leaves in one file, so only someone who may open every
+ *  record in it may take one. */
+async function mayTakeEverything(req: Request, res: Response): Promise<boolean> {
+  if ((await hiddenFromThisRequest(req.tenant!.org.id)).size === 0) return true;
+  res.status(403).json({ error: { code: "restricted_records", message: "This workspace holds records you cannot open, and a backup carries every record. Ask the workspace's owner to do this." } });
+  return false;
+}
+
+async function buildZip(
   orgId: string,
   slug: string,
   opts: {
@@ -287,6 +311,9 @@ async function buildWithin(
   const dataFiles: Array<{ file: string; lines: string[]; index: DataIndexTable & { row_count: number } }> = [];
   for (const table of tables) {
     const lines = await tableLines(tdb as unknown as Kysely<unknown>, table, budget);
+    if (bankSecretsTable(table)) {
+      for (let i = 0; i < lines.length; i++) lines[i] = JSON.stringify(await captureBankSecrets(orgId, table, JSON.parse(lines[i]!)));
+    }
     dataFiles.push({
       file: `data/${table}.jsonl`,
       lines,
@@ -385,6 +412,7 @@ async function buildWithin(
 backupRouter.get("/export", requireAuth, withTenant, async (req, res, next) => {
   try {
     if (!requireRole(req, res, "owner", "admin")) return;
+    if (!(await mayTakeEverything(req, res))) return;
     const { buffer, filename, missing } = await buildBackupZip(req.tenant!.org.id, req.tenant!.org.slug, { whenBusy: "refuse" });
     if (missing.length) res.setHeader("X-Backup-Missing-Files", String(missing.length));
     res.setHeader("Content-Type", "application/zip");
@@ -425,6 +453,16 @@ export async function columnInfo(tdb: Kysely<unknown>, table: string): Promise<C
     binary: new Set(r.rows.filter((c) => c.data_type === "bytea").map((c) => c.column_name)),
     generated: new Set(r.rows.filter((c) => c.is_generated === "ALWAYS").map((c) => c.column_name)),
   };
+}
+
+export function restoredViewIds(sources: ReadonlyArray<{ id?: unknown; name?: unknown; entity_kind?: unknown; owner_user_id?: unknown }>, targets: ReadonlyArray<{ id: string; name: string; entity_kind: string; owner_user_id: string | null }>): Map<string, string> {
+  const ids = new Map<string, string>();
+  for (const source of sources) {
+    if (typeof source.id !== "string") continue;
+    const target = source.owner_user_id == null ? targets.find((view) => view.owner_user_id === null && view.name === source.name && view.entity_kind === source.entity_kind) : undefined;
+    ids.set(source.id, target?.id ?? randomUUID());
+  }
+  return ids;
 }
 
 /** Which of a restored row's keys are safe to splice into the INSERT column list.
@@ -508,7 +546,8 @@ export async function restoreBackupInto(orgId: string, sess: Parameters<typeof a
   const held = await tryHoldExclusive(`backup-restore:${orgId}`);
   if (!held) throw new RestoreAlreadyRunning();
   try {
-    return await restoreWhileHolding(orgId, sess, parsed);
+    const restored = await asWorkspaceItself(() => restoreWhileHolding(orgId, sess, parsed));
+    return restored;
   } finally {
     await held.release();
   }
@@ -533,7 +572,7 @@ async function restoreWhileHolding(
   });
   await premigrateModules(orgId, schemaModules.map((entry) => entry.manifest.name));
   const blueprintApplied = await applyBlueprint(orgId, sess, manifest);
-  await applyWorkspaceSettings(orgId, (manifest as { workspace?: unknown }).workspace);
+  await turnOnRecordAccess(orgId, { lists: true });
 
   // 2. Now that the schema is complete, figure out which dumped tables we can
   //    load (intersection with the post-apply table set).
@@ -589,6 +628,10 @@ async function restoreWhileHolding(
     if (destination) bundleIds.set(source.id, destination);
   }
   const idSwap = new Map([...fileMap, ...platformIds, ...bundleIds]);
+  const sourceViews = tables.get("core_views_views") ?? manifest.saved_views ?? [];
+  const arrivedViews = await sql<{ id: string; name: string; entity_kind: string; owner_user_id: string | null }>`select id, name, entity_kind, owner_user_id from core_views_views`.execute(tdb);
+  for (const [oldId, newId] of restoredViewIds(sourceViews, arrivedViews.rows)) idSwap.set(oldId, newId);
+  await applyWorkspaceSettings(orgId, swapIds((manifest as { workspace?: unknown }).workspace, idSwap));
   if (manifest.data_index?.source_org_id) idSwap.set(manifest.data_index.source_org_id, orgId);
 
   // 4. Bulk-load rows in ONE transaction so SET LOCAL session_replication_role
@@ -600,13 +643,22 @@ async function restoreWhileHolding(
 
   const memberIds = new Set((await meta.selectFrom("org_memberships").select("user_id").where("org_id", "=", orgId).execute()).map((member) => member.user_id));
   const dbName = (await meta.selectFrom("orgs").select("db_name").where("id", "=", orgId).executeTakeFirstOrThrow()).db_name;
-  const client = superuserTenantClient(dbName);
-  await client.connect();
   let rowsRestored = 0;
   const refused: Array<{ table: string; count: number; why: string }> = [];
   if (filesWithoutFolder) refused.push({ table: FILES_TABLE, count: filesWithoutFolder, why: "the file's folder is not in this backup; the file was restored without a folder" });
+  const workspace = (manifest as { workspace?: Record<string, unknown> }).workspace;
+  if (workspace?.portal_config && !workspace.portal_published_fields) refused.push({ table: "orgs", count: 1, why: "Review guest portal fields before sharing: this older backup has no publication list." });
   const reenter: Array<{ table: string; field: string }> = [];
+  const restoredTables = new Map(tables);
+  for (const [table, rows] of tables) {
+    if (!restorable.includes(table) || !bankSecretsTable(table)) continue;
+    const rebound: Record<string, unknown>[] = [];
+    for (const row of rows) rebound.push(await restoreBankSecrets(orgId, table, row, reenter));
+    restoredTables.set(table, rebound);
+  }
   let platformResult: Awaited<ReturnType<typeof restorePlatformRows>> | null = null;
+  const client = superuserTenantClient(dbName);
+  await client.connect();
   try {
     // session_replication_role=replica turns OFF FK enforcement: ids are
     // preserved so references just work in ANY insert order, and DELETE
@@ -614,17 +666,22 @@ async function restoreWhileHolding(
     // dedicated connection (the per-tenant role can't set it). Atomic.
     await client.query("SET session_replication_role = replica");
     await client.query("BEGIN");
-    rowsRestored = await loadRestoredRows(client, restorable, tables, tableMeta, (raw, table) => {
+    rowsRestored = await loadRestoredRows(client, restorable, restoredTables, tableMeta, (raw, table) => {
       const unopened: string[] = [];
       const row = rebindBackupSecrets(orgId, repathFiles(swapIds(raw, idSwap), slug, fileMap), unopened) as Record<string, unknown>;
+      if (tableMeta.get(table)?.all.has("published_fields") && !row.published_fields) {
+        row.published_fields = {};
+        refused.push({ table, count: 1, why: "Review published fields before sharing: this older backup has no publication list." });
+      }
       for (const field of unopened) reenter.push({ table, field });
       return row;
     }, refused);
     for (const file of fileRowsToRestore) {
       await restoreFileDetails(client, file.id, repathFiles(swapIds(file.index, idSwap), slug, fileMap) as DataIndexFile, memberIds);
     }
-    // The shared rows land in their own transaction just before this one
-    // commits: if they fail, the workspace's own rows roll back with them.
+    // The shared rows land in their own transaction just before this one commits: if either fails, a
+    // workspace keeps the settings and history it had. Nobody reads a row before its audience rules,
+    // because none is visible until this commit.
     if (sharedRows) platformResult = await restorePlatformRows(orgId, sharedRows, idSwap);
     await client.query("COMMIT");
   } catch (err) {
@@ -656,9 +713,39 @@ async function restoreWhileHolding(
   };
 }
 
+export async function restoreBackupToNewWorkspace(userId: string, name: string, file: UploadedFile, call: OwnerSettingInput["call"]): Promise<{ slug: string }> {
+  return restoreFreshBackup(userId, name, file, {
+    parse: parseBackupZip,
+    provision: async (_personId, workspaceName) => {
+      const got = await call("POST", "/orgs", { name: workspaceName });
+      const org = got.body.org as { id?: unknown; slug?: unknown } | undefined;
+      if (!got.ok || typeof org?.id !== "string" || typeof org.slug !== "string") throw new Error("The new workspace could not be created. Check your workspace limit and account.");
+      return { orgId: org.id, slug: org.slug };
+    },
+    restore: (orgId, personId, parsed) => restoreBackupInto(orgId, { id: personId, display_name: null, auth_method: "session", api_token_id: null }, parsed),
+  });
+}
+
+// AI-ACTION: platform:restore-backup-to-new-workspace
+// GATE: an assistant only asks; the person runs this with their own sign-in and the existing ownership checks.
+// UI-SCREEN: /approvals, SettingStepsAnswer supplies the private archive.
+backupRouter.post("/restore-new", requireAuth, withTenant, upload, async (req, res, next) => {
+  try {
+    if (!(await requireAPerson(req, res))) return;
+    if (!requireRole(req, res, "owner")) return;
+    const proof = await handoffProofRefusal(req.session!.id, { signedInAt: currentActor()?.signedInAt ?? null, password: typeof req.body?.current_password === "string" ? req.body.current_password : null }, new Date());
+    if (proof) return void res.status(403).json({ error: proof });
+    const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
+    const file = uploadedFile(req);
+    if (!name || name.length > 120 || !file) return void res.status(400).json({ error: { code: "invalid_body", message: "Choose a backup file and a name for the new workspace." } });
+    res.status(201).json(await restoreBackupToNewWorkspace(req.session!.id, name, file, ownSettingsApi(req)));
+  } catch (err) { next(err); }
+});
+
 backupRouter.post("/restore", requireAuth, withTenant, upload, async (req, res, next) => {
   try {
     if (!requireRole(req, res, "owner", "admin")) return;
+    if (!(await mayTakeEverything(req, res))) return;
     const orgId = req.tenant!.org.id;
     const file = uploadedFile(req);
     if (!file) {
@@ -762,6 +849,7 @@ backupRouter.post("/restore", requireAuth, withTenant, upload, async (req, res, 
 backupRouter.post("/restore-from-link", requireAuth, withTenant, async (req, res, next) => {
   try {
     if (!requireRole(req, res, "owner", "admin")) return;
+    if (!(await mayTakeEverything(req, res))) return;
     const orgId = req.tenant!.org.id;
     const url = typeof req.body?.url === "string" ? req.body.url.trim() : "";
     const confirm: unknown = req.body?.confirm;
@@ -892,9 +980,13 @@ const DestCreate = z.object({
   schedule: z.enum(["off", "daily", "weekly"]).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
   retention: z.number().int().min(1).max(365).optional(), // none-refused-ok: a column of this name is NOT NULL, so a null stays refused here
 });
+// AI-ACTION: platform:set-up-backup
+// GATE: an assistant only asks; the person runs this with their own sign-in and the existing ownership checks.
 backupRouter.post("/destinations", requireAuth, withTenant, async (req, res, next) => {
   try {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
+    if (!(await mayTakeEverything(req, res))) return;
     const body = DestCreate.safeParse(req.body);
     if (!body.success) {
       res.status(400).json({ error: { code: "invalid_body", message: invalidBodyMessage(body.error.issues), details: body.error.issues } });
@@ -910,7 +1002,7 @@ backupRouter.post("/destinations", requireAuth, withTenant, async (req, res, nex
     const { publicConfig, secrets } = splitSecrets(body.data.driver, body.data.config ?? {});
     const allCreds = { ...secrets, ...(body.data.credentials ?? {}) };
     const credEnc = Object.keys(allCreds).length > 0 ? await encryptDestCredentials(orgId, allCreds) : "";
-    const row = await meta
+    const row = await changeBackupDestination(orgId, () => meta
       .insertInto("backup_destinations")
       .values({
         org_id: orgId,
@@ -923,7 +1015,7 @@ backupRouter.post("/destinations", requireAuth, withTenant, async (req, res, nex
         next_run_at: schedule === "off" ? null : nextRunFrom(schedule, new Date()),
       } as never)
       .returningAll()
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow());
     res.status(201).json({ destination: publicDest(row) });
   } catch (err) {
     next(err);
@@ -940,6 +1032,7 @@ const DestPatch = z.object({
 });
 backupRouter.patch("/destinations/:id", requireAuth, withTenant, async (req, res, next) => {
   try {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
     const body = DestPatch.safeParse(req.body);
     if (!body.success) {
@@ -987,13 +1080,13 @@ backupRouter.patch("/destinations/:id", requireAuth, withTenant, async (req, res
       patch.schedule = schedule;
       patch.next_run_at = schedule === "off" ? null : nextRunFrom(schedule, new Date());
     }
-    const row = await meta
+    const row = await changeBackupDestination(orgId, () => meta
       .updateTable("backup_destinations")
       .set(patch as never)
       .where("id", "=", req.params.id!)
       .where("org_id", "=", orgId)
       .returningAll()
-      .executeTakeFirstOrThrow();
+      .executeTakeFirstOrThrow());
     res.json({ destination: publicDest(row) });
   } catch (err) {
     next(err);
@@ -1002,12 +1095,13 @@ backupRouter.patch("/destinations/:id", requireAuth, withTenant, async (req, res
 
 backupRouter.delete("/destinations/:id", requireAuth, withTenant, async (req, res, next) => {
   try {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
-    await meta
+    await changeBackupDestination(req.tenant!.org.id, () => meta
       .deleteFrom("backup_destinations")
       .where("id", "=", req.params.id!)
       .where("org_id", "=", req.tenant!.org.id)
-      .execute();
+      .execute());
     res.status(204).end();
   } catch (err) {
     next(err);
@@ -1015,9 +1109,13 @@ backupRouter.delete("/destinations/:id", requireAuth, withTenant, async (req, re
 });
 
 // Run a destination now (inline — build + push + record).
+// AI-ACTION: platform:run-backup
+// GATE: an assistant only asks; the person runs this with their own sign-in and the existing ownership checks.
 backupRouter.post("/destinations/:id/run", requireAuth, withTenant, async (req, res, next) => {
   try {
+    if (!(await requireAPerson(req, res))) return;
     if (!requireRole(req, res, "owner", "admin")) return;
+    if (!(await mayTakeEverything(req, res))) return;
     const dest = await meta
       .selectFrom("backup_destinations")
       .select("id")
@@ -1145,15 +1243,17 @@ async function exchangeCode(code: string, redirectUri: string): Promise<string |
 }
 async function storeGoogleDest(orgId: string, label: string, refresh: string): Promise<void> {
   const credEnc = await encryptDestCredentials(orgId, { refresh_token: refresh });
-  const existing = await meta.selectFrom("backup_destinations").select("id").where("org_id", "=", orgId).where("driver", "=", "google_drive").executeTakeFirst();
-  if (existing) {
-    await meta.updateTable("backup_destinations").set({ credentials_enc: credEnc, updated_at: new Date() }).where("id", "=", existing.id).execute();
-  } else {
-    await meta
-      .insertInto("backup_destinations")
-      .values({ org_id: orgId, driver: "google_drive", label, config: sql`'{}'::jsonb`, credentials_enc: credEnc, schedule: "off", retention: 7 } as never)
-      .execute();
-  }
+  await changeBackupDestination(orgId, async () => {
+    const existing = await meta.selectFrom("backup_destinations").select("id").where("org_id", "=", orgId).where("driver", "=", "google_drive").executeTakeFirst();
+    if (existing) {
+      await meta.updateTable("backup_destinations").set({ credentials_enc: credEnc, updated_at: new Date() }).where("id", "=", existing.id).execute();
+    } else {
+      await meta
+        .insertInto("backup_destinations")
+        .values({ org_id: orgId, driver: "google_drive", label, config: sql`'{}'::jsonb`, credentials_enc: credEnc, schedule: "off", retention: 7 } as never)
+        .execute();
+    }
+  });
 }
 
 // CLIENT: start the connect (direct OR via broker). Returns the URL to send the
@@ -1170,7 +1270,7 @@ backupRouter.post("/destinations/google/connect", requireAuth, withTenant, async
 
     if (googleDriveConfigured() && env.GOOGLE_OAUTH_REDIRECT_URL) {
       // DIRECT
-      const state = await new SignJWT({ org: orgId, label })
+      const state = await new SignJWT({ org: orgId, label, cb: startConsent(req, res, "drive") })
         .setProtectedHeader({ alg: "HS256" })
         .setIssuer("cobblr")
         .setAudience("backup-google")
@@ -1183,7 +1283,7 @@ backupRouter.post("/destinations/google/connect", requireAuth, withTenant, async
     // BROKER CLIENT — ask the broker for a consent URL. Our org rides in a
     // client_state WE sign (the broker echoes it back opaquely; our /return
     // verifies it).
-    const clientState = await new SignJWT({ org: orgId, label })
+    const clientState = await new SignJWT({ org: orgId, label, cb: startConsent(req, res, "drive") })
       .setProtectedHeader({ alg: "HS256" })
       .setIssuer("cobblr")
       .setAudience("backup-google-client")
@@ -1277,6 +1377,10 @@ backupGoogleCallbackRouter.get("/backup/google/callback", async (req, res, next)
     let orgId: string, label: string;
     try {
       const { payload } = await jwtVerify(stateTok, googleSecret(), { issuer: "cobblr", audience: "backup-google" });
+      if (!finishConsent(req, res, "drive", typeof payload.cb === "string" ? payload.cb : null)) {
+        res.status(400).send("Invalid state.");
+        return;
+      }
       orgId = String(payload.org);
       label = typeof payload.label === "string" ? payload.label : "Google Drive";
     } catch {
@@ -1334,6 +1438,10 @@ backupGoogleCallbackRouter.get("/backup/google/broker/return", async (req, res, 
     let orgId: string, label: string;
     try {
       const { payload } = await jwtVerify(clientState, googleSecret(), { issuer: "cobblr", audience: "backup-google-client" });
+      if (!finishConsent(req, res, "drive", typeof payload.cb === "string" ? payload.cb : null)) {
+        res.status(400).send("Invalid state.");
+        return;
+      }
       orgId = String(payload.org);
       label = typeof payload.label === "string" ? payload.label : "Google Drive";
     } catch {

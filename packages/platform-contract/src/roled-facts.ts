@@ -50,6 +50,8 @@ export interface RoledField {
 
 /** One workspace-defined field on a kind, as `fieldsFor` reports it. */
 export interface DefinedField extends RoledField {
+  /** The definition's own id: a field deleted and made again under its old name is a new one. */
+  id?: string;
   ref_kind?: string | null;
   display_label: string;
   type: string;

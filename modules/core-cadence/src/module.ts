@@ -4,7 +4,7 @@ import type { CoreCadenceDB } from "./db.js";
 
 export default defineModule({
   name: "core-cadence",
-  version: "0.2.12",
+  version: "0.2.14",
   maturity: "beta",
   displayName: "Cadence",
   description:
@@ -88,12 +88,14 @@ export default defineModule({
     ],
   },
 
-  subscribes: ["core-scan.stock.observed", "inventory.stock.observed"],
+  subscribes: ["core-scan.stock.observed", "core-scan.stock.retracted", "inventory.stock.observed", "lists.item.unchecked"],
 
   lifecycle: {
     onBoot: async () => {
       const { startCadenceSweeper } = await import("./sweeper.js");
       startCadenceSweeper();
+      const { registerDeletedCadence } = await import("./deletion-participant.js");
+      registerDeletedCadence();
       // Someone observed stock moving. We keep the ledger, so we care - and the
       // observer does not need to know that. This is the same write the HTTP
       // route and the record-event action use, so a fact recorded this way is
@@ -106,7 +108,7 @@ export default defineModule({
       // one). The taps used to change the count and tell the ledger nothing, so
       // finishing a box of tea and restocking an identical one never taught the
       // interval (2026-09-08).
-      const observed = async (payload: unknown) => {
+      const observed = async (payload: unknown, delivery?: import("@cobblr/platform-contract").EventDelivery) => {
         const p = (payload ?? {}) as Record<string, unknown>;
         const orgId = typeof p.orgId === "string" ? p.orgId : null;
         if (!orgId) return;
@@ -128,16 +130,27 @@ export default defineModule({
         // down: log it and keep the subscriber alive for the next one.
         try {
           await platform().tenants.withDb(orgId, (raw) =>
-            recordCadenceEvent(raw as Kysely<CoreCadenceDB>, orgId, userId, parsed.data),
+            recordCadenceEvent(raw as Kysely<CoreCadenceDB>, orgId, userId, parsed.data, delivery?.id),
           );
         } catch (err) {
           console.warn("[core-cadence] stock.observed not recorded:", (err as Error)?.message ?? err);
+          if (delivery) throw err;
         }
       };
+      // SAYS-WHY: Maintains the observation ledger for the model; sweeper.ts explains reorder and buy-less decisions on their records.
       platform().events.on("core-scan.stock.observed", "core-cadence", observed);
+      // SAYS-WHY: Maintains the observation ledger for the model; sweeper.ts explains reorder and buy-less decisions on their records.
       platform().events.on("inventory.stock.observed", "core-cadence", observed);
+      // SAYS-WHY: The ordered producer queue retains the undo behind its observation; removing the saved source is idempotent.
+      platform().events.on("core-scan.stock.retracted", "core-cadence", async (payload) => {
+        const p = payload as { orgId?: unknown; source_ref?: unknown };
+        if (typeof p.orgId !== "string" || typeof p.source_ref !== "string" || !(await cadenceEnabledFor(p.orgId))) return;
+        const source = p.source_ref;
+        await platform().tenants.withDb(p.orgId, raw => (raw as Kysely<CoreCadenceDB>).deleteFrom("core_cadence_events").where("source_ref", "=", source).execute());
+      });
       // A shopping line unticked: the purchase its tick filed was never made.
-      platform().events.on("lists.item.unchecked", "core-cadence", async (payload) => {
+      // SAYS-WHY: Maintains the observation ledger for the model; sweeper.ts explains reorder and buy-less decisions on their records.
+      platform().events.on("lists.item.unchecked", "core-cadence", async (payload, delivery) => {
         const p = (payload ?? {}) as { orgId?: unknown; itemId?: unknown };
         if (typeof p.orgId !== "string" || typeof p.itemId !== "string") return;
         if (!(await cadenceEnabledFor(p.orgId))) return;
@@ -147,6 +160,7 @@ export default defineModule({
           );
         } catch (err) {
           console.warn("[core-cadence] an unticked purchase was not taken back:", (err as Error)?.message ?? err);
+          if (delivery) throw err;
         }
       });
       // The signals as computed fields. Registered on boot rather than from the

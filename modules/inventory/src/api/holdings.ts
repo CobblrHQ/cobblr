@@ -34,6 +34,7 @@ import { expiryFor, takeLots, addBatch, servedLots, type Batch } from "../batche
 import { finishBatches, MoveRefused, moveStockIn, prepareBatches, withBatches } from "./action-handlers.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { holdRefusal, setAsideHeldLots, stockBlocks } from "./on-hold.js";
+import { ownedBy, ownerColumns, sameOwner } from "../owner.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 import { refuseIfLent } from "@cobblr/platform-contract/action-gate";
 
@@ -307,7 +308,7 @@ export async function loadCard(c: HoldingsCtx, id: string) {
 }
 
 /** Where a card already keeps stock, its own row included: place → record. */
-async function placesOf(c: HoldingsCtx, cardId: string): Promise<Map<string, string>> {
+export async function placesOf(c: HoldingsCtx, cardId: string): Promise<Map<string, string>> {
   const ids = [cardId, ...((await holdingsOfCards(c, [cardId])).get(cardId) ?? [])];
   const rows = await c.db.selectFrom("inventory_parts").select(["id", "location_id"]).where("id", "in", ids).execute();
   return new Map(rows.filter((r) => r.location_id).map((r) => [r.location_id!, r.id]));
@@ -346,6 +347,7 @@ export async function addHolding(
       qty: String(input.qty),
       min_qty: input.min_qty == null ? null : String(input.min_qty),
       metadata: identityMetadata(coerceMetadata(card.metadata)),
+      ...ownerColumns(card),
     } as never)
     .returning(["id"])
     .executeTakeFirstOrThrow();
@@ -379,6 +381,7 @@ export async function addHolding(
     diff: { holding_id: inserted.id, location_id: input.location_id, qty: input.qty },
     ...viaOf(input.via),
   });
+  // event-loss-ok: Holding creation uses separate placement and pairing seams; this catalogue hint has no shared owning transaction. Stock counts remain on the saved holding.
   platform().events.emit("inventory.part.created", { orgId: c.orgId, partId: inserted.id });
   return { id: inserted.id, card_id: card.id };
 }
@@ -392,8 +395,12 @@ export async function combineInto(c: HoldingsCtx, targetId: string, ids: string[
   if (!card) return { status: 404, error: { code: "not_found", message: "That item does not exist." } };
   const incoming = [...new Set(ids.filter((id) => id !== cardId))];
   if (!incoming.length) return { card_id: cardId, combined: [] };
-  const found = await c.db.selectFrom("inventory_parts").select(["id"]).where("id", "in", incoming).where("instance", "=", c.instance).execute();
+  const found = await c.db.selectFrom("inventory_parts").select(["id", "name", "owner_kind", "owner_id", "owner_name"]).where("id", "in", incoming).where("instance", "=", c.instance).execute();
   if (found.length !== incoming.length) return { status: 404, error: { code: "not_found", message: "One of those items is not in this collection." } };
+  const stranger = found.find((r) => !sameOwner(r, card));
+  if (stranger) {
+    return { status: 409, error: { code: "different_owners", message: `"${stranger.name}" ${ownedBy(stranger)} and "${card.name}" ${ownedBy(card)}, so their counts stay apart.` } };
+  }
   const cardOf = await cardOfHoldings(c, incoming);
   if ([...cardOf.values()].some((x) => x !== cardId)) {
     return { status: 409, error: { code: "held_elsewhere", message: "One of those is already kept under another item. Split it out of that one first." } };

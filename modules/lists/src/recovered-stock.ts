@@ -7,6 +7,7 @@ import { sql, type Kysely } from "kysely";
 import type { ListsDB } from "./db.js";
 
 export function registerRecoveredStock(): void {
+  // SAYS-WHY: After capturing the deletion, the explicit explanation says why only the unticked automatic list item was removed.
   platform().events.on("inventory.stock.recovered", "lists", async (raw) => {
     const ev = raw as { orgId?: string; partId?: string };
     if (!ev.orgId || !ev.partId) return;
@@ -23,6 +24,9 @@ export function registerRecoveredStock(): void {
         await platform().deletedRecords.capture(ev.orgId, "lists:item", row.id, () =>
           db.deleteFrom("lists_items").where("id", "=", row.id).where("checked", "=", false).executeTakeFirst(),
         );
+        await platform().activity.explain({ orgId: ev.orgId, ref: { module: "lists", entityType: "item", entityId: row.id },
+          said: "The automatic running-low list item was removed.",
+          because: { rule: "Stock recovered above its minimum; only unticked lines added automatically are removed.", subject: "stock-recovered" } });
       }
     } catch (err) {
       platform().health.notePassFailure("lists.recovered-stock", ev.orgId, err);

@@ -83,10 +83,25 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
   // so Accept or Undo still finds it after a move.
   { table: "share_suggestions", db: "meta", kindCol: "entity_kind", idCol: "entity_id" },
 
+  { table: "vault_files", db: "meta", kindCol: "record_kind", idCol: "record_id" },
+  { table: "external_message_log", db: "meta", kindCol: "record_kind", idCol: "record_id" },
+  { table: "tidy_suppressions", db: "meta", kindCol: "record_kind", idCol: "record_id" },
+
   // ── tenant ──────────────────────────────────────────────────────────────
+  { table: "builds_planned", db: "tenant", kindCol: "source_kind", idCol: "source_id" },
+  { table: "digifab_makes", db: "tenant", kindCol: "source_kind", idCol: "source_id" },
+  { table: "digifab_bench_readings", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   { table: "core_documents_records", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   { table: "core_documents_suggestions", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   { table: "core_documents_linked", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_documents_records", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_documents_suggestions", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_documents_linked", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  // Who may open the record, its labels, and what of it left on paper: a move
+  // must never leave a private record open in its new home.
+  { table: "core_record_access_rules", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_record_access_marks", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
+  { table: "core_record_access_exports", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   { table: "digifab_bench_readings", db: "tenant", kindCol: "record_kind", idCol: "record_id" },
   // Photos and files on the record. Invisible to the first two lint regexes
   // because it uses the `source_*` convention; losing these would be the most
@@ -199,6 +214,10 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
  *  A record arriving in a new instance adopts that instance's configuration,
  *  which is the entire point of instances being different. */
 export const KIND_SCOPED_CONFIG = [
+  // A posted entry never changes, and the database refuses it: what it says it
+  // came from is what it was posted from. Its id still finds the record.
+  "accounting_entries",
+  "accounting_items",
   "record_action_layouts",
   "record_panel_layouts",
   "record_action_pins",

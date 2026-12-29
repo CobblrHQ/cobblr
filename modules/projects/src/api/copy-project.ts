@@ -88,6 +88,7 @@ export async function copyProject(
   });
   if (!made) return null;
 
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   platform().events.emit("projects.project.created", { orgId, projectId: made.project.id });
   for (const t of made.copied) {
     const person = assigneeOf(t.metadata);

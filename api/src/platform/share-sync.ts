@@ -17,13 +17,14 @@ import { connectedServiceFetch } from "@cobblr/platform-contract/connected-servi
 // EGRESS-FILE: operator-configured - plain fetch only for an origin in COBBLR_SHARE_TRUSTED_PEERS; an address a person typed takes the egress guard on the next line
 import { productName } from "./product-name.js";
 import { trustedPeers } from "./cloud.js";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { SERVICE_AUTH_SKEW_S, signServiceRequest, verifyServiceRequest, parseServiceKey } from "@cobblr/platform-contract/service-auth";
 import { meta } from "../db/meta.js";
 import { outboxDelete, outboxUpdate } from "./share-outbox-rows.js";
 import { decryptCreds } from "../db/crypto.js";
+import { currentBecause, currentChainId, runBecause, runChain } from "../lib/request-context.js";
 import { runExclusive } from "./exclusive.js";
 
 /** The envelope's format. A side that receives a newer one says so and
@@ -82,7 +83,7 @@ export async function enqueueShareOp(linkId: string, op: string, payload: Record
 export async function queueShareOpIn(db: Pick<typeof meta, "insertInto">, linkId: string, op: string, payload: Record<string, unknown>, key: string = newOpKey()): Promise<void> {
   await db
     .insertInto("share_outbox")
-    .values({ link_id: linkId, key, op, payload: JSON.stringify(payload) as never })
+    .values({ link_id: linkId, key, op, payload: JSON.stringify({ ...payload, __share_cause: { chain: currentChainId() ?? randomUUID(), rule: currentBecause()?.rule } }) as never })
     .onConflict((oc) => oc.columns(["link_id", "key"]).doNothing())
     .execute();
 }
@@ -373,7 +374,9 @@ export async function applyShareOps(link: ShareLinkRow, body: unknown): Promise<
     }
     const handler = HANDLERS.get(o.op);
     if (!handler) throw new ShareApplyError(426, "needs_update", `This ${productName()} does not know the change "${o.op}"; it needs updating.`);
-    await handler(link, (o.payload ?? {}) as Record<string, unknown>);
+    const { __share_cause: rawCause, ...payload } = (o.payload ?? {}) as Record<string, unknown>;
+    const cause = rawCause as { chain?: unknown; rule?: unknown } | null;
+    await runChain(() => runBecause({ rule: typeof cause?.rule === "string" ? cause.rule : "An active share delivered a change not previously acknowledged." }, () => handler(link, payload), link.org_id), typeof cause?.chain === "string" ? cause.chain : undefined);
     // A change can end the link itself (a share space taken away with its
     // link): then there is nothing left to remember it against.
     await meta

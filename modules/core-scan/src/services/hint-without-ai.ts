@@ -69,6 +69,7 @@ export function aiMayAnswerLater(failure: IdentifyFailure): boolean {
 }
 
 interface QueuedRerun {
+  chainId?: string;
   at: string;
   next_at: string;
   attempts: number;
@@ -98,6 +99,7 @@ export async function applyHintWithoutAi(
     attempts > RERUN_MAX_ATTEMPTS
       ? null
       : {
+          chainId: prior?.chainId ?? platform().activity.context().chainId ?? undefined,
           at: prior?.at ?? now.toISOString(),
           next_at: new Date(now.getTime() + RERUN_EVERY_MS).toISOString(),
           attempts,
@@ -120,6 +122,8 @@ export async function applyHintWithoutAi(
     .where("id", "=", opts.itemId)
     .execute();
   if (renamed) {
+    await platform().activity.explain({ orgId: opts.orgId, ref: { module: "core-scan", entityType: "item", entityId: opts.itemId }, said: "The saved hint supplied a readable name while the model was unavailable.",
+      because: { rule: "A person's hint can supply the name without waiting for another model call.", saw: { before: { suggested_name: row.suggested_name }, after: { suggested_name: renamed } }, subject: "hint-name", about: ["suggested_name"] } });
     console.log(`[core-scan] org ${opts.orgId} row ${opts.itemId}: renamed from the hint while the AI was away`);
     // A picture of what the person named, on the ladder every search climbs.
     const { refreshCatalogImageByName } = await import("./enrich-photo.js");
@@ -160,6 +164,7 @@ export function aiRerunPass(read?: Parameters<typeof narrowSweep>[2]) {
       for (const r of due) {
         const q = (r.suggested_metadata as { ai_rerun_queued?: QueuedRerun }).ai_rerun_queued!;
         try {
+          await platform().activity.chain(async () => {
           await enrichPhotoItem({
             db: tdb,
             orgId,
@@ -170,6 +175,8 @@ export function aiRerunPass(read?: Parameters<typeof narrowSweep>[2]) {
             ...(q.hint ? { hint: q.hint } : {}),
             ...(q.hints ? { hints: q.hints } : {}),
           });
+          await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: r.id }, said: "The waiting scan was read again.", because: { rule: "The earlier read failed for a temporary reason and its saved retry time passed.", subject: "queued-scan-read" } });
+          }, q.chainId);
         } catch (err) {
           platform().health.notePassFailure("core-scan.hint-without-ai", orgId, err);
           console.error(`[core-scan] org ${orgId} row ${r.id}: queued AI re-run failed:`, (err as Error).message);

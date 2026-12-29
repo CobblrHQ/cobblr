@@ -1,14 +1,15 @@
 import { platform, type DeletedRowTree } from "@cobblr/platform-contract";
-import { sql, type Kysely } from "kysely";
+import { dbIfTable } from "@cobblr/platform-contract/table-if-there";
+import { sql } from "kysely";
 
 type Signal = { entity_kind: string; entity_id: string; tier: string; due_on: string; last_emitted: string };
+type DB = { core_recurrence_overdue_signals: Signal };
 
 export function registerDeletedReminderHistory(): void {
   platform().deletedRecords.registerParticipant("core-recurrence.reminders", {
     snapshot: async (orgId, ref, snapshot) => {
-      const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
-      const exists = (await sql<{ name: string | null }>`select to_regclass('public.core_recurrence_overdue_signals')::text as name`.execute(db)).rows[0]?.name;
-      if (!exists) return undefined;
+      const db = await dbIfTable<DB>(orgId, "core_recurrence_overdue_signals");
+      if (!db) return undefined;
       const kind = await platform().entities.baseKindOf(orgId, ref.kind);
       const module = kind.split(":")[0]!;
       const prefix = `${module.replace(/-/g, "_")}_`;
@@ -25,7 +26,8 @@ export function registerDeletedReminderHistory(): void {
       const live = new Set((await platform().entities.lookupMany(orgId, refs)).map((r) => `${r.kind}:${r.id}`));
       const kept = rows.filter((row) => live.has(`${row.entity_kind}:${row.entity_id}`));
       if (!kept.length) return;
-      const db = (await platform().tenants.getDb(orgId)) as Kysely<unknown>;
+      const db = await dbIfTable<DB>(orgId, "core_recurrence_overdue_signals");
+      if (!db) return;
       await sql`insert into core_recurrence_overdue_signals select * from jsonb_populate_recordset(null::core_recurrence_overdue_signals, ${JSON.stringify(kept)}::jsonb) on conflict do nothing`.execute(db);
     },
   });

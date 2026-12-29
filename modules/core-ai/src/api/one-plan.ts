@@ -64,7 +64,9 @@ export function targetsOf(proposal: unknown): string[] {
   if (!proposal || typeof proposal !== "object") return [];
   const p = proposal as Record<string, unknown>;
   if (p.kind === "plan" && Array.isArray(p.steps)) {
-    return [...new Set((p.steps as Array<{ proposal?: unknown }>).flatMap((s) => targetsOf(s.proposal)))];
+    // "plan:2" is a script's name for what its own second line makes, and means
+    // something else in every plan.
+    return [...new Set((p.steps as Array<{ proposal?: unknown }>).flatMap((s) => targetsOf(s.proposal)))].filter((t) => !t.startsWith("record:plan:"));
   }
   if ((p.kind === "update" || p.kind === "delete") && typeof p.entity_id === "string") return [`record:${p.entity_id}`];
   if (p.kind === "action") {

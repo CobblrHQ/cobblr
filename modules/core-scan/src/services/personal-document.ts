@@ -1,10 +1,10 @@
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import { trueType } from "@cobblr/platform-contract/sniff-type";
 import { renewalDocumentTypeIn } from "@cobblr/platform-contract/renewal-document-types";
 import { readRenewalPeriod } from "./renewal-draft.js";
 import { looksLikeBillOfSale } from "./bill-of-sale.js";
 import sharp from "sharp";
 import { inflateSync } from "node:zlib";
-import { createHash } from "node:crypto";
 import { centsFromAmount, formatMoneyPlain } from "@cobblr/platform-contract/money";
 import { refusalCodeOf } from "@cobblr/platform-contract/ai-refusal";
 import { execFile } from "node:child_process";
@@ -255,7 +255,7 @@ async function picturesByPage(path: string, lastPage?: number): Promise<Map<numb
 async function readPictures(pictures: Buffer[], read: Set<string>): Promise<string[]> {
   const todo: Array<{ png: Buffer; width: number; height: number }> = [];
   for (const picture of pictures) {
-    const key = createHash("sha1").update(picture).digest("hex");
+    const key = identifierSha1(picture);
     if (read.has(key)) continue;
     read.add(key);
     const { width = 0, height = 0 } = await sharp(picture).metadata();

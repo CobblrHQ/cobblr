@@ -152,6 +152,22 @@ export const GENERATED_SURFACE: Capability[] = [
     ]
   },
   {
+    "feature": "Move a business here",
+    "does": "Bring customers, vendors, parts, stock, customers' own parts and open orders over from the system you use now. Practise on a copy until the totals match, then do it once for real.",
+    "where": "/configuration/cutover",
+    "also": [
+      "cutover",
+      "migrate",
+      "erp",
+      "switch",
+      "opening stock",
+      "open orders",
+      "templates",
+      "practice"
+    ],
+    "module": "core-import"
+  },
+  {
     "feature": "Devices",
     "does": "Everything physical this workspace reaches: your on-site bridges, machine managers that run print jobs, and document printers.",
     "where": "/configuration/devices",
@@ -377,6 +393,23 @@ export const GENERATED_SURFACE: Capability[] = [
       "undo",
       "deleted"
     ]
+  },
+  {
+    "feature": "Record access",
+    "does": "Sensitivity labels such as CUI: who can open a labelled record, the banner it carries on screen and paper, and a log of every copy that left.",
+    "where": "/configuration/record-access",
+    "also": [
+      "cui",
+      "itar",
+      "export controlled",
+      "classified",
+      "confidential",
+      "restrict",
+      "label",
+      "banner",
+      "sensitivity"
+    ],
+    "module": "core-record-access"
   },
   {
     "feature": "Record actions and panels",

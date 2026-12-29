@@ -1,7 +1,9 @@
+import { assertCompletePaper } from "@cobblr/platform-contract/paper-fields";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { sql } from "kysely";
-import { hiddenFieldsFor } from "./field-scope-projection.js";
+import { labelsOf, logExport } from "./record-access.js";
+import { hiddenFieldsFor, withoutHiddenFields } from "./field-scope-projection.js";
 // The printed forms modules declare and the layout each workspace gave them
 // (print-form.ts). The kernel never names a form: a module registers it.
 import { PrintLayoutSchema, printHtml, resolvePrintForm, type PrintFormDecl, type PrintLayout } from "@cobblr/platform-contract/print-form";
@@ -68,19 +70,29 @@ export class PrintFormRefusal extends Error {}
 
 /** The page for one record, with the stored layout or one being tried. */
 export async function renderPrintForm(orgId: string, userId: string | null, decl: PrintFormDecl, recordId: string, draft?: PrintLayout | null, viewerRole?: string): Promise<string | null> {
-  const hidden = userId && viewerRole ? await hiddenFieldsFor(orgId, userId, viewerRole) : new Set((await resolveFieldDefsForKind(orgId, decl.kind)).map((d) => d.name));
+  const hidden = userId ? await hiddenFieldsFor(orgId, userId, viewerRole ?? "guest") : new Set<string>();
   const data = await printViewer.run(hidden, () => decl.data(orgId, recordId, userId));
   if (!data) return null;
   const form = resolvePrintForm(decl, draft === undefined ? await printLayout(orgId, decl.id) : draft);
+  const printed = {
+    ...(form.title ? {} : { title: data.title }), number: data.number,
+    blocks: Object.fromEntries(form.blocks.filter((b) => b.on && !["text", "signature", "table"].includes(b.kind)).map((b) => [b.id, data.blocks[b.id]])),
+    rows: form.blocks.some((b) => b.on && b.kind === "table") ? data.rows.map((row) => Object.fromEntries(form.columns.filter((c) => c.on && Object.hasOwn(row, c.id)).map((c) => [c.id, row[c.id]]))) : [],
+  };
+  assertCompletePaper(printed, hidden);
   // A logo file deleted since the layout was saved leaves the form without it,
   // never unprintable.
   const logo = form.logo_file_id ? await logoDataUri(orgId, form.logo_file_id).catch((e) => { if (e instanceof PrintFormRefusal) return null; throw e; }) : null;
-  return printHtml(form, data, logo);
+  const labels = (await labelsOf(orgId, [recordId])).get(recordId) ?? [];
+  const html = printHtml(form, withoutHiddenFields(data, hidden) as typeof data, logo, labels);
+  await logExport(orgId, [{ kind: decl.kind, id: recordId }], { how: "Print", detail: decl.label });
+  return html;
 }
 
 export async function labelledFields({ orgId, kind, values, viewer }: { orgId: string; kind: string; values: Record<string, unknown> | null | undefined; viewer?: { userId: string; role: string } }): Promise<Array<{ label: string; value: string }>> {
   if (!values) return [];
   const hidden = viewer ? await hiddenFieldsFor(orgId, viewer.userId, viewer.role) : printViewer.getStore();
+  values = withoutHiddenFields(values, hidden ?? new Set()) as Record<string, unknown>;
   const defs = await resolveFieldDefsForKind(orgId, kind);
   if (!defs.length) return [];
   const rows = await meta.selectFrom("native_field_overrides").select(["name", "display_label", "hidden", "overrides"]).where("org_id", "=", orgId).where("entity_kind", "=", kind).execute();

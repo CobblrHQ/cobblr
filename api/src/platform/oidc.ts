@@ -136,14 +136,14 @@ export function safeMessage(err: unknown, p: Pick<ProviderRow, "client_secret_en
 }
 
 // ── Starting a sign-in ──────────────────────────────────────────────────────
-export async function startLogin(p: ProviderRow, purpose: "signin" | "link", userId: string | null, redirectUri: string): Promise<string> {
+export async function startLogin(p: ProviderRow, purpose: "signin" | "link", userId: string | null, redirectUri: string, binding: string | null = null): Promise<string> {
   const config = await providerConfig(p);
   const state = client.randomState();
   const nonce = client.randomNonce();
   const verifier = client.randomPKCECodeVerifier();
   await meta
     .insertInto("oidc_logins")
-    .values({ state_hash: hash(state), nonce, code_verifier: verifier, redirect_uri: redirectUri, provider_id: p.id, purpose, user_id: userId })
+    .values({ state_hash: hash(state), nonce, code_verifier: verifier, redirect_uri: redirectUri, provider_id: p.id, purpose, user_id: userId, binding_hash: binding })
     .execute();
   return client
     .buildAuthorizationUrl(config, {
@@ -177,8 +177,18 @@ function claimGroups(claims: Record<string, unknown>, name: string): string[] {
   return typeof v === "string" && v ? [v] : [];
 }
 
+/** Whether the provider said there are groups and did not send them. Entra ID
+ *  does this past 200 groups (its "overage" claim): the token carries
+ *  _claim_names (or hasgroups) in place of the list, which read as no groups. */
+function groupsLeftOut(claims: Record<string, unknown>, name: string): boolean {
+  if (claims[name] !== undefined) return false;
+  const elsewhere = claims._claim_names;
+  if (elsewhere && typeof elsewhere === "object" && name in elsewhere) return true;
+  return name === "groups" && (claims.hasgroups === true || claims.hasgroups === "true");
+}
+
 /** The provider sent the browser back: check everything, then decide. */
-export async function finishLogin(callbackUrl: URL): Promise<CallbackOutcome> {
+export async function finishLogin(callbackUrl: URL, bindingOk: (bound: string | null) => boolean = () => true): Promise<CallbackOutcome> {
   const state = callbackUrl.searchParams.get("state");
   if (!state) return refused("bad_state", "That sign-in did not come from here. Start it again.");
   // Spend the row first: a replay (or a second tab) finds nothing.
@@ -233,6 +243,7 @@ export async function finishLogin(callbackUrl: URL): Promise<CallbackOutcome> {
   const linked = await meta.selectFrom("user_oidc_links").select(["user_id"]).where("provider_id", "=", provider.id).where("subject", "=", subject).executeTakeFirst();
 
   if (login.purpose === "link") {
+    if (!bindingOk(login.binding_hash)) return refused("bad_state", "That link was not finished in the browser that started it. Start it again from your account.", provider);
     if (!login.user_id) return refused("bad_state", "Start linking from your account again.", provider);
     if (linked && linked.user_id !== login.user_id) {
       return refused("linked_elsewhere", `That ${provider.display_name} account already signs in to another account here.`, provider);
@@ -244,6 +255,14 @@ export async function finishLogin(callbackUrl: URL): Promise<CallbackOutcome> {
       await meta.insertInto("user_oidc_links").values({ user_id: login.user_id, provider_id: provider.id, subject, email_at_link: email, last_used_at: new Date() }).onConflict((oc) => oc.doNothing()).execute();
     }
     return { kind: "linked", userId: login.user_id, provider };
+  }
+
+  // Signing someone in as though they belonged to no group would skip the
+  // roles their groups give, and say "not in the group" to a member.
+  const groupsDecide = (Array.isArray(provider.group_roles) && provider.group_roles.length > 0) || (!linked && provider.allow_signup && provider.signup_groups.length > 0);
+  if (groupsDecide && groupsLeftOut(claims, provider.groups_claim)) {
+    console.error(`[oidc] ${provider.slug}: the token leaves the groups out (too many groups to list), so nobody was signed in`);
+    return refused("groups_left_out", `${provider.display_name} did not send your groups, usually because you are in too many to list, so your roles here could not be checked and you were not signed in. Ask whoever runs this ${productName()} to send only the groups assigned to it.`, provider);
   }
 
   if (linked) {

@@ -1,3 +1,4 @@
+import { PublicFieldPublication } from "../components/PublicFieldPublication";
 // /configuration/portal — admin-only. Edits the workspace's portal
 // branding (display name, logo path) + pinned-view list shown in the
 // member portal at /portal/:slug.
@@ -105,6 +106,7 @@ export function PortalConfigPage() {
 
   return (
     <div className="space-y-5">
+      <PublicFieldPublication slug={activeSlug} id="portal" target="portal" />
       <ConfigHeaderActions>
         <Link
           to={`/portal/${activeSlug}`}

@@ -221,6 +221,7 @@ export async function recoverDocumentRenewals(db: Kysely<CoreMaintenanceDB>, org
  }
 }
 export function registerDocumentRecovery(): void {
+ // SAYS-WHY: finishes the renewal, or the undo of one, that a person already pressed; the saved intent holds what they chose.
  platform().sweeps.register(narrowSweep({ name: "core-maintenance.document-delivery", module: "core-maintenance", everyMs: 30_000,
   visit: async ({ db, orgId }) => { await recoverDocumentRenewals(db as Kysely<CoreMaintenanceDB>, orgId); },
  }, async ({ db }) => !!await (db as Kysely<CoreMaintenanceDB>).selectFrom("core_maintenance_document_intents").select("key").where("state", "in", ["renewing", "undoing"]).limit(1).executeTakeFirst()));

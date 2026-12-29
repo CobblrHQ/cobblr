@@ -1,3 +1,4 @@
+import { dateReceiptNotice } from "../platform/receipt-notice-time.js";
 // Receipt-by-email ingest — forward a receipt to your per-workspace address and
 // its line items land in that workspace's scan inbox.
 //
@@ -25,7 +26,7 @@ import { withTenant } from "../middleware/tenant.js";
 import { signSession } from "../auth/jwt.js";
 import { inboundSecretOk } from "../platform/inbound-secret.js";
 import { landedSomething } from "../platform/inbound-dedupe.js";
-import { notifyAccount } from "../platform/notifications.js";
+import { notifyAccount as sendAccountNotice, type NotifyAccountParams } from "../platform/notifications.js";
 import { emailableUrl, pointTo, NO_ADDRESS_NOTE } from "../platform/link-origin.js";
 import { planBodyCapture, planEmptyRead } from "../platform/receipt-body.js";
 import { classifyOrderNotice, classifyReturnEmail, classifyShipmentEmail, isAutomatedStoreSender, isForwardingVerification, isOrderConfirmation, trackingAddedReply } from "../platform/shipment-email.js";
@@ -82,6 +83,7 @@ const IngestEmail = z.object({
 // ── unauth inbound (Cloudflare Email Worker → here) ─────────────────────────
 
 export interface ReceiptEmailInput {
+  receivedAt?: Date;
   /** The receipts+<token> local-part, or the raw To header to parse it from. */
   token?: string;
   to?: string | string[];
@@ -117,6 +119,11 @@ export interface ReceiptEmailInput {
 export async function ingestReceiptEmail(
   input: ReceiptEmailInput,
 ): Promise<{ status: number; body: Record<string, unknown>; orgId?: string; userId?: string }> {
+  const notifyAccount = async (notice: NotifyAccountParams) => {
+    if (input.source !== "gmail") return sendAccountNotice(notice);
+    const org = await platform().orgs?.get(notice.representativeOrgId).catch(() => null);
+    return sendAccountNotice(dateReceiptNotice(notice, input.receivedAt, org?.time_zone || "UTC"));
+  };
   const { token, to, from_email, subject, message_id, attachments } = input;
   // A store's "View order" link signs the buyer in (#5461). It is taken out
   // here, before the body is filed, parsed or shown to a model, and goes only

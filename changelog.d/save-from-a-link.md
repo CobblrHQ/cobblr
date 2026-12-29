@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-21
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-29
 ---
 
 Save a model from its link: paste a model page address on Models and keep it with its name, credit, license, pictures and link.

@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // A job: what people on the floor and in the office call the work. It keeps
 // the estimate's plan; Builds runs the routing underneath, and at the end the
 // two are set side by side.
@@ -33,13 +34,17 @@ export async function createJob(db: Db, who: Who, input: JobInput): Promise<JobM
   const e = input.estimate_id ? await getEstimate(db, input.estimate_id) : null;
   if (!e && !input.part_name) throw new Refusal("no_part", "Say what the job makes, or which estimate it is for.", 400);
   if (e && e.status !== "accepted") throw new Refusal("not_accepted", `${e.number} has not been accepted yet.`);
+  if (e?.order_id) {
+    const order = await platform().entities.lookup(who.orgId, "sales:order", e.order_id);
+    if (!["confirmed", "fulfilled", "shipped", "closed"].includes(String(order?.fields?.status))) throw new Refusal("order_not_confirmed", "Sales has not confirmed this order. Accept the estimate again before making its job.");
+  }
   const qty = input.qty ?? (e ? Number(e.accepted_qty) : 0);
   if (!(qty > 0)) throw new Refusal("no_quantity", "Say how many the job makes.", 400);
   const lineId = input.order_line_id ?? e?.order_line_id ?? null;
   const same = () => lineId
     ? db.selectFrom("estimates_jobs").select("id").where("order_line_id", "=", lineId).where("status", "!=", "cancelled").executeTakeFirst()
     : e ? db.selectFrom("estimates_jobs").select("id").where("estimate_id", "=", e.id).where("status", "!=", "cancelled").executeTakeFirst() : Promise.resolve(undefined);
-  const plan: JobPlan = e ? jobPlan(numbersOf(e), qty, ratesFrom(await workCentres(db))) : EMPTY_PLAN;
+  const plan: JobPlan = e ? jobPlan(numbersOf(e), qty, ratesFrom(await workCentres(db, { who }))) : EMPTY_PLAN;
   const currency = e?.currency ?? (await platform().money.currency(who.orgId));
   // Pressed twice, or by two people: the second finds the first's job.
   const made = await platform().exclusive.serial(`estimates:job:${who.orgId}:${lineId ?? e?.id ?? "by-hand"}`, async () => {
@@ -60,6 +65,7 @@ export async function createJob(db: Db, who: Who, input: JobInput): Promise<JobM
   });
   const routing = await planRun(db, who, made.id);
   const job = await getJob(db, made.id);
+  // event-loss-ok: The quote or job is stored and floor work uses its explicit actions; this optional notice does not accept a quote or record output.
   if (!made.reused) await platform().events.emit("estimates.job.created", { orgId: who.orgId, jobId: job.id, number: job.number, estimateId: job.estimate_id, orderId: job.order_id, orderLineId: job.order_line_id, buildId: job.build_id, plannedId: job.planned_id, qty });
   return { job, reused: made.reused, routing };
 }
@@ -70,7 +76,7 @@ export async function planRun(db: Db, who: Who, jobId: string): Promise<RoutingA
   if (job.build_id) return { ok: true };
   if (job.status !== "open") throw new Refusal("not_open", `${job.number} is ${job.status}.`);
   const qty = Number(job.qty);
-  const centres = new Map((await workCentres(db)).map((c) => [c.id, c.name]));
+  const centres = new Map((await workCentres(db, { who })).map((c) => [c.id, c.name]));
   const r = await ask(who, "builds:plan-routing", {
     // The run is made FOR the order when there is one, so Sales finds it from the order (its holds, its certificate);
     // the estimate's job stays the record it is kept under (made_for). One number: the floor shows this job's.
@@ -78,7 +84,7 @@ export async function planRun(db: Db, who: Who, jobId: string): Promise<RoutingA
     source_kind: job.order_id ? "sales:order" : JOB_KIND, source_id: job.order_id ?? job.id, made_for_kind: JOB_KIND, made_for_id: job.id,
     customer_id: job.customer_id, customer_name: job.customer_name, customer_po: job.customer_po,
     ...(job.part_id && !job.customer_part ? { output_part_id: job.part_id } : {}),
-    steps: job.plan.steps.map((s) => ({ ref: s.id, name: s.name, description: s.description ?? null, minutes: s.planned_setup + s.planned_run, plan: { work_centre_id: s.work_centre_id, work_centre: centres.get(s.work_centre_id ?? "") ?? null, basis: s.basis, setup_minutes: s.planned_setup, run_minutes: s.planned_run, loads: s.loads, pieces_per_load: s.pieces_per_load } })),
+    steps: job.plan.steps.map((s) => ({ ref: s.id, name: s.name, description: s.description ?? null, minutes: s.planned_setup + s.planned_run, plan: { work_centre_id: s.work_centre_id, work_centre: centres.get(s.work_centre_id ?? "") ?? null, basis: s.basis, setup_minutes: s.planned_setup, run_minutes: s.planned_run, loads: s.loads, pieces_per_load: s.pieces_per_load, rates: s.rates } })),
     materials: job.plan.materials.filter((m) => m.part_id && m.quantity > 0).map((m) => ({ part_id: m.part_id, quantity: m.quantity / qty })),
   });
   if (!r.ok || typeof r.buildId !== "string") return { ok: false, code: r.code ?? "refused", message: r.error ?? "The routing could not be planned.", ...(typeof r.module === "string" ? { module: r.module } : {}) };
@@ -124,15 +130,15 @@ async function routingOf(who: Who, job: JobRow): Promise<Routing | null> {
 /** Estimated against actual as it stands: kept figures for a closed job, the floor's own for an open one. */
 export async function jobProgress(db: Db, who: Who, job: JobRow): Promise<{ comparison: Comparison; steps_done: number; steps: number; run: JobRun | null; stage: JobStage | null }> {
   const routing = await routingOf(who, job);
-  const comparison = job.status === "closed" && job.comparison ? job.comparison : compareWith(job, routing, [], await ratesByName(db));
+  const comparison = job.status === "closed" && job.comparison ? job.comparison : compareWith(job, routing, [], await ratesByName(db, who, job.created_at));
   return { comparison, steps_done: routing?.steps.filter((s) => s.status === "done" || s.status === "skipped").length ?? 0, steps: routing?.steps.length ?? job.plan.steps.length,
     run: routing ? { build_id: routing.build_id, own_plan: routing.own_plan ?? null, planned_id: routing.planned_id, status: routing.planned_status, released: routing.released, stopped: routing.stopped ?? null, who_may_release: routing.who_may_release ?? null } : null,
     stage: (await stagesOf(who.orgId, [job]))[0] ?? null };
 }
 
 /** A work centre's rates by the name the floor knows it by. */
-async function ratesByName(db: Db): Promise<(name: string) => Rates | null> {
-  const by = new Map((await workCentres(db)).map((c) => [c.name.trim().toLowerCase(), { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate }]));
+async function ratesByName(db: Db, who: Who, at: Date): Promise<(name: string) => Rates | null> {
+  const by = new Map((await workCentres(db, { who, on: await platform().accounts.dayFor(null, { now: new Date(at) }) })).filter((c) => !c.rate_missing).map((c) => [c.name.trim().toLowerCase(), { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate }]));
   return (name) => by.get(name.trim().toLowerCase()) ?? null;
 }
 
@@ -154,46 +160,57 @@ export async function closeJob(db: Db, who: Who, id: string, input: { materials:
   if (job.status !== "open") throw new Refusal("not_open", `${job.number} was cancelled.`);
   const strange = input.materials.find((m) => !job.plan.materials.some((x) => x.id === m.id));
   if (strange) throw new Refusal("not_on_the_job", "That material is not on this job.", 400);
+  let routing: Routing | null = null;
   if (job.build_id) {
     const r = await ask(who, "builds:routing-actuals", { source_kind: JOB_KIND, source_id: job.id });
     // Closing without the floor's times would keep "nothing logged" for good.
-    if (!r.ok) throw new Refusal(r.code ?? "refused", `The times logged on ${job.number} could not be read, so it stays open: ${r.error ?? "Builds did not answer."}`);
+    if (!r.ok || !r.routing) throw new Refusal(r.code ?? "refused", `The times logged on ${job.number} could not be read, so it stays open: ${r.error ?? "Builds did not answer."}`);
   }
-  const c = compareWith(job, await routingOf(who, job), input.materials, await ratesByName(db));
+  const ratesAt = await ratesByName(db, who, job.created_at);
+  await setRun(who, job, "done");
+  if (job.build_id) {
+    const r = await ask(who, "builds:routing-actuals", { source_kind: JOB_KIND, source_id: job.id });
+    if (!r.ok || !r.routing) throw new Refusal(r.code ?? "refused", "The final floor figures could not be read, so this job stays open. Try closing it again.");
+    routing = r.routing as Routing;
+  }
+  const c = compareWith(job, routing, input.materials, ratesAt);
   await platform().activity.transaction(who.orgId, db, async (trx, log) => {
     const now = await trx.updateTable("estimates_jobs").set({ status: "closed", comparison: jsonb(c), closed_at: new Date(), updated_at: new Date() }).where("id", "=", id).where("status", "=", "open").returning("id").executeTakeFirst();
     if (!now) return;
     await log({ orgId: who.orgId, userId: who.userId, action: "job_closed", ref: { module: "estimates", entityType: "job", entityId: id }, diff: { number: job.number, good: c.good, scrap: c.scrap } });
-  });
-  await setRun(who, job, "done");
-  await platform().events.emit("estimates.job.closed", {
+    await keepEvent(trx, `estimates:job:${id}`, "estimates.job.closed", {
     orgId: who.orgId, jobId: id, number: job.number, estimateId: job.estimate_id, orderId: job.order_id, orderLineId: job.order_line_id, customerId: job.customer_id, customerPart: job.customer_part,
     qty: Number(job.qty), good: c.good, scrap: c.scrap, currency: job.currency, price: job.plan.price,
     estimatedCost: c.estimated_cost, comparedEstimate: c.compared.estimated, actualCost: c.compared.actual, complete: c.complete,
   });
+  });
+  await deliverKeptEvents(who.orgId, db, [`estimates:job:${id}`]);
   return getJob(db, id);
 }
 
 /** A run made to a revision moves with it, so the build it is on now is asked for and not remembered. */
-async function changeRun(who: Who, job: JobRow, change: Record<string, unknown>): Promise<void> {
-  if (!job.build_id || !job.planned_id) return;
-  await ask(who, "builds:change-plan", { plan: job.planned_id, ...change }, { kind: "builds:build", id: (await routingOf(who, job))?.build_id ?? job.build_id });
+async function changeRun(who: Who, job: JobRow, change: Record<string, unknown>) {
+  return ask(who, "builds:change-plan", { plan: job.planned_id, ...change }, { kind: "builds:build", id: (await routingOf(who, job))?.build_id ?? job.build_id! });
 }
 
 async function setRun(who: Who, job: JobRow, status: "planned" | "done" | "cancelled"): Promise<void> {
-  await changeRun(who, job, { status });
+  if (!job.build_id) return;
+  if (!job.planned_id) throw new Refusal("no_floor_job", "The floor job could not be identified, so this job stays as it was. Repair its routing first.");
+  const r = await changeRun(who, job, { status });
+  if (!r.ok) throw new Refusal(r.code ?? "refused", r.error ?? "The floor could not change, so the job stays as it was.");
 }
 
 export async function reopenJob(db: Db, who: Who, id: string): Promise<JobRow> {
   const job = await getJob(db, id);
   if (job.status === "open") return job;
   if (job.status !== "closed") throw new Refusal("not_closed", `${job.number} was cancelled. Make a new job instead.`);
+  await setRun(who, job, "planned");
   await platform().activity.transaction(who.orgId, db, async (trx, log) => {
     await trx.updateTable("estimates_jobs").set({ status: "open", comparison: null, closed_at: null, updated_at: new Date() }).where("id", "=", id).where("status", "=", "closed").execute();
     await log({ orgId: who.orgId, userId: who.userId, action: "job_reopened", ref: { module: "estimates", entityType: "job", entityId: id }, diff: { number: job.number } });
+    await keepEvent(trx, `estimates:job:${id}`, "estimates.job.reopened", { orgId: who.orgId, jobId: id, number: job.number });
   });
-  await setRun(who, job, "planned");
-  await platform().events.emit("estimates.job.reopened", { orgId: who.orgId, jobId: id, number: job.number });
+  await deliverKeptEvents(who.orgId, db, [`estimates:job:${id}`]);
   return getJob(db, id);
 }
 
@@ -201,11 +218,12 @@ export async function cancelJob(db: Db, who: Who, id: string): Promise<JobRow> {
   const job = await getJob(db, id);
   if (job.status === "cancelled") return job;
   if (job.status !== "open") throw new Refusal("not_open", `${job.number} is closed. Reopen it first.`);
+  await setRun(who, job, "cancelled");
   await platform().activity.transaction(who.orgId, db, async (trx, log) => {
     await trx.updateTable("estimates_jobs").set({ status: "cancelled", updated_at: new Date() }).where("id", "=", id).where("status", "=", "open").execute();
     await log({ orgId: who.orgId, userId: who.userId, action: "job_cancelled", ref: { module: "estimates", entityType: "job", entityId: id }, diff: { number: job.number } });
   });
-  await setRun(who, job, "cancelled");
+  // event-loss-ok: The quote or job is stored and floor work uses its explicit actions; this optional notice does not accept a quote or record output.
   await platform().events.emit("estimates.job.cancelled", { orgId: who.orgId, jobId: id, number: job.number });
   return getJob(db, id);
 }
@@ -218,7 +236,7 @@ export async function updateJob(db: Db, who: Who, id: string, patch: z.infer<typ
     await log({ orgId: who.orgId, userId: who.userId, action: "job_updated", ref: { module: "estimates", entityType: "job", entityId: id }, diff: patch as Record<string, unknown>, before });
   });
   const job = await getJob(db, id);
-  if (patch.due_date !== undefined && job.status === "open") await changeRun(who, job, { due_date: job.due_date ?? "" });
+  if (patch.due_date !== undefined && job.build_id && job.planned_id && job.status === "open") await changeRun(who, job, { due_date: job.due_date ?? "" });
   return job;
 }
 

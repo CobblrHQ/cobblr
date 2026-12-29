@@ -18,7 +18,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-print",
-  version: "0.2.0",
+  version: "0.2.1",
   displayName: "Printing",
   description:
     "Print documents and labels to your printers, at home or through an on-site bridge.",

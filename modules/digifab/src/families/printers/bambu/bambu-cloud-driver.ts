@@ -3,7 +3,7 @@
 // the account (each linkable to a machine, the same model as FDM Monster).
 // Cloud SUBMIT is blocked by design: Bambu's Authorization Control gates remote
 // print-initiation behind their signed clients, so uploads/submits raise a clear
-// capability error pointing the user at LAN + Developer Mode. The one exception is a
+// capability error. The one exception is a
 // printer whose reported firmware is before the lock (bambu-lock.ts): it may be sent
 // a start for a file already on its card (printFile, "Print a file from the card"). Live telemetry
 // (temps/progress) and light/pause/stop come from the hosted MQTT pump; the LAN
@@ -14,7 +14,7 @@
 
 import type {
   MachineDriver, ManagerConfig, ConnectionResult, RemoteDevice,
-  UploadResult, SubmitArgs, SubmitResult, JobStatus, JobState, PlacementResolution,
+  UploadResult, SubmitArgs, PrintFileOptions, SubmitResult, JobStatus, JobState, PlacementResolution,
   ControlDef, CommandResult,
 } from "../../../drivers/types.js";
 import { BambuCloud, BambuCloudError, type BambuRegion, BAMBU_REGIONS } from "./bambu-cloud.js";
@@ -90,6 +90,7 @@ export function explainBambuListFailure(e: unknown, what = "printer list"): stri
 interface StoredDevice { serial: string; name?: string; model?: string }
 
 export class BambuCloudDriver implements MachineDriver {
+  readonly filamentSourceKind = "bambu" as const;
   private region: BambuRegion;
   private token: string;
   private stored: StoredDevice[];
@@ -205,9 +206,9 @@ export class BambuCloudDriver implements MachineDriver {
 
   /** Start a file already on the printer's card. Refuses (never publishes) for a
    *  printer on or after the lock, an unknown firmware, or a busy printer. */
-  async printFile(deviceId: string, file: string, opts: { bedClear?: boolean; plate?: number } = {}): Promise<CommandResult> {
+  async printFile(deviceId: string, file: string, opts: PrintFileOptions = {}): Promise<CommandResult> {
     const name = this.storedFull.find((d) => d.serial === deviceId)?.name ?? this.stored.find((d) => d.serial === deviceId)?.name;
-    return startFromCard(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), file, plate: opts.plate ?? 1, name, bedClear: opts.bedClear === true });
+    return startFromCard(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), file, plate: opts.plate ?? 1, name, filament_sources: opts.filament_sources, bedClear: opts.bedClear === true });
   }
   /** A heater, filament or AMS command over the cloud (bambu-cloud-commands.ts). Refuses, sending
    *  nothing, for an out-of-range value, a printer with no live stream and one that is printing. */

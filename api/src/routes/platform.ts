@@ -1,3 +1,5 @@
+import { wireDeliveriesRouter } from "./platform/wire-deliveries.js";
+import { projectFieldScopes } from "../platform/field-scope-projection.js";
 import { listWhereQuery } from "./list-where-query.js";
 import { actionDetail, nameRequest } from "../platform/compute-ledger.js";
 import { wiresSaid } from "../platform/wire-said.js";
@@ -5,6 +7,7 @@ import { editableFieldsOf } from "../platform/update-record-fields.js";
 import { previewWire, relationshipsInUse } from "../platform/wire-preview.js";
 import { BindingCreate, BindingPatch, createWire, declaredWireEvents, deleteWire, lifecycleWireRefusal, updateWire, wiresThatNeverRun } from "../platform/wire-ops.js";
 import { isLendable, listOpenLoans } from "../platform/custody.js";
+import { isPlanRequest, PLAN_HEADER } from "@cobblr/platform-contract/plan-door";
 import { sayLoan } from "@cobblr/platform-contract/loan";
 import { fileIdOfImagePath, recordPictureSource } from "@cobblr/platform-contract/record-picture-source";
 import { presentPanels } from "../platform/panel-presence.js";
@@ -67,7 +70,7 @@ import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefus
 import { UNDO_ONLY_NEEDS_ITS_UNDO, undoOnlyVerdict } from "../platform/undo-only.js";
 import { actionGateOf } from "../platform/action-gates.js";
 import { RECORD_BAR_ACTIONS } from "@cobblr/platform-contract/record-bar-actions";
-import { actionOwner, actionRecordOptional, effectiveAppliesTo, enabledActionOwners, listDormant, matchAction, getActionScope, planFor, runsHere, undoFor, hasUndo } from "../platform/actions.js";
+import { actionOwner, actionRecordOptional, effectiveAppliesTo, enabledActionOwners, listDormant, matchAction, getActionScope, planFor, undoFor, hasUndo, hasPlanner, runsHere } from "../platform/actions.js";
 import { facesForKind } from "../platform/faces.js";
 import { argChoicesFor } from "../platform/action-arg-choices.js";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
@@ -114,6 +117,7 @@ import { invalidBodyMessage } from "@cobblr/platform-contract/invalid-body";
 export const platformOrgRouter = Router({ mergeParams: true });
 // What a record, as it is now, would refuse (#7921 class 2).
 platformOrgRouter.use(actionsOffRouter);
+platformOrgRouter.use(wireDeliveriesRouter);
 platformOrgRouter.use(setOffRouter);
 platformOrgRouter.use(assistantConnectionsRouter);
 platformOrgRouter.use(secretHandoffRouter);
@@ -758,6 +762,7 @@ function askerOf(req: Request): InvokeAsker {
     tokenOrgId: req.session?.token_org_id ?? null,
     byToken: req.session?.auth_method === "api_token",
     via: currentVia()?.kind ?? null,
+    forPlan: isPlanRequest(req.headers[PLAN_HEADER]),
   };
 }
 
@@ -921,6 +926,7 @@ platformOrgRouter.post(
   "/:slug/actions/invoke",
   requireAuth,
   withTenant,
+  projectFieldScopes,
   labelVia,
   (req, res, next) => {
     if (!req.is("multipart/form-data")) { next(); return; }
@@ -2701,6 +2707,7 @@ platformOrgRouter.get(
             // AI may run it unconfirmed; a guard holds the second to imply
             // the first for every declared action.
             has_inverse: !!a.invoke_handler && hasUndo(a.invoke_handler),
+            has_plan: !!a.invoke_handler && hasPlanner(a.invoke_handler),
             examples: (a.examples as string[] | null) ?? [],
           };
         }),
@@ -2798,6 +2805,7 @@ platformOrgRouter.get(
             // AI may run it unconfirmed; a guard holds the second to imply
             // the first for every declared action.
             has_inverse: !!a.invoke_handler && hasUndo(a.invoke_handler),
+            has_plan: !!a.invoke_handler && hasPlanner(a.invoke_handler),
             examples: (a.examples as string[] | null) ?? [],
           };
         }),

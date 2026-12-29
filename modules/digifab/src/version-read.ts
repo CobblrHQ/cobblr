@@ -30,6 +30,7 @@ type Stored = { firmware: string | null; software: string | null; controller: st
 
 /** Hand one device's reading to the machine it is linked to. */
 async function report(orgId: string, machineId: string, connectionId: string, deviceId: string, r: Stored): Promise<void> {
+  // event-loss-ok: This is an hourly live version reading, not a one-time committed change; the next read supplies it again.
   await platform().events.emit("digifab.device.versions_reported", {
     orgId,
     linkedMachineId: machineId,
@@ -90,6 +91,7 @@ export async function reportLinkedVersions(db: Kysely<DigifabDB>, orgId: string,
 }
 
 export function registerVersionRead(): void {
+  // SAYS-WHY: Caches reported firmware readings; the machine subscriber applies changes through its own writer, inheriting events.ts's cause.
   platform().sweeps.register(narrowSweep({
     name: VERSION_READ_PASS,
     module: "digifab",

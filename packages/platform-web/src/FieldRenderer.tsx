@@ -1,3 +1,5 @@
+import { writeLocaleNumber } from "@cobblr/platform-contract/locale-number";
+import { typingLocale } from "./NumberField";
 import { SecretField } from "./SecretField";
 import { AddressView } from "./AddressPicker";
 import { isMaskedSecret, isStoredSecret } from "@cobblr/platform-contract/secret-field";
@@ -201,7 +203,7 @@ export function FieldRenderer({
 
 function NumberWithUnit({ value, unit }: { value: number; unit: string }) {
   const units = useUnits();
-  return <span className="tabular-nums">{units.format(value, unit)}</span>;
+  return <span className="tabular-nums">{writeLocaleNumber(value, typingLocale())} {units.wordFor(value, unit)}</span>;
 }
 
 function ColorSwatch({ value, size }: { value: unknown; size: "inline" | "block" }) {

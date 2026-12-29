@@ -1,3 +1,4 @@
+import { outsideDisposition } from "@cobblr/platform-contract/quality-disposition";
 // Stock that may not leave its record: what platform().blocks says about it
 // (a quality hold), read by every door that issues stock.
 //
@@ -27,7 +28,7 @@ export async function stockBlocks(db: LedgerExec, orgId: string, partId: string)
   const blocks = await platform().blocks.on(orgId, { act: "issue", refs, db });
   // A count or a lot held on the card is about the card's own row; only a hold
   // on all of it reaches the other places.
-  return blocks.filter((b) => b.on.id === partId || (b.qty === null && b.lot === null));
+  return outsideDisposition(orgId, partId, blocks).filter((b) => b.on.id === partId || (b.qty === null && b.lot === null));
 }
 
 /** How many of a lot a record holds; null when it knows no such lot. A record

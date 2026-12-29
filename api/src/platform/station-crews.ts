@@ -12,7 +12,7 @@
 // A station may also ask each member for their own four-digit PIN, which they
 // set in their own settings. Only its hash is kept.
 
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { hashPin, pinMatches, pinNeedsSettingAgain } from "@cobblr/platform-contract/approved-crypto";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { mintTokenString } from "../auth/api-tokens.js";
@@ -35,20 +35,6 @@ import {
 
 /** The source a picked member's station token carries. */
 export const STATION_CREW_TOKEN_SOURCE = "station crew";
-
-function hashPin(pin: string): string {
-  const salt = randomBytes(12).toString("base64url");
-  return `${salt}:${scryptSync(pin, salt, 32).toString("base64url")}`;
-}
-
-function pinMatches(stored: string | null | undefined, pin: unknown): boolean {
-  if (!stored || typeof pin !== "string") return false;
-  const [salt, want] = stored.split(":");
-  if (!salt || !want) return false;
-  const got = scryptSync(pin, salt, 32);
-  const exp = Buffer.from(want, "base64url"); // b64-lenient-ok: the hash this server stored, never a value from the request
-  return got.length === exp.length && timingSafeEqual(got, exp);
-}
 
 // SINGLE-PROCESS-SAFE: a soft brake on guessing one member's PIN; a second api process only lets it guess a little more.
 const pinTries = new Map<string, number[]>();
@@ -134,6 +120,7 @@ export async function pickStationMember(p: { orgId: string; address: string; dev
     if (pinThrottled(key)) return { ok: false, status: 429, code: "pin_wait", message: "Too many tries. Wait a minute." };
     const row = await meta.selectFrom("station_member_pins").select("pin_hash").where("org_id", "=", p.orgId).where("user_id", "=", member.user_id).executeTakeFirst();
     if (!row) return { ok: false, status: 403, code: "pin_unset", message: `${member.name} hasn't set a station PIN yet. They can set one in their own settings.` };
+    if (pinNeedsSettingAgain(row.pin_hash)) return { ok: false, status: 403, code: "pin_reset", message: `${member.name}'s station PIN was set before FIPS mode was turned on. They can set it again in their own settings.` };
     if (!pinMatches(row.pin_hash, p.pin)) {
       pinTries.get(key)!.push(Date.now());
       return { ok: false, status: 403, code: "pin_wrong", message: "That PIN isn't right." };

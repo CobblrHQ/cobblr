@@ -1,3 +1,5 @@
+import { JobMaterials } from "./JobMaterials.js";
+import { JobCost } from "./JobCost.js";
 // /builds/jobs/<id>: one job. A traveler's code opens it at one operation (?op=).
 import { ContributedDetailPanels, downloadBlob, editOf, errorSentence, FieldPack, QueryError, usePageTitle, useToast, CustomFieldsPanel } from "@cobblr/platform-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,7 +28,7 @@ export function JobPage({ api, slug, id, camera }: { api: BuildsApi; slug: strin
   const [picked, setPicked] = useState<string | null>(params.get("op"));
   const [editing, setEditing] = useState(false);
   usePageTitle(job.data ? `${job.data.job_no} · ${job.data.part}` : "Job");
-  const refresh = () => { for (const k of ["builds-job", "builds-jobs", "builds-job-history", "builds-floor", "builds-schedule"]) void qc.invalidateQueries({ queryKey: [k] }); };
+  const refresh = () => { for (const k of ["builds-job", "builds-jobs", "builds-job-history", "builds-job-cost", "builds-floor", "builds-schedule"]) void qc.invalidateQueries({ queryKey: [k] }); };
   const pdf = useMutation({ mutationFn: () => api.traveler(id), onSuccess: (b) => downloadBlob(b, `traveler-${job.data?.job_no ?? "job"}.pdf`), onError: (e) => toast.error(errorSentence(e)) });
   const setField = useMutation({ mutationFn: (metadata: Record<string, unknown>) => api.editJob(id, editOf(job.data, { metadata })), onSuccess: refresh, onError: (e) => toast.error(errorSentence(e)) });
   const print = useFloorWrite(() => api.printTraveler(id), () => {}, (r) => (r.ready ? `The traveler is on its way to ${r.printer}.` : `${r.printer} is not answering. It prints once it does.`));
@@ -91,6 +93,8 @@ export function JobPage({ api, slug, id, camera }: { api: BuildsApi; slug: strin
       </div>
       {editing && <EditJob api={api} job={j} refresh={refresh} onDone={() => setEditing(false)} />}
       <CustomFieldsPanel entityKind="builds:job" entityId={id} values={j.metadata ?? {}} onCommit={(name, value) => setField.mutate({ [name]: value })} />
+      {j.status === "planned" && <JobMaterials job={j} refresh={refresh} />}
+      <JobCost api={api} slug={slug} id={id} />
       <JobHistory api={api} slug={slug} id={id} />
       <ContributedDetailPanels target="builds:job" ctx={{ slug, entityId: id, entityTitle: j.job_no }} />
     </div>

@@ -21,6 +21,7 @@ import { requireAuth } from "../auth/middleware.js";
 import { withTenant } from "../middleware/tenant.js";
 import { publicBaseUrl } from "../platform/public-url.js";
 import { addUserCredential, updateUserCredential, listUserCredentials } from "../platform/user-credentials.js";
+import { finishConsent, startConsent } from "../platform/consent-binding.js";
 import { beginGoogleConsent, exchangeGoogleCode, googleOAuthConfigured, googleRedirectUri, readGoogleState } from "../platform/mail-source/google-oauth.js";
 import { GmailSource } from "../platform/mail-source/gmail.js";
 import { saveGmailSender } from "../platform/outbound-email.js";
@@ -57,7 +58,7 @@ mailSourcesRouter.post("/me/mail-sources/gmail/start", requireAuth, async (req, 
       res.status(403).json({ error: { code: "not_a_member", message: "Can only feed a workspace you belong to." } });
       return;
     }
-    const { url } = await beginGoogleConsent(req.session!.id, parsed.data.org_id);
+    const { url } = await beginGoogleConsent(req.session!.id, parsed.data.org_id, startConsent(req, res, "gmail"));
     res.json({ url, redirect_uri: googleRedirectUri() });
   } catch (err) {
     next(err);
@@ -89,6 +90,7 @@ mailSourcesRouter.get("/me/mail-sources/gmail/callback", async (req, res) => {
     if (claims?.purpose === "send") page = "/configuration/email";
     if (typeof req.query.error === "string") return back("denied");
     if (!code || !claims) return back("error");
+    if (!finishConsent(req, res, "gmail", claims.binding)) return back("error");
     const grant = await exchangeGoogleCode(code, claims.verifier);
     if (!grant) return back("error");
     if (claims.purpose === "send") {

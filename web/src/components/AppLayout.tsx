@@ -1,3 +1,4 @@
+import { CurrentListAccessSettings } from "../features/core-record-access/ListAccessSettings";
 // Authed app chrome. Header + module-aware nav + outlet for the
 // current route. Uses an overflow-clip / min-w-0 / shrink-0
 // layout so long nav lists can't push the page wider than the
@@ -35,6 +36,7 @@ import { HeaderActions } from "./HeaderActions";
 import { UserMenu } from "./UserMenu";
 import { MobileNav } from "./MobileNav";
 import { EmailVerifyBanner } from "./EmailVerifyBanner";
+import { AddressQuestionBanner } from "./AddressQuestionBanner";
 import { SimpleModeNotice } from "./SimpleModeNotice";
 import { ChatLauncher } from "./ChatLauncher";
 // Loaded with the shell so an Ask Cobb pressed before the panel arrives is kept.
@@ -838,6 +840,7 @@ function EditableAppLayout({ activeSlug }: { activeSlug: string }) {
       </SideRail>
 
         {!fullSide && <SimpleModeNotice />}
+        <AddressQuestionBanner />
         {!fullSide && <EmailVerifyBanner />}
       </div>
 
@@ -912,6 +915,7 @@ function EditableAppLayout({ activeSlug }: { activeSlug: string }) {
                       so none moves a control under a finger by default
                       (#8414); usePageShowsAtOnce opts out. */}
                   <PageHoldsStill>
+                    <CurrentListAccessSettings />
                     <Outlet />
                   </PageHoldsStill>
                 </Suspense>

@@ -53,6 +53,7 @@ export const openRevision = (db: Db, entryId: string): Promise<Revision | undefi
 const revisionsOf = (db: Db, entryId: string): Promise<Revision[]> =>
   db.selectFrom("knowledge_revisions").selectAll().where("entry_id", "=", entryId).orderBy("seq", "desc").execute();
 
+// event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
 const changed = (orgId: string, entryId: string) => platform().events.emit("knowledge.entry.updated", { orgId, entryId });
 
 export interface FirstText {
@@ -196,6 +197,7 @@ export async function submitRevision(db: Db, who: Who, entryId: string, asked: s
     await log({ orgId: who.orgId, userId: who.userId, action: "revision_submitted", ref: entryRef(e.id), diff: { name: revision.title, rev: r.rev } });
     return { entry: e, revision };
   });
+  // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
   void platform().events.emit("knowledge.revision.submitted", { orgId: who.orgId, entryId, revisionId: out.revision.id, title: out.revision.title, rev: out.revision.rev });
   return out;
 }
@@ -256,6 +258,7 @@ export async function putInForce(trx: Db, log: Log, who: Who, e: Entry, r: Revis
 /** Say it was released: the event an automation starts from. */
 export async function announceReleased(orgId: string, out: { entry: Entry; revision: Revision }): Promise<void> {
   await changed(orgId, out.entry.id);
+  // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
   await platform().events.emit("knowledge.revision.released", { orgId, entryId: out.entry.id, revisionId: out.revision.id, title: out.entry.title, rev: out.revision.rev, code: out.entry.code, effectiveDate: out.revision.effective_date });
 }
 
@@ -274,6 +277,7 @@ export async function makeObsolete(db: Db, who: Who, entryId: string, reason: st
     return row;
   });
   void changed(who.orgId, entryId);
+  // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
   void platform().events.emit("knowledge.document.obsolete", { orgId: who.orgId, entryId, title: row.title, rev: row.rev, reason });
   return row;
 }

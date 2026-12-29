@@ -165,6 +165,7 @@ export function registerImportOrdersAction(): void {
       }
     });
     for (const m of made) {
+      // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
       await platform().events.emit("purchases.order.created", { orgId: ctx.orgId, orderId: m.id });
       if (m.arrived) await receiveIfArrived(db, ctx.orgId, m.id, m.add);
     }

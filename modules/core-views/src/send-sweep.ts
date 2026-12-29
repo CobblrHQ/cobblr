@@ -9,6 +9,7 @@ import { sendDueReports } from "./send-report.js";
 export const SEND_PASS = "core-views.send-reports";
 
 export function registerReportSends(): void {
+  // SAYS-WHY: send-report.ts keeps each send, its time and whether it arrived on the schedule a person set.
   platform().sweeps.register(
     narrowSweep(
       {

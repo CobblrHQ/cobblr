@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // An estimate's life: a draft priced from the live rates, quoted to the
 // customer through Sales with its prices kept, accepted into a confirmed
 // order and a job. One body each, shared by the routes and the actions.
@@ -29,10 +30,11 @@ export async function getEstimate(db: Db, id: string): Promise<EstimateRow> {
   return row;
 }
 
+type Rates = ReturnType<typeof ratesFrom>;
 /** What it costs and sells for at each quantity, and what stops it being quoted. */
-export async function priced(db: Db, row: EstimateRow): Promise<{ prices: QuantityPrice[]; missing: string[] }> {
+export async function priced(db: Db, row: EstimateRow, who?: Who, known?: Rates): Promise<{ prices: QuantityPrice[]; missing: string[] }> {
   if (row.priced) return { prices: row.priced, missing: [] };
-  const rates = ratesFrom(await workCentres(db));
+  const rates = known ?? ratesFrom(await workCentres(db, { who }));
   const e: Priceable = numbersOf(row);
   return { prices: row.quantities.map((q) => priceQuantity(e, q, rates)), missing: whatIsMissing(row, rates) };
 }
@@ -61,6 +63,11 @@ function newColumns(input: Omit<EstimateInput, "metadata">) {
 
 export async function createEstimate(db: Db, who: Who, input: EstimateInput, from?: EstimateRow["copied_from"]): Promise<EstimateRow> {
   const currency = await platform().money.currency(who.orgId);
+  if (input.markup_pct === undefined && !from && input.markup_mode !== "margin") {
+    const defaults = await ask(who, "builds:estimate-markup", {});
+    const settings = defaults.data as { markup_pct?: number } | undefined;
+    input = { ...input, markup_pct: defaults.ok && typeof settings?.markup_pct === "number" ? settings.markup_pct : 0 };
+  }
   const row = await platform().activity.transaction(who.orgId, db, async (trx, log) => {
     const id = randomUUID();
     const { metadata, ...rest } = input;
@@ -71,6 +78,7 @@ export async function createEstimate(db: Db, who: Who, input: EstimateInput, fro
     await log({ orgId: who.orgId, userId: who.userId, action: "estimate_created", ref: { module: "estimates", entityType: "estimate", entityId: id }, diff: { name: made.part_name, number: made.number } });
     return made;
   });
+  // event-loss-ok: The quote or job is stored and floor work uses its explicit actions; this optional notice does not accept a quote or record output.
   await platform().events.emit("estimates.estimate.created", { orgId: who.orgId, estimateId: row.id, number: row.number, userId: who.userId });
   return getEstimate(db, row.id);
 }
@@ -182,7 +190,7 @@ export async function quoteEstimate(db: Db, who: Who, id: string, input: { quant
     if (!row.customer_id && !row.customer_name) throw new Refusal("no_customer", "Say who this is for before quoting it.");
     if (!row.quantities.includes(input.quantity)) throw new Refusal("not_a_break", `Pick one of the quantities it is priced at: ${row.quantities.join(", ")}.`);
     if (row.valid_until && row.valid_until < (await platform().accounts.dayFor(who.userId))) throw new Refusal("expired", "The day this price is good until has passed. Choose a later one.");
-    const { prices, missing } = await priced(db, row);
+    const { prices, missing } = await priced(db, row, who);
     if (missing.length) throw new Refusal("not_ready", missing.join(" "));
     const main = prices.find((p) => p.qty === input.quantity)!;
     const currency = { currency: row.currency };
@@ -199,11 +207,10 @@ export async function quoteEstimate(db: Db, who: Who, id: string, input: { quant
     });
     const orderId = String(order.orderId);
     const lineIds = Array.isArray(order.lineIds) ? (order.lineIds as string[]) : [];
-    const rates = ratesFrom(await workCentres(db));
     await platform().activity.transaction(who.orgId, db, async (trx, log) => {
       await trx.updateTable("estimates_estimates").set({
         status: "quoted", order_id: orderId, order_line_id: lineIds[0] ?? null, quoted_qty: main.qty, priced: jsonb(prices),
-        operations: jsonb(row.operations.map((o) => ({ ...o, rates: rates(o) }))), customer_id: row.customer_id ?? (typeof order.customerId === "string" ? order.customerId : null), updated_at: new Date(),
+        operations: jsonb(row.operations.map((o, i) => ({ ...o, rates: main.operations[i]!.rates }))), customer_id: row.customer_id ?? (typeof order.customerId === "string" ? order.customerId : null), updated_at: new Date(),
       }).where("id", "=", row.id).execute();
       await log({ orgId: who.orgId, userId: who.userId, action: "estimate_quoted", ref: { module: "estimates", entityType: "estimate", entityId: row.id }, diff: { number: row.number, qty: main.qty, total: main.total, order: order.orderNumber ?? orderId } });
     });
@@ -211,6 +218,7 @@ export async function quoteEstimate(db: Db, who: Who, id: string, input: { quant
     const others = prices.filter((p) => p.qty !== main.qty).map((p) => ({ qty: p.qty, unit_price: p.unit_price, total: p.total }));
     const doc = await ask(who, "sales:prepare-document", { kind: "quote", shop_name: shop?.name || "Quote", ...(row.valid_until ? { deadline: row.valid_until } : {}), tax_rate: input.tax_rate, price_breaks: others }, { kind: "sales:order", id: orderId });
     await withdrawOlderQuotes(db, who, row);
+    // event-loss-ok: The quote or job is stored and floor work uses its explicit actions; this optional notice does not accept a quote or record output.
     await platform().events.emit("estimates.estimate.quoted", { orgId: who.orgId, estimateId: row.id, number: row.number, orderId, qty: main.qty, total: main.total, currency: row.currency });
     return {
       estimate: await getEstimate(db, id), order_id: orderId, order_number: typeof order.orderNumber === "string" ? order.orderNumber : null,
@@ -233,26 +241,34 @@ async function withdrawOlderQuotes(db: Db, who: Who, row: EstimateRow): Promise<
 export async function acceptEstimate(db: Db, who: Who, id: string, input: { quantity?: number; customer_po?: string; due_date?: string | null }): Promise<EstimateRow> {
   return platform().exclusive.serial(`estimates:quote:${who.orgId}:${id}`, async () => {
     const row = await getEstimate(db, id);
-    if (row.status === "accepted") return row;
+    if (row.status === "accepted") {
+      const order = row.order_id ? await platform().entities.lookup(who.orgId, "sales:order", row.order_id) : null;
+      if (["confirmed", "fulfilled", "shipped", "closed"].includes(String(order?.fields?.status))) return row;
+      if (order?.fields?.status !== "draft" || !row.order_id) throw new Refusal("order_not_confirmed", "Sales has not confirmed this order. Confirm it there before making its job.");
+      await must(who, "sales:confirm-order", { ...(row.customer_po ? { customer_po: row.customer_po } : {}) }, { kind: "sales:order", id: row.order_id });
+      return row;
+    }
     if (row.superseded_by) throw new Refusal("superseded", `${row.number} has a newer version. Accept that one.`);
     if (row.status !== "quoted" || !row.order_id || !row.priced) throw new Refusal("not_quoted", `Quote ${row.number} first, so there is a price to accept.`);
+    const pending = (row.metadata as { acceptance_pending?: typeof input } | null)?.acceptance_pending;
+    input = pending ?? input;
     const qty = input.quantity ?? Number(row.quoted_qty);
     const at = row.priced.find((p) => p.qty === qty);
     if (!at) throw new Refusal("not_a_break", `It was quoted at ${row.priced.map((p) => p.qty).join(", ")}. For another quantity, make a new version.`);
     const order = { kind: "sales:order", id: row.order_id };
-    if (qty !== Number(row.quoted_qty)) {
+    const mark = (set: Record<string, unknown>) => db.updateTable("estimates_estimates").set({ ...set, updated_at: new Date() } as never).where("id", "=", id).execute();
+    await mark({ metadata: jsonb({ ...row.metadata, acceptance_pending: { ...input, quantity: qty } }), ...(input.customer_po ? { customer_po: input.customer_po } : {}) });
+    const isConfirmed = async () => ["confirmed", "fulfilled", "shipped", "closed"].includes(String((await platform().entities.lookup(who.orgId, "sales:order", row.order_id!))?.fields?.status));
+    const alreadyConfirmed = !!pending && await isConfirmed();
+    if (qty !== Number(row.quoted_qty) && !alreadyConfirmed) {
       if (!row.order_line_id) throw new Refusal("no_line", "The order's line could not be found, so its quantity was not changed. Change it in Sales.");
       await must(who, "sales:change-line", { line: row.order_line_id, qty, unit_price: at.unit_price }, order);
     }
-    const mark = (set: Record<string, unknown>) => db.updateTable("estimates_estimates").set({ ...set, updated_at: new Date() } as never).where("id", "=", id).execute();
-    // Marked before the order is confirmed, so the order's own event finds it done and does not guess the quantity.
-    await mark({ status: "accepted", accepted_qty: qty, ...(input.customer_po ? { customer_po: input.customer_po } : {}) });
-    const said = await ask(who, "sales:confirm-order", { ...(input.customer_po ? { customer_po: input.customer_po } : {}), ...(input.due_date ? { due_date: input.due_date } : {}) }, order);
-    if (!said.ok && !said.skipped) {
-      await mark({ status: "quoted", accepted_qty: null });
+    const said: Awaited<ReturnType<typeof ask>> = alreadyConfirmed ? { ok: true } : await ask(who, "sales:confirm-order", { ...(input.customer_po ? { customer_po: input.customer_po } : {}), ...(input.due_date ? { due_date: input.due_date } : {}) }, order);
+    if (!said.ok && !(await isConfirmed())) {
       throw new Refusal(said.code ?? "refused", said.error ?? "The order could not be confirmed.");
     }
-    await accepted(db, who, row, qty, "accepted");
+    await accepted(db, who, row, qty, "quoted");
     return getEstimate(db, id);
   });
 }
@@ -260,12 +276,13 @@ export async function acceptEstimate(db: Db, who: Who, id: string, input: { quan
 /** Record the yes with its line in History. `from` is the status it is expected in: anything else means it was recorded already. */
 async function accepted(db: Db, who: Who, row: EstimateRow, qty: number, from: "quoted" | "accepted"): Promise<void> {
   const done = await platform().activity.transaction(who.orgId, db, async (trx, log) => {
-    const now = await trx.updateTable("estimates_estimates").set({ status: "accepted", accepted_qty: qty, updated_at: new Date() }).where("id", "=", row.id).where("status", "=", from).returning("id").executeTakeFirst();
+    const now = await trx.updateTable("estimates_estimates").set({ status: "accepted", accepted_qty: qty, metadata: jsonb({ ...row.metadata, acceptance_pending: null }), updated_at: new Date() }).where("id", "=", row.id).where("status", "=", from).returning("id").executeTakeFirst();
     if (now) await log({ orgId: who.orgId, userId: who.userId, action: "estimate_accepted", ref: { module: "estimates", entityType: "estimate", entityId: row.id }, diff: { number: row.number, qty } });
+    if (now) await keepEvent(trx, `estimates:${row.id}`, "estimates.estimate.accepted", { orgId: who.orgId, estimateId: row.id, number: row.number, orderId: row.order_id, qty });
     return !!now;
   });
   if (!done) return;
-  await platform().events.emit("estimates.estimate.accepted", { orgId: who.orgId, estimateId: row.id, number: row.number, orderId: row.order_id, qty });
+  await deliverKeptEvents(who.orgId, db, [`estimates:${row.id}`]);
 }
 
 export async function declineEstimate(db: Db, who: Who, id: string): Promise<EstimateRow> {
@@ -288,7 +305,7 @@ export function registerOrderFollower(): void {
     if (!p.orgId || !p.orderId || p.from !== "draft" || p.to !== "confirmed") return;
     const db = (await platform().tenants.getDb(p.orgId)) as Db;
     const row = await db.selectFrom("estimates_estimates").selectAll().where("order_id", "=", p.orderId).where("status", "=", "quoted").executeTakeFirst();
-    if (!row) return;
+    if (!row || (row.metadata as { acceptance_pending?: unknown } | null)?.acceptance_pending) return;
     const line = row.order_line_id ? await platform().entities.lookup(p.orgId, "sales:order_item", row.order_line_id).catch(() => null) : null;
     const qty = Number(line?.fields?.qty ?? row.quoted_qty);
     await accepted(db, { orgId: p.orgId, userId: null }, row, qty, "quoted");

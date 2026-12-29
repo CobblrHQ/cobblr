@@ -182,9 +182,14 @@ export async function moveEverything(
   }
 
   let deleted = false;
-  if (opts.thenDelete) deleted = !!(await deletePlace(orgId, fromId, opts.userId ?? null, { kind: to.kind ?? LOCATION, id: to.id, name: to.name }));
+  if (opts.thenDelete) {
+    const result = await deletePlace(orgId, fromId, opts.userId ?? null, { kind: to.kind ?? LOCATION, id: to.id, name: to.name });
+    deleted = result !== null && typeof result === "object";
+  }
 
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   if (!holder) void platform().events.emit("core-locations.location.updated", { orgId, locationId: toId });
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   if (!deleted) void platform().events.emit("core-locations.location.updated", { orgId, locationId: fromId });
   return { from: { id: from.id, name: from.name }, to, things, places: moved, deleted };
 }
@@ -198,7 +203,7 @@ export async function planMove(
   fromId: string,
   toRef: string | { kind: string; id: string },
   opts: MoveOpts,
-): Promise<{ title: string; lines: string[] }> {
+): Promise<import("@cobblr/platform-contract/module-actions").ActionPlan> {
   const db = await dbOf(orgId);
   const { from, to, children, moving } = await readMove(db, orgId, fromId, toRef, opts);
   const parent = await db
@@ -219,7 +224,14 @@ export async function planMove(
     ...places.map((p) => `${p.name} (a place, with what is in it) into ${to.name}`),
     ...moving.map((t) => `${titles.find((x) => x.id === t.id)?.title ?? "a thing"} into ${to.name}`),
   ];
-  return { title, lines: lines.length ? lines : [`${from.name} has nothing in it to move.`] };
+  return {
+    title, lines: lines.length ? lines : [`${from.name} has nothing in it to move.`],
+    affected: [...children.map((c) => ({ kind: LOCATION, id: c.id })), ...moving.map((t) => ({ kind: t.kind, id: t.id })), { kind: typeof toRef === "object" ? toRef.kind : LOCATION, id: to.id }],
+    snapshot: {
+      children: [...children].sort((a, b) => a.id.localeCompare(b.id)),
+      moving: moving.map((t) => ({ kind: t.kind, id: t.id, slot: t.slot ?? null, position: t.position ?? null })).sort((a, b) => `${a.kind}:${a.id}`.localeCompare(`${b.kind}:${b.id}`)),
+    },
+  };
 }
 
 /** Put a move back: the place first if it was merged away, then each place
@@ -272,7 +284,9 @@ export async function putBackEverything(
     });
     things++;
   }
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   void platform().events.emit("core-locations.location.updated", { orgId, locationId: move.from.id });
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   if (!move.to.kind || move.to.kind === LOCATION) void platform().events.emit("core-locations.location.updated", { orgId, locationId: move.to.id });
   return { things, places, leftWhereTheyAre, renamed };
 }

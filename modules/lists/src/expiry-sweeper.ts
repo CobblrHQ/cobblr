@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Expiry sweeper — once an hour, scan every food-cluster workspace's inventory
 // for parts whose `expires_on` (a custom field the food-cluster bundle adds,
 // stored in inventory's metadata jsonb) falls within EXPIRY_SOON_DAYS. For each
@@ -41,6 +42,7 @@ export function startExpirySweeper(): void {
   // The walk is the kernel's (platform().sweeps, #3036): this registers the
   // per-workspace visit and its cadence and owns no timer, so the pass shares
   // one walk and one connection budget with every other pass.
+  // SAYS-WHY: visitWorkspace's digest states each item's expiry and grace state; its delivery ledger prevents repeat messages.
   platform().sweeps.register(narrowSweep({
     name: EXPIRY_PASS,
     everyMs: TICK_MS,
@@ -230,13 +232,19 @@ export async function visitWorkspace(orgId: string, raw: unknown, now: Date = ne
         expiresOn: row.expires_on,
         daysUntil,
       };
-      void platform().events.emit("lists.item.expiring", payload);
+      await tdb.transaction().execute(async trx => {
+        const key = `expiry-event:${row.id}:${row.expires_on}:${reading?.state === "spoiled" ? "spoiled" : "soon"}`;
+        const claim = await sql`insert into platform_local (key, value) values (${key}, 'true'::jsonb) on conflict do nothing returning key`.execute(trx);
+        if (!claim.rows.length) return;
+      await keepEvent(trx, `expiry:${row.id}`, "lists.item.expiring", payload);
       // `expired` waits out the grace. Within it the honest fact is "past its
       // date, still fine" - a wire that discards or re-buys on `expired` must
       // not fire while the item's own grace says the food is good. (This is
       // the grace-period ask the comment above anticipated.)
-      if (reading?.state === "spoiled") void platform().events.emit("lists.item.expired", payload);
+      if (reading?.state === "spoiled") await keepEvent(trx, `expiry:${row.id}`, "lists.item.expired", payload);
 
+      });
+      await deliverKeptEvents(org.id, tdb, [`expiry:${row.id}`]);
       lines.push({ id: row.id, name: row.name, tone });
       // A heads-up sent ON the day is the day-of notice too, so that date's
       // second line is spent as well; a re-dated part clears it.

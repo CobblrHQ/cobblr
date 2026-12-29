@@ -314,6 +314,7 @@ locationsImportRouter.get(
     // A field this reader may not read is neither a column nor a value.
     const ctx = tenantContext(req);
     const hidden = await platform().entities.hiddenFields(ctx.org.id, "core-locations:location", { userId: sessionUser(req)?.id, role: ctx.role });
+    await platform().recordAccess.logExport(ctx.org.id, locs.map((l) => ({ kind: "core-locations:location", id: l.id })), { how: "Spreadsheet" });
     res.setHeader("content-type", "text/csv");
     res.setHeader("content-disposition", 'attachment; filename="locations.csv"');
     res.send(placesCsv(locs, hidden));

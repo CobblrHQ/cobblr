@@ -25,6 +25,7 @@ export function registerDetachFileAction(): void {
     if (!hit) return on.length ? { ok: false, error: `No file called "${want}" is on it. It has ${on.map((r) => r.filename).join(", ")}.` } : { ok: true, skipped: true, summary: "It has no files on it." };
     const row = await db.deleteFrom("core_files_attachments").where("id", "=", hit.id).returningAll().executeTakeFirst();
     if (!row) return { ok: true, skipped: true, summary: `${hit.filename} was already off.` };
+    // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
     await platform().events.emit("core-files.attachment.deleted", {
       orgId: ctx.orgId,
       attachmentId: row.id,

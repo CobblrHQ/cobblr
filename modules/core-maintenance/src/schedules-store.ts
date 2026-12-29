@@ -14,6 +14,7 @@
 // counters through its writer, and any number field marked `usage` from the
 // record, so only the machines module reads machines_machines.
 
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { dayStoredAt, isStoredDay } from "@cobblr/platform-contract/day";
 import { refreshBoundRenewal } from "./bound-renewal.js";
 import { MaintenanceRefusal } from "./refusal.js";
@@ -108,9 +109,17 @@ async function openOccurrences(db: Db, scheduleId: string): Promise<EntryRow[]> 
  *  mark. Idempotent; the sweeper calls it every pass. Returns the occurrence,
  *  or null for a counter schedule not yet due. */
 export async function ensureOccurrence(db: Db, orgId: string, s: ScheduleRow, now = new Date()): Promise<EntryRow | null> {
+  return (await ensureOccurrenceResult(db, orgId, s, now)).entry;
+}
+
+async function ensureOccurrenceResult(db: Db, orgId: string, s: ScheduleRow, now: Date): Promise<{ entry: EntryRow | null; checked: boolean }> {
+  const due = await dueOf(orgId, s, now);
+  const byCounter = due.counter != null && due.next_due_counter != null && due.counter >= due.next_due_counter;
+  const target = byCounter ? serviceDay(now, await serviceTimeZone(orgId)) : due.next_due_at;
   const run = async (tx: Db) => {
     const current = await tx.selectFrom("core_maintenance_schedules").selectAll().where("id", "=", s.id).forUpdate().executeTakeFirst();
-    return current ? ensureOccurrenceLocked(tx, orgId, current, now) : null;
+    if (!current || current.updated_at.getTime() !== s.updated_at.getTime()) return { entry: null, checked: false };
+    return { entry: await ensureOccurrenceLocked(tx, current, target, byCounter), checked: true };
   };
   return db.isTransaction ? run(db) : db.transaction().execute(run);
 }
@@ -127,14 +136,11 @@ export function occurrenceSettled(s: Pick<ScheduleRow, "ended_at" | "anchor" | "
   return !dateChanged && first.name === s.name;
 }
 
-async function ensureOccurrenceLocked(db: Db, orgId: string, s: ScheduleRow, now: Date): Promise<EntryRow | null> {
+async function ensureOccurrenceLocked(db: Db, s: ScheduleRow, target: Date | null, byCounter: boolean): Promise<EntryRow | null> {
   if (s.ended_at) {
     await db.deleteFrom("core_maintenance_entries").where("schedule_id", "=", s.id).where("performed_at", "is", null).execute();
     return null;
   }
-  const due = await dueOf(orgId, s, now);
-  const byCounter = due.counter != null && due.next_due_counter != null && due.counter >= due.next_due_counter;
-  const target = byCounter ? serviceDay(now, await serviceTimeZone(orgId)) : due.next_due_at;
   const open = await openOccurrences(db, s.id);
   const [first, ...extra] = open;
   // Two open occurrences of one schedule is one too many: a race between a
@@ -311,7 +317,13 @@ export async function reconcileSchedules(db: Db, orgId: string, now = new Date()
       const due = await dueOf(orgId, s, now);
       const byCounter = due.counter != null && due.next_due_counter != null && due.counter >= due.next_due_counter;
       const target = byCounter ? serviceDay(now, await serviceTimeZone(orgId)) : due.next_due_at;
-      if (s !== original || !occurrenceSettled(s, openBySchedule.get(s.id) ?? [], target, byCounter)) await ensureOccurrence(db, orgId, s, now);
+      if (s !== original || !occurrenceSettled(s, openBySchedule.get(s.id) ?? [], target, byCounter)) {
+        const result = await ensureOccurrenceResult(db, orgId, s, now);
+        if (!result.checked) continue;
+        const next = result.entry;
+        const before = openBySchedule.get(s.id)?.[0];
+        if ((before?.scheduled_at?.getTime() ?? null) !== (next?.scheduled_at?.getTime() ?? null) || before?.name !== next?.name) await explainRepair(orgId, kindOf(s), s.entity_id, "The saved calendar or usage rule keeps one open service occurrence at its due date.", { maintenance_due: before?.scheduled_at?.toISOString() ?? null }, { maintenance_due: next?.scheduled_at?.toISOString() ?? null }, undefined, [s.expiry_field, s.counter_field].filter((field): field is string => typeof field === "string"));
+      }
       reasons.set(s.id, due.reason);
     } catch (err) {
       console.warn(`[core-maintenance] schedule ${original.id} not reconciled:`, (err as Error).message);

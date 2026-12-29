@@ -8,6 +8,7 @@
 // listEntries is the part that makes it usable from a sentence: someone says
 // "put Spices and Tea under Kitchen", and nothing in that sentence is an id.
 
+import { hiddenFromThisRequest, visibleInstances } from "./record-access.js";
 import { meta } from "../db/meta.js";
 import {
   addNavMember,
@@ -20,10 +21,11 @@ import {
 export const navSurface = {
   async listHeadings(orgId: string) {
     const headings = await listNavHeadings(orgId);
+    const hidden = await hiddenFromThisRequest(orgId);
     return headings.map((h) => ({
       id: h.id,
       name: h.name,
-      members: h.members.map((m) => ({ target_kind: m.target_kind, target_id: m.target_id })),
+      members: h.members.filter((member) => member.target_kind !== "instance" || !hidden.has(member.target_id)).map((m) => ({ target_kind: m.target_kind, target_id: m.target_id })),
     }));
   },
 
@@ -60,7 +62,7 @@ export const navSurface = {
       id: m.module_name,
       label: m.module_name,
     }));
-    for (const i of instances) {
+    for (const i of await visibleInstances(orgId, instances)) {
       // The default instance IS its module's entry, so it is not a separate row.
       if (i.is_default) continue;
       entries.push({ kind: "instance", id: i.instance_name, label: i.display_name ?? i.instance_name });

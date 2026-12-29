@@ -22,9 +22,6 @@ alter table builds_planned add column if not exists customer_po text;
 alter table builds_planned add column if not exists part_label text;
 alter table builds_planned add column if not exists spec text;
 alter table builds_planned add column if not exists closed_at timestamptz;
--- What another record asked for when this run is made to a revision's recipe: the
--- steps it was priced at, and who it is for. The recipe itself is never touched.
-alter table builds_planned add column if not exists asked_plan jsonb;
 -- Set when a job closed with fewer than were ordered.
 alter table builds_planned add column if not exists short_reason text;
 create unique index if not exists builds_planned_job_no_idx on builds_planned (lower(job_no)) where job_no is not null;

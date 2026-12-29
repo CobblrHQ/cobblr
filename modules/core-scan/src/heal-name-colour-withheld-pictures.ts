@@ -23,7 +23,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { mergeMeta } from "./services/metadata.js";
 import { looksOfRow, statedColoursOf } from "./services/picture-agrees.js";
 import { colourContradiction, pictureColour } from "./services/picture-colour.js";
@@ -111,6 +111,7 @@ async function rejudge(
     .where(sql<boolean>`coalesce((suggested_metadata->>'catalog_image_user_set')::boolean, false) = false`)
     .executeTakeFirst();
   if (!Number(back.numUpdatedRows)) return;
+  await explainRepair(orgId, "core-scan:item", r.id, "The withheld catalog picture agrees with the listing's colour evidence, so it was restored.", null, { picture_restored: true });
   const filedKind = (meta.filed_into as { kind?: unknown } | undefined)?.kind;
   if (r.target_entity_id && typeof filedKind === "string") {
     const slug = (await platform().orgs.get(orgId).catch(() => null))?.slug;
@@ -120,6 +121,7 @@ async function rejudge(
 
 /** Call from onBoot. A registered pass (heal-pass.ts). */
 export function registerNameColourWithheldPicturesHeal(): void {
+  // SAYS-WHY: explainRepair records each restored picture after the guarded update; a changed or still unsuitable picture is left alone.
   registerHealPass({
     name: "core-scan.heal-name-colour-withheld-pictures",
     since: "2026-12-18T00:00:00Z",

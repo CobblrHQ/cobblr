@@ -49,6 +49,7 @@ export function registerGuestComments(): void {
       .returning("id")
       .executeTakeFirst();
     if (!comment) return;
+    await platform().activity.explain({ orgId, ref: { module: mod, entityType: type, entityId: id }, said: "A shared discussion update arrived.", because: { rule: "An active share delivered an unseen comment reference. It joins this record’s discussion once.", subject: `shared-comment:${comment.id}`, ledTo: ["Readers with access to the discussion can open it there."] } });
     await fanOutComment(db, {
       orgId,
       conversationId,

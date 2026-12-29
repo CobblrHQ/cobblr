@@ -7,8 +7,10 @@ import { drawForCompletedJob, planCompletedMaterial, planFirmwareMaterial } from
 import { cancelBatch, reviewBatch, settleBatchForJob, startBatchPrint } from "./print-batch.js";
 import { recoverPrintThis, startPrint, startPrintThis } from "./print-this.js";
 import { printerMaterialRefusal } from "./printer-material.js";
+import { bambuSourceOptions } from "./bambu/filament-source-options.js";
 
 export const printing: FamilyPrinting = {
+  sourceOptions: bambuSourceOptions,
   candidates: gatherCandidates,
   loadedFor: loadedSpoolsForMachine,
   materialRefusal: printerMaterialRefusal,

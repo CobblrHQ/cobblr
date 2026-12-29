@@ -102,6 +102,7 @@ export function readVisibility(v: unknown): VisibilityDef {
 export type FieldClass = "price" | "private" | "place" | "restricted" | "secret" | "plain";
 
 export interface ClassifiableField {
+  id?: string;
   name: string;
   type?: string | null;
   field_role?: string | null;

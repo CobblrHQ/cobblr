@@ -3,6 +3,7 @@
 //
 // A feed started only by Cobblr's own poll of a job would never see a print begun at the printer's screen or
 // in a slicer; this pass looks at every printer's own state, which is the one place all of those show.
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { edgeChannelKey } from "@cobblr/platform-contract/edge-channel";
@@ -47,7 +48,12 @@ export async function findAndRecordCamera(db: Kysely<DigifabDB>, orgId: string, 
     typedAddress, reportedAddress: d.camera_url ?? null, bridgeCamera: d.camera_available === true, addressReachable: null,
   };
   const finding = await findCamera(facts, { frameFromAddress: (u) => frameFromAddress(u) });
+  const prior = await db.selectFrom("digifab_printer_cameras").select(["state", "note"]).where("connection_id", "=", c.id).where("device_id", "=", d.id).executeTakeFirst();
   await recordCameraFinding(db, c.id, d.id, finding);
+  if (prior?.state !== finding.state || prior?.note !== finding.note) {
+    const machine = await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", c.id).where("remote_device_id", "=", d.id).executeTakeFirst();
+    if (machine?.machine_id) await explainRepair(orgId, "machines:machine", machine.machine_id, finding.note, { camera_state: prior?.state ?? "unknown" }, { camera_state: finding.state });
+  }
   return finding;
 }
 
@@ -134,6 +140,7 @@ let registered = false;
 export function registerCameraSweep(): void {
   if (registered) return;
   registered = true;
+  // SAYS-WHY: findAndRecordCamera explains changed findings on the linked machine; access asks use notifications.dispatch. Address and polling timestamps are only discovery state.
   platform().sweeps.register({
     name: CAMERA_SWEEP_PASS,
     everyMs: EVERY_MS,

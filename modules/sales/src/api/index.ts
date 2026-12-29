@@ -22,6 +22,7 @@ import { searchStock } from "../stock-search.js";
 import { registerDeliveryCloseHeal } from "../close-delivered.js";
 import { registerFollowSweep } from "../follow-parcels.js";
 import { registerDueSweep } from "../due-reminders.js";
+import { registerOrderMoneySweep } from "../order-money.js";
 
 import { registerSalesPrintForms } from "../print-forms.js";
 
@@ -30,6 +31,7 @@ registerSalesResolvers();
 registerSalesActionHandlers();
 registerFollowSweep();
 registerDueSweep();
+registerOrderMoneySweep();
 registerIntakeServices();
 registerIntakeSweep();
 registerDeliveryCloseHeal();
@@ -69,6 +71,7 @@ import { registerSalesLineHandlers } from "./line-handlers.js";
 import { registerPrepareDocumentAction } from "./prepare-document-action.js";
 import { registerSendDocumentAction } from "./send-document-action.js";
 import { registerChangeLineAction } from "./change-line-action.js";
+import { registerChooseReturnInvoiceAction } from "./choose-return-invoice-action.js";
 import { registerReturnLineAction } from "./return-line-action.js";
 import { registerUndoReturnAction } from "./undo-return-action.js";
 import { registerRecordPaymentAction } from "./record-payment-action.js";
@@ -91,6 +94,7 @@ registerSetAsideIntakeOrderAction();
 registerAddParcelAction();
 
 registerChangeLineAction();
+registerChooseReturnInvoiceAction();
 registerReturnLineAction();
 registerUndoReturnAction();
 registerRecordPaymentAction();

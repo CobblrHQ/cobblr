@@ -13,6 +13,7 @@ import { lineUnitsRouter } from "./line-units.js";
 import { organizeRouter } from "./organize.js";
 import { putawayRouter } from "./putaway.js";
 import { importRouter } from "./import.js";
+import { hideFiledToken } from "../services/hide-filed-token.js";
 import { exportRouter } from "./export.js";
 import { entityImageRouter } from "./entity-image.js";
 import { recordPhotosRouter } from "./record-photos.js";
@@ -72,6 +73,11 @@ startReceiptAnswerSync();
 startPicturesSweeper();
 
 const router = Router({ mergeParams: true });
+router.use((_req, res, next) => {
+  const json = res.json.bind(res);
+  res.json = (body: unknown) => json(hideFiledToken(body));
+  next();
+});
 // Before the inbox router: its /inbox/:id routes would take /inbox/offer-to-sharer.
 router.use("/", personalDocumentsRouter);
 router.use("/", offersRouter);

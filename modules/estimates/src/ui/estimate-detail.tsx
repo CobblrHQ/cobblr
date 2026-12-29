@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ContributedDetailPanels, CustomFieldsPanel, editOf, errorSentence, FieldPack, fieldNeed, isRecordGone, Modal, MoneyInput, NumberField, QueryError, RecordGone, SegmentedChoice, useConfirm, useRecordAsOpened, useToast } from "@cobblr/platform-web";
+import { ContributedDetailPanels, CustomFieldsPanel, editOf, errorSentence, FieldPack, fieldNeed, isRecordGone, Modal, MoneyInput, NumberField, QueryError, RecordGone, SegmentedChoice, useConfirm, useRecordAsOpened, useToast, useCan, useRunAction } from "@cobblr/platform-web";
 import { priceQuantity, ratesFrom, whatIsMissing } from "../pricing.js";
 import type { Estimate, EstimateFields, EstimatesApi, WorkCentreView } from "./api.js";
 import { amount, day, Field, money, NamePicker, primary, quiet, secondary, Section, StatusPill } from "./bits.js";
@@ -52,6 +52,18 @@ function Editor({ api, loaded, centres, setDirty, dialog, setDialog, leave, onCl
   const confirm = useConfirm();
   const e = useRecordAsOpened(loaded);
   const [v, setV] = useState<EstimateFields>(() => fieldsOf(e));
+  const maySaveMarkup = useCan("builds:set-estimate-markup");
+  // PRESS-ARGS: the saved default needs only the markup on cost entered in this form.
+  const press = useRunAction();
+  const usual = useMutation({
+    mutationFn: async () => {
+      const out = await press({ actionId: "builds:set-estimate-markup", args: { markup_pct: v.markup_pct } });
+      const result = out.result as { ok?: boolean; error?: string } | undefined;
+      if (!out.ok || result?.ok === false) throw new Error(result?.error ?? "The usual markup could not be saved.");
+    },
+    onSuccess: () => toast.success("New estimates will start with this markup."),
+    onError: (error) => toast.error(errorSentence(error)),
+  });
   const [quantityText, setQuantityText] = useState(e.quantities.join(", "));
   const [notice, setNotice] = useState<string | null>(null);
   const locked = e.status !== "draft";
@@ -60,10 +72,10 @@ function Editor({ api, loaded, centres, setDirty, dialog, setDialog, leave, onCl
   const changed = Object.keys(edit.body).length > 0;
 
   const rates = useMemo(() => ratesFrom(centres), [centres]);
-  const prices = useMemo(() => (locked ? e.prices : v.quantities.map((q) => priceQuantity({ ...v, currency: e.currency }, q, rates))), [locked, e, v, rates]);
+  const prices = useMemo(() => (locked || typeof v.markup_pct !== "number" ? (e.prices ?? []) : v.quantities.map((q) => priceQuantity({ ...v, currency: e.currency }, q, rates))), [locked, e, v, rates]);
   const missing = locked ? [] : whatIsMissing(v, rates);
 
-  const noProfit = v.markup_pct === 0 ? `The ${v.markup_mode} is 0%, so no profit is added to the cost.` : null;
+  const noProfit = v.markup_pct === 0 ? `The ${v.markup_mode} is 0%, so no profit is added to the cost. Sold at cost.` : null;
 
   const refresh = async () => {
     setDirty(false);
@@ -128,10 +140,11 @@ function Editor({ api, loaded, centres, setDirty, dialog, setDialog, leave, onCl
             </Field> },
             { need: fieldNeed("scrap_pct", { control: "number", label: "Scrap allowance, %" }), node: <Field label="Scrap allowance, %"><NumberField className="input" min={0} max={95} value={v.scrap_pct} onChange={(n) => { if (n <= 95) set({ scrap_pct: n }); }} label="Scrap allowance percent" /></Field> },
             { need: fieldNeed("valid_until", { control: "date", label: "Good until" }), node: <Field label="Good until"><input type="date" className="input" value={v.valid_until ?? ""} onChange={(x) => set({ valid_until: x.target.value || null })} /></Field> },
-            { need: { key: "markup_mode", minPx: TWO_COLUMNS }, node: <div className="min-w-0"><span className="mb-1 block text-xs text-muted">Profit as</span><SegmentedChoice label="Profit as" value={v.markup_mode} disabled={locked} options={[{ value: "markup", label: "Markup on cost" }, { value: "margin", label: "Margin of price" }]} onChange={(markup_mode) => set({ markup_mode, ...(markup_mode === "margin" && v.markup_pct >= 100 ? { markup_pct: 50 } : {}) })} /></div> },
-            { need: fieldNeed("markup_pct", { control: "number", label: v.markup_mode === "margin" ? "Margin, %" : "Markup, %" }), node: <Field label={v.markup_mode === "margin" ? "Margin, %" : "Markup, %"}><NumberField className="input" min={0} max={v.markup_mode === "margin" ? 99 : 10000} value={v.markup_pct} onChange={(n) => { if (v.markup_mode !== "margin" || n < 100) set({ markup_pct: n }); }} label={v.markup_mode === "margin" ? "Margin percent" : "Markup percent"} /></Field> },
+            ...((typeof v.markup_pct === "number") ? [{ need: { key: "markup_mode", minPx: TWO_COLUMNS }, node: <div className="min-w-0"><span className="mb-1 block text-xs text-muted">Profit as</span><SegmentedChoice label="Profit as" value={v.markup_mode} disabled={locked} options={[{ value: "markup", label: "Markup on cost" }, { value: "margin", label: "Margin of price" }]} onChange={(markup_mode) => set({ markup_mode, ...(markup_mode === "margin" && v.markup_pct >= 100 ? { markup_pct: 50 } : {}) })} /></div> },
+            { need: fieldNeed("markup_pct", { control: "number", label: v.markup_mode === "margin" ? "Margin, %" : "Markup, %" }), node: <Field label={v.markup_mode === "margin" ? "Margin, %" : "Markup, %"}><NumberField className="input" min={0} max={v.markup_mode === "margin" ? 99 : 10000} value={v.markup_pct} onChange={(n) => { if (v.markup_mode !== "margin" || n < 100) set({ markup_pct: n }); }} label={v.markup_mode === "margin" ? "Margin percent" : "Markup percent"} /></Field> }] : []),
             { need: fieldNeed("minimum_charge", { control: "money", label: "Minimum charge" }), node: <Field label="Minimum charge"><MoneyInput live storage="amount" currency={e.currency} value={v.minimum_charge} onCommit={(n) => set({ minimum_charge: n ?? 0 })} ariaLabel="Minimum charge" /></Field> },
           ]} />
+          {maySaveMarkup && v.markup_mode === "markup" && typeof v.markup_pct === "number" && <button type="button" className={secondary} disabled={usual.isPending} onClick={() => usual.mutate()}>Use this markup for new estimates</button>}
         </Section>
       </fieldset>
 

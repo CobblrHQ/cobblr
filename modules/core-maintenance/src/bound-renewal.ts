@@ -2,7 +2,8 @@ import { RenewalBindingSchema, type RenewalFieldBinding } from "@cobblr/platform
 import { platform } from "@cobblr/platform-contract";
 import { sql, type Kysely } from "kysely";
 import type { CoreMaintenanceDB } from "./db.js";
-import { createSchedule } from "./api/schedules.js";
+import { ensureOccurrence } from "./schedules-store.js";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { cancellationReminder } from "./schedule.js";
 import type { ScheduleRow } from "./schedules-store.js";
 import { MaintenanceRefusal } from "./refusal.js";
@@ -30,7 +31,9 @@ export async function refreshBoundRenewal(db: Kysely<CoreMaintenanceDB>, orgId: 
   if (!s.renewal_fields || s.ended_at) return s;
   const v = await boundRenewalValues(orgId, `${s.entity_module}:${s.entity_type}`, s.entity_id, s.renewal_fields);
   if (s.every_n === v.every_n && s.every_unit === v.every_unit && s.cancel_notice_days === v.cancel_notice_days && JSON.stringify(s.remind) === JSON.stringify(v.remind)) return s;
-  return db.updateTable("core_maintenance_schedules").set({ every_n: v.every_n, every_unit: v.every_unit, cancel_notice_days: v.cancel_notice_days, remind: JSON.stringify(v.remind) as never, updated_at: new Date() }).where("id", "=", s.id).returningAll().executeTakeFirstOrThrow();
+  const updated = await db.updateTable("core_maintenance_schedules").set({ every_n: v.every_n, every_unit: v.every_unit, cancel_notice_days: v.cancel_notice_days, remind: JSON.stringify(v.remind) as never, updated_at: new Date() }).where("id", "=", s.id).returningAll().executeTakeFirstOrThrow();
+  await explainRepair(orgId, `${s.entity_module}:${s.entity_type}`, s.entity_id, "The renewal follows its collection’s saved billing and notice fields.", { every_n: s.every_n, every_unit: s.every_unit, cancel_notice_days: s.cancel_notice_days }, { every_n: v.every_n, every_unit: v.every_unit, cancel_notice_days: v.cancel_notice_days }, undefined, Object.values(s.renewal_fields));
+  return updated;
 }
 
 export async function ensureBoundRenewal(db: Kysely<CoreMaintenanceDB>, orgId: string, kind: string, id: string, binding: RenewalFieldBinding) {
@@ -40,13 +43,17 @@ export async function ensureBoundRenewal(db: Kysely<CoreMaintenanceDB>, orgId: s
   if (!v.current_expiry) return { schedule_id: null };
   const expiry = v.current_expiry;
   const [entity_module, entity_type] = kind.split(":");
-  return db.transaction().execute(async tx => {
+  const result = await db.transaction().execute(async tx => {
     await sql`select pg_advisory_xact_lock(hashtext(${`bound-renewal:${id}:${binding.expiry}`}))`.execute(tx);
     let s = await tx.selectFrom("core_maintenance_schedules").selectAll().where("entity_id", "=", id).where("expiry_field", "=", binding.expiry).executeTakeFirst();
-    if (!s) s = await createSchedule(tx, orgId, { entity_module: entity_module!, entity_type: entity_type!, entity_id: id, name: "Renewal", anchor: expiry.slice(5), current_expiry: expiry, expiry_field: binding.expiry, every_n: v.every_n, every_unit: v.every_unit, remind: v.remind });
-    if (s.ended_at) return { schedule_id: s.id };
+    const created = !s;
+    if (!s) s = await tx.insertInto("core_maintenance_schedules").values({ entity_module: entity_module!, entity_type: entity_type!, entity_id: id, name: "Renewal", anchor: JSON.stringify(expiry.slice(5)) as never, current_expiry: null, expiry_field: binding.expiry, every_n: v.every_n, every_unit: v.every_unit, remind: JSON.stringify(v.remind) as never }).returningAll().executeTakeFirstOrThrow();
+    if (s.ended_at) return { row: s, created };
     s = await tx.updateTable("core_maintenance_schedules").set({ renewal_fields: JSON.stringify(binding) as never }).where("id", "=", s.id).returningAll().executeTakeFirstOrThrow();
-    await refreshBoundRenewal(tx, orgId, s);
-    return { schedule_id: s.id };
+    return { row: s, created };
   });
+  const schedule = await refreshBoundRenewal(db, orgId, result.row);
+  await ensureOccurrence(db, orgId, schedule);
+  if (result.created) await explainRepair(orgId, kind, id, "This collection binds its expiry field to a renewal reminder, so an existing record with an expiry receives its schedule.", { renewal_scheduled: false }, { renewal_scheduled: true }, undefined, Object.values(binding));
+  return { schedule_id: schedule.id };
 }

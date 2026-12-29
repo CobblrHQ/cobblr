@@ -1,11 +1,12 @@
+import { activityFilters } from "../platform/activity-filters.js";
+import { UnusableFilter } from "../platform/list-filters.js";
+import { whatHappened } from "./what-happened.js";
+import { presentLines, withoutOthersAddresses, type FeedReader } from "../platform/activity-feed.js";
 import { clearPart, partStates, setPart } from "../platform/module-parts.js";
 import { replayAccountWrite } from "../platform/request-replays.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
-import { activityPresentation } from "@cobblr/platform-contract/activity-summary";
-import { nameActivityRows } from "../platform/activity-subjects.js";
 import { currencyFromLocale, isCurrency } from "@cobblr/platform-contract/money";
-import { getHistoryWriterFor } from "../platform/history-store.js";
 // /api/v1/orgs/* — org-scoped routes. Composes requireAuth +
 // withTenant on every endpoint so handlers can rely on req.tenant.
 //
@@ -32,7 +33,6 @@ import { requireAuth } from "../auth/middleware.js";
 import { requireRole } from "../auth/capability.js";
 import { withTenant } from "../middleware/tenant.js";
 import * as activity from "../platform/activity.js";
-import { withoutOtherEmails, accountEmailFor, diffWithoutEmails, seesAccountEmails } from "../platform/account-emails.js";
 import * as notifications from "../platform/notifications.js";
 import { provisionOrgForUser } from "./auth.js";
 import { applyBlueprint, BlueprintManifest } from "./blueprint.js";
@@ -40,11 +40,7 @@ import { provisionAppWorkspace, ProvisionAppError, refreshManagedApp, importFrom
 import { checkEntitlement } from "../platform/hosted-seams.js";
 import { disableModuleForOrg, enableModuleForOrg, isDefaultModule, ModuleCannotDisableError, ModuleRetiredError } from "../modules/enable.js";
 import { USER_SOURCE } from "../platform/bundle-claims.js";
-import { baseKindOf } from "../platform/entities.js";
-import { historyBag } from "../platform/record-history.js";
-import { readableHistory } from "../platform/readable-history.js";
 import { restoreHistoryVersion, HistoryRestoreError } from "../platform/history-restore.js";
-import { describeChanges } from "../platform/history-describe.js";
 import { getEntry as getModuleEntry } from "../modules/registry.js";
 import { encodeKeysetCursor } from "@cobblr/platform-contract/keyset-cursor";
 import { markRequestReadOnly } from "../lib/request-context.js";
@@ -369,12 +365,29 @@ orgsRouter.delete("/:slug", requireAuth, withTenant, async (req, res, next) => {
       return;
     }
     // Shared with the operator console's delete (platform/delete-org.ts).
+    const backups = await deletionBackupNotice(req.tenant!.org.id);
     await hardDeleteOrg(req.tenant!.org.id);
-    res.status(204).end();
+    res.status(200).json({ deleted: true, ...backups });
   } catch (err) {
     next(err);
   }
 });
+
+async function deletionBackupNotice(orgId: string) {
+  const destinations = await meta.selectFrom("backup_destinations").select(["label", "driver"])
+    .where("org_id", "=", orgId).orderBy("label").execute();
+  const names = destinations.map((d) => d.label);
+  const kept = destinations.filter((d) => d.driver !== "filesystem").map((d) => d.label);
+  const local = destinations.filter((d) => d.driver === "filesystem").map((d) => d.label);
+  const notice = [
+    kept.length ? `Backups in ${kept.join(", ")} stay in your storage. They are yours to delete.` : "",
+    local.length ? `Backups in ${local.join(", ")} are in this server's backup folder and will be deleted.` : "",
+  ].filter(Boolean).join(" ");
+  return {
+    backup_destinations: names,
+    backup_notice: notice || null,
+  };
+}
 
 // POST /orgs/:slug/deletion: owner only. Ask for this workspace to be deleted
 // after the grace period (CLAUDE.md section 7: a backup, a grace period, then
@@ -403,11 +416,17 @@ orgsRouter.post("/:slug/deletion", requireAuth, withTenant, async (req, res, nex
     }
     const now = new Date();
     const due = new Date(now.getTime() + deletionGraceDays() * 86_400_000);
-    await meta
+    const scheduled = await meta
       .updateTable("orgs")
       .set({ deletion_requested_at: now, deletion_requested_by: req.session!.id, deletion_due_at: due, updated_at: now })
       .where("id", "=", req.tenant!.org.id)
-      .execute();
+      .where("dropping_at", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    if (!scheduled) {
+      res.status(409).json({ error: { code: "deletion_in_progress", message: "This workspace is being deleted." } });
+      return;
+    }
     await activity.log({
       orgId: req.tenant!.org.id,
       userId: req.session!.id,
@@ -415,7 +434,7 @@ orgsRouter.post("/:slug/deletion", requireAuth, withTenant, async (req, res, nex
       ref: { module: null, entityType: "org", entityId: req.tenant!.org.id },
       diff: { deletion_due_at: due.toISOString() },
     });
-    res.status(202).json({ deletion_due_at: due.toISOString() });
+    res.status(202).json({ deletion_due_at: due.toISOString(), ...await deletionBackupNotice(req.tenant!.org.id) });
   } catch (err) {
     next(err);
   }
@@ -429,11 +448,12 @@ orgsRouter.delete("/:slug/deletion", requireAuth, withTenant, async (req, res, n
       res.status(403).json({ error: { code: "forbidden", message: "Only an owner can keep this workspace." } });
       return;
     }
-    await meta
-      .updateTable("orgs")
-      .set({ deletion_requested_at: null, deletion_requested_by: null, deletion_due_at: null, updated_at: new Date() })
-      .where("id", "=", req.tenant!.org.id)
-      .execute();
+    const { keepRequestedWorkspace } = await import("../platform/reap-deletions.js");
+    const kept = await keepRequestedWorkspace(req.tenant!.org.id);
+    if (!kept) {
+      res.status(409).json({ error: { code: "deletion_in_progress", message: "This workspace is being deleted." } });
+      return;
+    }
     await activity.log({
       orgId: req.tenant!.org.id,
       userId: req.session!.id,
@@ -493,6 +513,7 @@ orgsRouter.get("/:slug/trial", requireAuth, withTenant, async (req, res, next) =
       // An owner asked for this workspace to be deleted: the day it goes, for
       // every member, whatever the kind above.
       deletion_due_at: org.deletion_due_at?.toISOString() ?? null,
+      ...await deletionBackupNotice(req.tenant!.org.id),
     });
   } catch (err) {
     next(err);
@@ -888,6 +909,8 @@ orgsRouter.get("/:slug/local", requireAuth, withTenant, async (req, res, next) =
 // what background work is queued, running, done, or failed.
 orgsRouter.get("/:slug/queue/jobs", requireAuth, withTenant, async (req, res, next) => {
   try {
+    // role-gate: exact: a job's state is the workspace admins' to read; the payload never leaves the queue.
+    if (!requireRole(req, res, "owner", "admin")) return;
     const limit = Math.min(Number(req.query.limit) || 50, 200);
     const statusParam = typeof req.query.status === "string" ? req.query.status : null;
     let q = meta
@@ -895,7 +918,6 @@ orgsRouter.get("/:slug/queue/jobs", requireAuth, withTenant, async (req, res, ne
       .select([
         "id",
         "queue",
-        "payload",
         "status",
         "attempts",
         "max_attempts",
@@ -937,154 +959,38 @@ orgsRouter.post("/:slug/activity/:entryId/restore", requireAuth, withTenant, asy
   }
 });
 
+orgsRouter.get("/:slug/what-happened", requireAuth, withTenant, whatHappened);
+
 orgsRouter.get("/:slug/activity", requireAuth, withTenant, async (req, res, next) => {
   try {
     // A feed only reads: what each row's record resolves through (its place,
     // its instance, an override) is asked once for the request, not once per row
     // (180 meta statements for 100 rows, main red on run 37212).
     markRequestReadOnly();
-    const limit = Math.min(Number(req.query.limit) || 25, 100);
-    const actionsParam = typeof req.query.actions === "string" ? req.query.actions : null;
-    const actions = actionsParam
-      ? actionsParam.split(",").map((s) => s.trim()).filter(Boolean)
-      : undefined;
-    const authParam = typeof req.query.auth_methods === "string" ? req.query.auth_methods : null;
-    const authMethods = authParam
-      ? (authParam
-          .split(",")
-          .map((s) => s.trim())
-          .filter((s): s is "session" | "api_token" | "system" =>
-            s === "session" || s === "api_token" || s === "system"))
-      : undefined;
-    const apiTokenId = typeof req.query.api_token_id === "string" ? req.query.api_token_id : undefined;
-    // `kind` is how an app names a kind ("digifab:job", or a bare "job"); it narrows by the module and type the log keeps.
-    const kindParam = typeof req.query.kind === "string" ? /^(?:([a-z0-9][a-z0-9_-]*):)?([a-z0-9_-]+)$/.exec(req.query.kind) : null;
-    const entityType = typeof req.query.entity_type === "string" ? req.query.entity_type : kindParam?.[2];
-    const moduleParam = typeof req.query.module === "string" ? req.query.module : kindParam?.[1];
-    const moduleName = moduleParam && /^[a-z0-9][a-z0-9_-]*$/.test(moduleParam) ? moduleParam : undefined;
-    // Older than this entry: the log is newest-first by id, so the last id of
-    // a page is where the next one starts, and new entries arriving meanwhile
-    // cannot shift it.
-    const before = Number(req.query.before);
-    // One record's history (the History panel on every record): its kind is
-    // resolved to the module kind it is logged under, so a collection's item
-    // ("vehicles:item") reads the same log as the module's own kind.
-    const entityKind = typeof req.query.entity_kind === "string" ? req.query.entity_kind : "";
-    const entityId = typeof req.query.entity_id === "string" ? req.query.entity_id : "";
-    let entity: { module: string; type: string; id: string } | undefined;
-    if (entityKind && entityId) {
-      const [module, type] = (await baseKindOf(req.tenant!.org.id, entityKind)).split(":");
-      if (module && type) entity = { module, type, id: entityId };
-    }
-    // entity_type with entity_id and no entity_kind: one thing the kernel logs
-    // with no module (a wire's own firings, #6129).
-    const ownId = entityType && entityId && !entityKind ? entityId : undefined;
+    // Every filter given is used, named as ignored, or refused (activity-filters.ts).
+    const wanted = await activityFilters(req.tenant!.org.id, req.query as Record<string, unknown>);
+    const { before, entityKind } = wanted;
+    const limit = wanted.list.limit!;
     // Only a box that hands out sandboxes has hand-over rows to look for.
     const fromId = sandboxEnabled() ? await handedOverId(req.tenant!.org.id) : null;
-    const filters = { orgId: req.tenant!.org.id, ...(fromId != null ? { fromId } : {}), limit, actions, authMethods, apiTokenId, entityType, ...(moduleName ? { moduleName } : {}), ...(ownId ? { entityId: ownId } : {}), ...(entity ? { entity } : {}) };
+    const filters = { orgId: req.tenant!.org.id, ...(fromId != null ? { fromId } : {}), ...wanted.list };
     const [items, total] = await Promise.all([
-      activity.list({ ...filters, ...(Number.isSafeInteger(before) && before > 0 ? { cursorBeforeId: before } : {}) }),
+      activity.list({ ...filters, ...(before ? { cursorBeforeId: before } : {}) }),
       activity.count(filters),
     ]);
 
-    // Enrich with token names + user display names so the UI can
-    // show "via 'claude-on-mac'" instead of bare UUIDs.
-    const tokenIds = [...new Set(items.map((i) => i.api_token_id).filter((x): x is string => !!x))];
-    const userIds = [...new Set(items.map((i) => i.user_id).filter((x): x is string => !!x))];
-    const tokenRows = tokenIds.length
-      ? await meta
-          .selectFrom("api_tokens")
-          .select(["id", "name", "token_prefix", "user_id"])
-          .where("id", "in", tokenIds)
-          .execute()
-      : [];
-    const userRows = userIds.length
-      ? await meta
-          .selectFrom("users")
-          .select(["id", "display_name", "email"])
-          .where("id", "in", userIds)
-          .execute()
-      : [];
-    const tokenById = new Map(tokenRows.map((t) => [t.id, t]));
-    // A personal API token is its owner's: its name and prefix are shown to
-    // them and to an owner or admin. Everyone else reads "an API token".
-    const seesTokens = roleSatisfies(req.tenant!.role, ["owner", "admin"]);
-    const tokenFor = (id: string) => {
-      const t = tokenById.get(id);
-      if (t && !seesTokens && t.user_id !== req.session!.id) return { id, name: "an API token", prefix: null };
-      return { id, name: t?.name ?? "(revoked)", prefix: t?.token_prefix ?? null };
-    };
-    const userById = new Map(userRows.map((u) => [u.id, u]));
-
-    // Each row's subject named and linked, by the one namer every door the
-    // log is read through shares (activity-subjects.ts, #5906).
-    const names = await nameActivityRows(req.tenant!.org, req.tenant!.db, { userId: req.session!.id, role: req.tenant!.role }, items);
-    const kindOf = (i: { id: number; module_name: string | null; entity_type: string }): string | undefined => names.get(i.id)?.kind ?? undefined;
-
-    const writersByKind = new Map<string, ReturnType<typeof getHistoryWriterFor>>();
-    for (const i of items) {
-      const kind = kindOf(i) ?? (i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type);
-      if (roleSatisfies(req.tenant!.role, ["owner", "admin"]) && Object.keys(historyBag(historyBag(i.diff).version_before)).length && !writersByKind.has(kind)) writersByKind.set(kind, getHistoryWriterFor(req.tenant!.org.id, kind));
-    }
-    // Each line as this reader may read it (readable-history.ts): no field hidden from them, never the earlier row.
-    const readable = await readableHistory(req.tenant!.org.id, { userId: req.session!.id, role: req.tenant!.role },
-      items.map((i) => ({ module_name: i.module_name, entity_type: i.entity_type, kind: kindOf(i), diff: seesAccountEmails(req.tenant!.role) || !/^invite_/.test(i.action) ? i.diff : diffWithoutEmails(i.diff) })));
-    const shown = await Promise.all(items.map(async (i, n) => {
-      const kind = kindOf(i) ?? (i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type);
-      return { ...i, diff: readable[n], restorable: !!Object.keys(historyBag(historyBag(i.diff).version_before)).length && !!await writersByKind.get(kind) };
-    }));
-
-    // What each edit changed, in words: labels, values by type, a photo as a
-    // photo, never a column name, an id or a path (history-describe.ts).
-    const said = await describeChanges(
-      req.tenant!.org.id,
-      req.tenant!.org.slug,
-      shown.map((i) => {
-        const base = i.module_name ? `${i.module_name}:${i.entity_type}` : i.entity_type;
-        const coll = kindOf(i) ?? (entityKind || null);
-        return { action: i.action, diff: i.diff, kinds: coll && coll !== base ? [coll, base] : [base] };
-      }),
-      { userId: req.session!.id },
-    ).catch((err) => {
-      console.error("[activity] describing changes failed:", (err as Error).message);
-      return items.map(() => []);
-    });
-
+    const reader: FeedReader = { org: req.tenant!.org, db: req.tenant!.db, userId: req.session!.id, role: req.tenant!.role };
     const answer = {
-      items: shown.map((i, n) => {
-        const entry = {
-        ...i,
-        said: said[n] ?? [],
-        // Rows about the workspace itself have no record to resolve: a module
-        // is said by its name ("turned on Lists"), an account joining by the
-        // workspace it joined, never by the internal type ("org module").
-        entity_title: names.get(i.id)?.title ?? null,
-        entity_kind: names.get(i.id)?.kind ?? null,
-        actor: i.user_id
-          ? {
-              id: i.user_id,
-              display_name: userById.get(i.user_id)?.display_name ?? null,
-              email: accountEmailFor({ id: req.session!.id, role: req.tenant!.role }, i.user_id, userById.get(i.user_id)?.email ?? null),
-            }
-          : null,
-        token: i.api_token_id ? tokenFor(i.api_token_id) : null,
-        };
-        const presentation = activityPresentation({ ...entry, diff: { ...historyBag(entry.diff), ...names.get(i.id)?.contextDiff } }, req.tenant!.org.slug, req.session!.id, names.get(i.id)?.subject);
-        return { ...entry, ...presentation };
-      }),
+      items: await presentLines(reader, items, entityKind),
       total,
+      ...(wanted.ignored.length ? { ignored: wanted.ignored } : {}),
       // The next page starts below the last id shown; null once this page is short.
       next_before: items.length === limit ? items[items.length - 1]!.id : null,
     };
-    // A row's words, diff and subject come from many places that may name an account; whoever
-    // may not read other accounts' addresses reads none of them here (#8659).
-    if (seesAccountEmails(req.tenant!.role)) return void res.json(answer);
-    const orgId = req.tenant!.org.id;
-    const accounts = await meta.selectFrom("org_memberships as m").innerJoin("users as u", "u.id", "m.user_id").select(["u.id", "u.email"]).where("m.org_id", "=", orgId).execute();
-    const invited = await meta.selectFrom("workspace_invites").select("invited_email").where("org_id", "=", orgId).where("invited_email", "is not", null).execute();
-    res.json(withoutOtherEmails(answer, [...accounts.filter((a) => a.id !== req.session!.id).map((a) => a.email), ...invited.map((i) => i.invited_email!)]));
+    res.json(await withoutOthersAddresses(reader, answer));
   } catch (err) {
-    next(err);
+    if (err instanceof UnusableFilter) res.status(400).json({ error: { code: "bad_filter", message: err.message } });
+    else next(err);
   }
 });
 

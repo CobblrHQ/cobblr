@@ -5,6 +5,8 @@
 // the account's own. Ending it (Exit, or the grant running out) clears it and
 // nothing else: the account signed in on this browser stays signed in.
 
+import { getImpersonationToken } from "./impersonation";
+
 const KEY = "cobblr.shareView";
 
 export function getShareViewToken(): string | null {
@@ -20,6 +22,11 @@ export function getShareViewToken(): string | null {
  *  and the refusal sheet opened over the share the preview was for (#9135). */
 export function previewingShare(): boolean {
   return !!getShareViewToken();
+}
+
+/** The same question for either kind of View as: a share's, or an operator's of a member. */
+export function viewingAsSomebody(): boolean {
+  return previewingShare() || getImpersonationToken() !== null;
 }
 
 export function setShareViewToken(token: string | null): void {

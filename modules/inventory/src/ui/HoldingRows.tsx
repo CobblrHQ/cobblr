@@ -85,12 +85,15 @@ const LOCATION_KIND = "core-locations:location";
 export function HoldingRows({
   rows,
   unit,
+  uncounted,
   onSplit,
   actions,
 }: {
   rows: HoldingRow[];
   /** The unit the item is kept in: a measured one is used by amount. */
   unit?: string | null;
+  /** Nobody has counted this item: a place holding nothing yet says so, never a 0 to step up. */
+  uncounted?: boolean;
   /** Offered on a holding's row (never the card's own): make it a record of
    *  its own again. */
   onSplit?: (row: HoldingRow) => void;
@@ -127,7 +130,11 @@ export function HoldingRows({
               </span>
             )}
             <span className="inline-flex items-center gap-1 font-mono text-[11px]">
-              <QtyStepper partId={r.id} qty={r.qty} unit={unit} label={r.location_name ?? "this place"} size="sm" />
+              {uncounted && Number(r.qty) === 0 ? (
+                <span className="text-muted" data-qty-uncounted="true">not counted</span>
+              ) : (
+                <QtyStepper partId={r.id} qty={r.qty} unit={unit} label={r.location_name ?? "this place"} size="sm" />
+              )}
             </span>
             <span className="font-mono text-[11px] text-muted dark:text-slate-400">min {r.min_qty == null ? "—" : fmt(r.min_qty)}</span>
             {r.low && (

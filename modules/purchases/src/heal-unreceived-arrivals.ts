@@ -40,7 +40,7 @@
 // is asked about; the rows a visit takes are still those made before its since.
 import { sql, type Kysely } from "kysely";
 import { platform, countOf } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { PurchasesDB } from "./db.js";
 
 /** The day "Mark arrived" shipped: an arrival from this day on may have
@@ -73,15 +73,16 @@ export function unconfirmedSentence(n: number): string {
 /** Heal one workspace; answers how many lines it stamped or withdrew. */
 export async function healUnreceivedArrivalsIn(orgId: string, db: Kysely<PurchasesDB>, since: Date): Promise<number> {
   // A question asked in error, before the rule above, is taken back.
-  const withdrawn = await sql`
+  const withdrawn = await sql<{ order_id: string }>`
     update purchases_order_items i
        set receipt_unconfirmed = false
       from purchases_orders o
      where o.id = i.order_id
        and i.receipt_unconfirmed
        and i.created_at < ${since}
-       and not ${MAY_HAVE_MISSED_STOCK}`.execute(db);
-  const stamped = await sql<{ flagged: boolean }>`
+       and not ${MAY_HAVE_MISSED_STOCK}
+    returning i.order_id`.execute(db);
+  const stamped = await sql<{ flagged: boolean; id: string; order_id: string }>`
     update purchases_order_items i
        set received_at = coalesce(o.arrived_at, o.ordered_at, i.created_at::date),
            receipt_unconfirmed = coalesce(o.arrived_at, i.created_at::date) >= ${MARK_ARRIVED_SHIPPED}::date and ${MAY_HAVE_MISSED_STOCK}
@@ -93,13 +94,22 @@ export async function healUnreceivedArrivalsIn(orgId: string, db: Kysely<Purchas
        and i.created_at < ${since}
        and o.updated_at < ${BEFORE_BOOT}
        and i.updated_at < ${BEFORE_BOOT}
-    returning i.receipt_unconfirmed as flagged`.execute(db);
-  const flagged = stamped.rows.filter((r) => r.flagged).length;
-  if (flagged > 0) {
+    returning i.receipt_unconfirmed as flagged, i.id, i.order_id`.execute(db);
+  for (const id of new Set(withdrawn.rows.map((r) => r.order_id))) await explainRepair(orgId, "purchases:order", id, "This receipt was not meant to add stock, so the old question about missing stock was withdrawn.", { receipt_unconfirmed: true }, { receipt_unconfirmed: false });
+  for (const id of new Set(stamped.rows.map((r) => r.order_id))) await explainRepair(orgId, "purchases:order", id, "An older arrived order had no receipt stamp. Its arrival is retained, and uncertain stock is asked about instead of added again.", { receipt_recorded: false }, { receipt_recorded: true });
+  const flagged = stamped.rows.filter((r) => r.flagged);
+  if (flagged.length > 0) {
     // Once: the lines are stamped now, so no later visit flags them again.
-    const message = unconfirmedSentence(flagged);
+    const sourceIds = flagged.flatMap((row) => [
+      row.id, row.order_id,
+    ]);
     for (const userId of await platform().notifications.orgMemberIds(orgId)) {
+      const hidden = await platform().recordAccess.hiddenFrom(orgId, userId, sourceIds);
+      const visible = flagged.filter((row) => !hidden.has(row.id) && !hidden.has(row.order_id));
+      if (!visible.length) continue;
+      const message = unconfirmedSentence(visible.length);
       await platform()
+        // dispatch-per-row-ok: one combined receipt question per member, rather than one message per receipt line.
         .notifications.dispatch({
           orgId,
           userId,
@@ -107,7 +117,7 @@ export async function healUnreceivedArrivalsIn(orgId: string, db: Kysely<Purchas
           message,
           module: "purchases",
           triggeredBy: "schedule",
-          subjects: [{ kind: "platform:workspace", id: orgId, question: "unconfirmed-receipts", line: message }],
+          subjects: [...new Set(visible.map((row) => row.order_id))].map((id) => ({ kind: "purchases:order", id, question: "unconfirmed-receipts", line: "Delivered stock needs checking." })),
           link_url: "/purchases?unconfirmed=1",
           card: { heading: "Check what was delivered", body: message },
         })

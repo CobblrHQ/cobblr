@@ -28,6 +28,7 @@ export function startBurnRateSweeper(): void {
   // The walk is the kernel's (platform().sweeps, #3036): this registers the
   // per-workspace visit and its cadence and owns no timer, so the pass shares
   // one walk and one connection budget with every other pass.
+  // SAYS-WHY: The newly due forecast is explained before its event; daily markers prevent repeating that same prediction, and no forecast changes stock.
   platform().sweeps.register(narrowSweep({
     name: BURN_RATE_PASS,
     everyMs: TICK_MS,
@@ -159,6 +160,7 @@ async function visitWorkspace(orgId: string, raw: unknown, now: Date): Promise<{
         // date. Avoids hourly shopping-list spam.
         if (withinLead && burnPrev.warned_for !== outDay) {
           burn.warned_for = outDay;
+          // event-loss-ok: The prediction is recomputed and its warned-for checkpoint is saved after dispatch; no producer commit suppresses this attempt.
           await platform().events.emit("inventory.stock.predicted-low", {
             orgId: org.id,
             partId: a.part_id,
@@ -166,6 +168,10 @@ async function visitWorkspace(orgId: string, raw: unknown, now: Date): Promise<{
             predictedOutAt: outIso,
             ratePerDay: burn.rate_per_day,
           });
+          await platform().activity.explain({ orgId: org.id, ref: { module: "inventory", entityType: "part", entityId: a.part_id },
+            said: "Usage predicted that this stock will run low.",
+            because: { rule: "The consumption model predicts running out within the lead-time window; this predicted day has not been announced before.",
+              about: ["qty", "min_qty"], subject: `predicted-low:${outDay}` } });
           warned++;
         }
         await db

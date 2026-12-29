@@ -25,13 +25,16 @@ export interface HistoryRow {
   kind?: string | null;
 }
 
-/** Each row's diff as `viewer` may read it, in `orgId`, in the rows' order. */
-export async function readableHistory(orgId: string, viewer: { userId: string; role: string }, rows: HistoryRow[]): Promise<unknown[]> {
+/** The fields `viewer` may not read on each row, in the rows' order. */
+export async function hiddenForRows(orgId: string, viewer: { userId: string; role: string }, rows: HistoryRow[]): Promise<ReadonlySet<string>[]> {
   const byKind = new Map<string, ReturnType<typeof historyVisibilityForKind>>();
   const kindOf = (r: HistoryRow) => r.kind || (r.module_name ? `${r.module_name}:${r.entity_type}` : r.entity_type);
-  for (const r of rows) {
-    const k = kindOf(r);
-    if (!byKind.has(k)) byKind.set(k, historyVisibilityForKind(orgId, k, viewer.userId, viewer.role));
-  }
-  return Promise.all(rows.map(async (r) => publicHistoryDiff(r.diff, (await byKind.get(kindOf(r))!)(r.diff))));
+  for (const r of rows) if (!byKind.has(kindOf(r))) byKind.set(kindOf(r), historyVisibilityForKind(orgId, kindOf(r), viewer.userId, viewer.role));
+  return Promise.all(rows.map(async (r) => (await byKind.get(kindOf(r))!)(r.diff)));
+}
+
+/** Each row's diff as `viewer` may read it, in `orgId`, in the rows' order. */
+export async function readableHistory(orgId: string, viewer: { userId: string; role: string }, rows: HistoryRow[]): Promise<unknown[]> {
+  const hidden = await hiddenForRows(orgId, viewer, rows);
+  return rows.map((r, n) => publicHistoryDiff(r.diff, hidden[n]!));
 }

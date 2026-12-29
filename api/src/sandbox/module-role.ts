@@ -19,7 +19,7 @@
 // Cross-tenant isolation is already enforced by separate per-org DBs +
 // credentials (db/tenant.ts); this is intra-tenant (module-vs-module).
 
-import { createHash } from "node:crypto";
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import type { Client as PgClient } from "pg";
 
 // env / meta / pg are imported LAZILY inside the DB-touching functions so
@@ -39,7 +39,7 @@ const keyOf = (orgId: string, moduleName: string) => `${orgId}::${moduleName}`;
  *  pair (orgId is globally unique) rather than risk a collision or the
  *  identifier-length limit with raw names. */
 export function moduleRoleName(orgId: string, moduleName: string): string {
-  const h = createHash("sha1").update(`${orgId}/${moduleName}`).digest("hex").slice(0, 24);
+  const h = identifierSha1(`${orgId}/${moduleName}`).slice(0, 24);
   return `cm_${h}`; // e.g. cm_3f2a1b...  (27 chars)
 }
 

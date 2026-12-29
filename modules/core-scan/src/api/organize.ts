@@ -16,7 +16,8 @@
 // explicitly accepted here, human-set locations are never re-planned, and
 // apply only ever writes where target_location_id is still null.
 
-import { createHash, randomUUID } from "node:crypto";
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
+import { randomUUID } from "node:crypto";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
@@ -350,9 +351,7 @@ organizeRouter.post(
     // calls: asking with a hint always reasons fresh.
     const fingerprint =
       body.scope === "pending"
-        ? createHash("sha1")
-            .update(plannable.map((p) => `${p.id}|${p.name}`).sort().join("\n"))
-            .digest("hex")
+        ? identifierSha1(plannable.map((p) => `${p.id}|${p.name}`).sort().join("\n"))
         : null;
     const candidates =
       body.scope === "pending"
@@ -799,6 +798,7 @@ organizeRouter.post(
         })
         .where("id", "=", body.plan_id)
         .execute();
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.organize.applied", {
         orgId: ctx.org.id,
         planId: body.plan_id,

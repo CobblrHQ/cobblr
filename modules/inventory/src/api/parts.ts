@@ -1,3 +1,4 @@
+import { deliverKeptEvents, keepEvent } from "@cobblr/platform-contract/event-outbox";
 import { LOAN_KEY, loanActionRefusal } from "@cobblr/platform-contract/loan";
 import { stockViews } from "./stock-shapes.js";
 import { recordName } from "@cobblr/platform-contract/record-name";
@@ -35,6 +36,7 @@ import { computeReconcile } from "../reconcile.js";
 import { type BatchRun, finishBatches, goneStockRefusal, isGone, arrivingLots, prepareBatches, withBatches, withBatchesIn } from "./action-handlers.js";
 import { isLowStock, isOutOfStock, onHandCount, openUnitsFor, openUnitsSummary } from "../on-hand.js";
 import { consumptionUnitOf } from "../consumption-unit.js";
+import { costOnOwned, ownerOf } from "../owner.js";
 import { attachHoldings, holdingsCtx, liftHoldingsToCards, releaseForDelete, spreadIdentity } from "./holdings.js";
 import { annotateInstalled } from "./installed.js";
 import { byName, nameAfter } from "@cobblr/platform-contract/name-order";
@@ -164,7 +166,6 @@ partsRouter.get(
     res.json(row);
   }),
 );
-
 
 /** The body of PATCH /:id/metadata — a partial custom-field bag to MERGE.
  *  Every key is a field name (same convention as the top-level hoisting on
@@ -375,6 +376,7 @@ const listSelect = (db: ReturnType<typeof tenantDb>) =>
       "p.warranty_details",
       "p.insured",
       "p.archived",
+      "p.owner_name",
       // Aggregated reserved quantity from active allocations.
       eb
         .selectFrom("inventory_allocations as a")
@@ -468,7 +470,7 @@ partsRouter.get("/dashboard", asyncHandler(async (req, res) => {
   const partCurrency = sql<string>`upper(coalesce(${sql.join(moneyCurrencyPaths("cost").map((path) => sql`nullif(metadata #>> ${path}::text[], '')`))}, ${currency}))`;
   const worth = await db.selectFrom("inventory_parts")
     .select([partCurrency.as("currency"), sql<string>`sum(cost * qty)::text`.as("sum")])
-    .where("instance", "=", instance).where("archived", "=", false).where("cost", "is not", null).where(sql<boolean>`qty > 0`)
+    .where("instance", "=", instance).where("archived", "=", false).where("cost", "is not", null).where("owner_name", "is", null).where(sql<boolean>`qty > 0`)
     // By position: the expression binds values, so a second copy of it would be other parameters and Postgres reads it as another expression.
     .groupBy(sql`1`).execute();
   const day = await platform().accounts.dayFor(sessionUser(req).id, { said: req.query.today });
@@ -523,7 +525,7 @@ partsRouter.get(
         query = query.offset(viewOffset);
       } else if (c && c.name !== undefined && c.id !== undefined) {
         const asset = assetNumberSearch(filter.search ?? "");
-        query = query.where(asset
+        query = query.where(asset?.leads
           ? sql<boolean>`p.asset_id is distinct from ${asset.n} and (exists (select 1 from inventory_parts previous where previous.id = ${String(c.id)} and previous.asset_id = ${asset.n}) or ${nameAfter("p.name", "p.id", String(c.name), String(c.id))})`
           : nameAfter("p.name", "p.id", String(c.name), String(c.id)));
       }
@@ -907,6 +909,7 @@ partsRouter.get(
     const keep = headers.map((h) => !hidden.has(h) && !hidden.has(COLUMN_FIELD[h] ?? h));
     const kept = <T,>(cells: T[]) => cells.filter((_, i) => keep[i]);
 
+    await platform().recordAccess.logExport(exportCtx.org.id, rows.map((r) => ({ kind: exportKind, id: r.id })), { how: "Spreadsheet" });
     const lines: string[] = [kept(headers).map(csvCell).join(",")];
     for (const r of labelled) {
       const cells = [
@@ -1073,6 +1076,7 @@ export async function mintUnit(
           qty: "1",
           unit: model.qtyUnit ?? "each",
           serial_number: serial,
+          ...(await ownerOf(trx, model.id)),
           metadata: {},
         })
         .returning(["id", "name", "qty", "serial_number", "created_at"])
@@ -1084,6 +1088,7 @@ export async function mintUnit(
         ref: { module: "inventory", entityType: "part", entityId: model.id },
         diff: { unit_id: made.id, serial },
       });
+      await keepEvent(trx, `inventory:${made.id}`, "inventory.part.created", { orgId, partId: made.id });
       return made;
     });
 
@@ -1096,8 +1101,8 @@ export async function mintUnit(
       relationshipKind: UNIT_OF,
       createdBy: userId,
     });
-    await platform().events.emit("inventory.part.created", { orgId: orgId, partId: unit.id });
 
+  await deliverKeptEvents(orgId, db, [`inventory:${unit.id}`]);
   return unit;
 }
 
@@ -1288,6 +1293,7 @@ partsRouter.post(
         .returning(["id", "name", "qty", "state", "metadata", "asset_id", "created_at"])
         .executeTakeFirstOrThrow();
       await logPartCreated(ctx.org.id, inserted.id, { name: inserted.name, qty: inserted.qty, instance: instanceOf(req) }, session.id, log);
+      await keepEvent(trx, `inventory:${inserted.id}`, "inventory.part.created", { orgId: ctx.org.id, partId: inserted.id });
       return inserted;
     });
 
@@ -1310,11 +1316,7 @@ partsRouter.post(
       }
     }
 
-    await platform().events.emit("inventory.part.created", {
-      orgId: ctx.org.id,
-      partId: inserted.id,
-    });
-
+    await deliverKeptEvents(ctx.org.id, db, [`inventory:${inserted.id}`]);
     await maybeLatchStock(req, ctx.org.id, {
       qty: parsed.data.qty,
       min_qty: parsed.data.min_qty,
@@ -1475,6 +1477,8 @@ partsRouter.patch(
           diff: { metadata: own },
           before,
         });
+        const beforeMeta = coerceMetadata((before as { metadata?: unknown }).metadata);
+        await keepEvent(trx, `inventory:${row.id}`, "inventory.part.updated", { orgId: ctx.org.id, partId: row.id, before: { ...before, ...beforeMeta }, after: { ...before, ...applyJsonbMerge(beforeMeta, own) } });
       }
       return row;
     });
@@ -1482,16 +1486,7 @@ partsRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "part not found" } });
       return;
     }
-    // Same event shape as PATCH /:id — a wire comparing {{event.before.x}} vs
-    // {{event.after.x}} must fire for a custom-field edit too. The after-bag is
-    // recomputed (the write is a SQL expression, not a value we hold).
-    const beforeMeta = coerceMetadata((before as { metadata?: unknown }).metadata);
-    await platform().events.emit("inventory.part.updated", {
-      orgId: ctx.org.id,
-      partId: updated.id,
-      before: { ...before, ...beforeMeta },
-      after: { ...before, ...applyJsonbMerge(beforeMeta, own) },
-    });
+    await deliverKeptEvents(ctx.org.id, db, [`inventory:${updated.id}`]);
 
     // The row after a save carries its served title too, so a page that
     // keeps the response does not fall back to the stored name until a
@@ -1563,6 +1558,10 @@ partsRouter.patch(
       delete (parsed.data as Record<string, unknown>).metadata;
     }
 
+    if (parsed.data.cost != null && before.owner_name) {
+      return void res.status(409).json({ error: { code: "not_ours", message: costOnOwned(before.owner_name) } });
+    }
+
     // A count typed into the record goes through the one stock path, with
     // the rest of the edit: read under the row lock, the lots set with it,
     // and its history line the real difference (it used to write the count
@@ -1625,6 +1624,12 @@ partsRouter.patch(
           diff: hoistedMerge ? { ...parsed.data, metadata: hoistedMerge } : parsed.data,
           before,
         });
+        const beforeMeta = coerceMetadata((before as { metadata?: unknown }).metadata);
+        const nativeChanges: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(patch)) if (k !== "metadata" && k !== "updated_at") nativeChanges[k] = v;
+        if (typedCount !== null) nativeChanges.qty = String(row.qty);
+        const afterMeta = hoistedMerge ? applyJsonbMerge(beforeMeta, hoistedMerge) : beforeMeta;
+        await keepEvent(trx, `inventory:${row.id}`, "inventory.part.updated", { orgId: ctx.org.id, partId: row.id, before: { ...before, ...beforeMeta }, after: { ...before, ...nativeChanges, ...afterMeta } });
       }
       return row;
     }).catch((err: unknown) => {
@@ -1642,27 +1647,7 @@ partsRouter.patch(
     // One thing, one identity: a rename (or a new photo, category...) on any
     // row of a card reaches the card and every place it is kept.
     await spreadIdentity(holdingsCtx(req), updated.id, patch);
-
-    // Flat before/after field bags (native columns + flattened metadata) so a
-    // transition-aware wire can compare {{event.before.x}} vs {{event.after.x}}
-    // and a server-side reactor (e.g. core-mobility) can recompute from the
-    // delta. `metadata` was preserved above, so `after` reflects the write.
-    const beforeMeta = coerceMetadata((before as { metadata?: unknown }).metadata);
-    const nativeChanges: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(patch)) {
-      if (k !== "metadata" && k !== "updated_at") nativeChanges[k] = v;
-    }
-    if (typedCount !== null) nativeChanges.qty = String(updated.qty);
-    const afterMeta = hoistedMerge ? applyJsonbMerge(beforeMeta, hoistedMerge) : beforeMeta;
-    // AWAIT: a transition wire (e.g. core-mobility's recompute-away) runs on
-    // this event and writes back to the same part; the client re-reads right
-    // after, so the wire must finish before we respond or the read races it.
-    await platform().events.emit("inventory.part.updated", {
-      orgId: ctx.org.id,
-      partId: updated.id,
-      before: { ...before, ...beforeMeta },
-      after: { ...before, ...nativeChanges, ...afterMeta },
-    });
+    await deliverKeptEvents(ctx.org.id, db, [`inventory:${updated.id}`]);
 
     // A stock-shaped EDIT is signal too — a user adding a real qty / reorder
     // point / measured unit to an existing catalog record must latch the
@@ -1717,6 +1702,7 @@ partsRouter.delete(
           ref: { module: "inventory", entityType: "part", entityId: row.id },
           diff: { name: row.name },
         });
+        await keepEvent(trx, `inventory:${row.id}`, "inventory.part.deleted", { orgId: ctx.org.id, partId: row.id });
       }
       return row;
     });
@@ -1728,11 +1714,7 @@ partsRouter.delete(
     // the closet's record), and a deleted holding leaves no link behind. Only
     // once the row is gone: a delete that fails keeps every link (#7905).
     await releaseForDelete(holdingsCtx(req), id);
-
-    await platform().events.emit("inventory.part.deleted", {
-      orgId: ctx.org.id,
-      partId: deleted.id,
-    });
+    await deliverKeptEvents(ctx.org.id, db, [`inventory:${deleted.id}`]);
 
     res.status(204).end();
   }),

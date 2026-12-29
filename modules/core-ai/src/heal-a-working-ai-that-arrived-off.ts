@@ -16,10 +16,10 @@
 
 import type { Kysely } from "kysely";
 import { isWorkingVerification, refusedByItsProvider, verificationFrom } from "@cobblr/platform-contract/connection-verification";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreAiDB } from "./db.js";
 
-export async function healAWorkingAiThatArrivedOff(db: Kysely<CoreAiDB>, since: Date): Promise<number> {
+export async function healAWorkingAiThatArrivedOff(db: Kysely<CoreAiDB>, since: Date, orgId?: string): Promise<number> {
   const rows = await db.selectFrom("core_ai_providers").select(["id", "enabled", "verification", "updated_at"]).execute();
   const on = rows.filter((r) => r.enabled);
   if (!on.length || !on.every((r) => refusedByItsProvider(verificationFrom(r.verification)))) return 0;
@@ -35,6 +35,7 @@ export async function healAWorkingAiThatArrivedOff(db: Kysely<CoreAiDB>, since: 
     .where("updated_at", "<", since)
     .returning("id")
     .execute();
+  for (const row of healed) await explainRepair(orgId, "core-ai:provider", row.id, "Every enabled provider was refused and exactly one verified provider was off, so that working provider was enabled.", { enabled: false }, { enabled: true });
   return healed.length;
 }
 
@@ -44,6 +45,6 @@ export function registerAWorkingAiThatArrivedOffHeal(): void {
     shim: "modules/core-ai/src/heal-a-working-ai-that-arrived-off.ts",
     module: "core-ai",
     since: "2026-12-24T03:00:00Z",
-    visit: ({ db, since }) => healAWorkingAiThatArrivedOff(db as Kysely<CoreAiDB>, since),
+    visit: ({ db, orgId, since }) => healAWorkingAiThatArrivedOff(db as Kysely<CoreAiDB>, since, orgId),
   });
 }

@@ -401,6 +401,7 @@ export function nudge(orgId: string): void {
 /** A record made or changed, by any door: matched again when its facts
  *  moved. */
 export function subscribeRecordSaves(): void {
+  // SAYS-WHY: Only builds unaccepted document suggestions with their own matching evidence; no record is filed or changed until acceptance through its writer.
   platform().events.on(ENTITY_SAVED_EVENT, "core-documents", async (payload: unknown) => {
     const e = payload as EntitySavedEvent;
     if (!matchable(e.kind)) return;
@@ -425,6 +426,7 @@ export function pushSetupOf(provider: string): LibraryPushSetup | null {
 /** The push only names an item. Read it back through the originating
  *  adapter's connections before trusting its facts. */
 export function subscribeDocumentAdded(): void {
+  // SAYS-WHY: Only builds unaccepted document suggestions with their own matching evidence; no record is filed or changed until acceptance through its writer.
   platform().events.on(DOCUMENT_ADDED_EVENT, "core-documents", async (payload: unknown) => {
     const p = payload as { orgId?: string; ref?: string; provider?: string };
     if (!p.orgId || !p.ref) return;
@@ -462,6 +464,7 @@ export function registerDocumentsInbound(): void {
         if (ref) matches.push({ provider, ref });
       }
       if (matches.length !== 1) return { status: 400, body: { error: "Expected an item reference from one connected library. Follow that library's webhook setup steps." } };
+      // event-loss-ok: This incoming library reference only brings forward matching suggestions; the library sweep can discover the saved document again.
       await ctx.emit(DOCUMENT_ADDED_EVENT, { orgId: ctx.orgId, ...matches[0]! });
       return { status: 202, body: { ok: true } };
     },
@@ -470,6 +473,7 @@ export function registerDocumentsInbound(): void {
 
 /** The kernel's walk. Registered once at boot. */
 export function registerMatchSweep(): void {
+  // SAYS-WHY: Only builds unaccepted document suggestions with their own matching evidence; no record is filed or changed until acceptance through its writer.
   platform().sweeps.register(narrowSweep({
     name: MATCH_PASS,
     everyMs: IDLE_MS,

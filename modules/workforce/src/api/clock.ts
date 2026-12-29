@@ -1,3 +1,5 @@
+import { optionalText } from "@cobblr/platform-contract/optional-fields";
+import { workerSession, workerSessionMatches } from "@cobblr/platform-contract/worker-session";
 // Clocking in and out, admin corrections, and the time operations took.
 import { platform } from "@cobblr/platform-contract";
 import { sql } from "kysely";
@@ -11,16 +13,23 @@ import {
 
 export const ClockInput = Credentials.extend({
   worker_id: blankAsAbsent(uuid.optional()),
+  worker_session: optionalText(2048),
   pay_code_id: blankAsAbsent(uuid.optional()),
   source: blankAsAbsent(z.enum(["station", "phone", "admin"]).optional()),
   note: blankAsAbsent(z.string().trim().max(500).optional()),
 });
 
-async function whoIsClocking(db: Db, input: z.output<typeof ClockInput>): Promise<{ worker: WorkerRow } | { refusal: Outcome<never> }> {
+async function whoIsClocking(db: Db, input: z.output<typeof ClockInput>, orgId: string, actor: Actor): Promise<{ worker: WorkerRow } | { refusal: Outcome<never> }> {
   if (!input.worker_id) return workerByCredentials(db, input);
   const worker = await db.selectFrom("workforce_workers").selectAll().where("id", "=", input.worker_id).executeTakeFirst();
   if (!worker) return { refusal: refuse("Worker not found.", 404) };
   if (!worker.active) return { refusal: refuse(`${worker.name} is not an active worker.`) };
+  const credential = input.badge || input.employee_no ? await workerByCredentials(db, input) : null;
+  const permitted = actor.admin || worker.user_id === actor.userId && !!actor.userId
+    || workerSessionMatches(input.worker_session, orgId, actor.userId, worker.id)
+    || credential && "worker" in credential && credential.worker.id === worker.id
+    || actor.userId && await platform().auth.userMayRun({ orgId, userId: actor.userId, actionId: "workforce:correct-clock" });
+  if (!permitted) return { refusal: refuse("Sign in as this worker, or scan their badge or give their number and PIN.", 403) };
   return { worker };
 }
 
@@ -28,14 +37,15 @@ export async function clockIn(db: Db, orgId: string, input: unknown, actor: Acto
   await syncWorkerNames(db, orgId);
   const r = read(ClockInput, input);
   if ("refusal" in r) return r.refusal;
-  const who = await whoIsClocking(db, r.value);
+  const who = await whoIsClocking(db, r.value, orgId, actor);
   if ("refusal" in who) return who.refusal;
   const w = who.worker;
   const asked = r.value.source === "admin" && !actor.admin ? undefined : r.value.source;
   const source = asked ?? (actor.userId && w.user_id === actor.userId ? "phone" : actor.admin && r.value.worker_id ? "admin" : "station");
+  const shift = w.shift_id ? await db.selectFrom("workforce_shifts").select("unpaid_break_minutes").where("id", "=", w.shift_id).executeTakeFirst() : null;
   // The partial unique index decides: two presses at once make one entry.
   const row = await db.insertInto("workforce_clock_entries")
-    .values({ worker_id: w.id, pay_code_id: r.value.pay_code_id ?? w.default_pay_code_id, source, note: r.value.note ?? null })
+    .values({ worker_id: w.id, unpaid_break_minutes: shift?.unpaid_break_minutes ?? 0, pay_code_id: r.value.pay_code_id ?? w.default_pay_code_id, source, note: r.value.note ?? null })
     .onConflict((oc) => oc.column("worker_id").where("clocked_out_at", "is", null).doNothing())
     .returning(["id", "clocked_in_at"]).executeTakeFirst();
   const zone = await workspaceZone(orgId);
@@ -55,7 +65,7 @@ async function stopFloorTimers(orgId: string, workerId: string, at: Date): Promi
     const r = (await platform().actions.invoke("builds:stop-worker-timers", {
       orgId, userId: null, scope: "workspace",
       event: { name: null, payload: {}, actor: { user_id: null, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "user-invoked" },
-      args: { worker_id: workerId, at: at.toISOString() },
+      args: { worker_id: workerId, worker_session: workerSession(orgId, null, workerId), at: at.toISOString() },
     })) as { ok?: boolean; error?: string; data?: { stopped?: Stopped[] } } | null;
     if (!r) return { stopped: [], unchecked: null };
     if (r.ok === false) return { stopped: [], unchecked: r.error ?? "the floor did not answer" };
@@ -65,11 +75,11 @@ async function stopFloorTimers(orgId: string, workerId: string, at: Date): Promi
   }
 }
 
-export async function clockOut(db: Db, orgId: string, input: unknown) {
+export async function clockOut(db: Db, orgId: string, input: unknown, actor: Actor = { userId: null, admin: false }) {
   await syncWorkerNames(db, orgId);
   const r = read(ClockInput, input);
   if ("refusal" in r) return r.refusal;
-  const who = await whoIsClocking(db, r.value);
+  const who = await whoIsClocking(db, r.value, orgId, actor);
   if ("refusal" in who) return who.refusal;
   const w = who.worker;
   const row = await db.updateTable("workforce_clock_entries").set({ clocked_out_at: sql<Date>`greatest(now(), clocked_in_at)` })

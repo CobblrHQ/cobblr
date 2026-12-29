@@ -34,6 +34,8 @@
   "digifab_arm_copies": "A copy of one of the owner's arm programs onto another of their arms, with its re-teach checklist: work in the owner's own cell on their own machines, not what they wrote about the program.",
   "digifab_cell_steps": "The steps one of the owner's cell jobs ran in their own workshop: live machine history, not what the owner wrote about a record.",
   "digifab_jobs": "Jobs sent to the owner's own machines through a connection: the owner's equipment and history.",
+  "digifab_job_notice_outbox": "Pending delivery for a job on this workspace's machines: local notification state. Copying it would replay the sending workspace's print notices in another workspace.",
+  "digifab_late_rule_posts": "Pending posts for this workspace's own automation channels: local delivery state that must never follow a shared record or send again from the receiving workspace.",
   "digifab_laser_sheet_claims": "Sheets a laser plan has claimed from the owner's stock: the owner's own use.",
   "digifab_make_steps": "Steps the owner's machines ran for one make: production history.",
   "digifab_pool_members": "Which of the owner's machines are in a pool: the owner's equipment.",
@@ -84,5 +86,11 @@
   "sales_returns": "What the owner took back and refunded on a sale: the owner's own accounting, never carried when the order is shared.",
   "sales_stock_draws": "Receipts for stock removed from this workspace: local recovery bookkeeping, never shared. Replaying them in another workspace would move its stock for the owner's sale.",
   "tracking_measurements": "Measurements are records of their own kind (tracking:measurement), which a share cannot hold yet (#5911).",
-  "workforce_skills": "A worker's certificates belong to a person on the owner's payroll, and the worker record itself is not shareable (pay and badges); nothing of it travels."
+  "builds_stops": "Why this workspace stopped one of its own jobs, and who may lift it: the owner's own decision about their own work, not a fact about the build (#10037).",
+  "machines_problems": "A machine's problem history (what broke, who reported it, what was done): the owner's own shop-floor record, never shared with a copy of the machine (#10037).",
+  "workforce_skills": "A worker's certificates belong to a person on the owner's payroll, and the worker record itself is not shareable (pay and badges); nothing of it travels.",
+  "customer_material_invoices": "Which pieces were billed on the owner's own invoices: money, never shared with a record.",
+  "customer_material_lines": "The counts of another customer's property in the owner's shop, tied to the owner's stock and jobs; the packing list is what is given out.",
+  "customer_material_moves": "Who counted what and when on the owner's floor: the owner's own history.",
+  "customer_material_returns": "Shipments the owner sent, with a packing list already given to the customer; the receipt's page prints it again."
 }

@@ -34,7 +34,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { isStoreCode } from "@cobblr/platform-contract/store-codes";
 import { personNameOf } from "@cobblr/platform-contract/display-identity";
 import type { CoreScanDB } from "./db.js";
@@ -121,11 +121,12 @@ export async function healStoreCodeNamesIn(orgId: string, db: Kysely<CoreScanDB>
   for (const r of found) {
     try {
       const revision = await recordRevision(db, r.id, "store-code");
-      await db
+      const repairWrite1 = await db
         .updateTable("core_scan_inbox_items")
         .set({ suggested_metadata: sql`coalesce(suggested_metadata, '{}'::jsonb) || ${JSON.stringify({ pre_rerun: { ...preRerunSnapshot(r, "store-code"), revision: revision.id } })}::jsonb` as never })
         .where("id", "=", r.id)
         .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A shop's product code is not a readable item name, so the saved evidence was checked again.", r, { suggested_metadata: sql`coalesce(suggested_metadata, '{}'::jsonb) || ${JSON.stringify({ pre_rerun: { ...preRerunSnapshot(r, "store-code"), revision: revision.id } })}::jsonb` as never }, repairWrite1);
       await rejudge(orgId, db, r.id, r.barcode_text!);
       await appendScanHistory(db, r.id, { action: "store-code", revision, note: r.suggested_name ? `was "${r.suggested_name}"` : null });
     } catch (err) {

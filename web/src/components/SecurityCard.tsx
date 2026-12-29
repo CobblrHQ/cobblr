@@ -2,13 +2,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../lib/api";
+import { useImpersonation } from "../lib/impersonation";
 import { thisPushEndpoint } from "../lib/push-device";
 
 const TIP = "security:sign-out-once";
 
 export function SecurityCard() {
   const qc = useQueryClient();
-  const card = useQuery({ queryKey: ["security-card"], queryFn: () => api.securityCard() });
+  const viewing = useImpersonation();
+  const card = useQuery({ queryKey: ["security-card"], enabled: !viewing, queryFn: () => api.securityCard() });
   const done = () => qc.setQueryData(["security-card"], { show: false });
   const dismiss = useMutation({ mutationFn: () => api.tipDismissed(TIP), onSuccess: done });
   const signOut = useMutation({
@@ -18,7 +20,7 @@ export function SecurityCard() {
     },
     onSuccess: done,
   });
-  if (!card.data?.show) return null;
+  if (viewing || !card.data?.show) return null;
   const busy = signOut.isPending || dismiss.isPending;
   return (
     <div className="card p-4 space-y-2" data-testid="security-card">

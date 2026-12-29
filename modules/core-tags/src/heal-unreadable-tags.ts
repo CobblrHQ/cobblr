@@ -41,7 +41,9 @@ export async function healUnreadableTags(db: Kysely<CoreTagsDB>, orgId: string, 
 }
 
 export function registerUnreadableTagsHeal(): void {
+  // SAYS-WHY: tag-writes.ts updateTag owns the existing change line; activity.ts adds the readable-name repair rule.
   registerHealPass({
+    why: "A blank or multiline tag needs a readable, unique name.",
     name: "core-tags.unreadable-tags",
     since: "2026-11-06T18:00:00Z",
     shim: "modules/core-tags/src/heal-unreadable-tags.ts",

@@ -98,23 +98,27 @@ function JobRow({ job }: { job: Job }) {
 interface Step { key: number; name: string; work_centre: string; setup: number; each: number; skill: string }
 const blank = (key: number): Step => ({ key, name: "", work_centre: "", setup: 0, each: 0, skill: "" });
 
+export const emptyJobForm = () => ({ build: "", qty: 1, part: "", customer: "", customer_po: "", due_date: "", spec: "", notes: "", steps: [blank(0)] });
+
 function NewJob({ api, slug, onClose }: { api: BuildsApi; slug: string; onClose: () => void }) {
   const go = useNavigate();
   const qc = useQueryClient();
   const builds = useQuery({ queryKey: ["builds", slug], queryFn: () => api.listBuilds() });
   const floor = useQuery({ queryKey: ["builds-floor", slug, "centres"], queryFn: () => api.floorQueue({ waiting: true }) });
-  const [build, setBuild] = useState("");
-  const [f, setF] = useState({ part: "", customer: "", customer_po: "", due_date: "", spec: "", notes: "" });
-  const [qty, setQty] = useState(1);
-  const [steps, setSteps] = useState<Step[]>([blank(0)]);
+  const [form, setForm] = useState(emptyJobForm);
+  const { build, qty, steps, ...f } = form;
+  const setBuild = (build: string) => setForm((v) => ({ ...v, build }));
+  const setQty = (qty: number) => setForm((v) => ({ ...v, qty }));
+  const setSteps = (steps: Step[]) => setForm((v) => ({ ...v, steps }));
+  const setF = (fields: typeof f) => setForm((v) => ({ ...v, ...fields }));
   const recipe = useQuery({ queryKey: ["builds-detail", build, 1], queryFn: () => api.getBuild(build), enabled: !!build });
   const routed = (recipe.data?.operations.length ?? 0) > 0;
   const own = !build || (!!recipe.data && !routed);
   const named = steps.filter((s) => s.name.trim());
   const kept = useCreateDraft({
     form: "builds:new-job", slug, token: api.token(),
-    values: { build, qty, ...f }, empty: { build: "", qty: 1, part: "", customer: "", customer_po: "", due_date: "", spec: "", notes: "" },
-    restore: (v) => { setBuild(String(v.build ?? "")); setQty(Number(v.qty ?? 1) || 1); setF({ part: String(v.part ?? ""), customer: String(v.customer ?? ""), customer_po: String(v.customer_po ?? ""), due_date: String(v.due_date ?? ""), spec: String(v.spec ?? ""), notes: String(v.notes ?? "") }); },
+    values: { form: JSON.stringify(form) }, empty: { form: JSON.stringify(emptyJobForm()) },
+    restore: (v) => { if (typeof v.form !== "string") { setForm({ ...emptyJobForm(), ...v }); return; } try { setForm({ ...emptyJobForm(), ...JSON.parse(v.form) }); } catch { setForm(emptyJobForm()); } },
   });
   const save = useFloorWrite(
     () => api.createJob({

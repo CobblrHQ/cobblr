@@ -13,6 +13,7 @@ const CHAT = "modules/core-ai/src/api/chat.ts";
 const HOSTED = "api/src/platform/hosted-mcp.ts";
 const STDIO = "packages/mcp-server/src/tools.ts";
 const CODE_MODE = "packages/code-mode/src/tool-words.ts";
+const CODE_MODE_RUNS = "packages/code-mode/src/tools.ts";
 
 const AUTHORING = "building a bundle by hand in a coding session on the person's own machine; in the app the Build screen and Cobb's build card do this job, and the hosted endpoint is for using a workspace, not writing for it";
 const DRIVING = "moves a window the person has open, from an assistant on their own machine; Cobb is already in that window and has take_user_to, and a remote assistant is not beside the screen";
@@ -20,6 +21,7 @@ const DRIVING = "moves a window the person has open, from an assistant on their 
 /** Every tool not offered at all three doors: where it is, and why only there. */
 export const ONE_DOOR_TOOLS: Record<string, { doors: readonly Door[]; why: string }> = {
   list_workspaces: { doors: ["hosted", "stdio"], why: "a token can reach several workspaces and has to pick one; Cobb is opened inside one" },
+  apply_plan: { doors: ["hosted", "stdio"], why: "an outside assistant agrees to its script's plan with this, held to its token; in the chat the plan is a card, and only the person answers it" },
   list_templates: { doors: ["stdio"], why: AUTHORING },
   match_template: { doors: ["stdio"], why: AUTHORING },
   get_template: { doors: ["stdio"], why: AUTHORING },
@@ -64,6 +66,15 @@ export function codeModeNames(read: ReadFile = readFromTree): string[] {
   return names;
 }
 
+/** Code mode's tools the chat has: all but the ones marked `changes: true`,
+ *  as CHAT_CODE_TOOLS filters them. */
+function chatCodeModeNames(read: ReadFile): string[] {
+  const src = read(CODE_MODE);
+  if (!/^export const CHAT_CODE_TOOLS\b[^=]*= CODE_MODE_TOOLS\.filter\(\(t\) => !t\.changes\);$/m.test(read(CODE_MODE_RUNS))) throw new Error(`${CODE_MODE_RUNS}: CHAT_CODE_TOOLS is built another way; tell scripts/lib/door-tools.ts how`);
+  const each = block(src, /^export const CODE_MODE_TOOL_WORDS\b/m, CODE_MODE).split(/(?=\bname:\s*["'`]cobblr_)/);
+  return each.filter((t) => !/\bchanges: true\b/.test(t)).flatMap(byHand);
+}
+
 export function toolsAt(door: Door, read: ReadFile = readFromTree): Set<string> {
   const registry = WORKSPACE_TOOLS.map((t) => t.name);
   const code = codeModeNames(read);
@@ -76,8 +87,8 @@ export function toolsAt(door: Door, read: ReadFile = readFromTree): Set<string> 
   }
   if (door === "chat") {
     const list = block(read(CHAT), /^export function toolDefsFor\b/m, CHAT);
-    const from = /\bchatToolList\(/.test(list) ? chatToolList({ read_tools: true, write_mode: "ask" }, { services: true, "scan-stations": true, modules: null }).map((t) => t.name) : [];
-    return new Set([...from, ...(/\bCODE_MODE_TOOLS\b/.test(list) ? code : []), ...byHand(list)].filter((n) => !dropped(list).includes(n)));
+    const from = /\bchatToolList\(/.test(list) ? chatToolList({ read_tools: true, write_mode: "ask" }, { services: true, "scan-stations": true, scripts: true, modules: null }).map((t) => t.name) : [];
+    return new Set([...from, ...(/\bCHAT_CODE_TOOLS\b/.test(list) ? chatCodeModeNames(read) : []), ...byHand(list)].filter((n) => !dropped(list).includes(n)));
   }
   const src = read(STDIO);
   const own = [...src.matchAll(/\bregisterTool\(\s*["'`](cobblr_[a-z0-9_]+)["'`]/g)].map((m) => bare(m[1]!));

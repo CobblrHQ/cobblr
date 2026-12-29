@@ -92,6 +92,7 @@ export function registerLocationsHandlers(): void {
       .set({ metadata: platform().db.mergeJsonb("metadata", { floorplan: fp }) as never, updated_at: new Date() } as never)
       .where("id", "=", row.id)
       .execute();
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     void platform().events.emit("core-locations.location.updated", { orgId: ctx.orgId, locationId: row.id });
     return {
       ok: true,

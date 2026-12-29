@@ -547,6 +547,7 @@ function PlainRow({
       </span>
       <div className={showPreview || showUnit ? "flex items-center gap-2" : ""}>
         <NumberInput
+          unit={def.unit}
           type={def.type === "number" ? "number" : def.type === "date" ? "date" : "text"}
           value={draft}
           placeholder={usingFallback ? fallbackStr : undefined}

@@ -39,12 +39,14 @@ export async function confirmReceiptAndItsOrder(
 /** The order arrived by its own button or page: the receipts made it are done. */
 export async function confirmReceiptsOfOrder(orgId: string, orderId: string): Promise<void> {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<CoreScanDB>;
-  await db
+  const confirmed = await db
     .updateTable("core_scan_batches")
     .set({ shipment_confirmed_at: new Date() })
     .where("purchases_order_id", "=", orderId)
     .where("shipment_confirmed_at", "is", null)
-    .execute();
+    .returning("id").execute();
+  for (const row of confirmed) await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "batch", entityId: row.id },
+    said: "This receipt's delivery was confirmed.", because: { rule: "The linked purchase order was marked arrived, so its receipts share the same answer.", subject: "order-arrived" } });
 }
 
 export function startReceiptAnswerSync(): void {

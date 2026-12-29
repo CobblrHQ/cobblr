@@ -1,6 +1,9 @@
 // Kysely tenant-DB types for core-import: the import runs and their steps.
 
-import type { Generated, Kysely } from "kysely";
+import type { ColumnType, Generated, Kysely } from "kysely";
+import type { CutoverEntity } from "@cobblr/platform-contract/cutover";
+import type { SavedMapping, CutoverWork } from "./services/cutover-read.js";
+import type { CutoverReport, Loaded } from "./services/cutover-run.js";
 
 export interface ImportRunsTable {
   id: Generated<string>;
@@ -37,7 +40,47 @@ export interface ImportRunStepsTable {
   undone_at: Date | null;
 }
 
+export interface SourcesTable {
+  name: string;
+  mapping: ColumnType<SavedMapping, string, string>;
+  updated_at: Generated<Date>;
+}
+
+export interface ExternalIdsTable {
+  source: string;
+  entity: CutoverEntity;
+  external_id: string;
+  record_id: string;
+  loaded: ColumnType<Loaded | null, string | null, string | null>;
+  loaded_hash: string | null;
+  run_id: string | null;
+  outcome: "created" | "updated" | "unchanged" | "refused" | null;
+  problem: string | null;
+  updated_at: Generated<Date>;
+}
+
+export interface CutoverRunsTable {
+  id: Generated<string>;
+  created_at: Generated<Date>;
+  created_by: string | null;
+  source: string;
+  mode: "practice" | "real";
+  target_org: string | null;
+  target_slug: string | null;
+  status: Generated<"queued" | "running" | "done" | "failed">;
+  filenames: ColumnType<string[], string, string>;
+  fingerprint: string | null;
+  work: ColumnType<CutoverWork | null, string | null, string | null>;
+  report: ColumnType<CutoverReport | null, string | null, string | null>;
+  error: string | null;
+  finished_at: Date | null;
+  discarded_at: Date | null;
+}
+
 export interface CoreImportDB {
+  core_import_sources: SourcesTable;
+  core_import_external_ids: ExternalIdsTable;
+  core_import_cutover_runs: CutoverRunsTable;
   core_import_runs: ImportRunsTable;
   core_import_run_steps: ImportRunStepsTable;
 }

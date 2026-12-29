@@ -131,6 +131,7 @@ templatesRouter.post(
       })
       .returningAll()
       .executeTakeFirstOrThrow();
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.created", {
       orgId: ctx.org.id,
       templateId: row.id,
@@ -175,6 +176,7 @@ templatesRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "template not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.updated", {
       orgId: ctx.org.id,
       templateId: row.id,
@@ -204,6 +206,7 @@ templatesRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "template not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.deleted", {
       orgId: ctx.org.id,
       templateId: id,
@@ -352,6 +355,7 @@ templatesRouter.post(
       }
     }
 
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-templates.template.instantiated", {
       orgId: ctx.org.id,
       templateId: tmpl.id,

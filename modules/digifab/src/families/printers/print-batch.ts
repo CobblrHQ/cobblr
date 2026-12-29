@@ -1,3 +1,5 @@
+import { filamentSourceView } from "../../job-filament-sources.js";
+import { extractPlateMetadata } from "../../library/extract-metadata.js";
 import { createHash } from "node:crypto";
 import { personMarksBedClear } from "../../bed-person.js";
 import type { Kysely, Selectable } from "kysely";
@@ -28,7 +30,7 @@ type Result = { ok: true; status: string } | { ok: false; code: string; error: s
 const refused = (code: string, error: string): Result => ({ ok: false, code, error });
 const hash = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const contentHash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
-const JOB_FACTS = ["connection_id", "target_device", "target_pool", "file_id", "file_ref", "linked_machine_id", "material_part_id", "material_grams", "material_type", "material_grams_by_tool"] as const;
+const JOB_FACTS = ["filament_sources", "filament_sources_acknowledged", "connection_id", "target_device", "target_pool", "file_id", "file_ref", "linked_machine_id", "material_part_id", "material_grams", "material_type", "material_grams_by_tool"] as const;
 
 async function factsFor(db: Kysely<DigifabDB>, orgId: string, job: Job, card: Record<string, unknown>, quantity: number): Promise<Record<string, unknown>> {
   const file = job.file_id ? await platform().files.read(orgId, job.file_id, "original") : null;
@@ -49,8 +51,9 @@ async function factsFor(db: Kysely<DigifabDB>, orgId: string, job: Job, card: Re
     spools.push({ kind: spool.kind, id: spool.id, slot: spool.slot, name: snapshot.name ?? null, material });
   }
   spools.sort((a,b) => String(a.slot).localeCompare(String(b.slot)) || String(a.id).localeCompare(String(b.id)));
+  const sources = filamentSourceView(extractPlateMetadata(file.filename, Buffer.from(file.bytes.buffer, file.bytes.byteOffset, file.bytes.byteLength)), job.filament_sources, []).sources;
   return {
-    quantity, job: Object.fromEntries(JOB_FACTS.map(key => [key, job[key] ?? null])),
+    quantity, job: Object.fromEntries(JOB_FACTS.map(key => [key, key === "filament_sources" ? sources : key === "filament_sources_acknowledged" ? job.filament_sources_acknowledged === true : job[key] ?? null])),
     card: Object.fromEntries(["printer", "spool", "slot", "grams", "time_s", "preview_file_id", "spool_id", "machine_id"].map(key => [key, card[key] ?? null])),
     file_name: file.filename, file_hash: contentHash(file.bytes), preview_hash: preview ? contentHash(preview.bytes) : null,
     connection: connection ? { type: connection.type, base_url: connection.base_url, credentials_hash: hash(connection.credentials_enc ?? null) } : null,
@@ -169,7 +172,6 @@ async function startLocked(db: Kysely<DigifabDB>, orgId: string, userId: string,
     const priorJob = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", previous.job_id).executeTakeFirstOrThrow();
     if (!priorJob.outcome_at) {
       await recordJobOutcome(db, orgId, priorJob.id, "good", "bed-clear");
-      await platform().events.emit("digifab.print.confirmed", { orgId, jobId: priorJob.id, linkedTaskId: priorJob.linked_task_id, linkedMachineId: priorJob.linked_machine_id });
     }
     // The person pressing "start next" is the person saying the bed is clear (bed-person.ts); the start gate then decides inside the send.
     await personMarksBedClear(db, { connectionId: job.connection_id!, deviceId: job.target_device! }, { userId });
@@ -213,6 +215,7 @@ export async function settleBatchForJob(db: Kysely<DigifabDB>, orgId: string, jo
       return;
     }
     const next = await tx.insertInto("digifab_jobs").values({
+      filament_sources: JSON.stringify(job.filament_sources ?? []),
       make_id: job.make_id, make_ordinal: job.make_ordinal! + 1,
       connection_id: job.connection_id, target_device: job.target_device, target_pool: null,
       file_id: job.file_id, file_ref: job.file_ref, linked_machine_id: job.linked_machine_id,

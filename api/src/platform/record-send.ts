@@ -1,3 +1,4 @@
+import { heldInsideWords } from "./record-access.js";
 import { heldInside } from "@cobblr/platform-contract/held-inside";
 import { handedRecord } from "./handed-record.js";
 import { randomUUID } from "node:crypto";
@@ -186,6 +187,8 @@ async function prepare(orgId: string, userId: string, p: SendRequest) {
   const target = await membership(p.target_org, userId);
   await unrestrictedToken();
   if (p.mode === "move" && !roleSatisfies(source.role, ["member"])) throw new SendError("You cannot move records from this read-only workspace.");
+  const held = await heldInsideWords(orgId, p.ids);
+  if (held) throw new SendError(held);
   if (target.id === source.id) throw new SendError("Choose a different workspace.");
   if (!roleSatisfies(target.role, ["member"])) throw new SendError("You can only send into a workspace where you can create records.");
   const canSecrets = admin(source.role) && admin(target.role);
@@ -530,6 +533,7 @@ const recoveryDue = (now: number) => sql<boolean>`(transfer->'recovery_held'->>'
 const unfinishedSend = sql<boolean>`(transfer->>'state' <> 'undone' and (transfer->>'state' <> 'complete' or transfer->>'batch_complete' is distinct from 'true'))`;
 
 export function registerOwnSendRecovery(): void {
+  // SAYS-WHY: undoSendUnlocked restores source records through their writers; a refused recovery keeps its reason in recovery_held and is retried after a day.
   platform().sweeps.register({
     name: "platform.own-workspace-send-recovery", everyMs: 60_000,
     async candidates() {

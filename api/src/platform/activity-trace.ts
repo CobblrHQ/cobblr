@@ -27,7 +27,7 @@ import { sql, type Generated, type Kysely, type Selectable } from "kysely";
 import { isPlatformSet, platform } from "@cobblr/platform-contract";
 import type { AuthMethod, MetaDB } from "../db/schema.js";
 import { omitSecretValues, secretHistoryDiff } from "@cobblr/platform-contract/secret-field";
-import { currentActor, currentVia } from "../lib/request-context.js";
+import { currentActor, currentVia, currentBecause, currentChainId } from "../lib/request-context.js";
 import { historyBag, historyDiff } from "./record-history.js";
 
 export const TRACE_PASS = "core-activity-log.traces";
@@ -50,6 +50,9 @@ export interface ActivityLine {
   via_kind: string | null;
   via_label: string | null;
   trace_id: string | null;
+  /** What followed one start, and why this happened (#10067). */
+  chain_id?: string;
+  because?: unknown;
   /** Null: the database's clock, now. A kept line carries the time it was
    *  made, so it lands where it happened. */
   occurred_at: string | null;
@@ -59,7 +62,7 @@ interface TraceDB {
   core_activity_log_pending: { id: string; line: unknown; created_at: Generated<Date>; attempts: Generated<number>; last_error: string | null };
   core_activity_log_intents: { id: string; kind: string; entity_id: string; before: unknown; who: unknown; force_log: Generated<boolean>; created_at: Generated<Date> };
 }
-interface Who { user_id: string | null; auth_method: string; api_token_id: string | null; via_kind: string | null; via_label: string | null }
+interface Who { chain_id?: string; because?: import("@cobblr/platform-contract/story").Because; user_id: string | null; auth_method: string; api_token_id: string | null; via_kind: string | null; via_label: string | null }
 
 /** The workspace's database; null on a platform with no workspaces (a unit
  *  test's), where there is nowhere to keep anything. */
@@ -141,6 +144,8 @@ export async function insertLine(line: ActivityLine, db?: Kysely<MetaDB>): Promi
     via_kind: line.via_kind,
     via_label: line.via_label,
     ...(line.trace_id ? { trace_id: line.trace_id } : {}),
+    ...(line.chain_id ? { chain_id: line.chain_id } : {}),
+    ...(line.because ? { because: line.because as object } : {}),
     ...(line.occurred_at ? { occurred_at: new Date(line.occurred_at) } : {}),
   });
   await (line.trace_id ? into.onConflict((oc) => oc.column("trace_id").where("trace_id", "is not", null).doNothing()) : into).execute();
@@ -170,7 +175,7 @@ export async function keepLine(line: ActivityLine, refused: unknown): Promise<bo
 export async function beginIntent(orgId: string, kind: string, entityId: string, before: Record<string, unknown>, forceLog: boolean): Promise<string | null> {
   const actor = currentActor();
   const via = currentVia();
-  const who: Who = { user_id: actor?.userId ?? null, auth_method: actor ? actor.authMethod : "system", api_token_id: actor?.apiTokenId ?? null, via_kind: via?.kind ?? null, via_label: via?.label ?? null };
+  const who: Who = { ...(currentChainId() ? { chain_id: currentChainId()! } : {}), ...(currentBecause() ? { because: currentBecause()! } : {}), user_id: actor?.userId ?? null, auth_method: actor ? actor.authMethod : "system", api_token_id: actor?.apiTokenId ?? null, via_kind: via?.kind ?? null, via_label: via?.label ?? null };
   const id = randomUUID();
   const db = await tdb(orgId);
   if (!db) return null;
@@ -242,6 +247,8 @@ async function recoverIntent(orgId: string, i: Selectable<TraceDB["core_activity
     via_label: who.via_label,
     trace_id: i.id,
     occurred_at: new Date(i.created_at).toISOString(),
+    ...(who.chain_id ? { chain_id: who.chain_id } : {}),
+    ...(who.because ? { because: secretHistoryDiff({ ...who.because, saw: { before, after: diff } }) } : {}),
   });
   return true;
 }
@@ -274,6 +281,7 @@ export async function sendTraces(orgId: string, db: Kysely<TraceDB>, now: Date):
 }
 
 export function registerTraceSweep(): void {
+  // SAYS-WHY: Replays the already saved History line, with its because and chain; never invents a second decision.
   platform().sweeps.register({
     name: TRACE_PASS,
     everyMs: 60_000,

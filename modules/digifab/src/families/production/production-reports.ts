@@ -1,3 +1,4 @@
+import { platform } from "@cobblr/platform-contract";
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import type { Selectable } from "kysely";
 import { judgeTargetRun, type TargetCheckResult } from "@cobblr/platform-contract/production-steps";
@@ -47,6 +48,7 @@ export function productionStatistics(runs: Selectable<TestRun>[]) {
   operator_failure_rates: [...groups.operators].map(([id, n]) => ({ id, ...n, rate: n.failed / n.tested })), jig_failure_rates: [...groups.jigs].map(([id, n]) => ({ id, ...n, rate: n.failed / n.tested })) };
 }
 export async function productionCertificate(runs: Selectable<TestRun>[], serials: Record<string, string>) {
+ await platform().recordAccess.assertPaperReadable({ runs, serials });
  const pdf = await PDFDocument.create(), font = await pdf.embedFont(StandardFonts.Helvetica), bold = await pdf.embedFont(StandardFonts.HelveticaBold);
  const clean = (s: string) => s.replace(/[^\x20-\x7e\xa0-\xff]/g, "?");
  for (const run of runs) {

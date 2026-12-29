@@ -1,5 +1,5 @@
 import { isStoredSecret, type StoredSecretField } from "@cobblr/platform-contract/secret-field";
-import { decryptCreds, encryptCreds, tenantCredsKeyId } from "../db/crypto.js";
+import { decryptCreds, encryptCreds, keyRing, tenantCredsKeyId } from "../db/crypto.js";
 
 function mapSecrets<T>(row: T, transform: (secret: StoredSecretField, path: string) => StoredSecretField | null): T {
   function visit(value: unknown, path: string): unknown {
@@ -26,7 +26,7 @@ export function rebindBackupSecrets<T>(orgId: string, row: T, unopened?: string[
       unopened.push(path);
       return null;
     };
-    if (secret.key_id && secret.key_id !== tenantCredsKeyId) return giveUp("This backup's encryption key is not available.");
+    if (secret.key_id && !keyRing.holds(secret.key_id)) return giveUp(`This backup's encryption key is not available: it was sealed with the key "${secret.key_id}". Add it to TENANT_CREDS_PREVIOUS_KEYS.`);
     let payload: { orgId: string; field: string; value: string };
     try {
       payload = JSON.parse(decryptCreds(secret.ciphertext));

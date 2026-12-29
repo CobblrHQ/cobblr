@@ -39,6 +39,7 @@ export function registerPurchasesCalendarSource(): void {
         const label = r.vendor || "Order";
         const num = r.order_number ? ` #${r.order_number}` : "";
         return {
+        publication: { kind: "purchases:order", field: "expected_arrival" },
           id: `order:${r.id}`,
           title: `${label}${num} arrives`,
           date: localDayOf(r.expected_arrival) ?? String(r.expected_arrival).slice(0, 10),

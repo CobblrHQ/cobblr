@@ -7,6 +7,8 @@
 // automatically at the end of the async chain by ALS scoping.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { randomUUID } from "node:crypto";
+import type { Because } from "@cobblr/platform-contract/story";
 import type { AuthMethod } from "../db/schema.js";
 import type { ActivityViaKind } from "@cobblr/platform-contract";
 
@@ -15,6 +17,7 @@ export interface RequestActor {
   authMethod: AuthMethod;
   /** Set when authMethod === "api_token". */
   apiTokenId: string | null;
+  onBehalf?: boolean;
   /** How a titled work's title reads for this person (their `title_pref`),
    *  so a served entity's title is composed once, in the kernel, for whoever
    *  is asking (served-title.ts, #3061). Absent for a token or an actor
@@ -97,6 +100,45 @@ export function currentVia(): Via | null {
   return viaStorage.getStore() ?? null;
 }
 
+const reasonStorage = new AsyncLocalStorage<{ reason: Because; orgId?: string }>();
+
+/** Carries a rule to the existing history write, without adding a second line. */
+export function runBecause<T>(reason: Because, fn: () => T, orgId?: string): T {
+  return reasonStorage.run({ reason, orgId: orgId ?? reasonStorage.getStore()?.orgId }, fn);
+}
+
+export function currentBecause(): Because | null {
+  return reasonStorage.getStore()?.reason ?? null;
+}
+
+export function currentAutomaticOrg(): string | null {
+  return reasonStorage.getStore()?.orgId ?? null;
+}
+
+// WHAT FOLLOWED ONE START (#10067). Whatever a person, a printer's reading or
+// a schedule set off shares one id, on its history lines and its messages, so
+// one line opens to the whole chain.
+const chainStorage = new AsyncLocalStorage<string>();
+
+/** Run fn as one chain; a stored chain id resumes work after a restart. */
+export function runChain<T>(fn: () => T, chainId?: string): T {
+  return chainId ? chainStorage.run(chainId, fn) : chainStorage.getStore() ? fn() : chainStorage.run(currentChainId() ?? randomUUID(), fn);
+}
+
+/** The chain something started on purpose with runChain, or null. */
+export function startedChainId(): string | null {
+  return chainStorage.getStore() ?? null;
+}
+
+/** The current chain: a started one, else one per request that writes. */
+export function currentChainId(): string | null {
+  const started = chainStorage.getStore();
+  if (started) return started;
+  const scope = scopeStorage.getStore();
+  if (!scope || !scope.method || scope.method === "GET") return null;
+  return (scope.chainId ??= randomUUID());
+}
+
 // ONE REQUEST, ITS OWN META QUERIES (#4876). A lookup made per record on a
 // list or batch path took the whole meta pool: resolveKind's registry read and
 // getFieldReadScopes' per-workspace overrides ran once per row, 333 callers
@@ -109,6 +151,8 @@ export function currentVia(): Via | null {
 //            assert a bound ("listing 300 records uses a bounded number of
 //            meta checkouts") and a regression fails there by name.
 export interface RequestScope {
+  workspaceId?: string;
+  unreadableFields?: ReadonlySet<string>;
   memo: Map<string, Promise<unknown>>;
   meta: Map<string, number>;
   /** The workspace statements this request ran, counted like `meta`: the
@@ -127,9 +171,14 @@ export interface RequestScope {
   /** Set once the response is sent: work still running in this scope is
    *  background now (the compute ledger counts it so, #7716). */
   answered?: boolean;
+  /** The chain id of a writing request, made on first use. */
+  chainId?: string;
   /** The request's method: a read made of other reads shares its memo with
    *  them (selfFetch), a write never does. */
   method?: string;
+  /** Record ids the request names, where a workspace keeps some from outside
+   *  models (platform/record-access.ts). */
+  named?: Set<string>;
 }
 const scopeStorage = new AsyncLocalStorage<RequestScope>();
 
@@ -279,4 +328,19 @@ export function watchingWrites<T>(watch: WriteWatch, fn: () => T): T {
 export function noteCommittedWrite(): void {
   const watch = writeWatchStorage.getStore();
   if (watch) watch.wrote = true;
+}
+
+const workspaceStorage = new AsyncLocalStorage<{ orgId: string; fieldReads: Map<string, Promise<ReadonlySet<string>>> }>();
+export function runForWorkspace<T>(orgId: string, fn: () => T): T {
+  return workspaceStorage.getStore()?.orgId === orgId ? fn() : workspaceStorage.run({ orgId, fieldReads: new Map() }, fn);
+}
+export function currentWorkspace(): string | undefined { return workspaceStorage.getStore()?.orgId ?? currentRequestScope()?.workspaceId; }
+export function workspaceFieldRead(key: string, load: () => Promise<ReadonlySet<string>>): Promise<ReadonlySet<string>> {
+  const cache = workspaceStorage.getStore()?.fieldReads;
+  if (!cache) return load();
+  const found = cache.get(key);
+  if (found) return found;
+  const reading = load();
+  cache.set(key, reading);
+  return reading;
 }

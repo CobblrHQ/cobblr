@@ -250,6 +250,7 @@ basicsRouter.post(
         })
         .returningAll()
         .executeTakeFirstOrThrow();
+      // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
       void platform().events.emit("core-ai.basic.created", { orgId: ctx.org.id, rowId: row.id });
       res.status(201).json(row);
     } catch (e) {
@@ -298,6 +299,7 @@ basicsRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "No such rule" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-ai.basic.updated", { orgId: tenantContext(req).org.id, rowId: id });
     res.json(row);
   }),
@@ -320,6 +322,7 @@ basicsRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "No such rule" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-ai.basic.deleted", { orgId: tenantContext(req).org.id, rowId: id });
     res.status(204).end();
   }),

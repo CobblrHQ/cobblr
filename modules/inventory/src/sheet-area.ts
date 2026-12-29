@@ -1,5 +1,5 @@
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import polygonClipping from "polygon-clipping";
-import { createHash } from "node:crypto";
 import { UNIT, freeRegions, regionSlabs, regionsArea, regionsOfRectangles, type Region } from "./sheet-geometry.js";
 import type { Point, Rect, SheetSpec } from "./sheet-spec.js";
 export { sheetSpec, type Point, type Rect, type SheetSpec } from "./sheet-spec.js";
@@ -166,7 +166,7 @@ function rectanglesInside(s: SheetSpec, slabs: Rect[]): Rect[] {
 const leftovers = new Map<string, ReturnType<typeof usableArea>>();
 const LEFTOVERS_KEPT = 512;
 function usableAreaOnce(s: SheetSpec, used: Rect[], polygons: Point[][], margins: number[]): ReturnType<typeof usableArea> {
-  const key = createHash("sha1").update(JSON.stringify([s, used, polygons, margins])).digest("base64");
+  const key = identifierSha1(JSON.stringify([s, used, polygons, margins]), "base64");
   const kept = leftovers.get(key);
   if (kept) { leftovers.delete(key); leftovers.set(key, kept); return kept; }
   const fresh = usableArea(s, used, polygons, margins);

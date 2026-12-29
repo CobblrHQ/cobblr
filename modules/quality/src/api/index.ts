@@ -1,6 +1,7 @@
 // quality router. Mounted at /api/v1/orgs/:slug/modules/quality/.
 // Registers its resolvers, its actions and its holds at load time.
 
+import { registerStockCostSweep } from "../stock-cost.js";
 import { Router } from "express";
 import { platform } from "@cobblr/platform-contract";
 import { blocksFor } from "../holds.js";
@@ -17,6 +18,7 @@ import { registerReleaseHoldAction } from "./release-hold-action.js";
 import { registerQualityResolvers } from "./resolvers.js";
 import { registerVoidCertificateAction } from "./void-certificate-action.js";
 
+registerStockCostSweep();
 registerQualityResolvers();
 registerRecordInspectionAction();
 registerPlaceHoldAction();

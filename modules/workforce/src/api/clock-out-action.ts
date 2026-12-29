@@ -3,5 +3,5 @@ import { registerOperation } from "./action-helper.js";
 import { clockOut } from "./clock.js";
 
 export function registerClockOutAction(): void {
-  registerOperation("workforce.clock-out", (db, orgId, args) => clockOut(db, orgId, args));
+  registerOperation("workforce.clock-out", (db, orgId, args, actor) => clockOut(db, orgId, args, actor));
 }

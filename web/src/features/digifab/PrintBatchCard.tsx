@@ -1,3 +1,4 @@
+import { JobFilamentSources } from "./FilamentSources";
 import { errorSentence } from "@cobblr/platform-web";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -8,7 +9,7 @@ import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { api, type MakePrintBatch, type MakeStepRecord } from "../../lib/api";
 
 import { countOf } from "@cobblr/platform-contract/plural";
-type CardRow = Pick<MakeStepRecord, "status" | "data" | "error">;
+type CardRow = Pick<MakeStepRecord, "status" | "data" | "error"> & { job_id?: string | null };
 const button = "min-h-11 rounded border border-line px-3 py-2 text-sm disabled:opacity-50";
 const errorMessage = (error: unknown) => errorSentence(error, "The batch could not be updated.");
 
@@ -23,6 +24,7 @@ export function PrintBatchCard({ makeId, row }: { makeId: string; row: CardRow }
   const fullReview = batch.state === "review" || batch.state === "needs_approval";
   const ended = ["complete", "cancelled", "failed"].includes(batch.state);
   const [error, setError] = useState("");
+  const [sourcesReady, setSourcesReady] = useState(true);
   const [quantity, setQuantity] = useState(batch.quantity);
   useEffect(() => setQuantity(batch.quantity), [batch.quantity]);
   const pressed = useRef(false);
@@ -43,7 +45,7 @@ export function PrintBatchCard({ makeId, row }: { makeId: string; row: CardRow }
   });
   const cancel = useMutation({ mutationFn: () => api.cancelMakePrintBatch(slug, makeId), onSuccess: () => toast.success("Remaining prints cancelled"), onError: error => setError(errorMessage(error)), onSettled: refresh });
   const review = useMutation({ mutationFn: () => api.reviewMakePrintBatch(slug, makeId, quantity), onError: error => setError(errorMessage(error)), onSettled: refresh });
-  const press = () => { if (pressed.current) return; pressed.current = true; setError(""); start.mutate(); };
+  const press = () => { if (pressed.current || !sourcesReady || review.isPending) return; pressed.current = true; setError(""); start.mutate(); };
   const spools = (batch.facts.spools ?? []) as Array<{ id: string; name?: string; slot?: string; material?: { material?: string; color_hex?: string } }>;
   return <section data-testid="print-batch-card" className="rounded border border-accent/40 bg-subtle p-3 space-y-3 break-words">
     <p className="font-semibold">{batch.completed} of {batch.quantity} printed</p>
@@ -65,9 +67,10 @@ export function PrintBatchCard({ makeId, row }: { makeId: string; row: CardRow }
     {batch.state === "cancelled" && <p className="text-sm">Remaining prints cancelled. A print already starting or running finishes.</p>}
     {batch.state === "complete" && <p className="text-sm">Batch complete.</p>}
     {batch.state === "failed" && <p className="text-sm">The batch stopped after a failed or cancelled print.</p>}
+    {row.job_id && !ended && <JobFilamentSources key={row.job_id} slug={slug} jobId={row.job_id} readOnly={!canStart || row.status !== "awaiting_confirm"} onSaved={() => review.mutate()} onReadyChange={setSourcesReady} />}
     {(error || row.error) && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error || row.error}</p>}
     <div className="flex flex-wrap gap-2">
-      {canStart && !ended && row.status === "awaiting_confirm" && (fullReview || batch.state === "waiting_bed") && <button type="button" className={`${button} bg-cobble-600 text-white`} disabled={start.isPending || quantity !== batch.quantity} onClick={press}>{start.isPending ? "Starting…" : fullReview ? batch.completed ? "Approve the batch and start the next print" : `Approve ${countOf(batch.quantity, "print")} and start` : "Bed is clear, start the next one"}</button>}
+      {canStart && !ended && row.status === "awaiting_confirm" && (fullReview || batch.state === "waiting_bed") && <button type="button" className={`${button} bg-cobble-600 text-white`} disabled={start.isPending || review.isPending || !sourcesReady || quantity !== batch.quantity} onClick={press}>{start.isPending ? "Starting…" : fullReview ? batch.completed ? "Approve the batch and start the next print" : `Approve ${countOf(batch.quantity, "print")} and start` : "Bed is clear, start the next one"}</button>}
       {canStart && (batch.state === "changed" || quantity !== batch.quantity) && <button type="button" className={button} disabled={review.isPending} onClick={() => review.mutate()}>Review the batch again</button>}
       {canCancel && !ended && <button type="button" className={button} disabled={cancel.isPending} onClick={() => cancel.mutate()}>Cancel the remaining prints</button>}
     </div>

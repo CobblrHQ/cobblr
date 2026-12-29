@@ -7,10 +7,11 @@
 // decrement → reorder closes end to end. Strategy: business-models/docs/15.
 
 import { defineModule } from "@cobblr/platform-contract";
+import { ORDER_MONEY_KEYS } from "./order-money-keys.js";
 
 export default defineModule({
   name: "sales",
-  version: "0.7.0",
+  version: "0.7.4",
   displayName: "Sales",
   description:
     "Customers and the orders they place; fulfilling an order takes what you sold out of stock.",
@@ -20,10 +21,16 @@ export default defineModule({
   instanceability: "multi",
   lifecycle: {
     onBoot: async () => {
+      const { registerCustomersFigure } = await import("./books-figure.js");
+      registerCustomersFigure();
+      const { registerSalesStockCustomer } = await import("./custody.js");
+      registerSalesStockCustomer();
       const { registerSaleRecordsHeal } = await import("./heal-sale-records.js");
       registerSaleRecordsHeal();
       const { registerShippedParcelsHeal } = await import("./heal-shipped-parcels.js");
       registerShippedParcelsHeal();
+      const { registerSalesCutover } = await import("./cutover.js");
+      registerSalesCutover();
     },
   },
 
@@ -35,7 +42,7 @@ export default defineModule({
 
   api: () => import("./api/index.js"),
 
-  dependencies: [],
+  dependencies: ["core-activity-log"],
 
   provides: {
     entityKinds: [
@@ -127,6 +134,8 @@ export default defineModule({
   },
 
   exposes: {
+    // What each event carries, for the wires that read it (order-money.ts is the one emitter).
+    eventPayloads: { "sales.order.money_changed": [...ORDER_MONEY_KEYS] },
     events: [
       "sales.customer.created",
       "sales.order.created",
@@ -141,6 +150,10 @@ export default defineModule({
       "sales.order.deleted",
       // A sent parcel's delivered scan, when "Follow parcels I send" is on.
       "sales.order.delivered",
+      // An invoice was issued, a payment or a return was recorded or undone, or
+      // the order was cancelled or reinstated. Carries the order's whole money
+      // state (invoice, every payment, every return), for whoever keeps the books.
+      "sales.order.money_changed",
     ],
     notifications: [
       { eventType: "sales.order.closed", label: "Delivered orders closed", description: "A paid, fully fulfilled order closed after delivery, with Undo." },
@@ -393,6 +406,23 @@ export default defineModule({
         argsSchema: {
           from: { label: "The status it had", type: "text" },
           restocked: { label: "What the cancel put back, as JSON", type: "text" },
+        },
+      },
+      {
+        group: "more",
+        id: "sales:choose-return-invoice",
+        changes: "records",
+        runBy: "member",
+        examples: ["choose the original invoice line for this return"],
+        label: "Choose return invoice line",
+        description: "Identify which original invoice line priced a return when an old invoice has several matching lines with different prices. The return then reaches the books once.",
+        icon: "undo",
+        appliesTo: { kinds: ["sales:order"] },
+        invokeHandler: "sales.choose-return-invoice",
+        userInvokable: true,
+        argsSchema: {
+          return_id: { label: "The return", type: "text", required: true },
+          invoice_line_index: { label: "Original invoice line index (starts at zero)", type: "number", required: true },
         },
       },
       {

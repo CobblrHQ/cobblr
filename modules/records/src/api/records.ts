@@ -124,6 +124,7 @@ recordsRouter.post(
         (inserted as { location_id?: string | null }).location_id = createLocationId;
       }
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     platform().events.emit("records.record.added", {
       orgId: ctx.org.id,
       recordId: inserted.id,
@@ -226,6 +227,7 @@ recordsRouter.patch(
       if (v !== undefined && k !== "metadata") nativeChanges[k] = v;
     }
     const afterMeta = coerceMetadata((updated as { metadata?: unknown }).metadata);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("records.record.updated", {
       orgId: ctx.org.id,
       recordId: id,
@@ -268,6 +270,7 @@ recordsRouter.delete(
       return;
     }
 
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     platform().events.emit("records.record.deleted", {
       orgId: ctx.org.id,
       recordId: id,

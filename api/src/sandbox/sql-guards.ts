@@ -236,3 +236,14 @@ export function containsMultipleStatements(sqlIn: string): boolean {
   }
   return false;
 }
+
+/** The database withholds restricted records by a setting on the connection
+ *  that says who is asking (platform/record-access-sql.ts). Module SQL that
+ *  could change it could read them, so the function that changes a setting is
+ *  refused, and with it the ways to name one the text does not show: SQL run
+ *  from a string, and an identifier spelled in escapes. Literals are not
+ *  skipped: a quoted name is a name too. */
+export function changesWhoIsAsking(sqlIn: string): string | null {
+  const m = /\bset_config\b|\b(?:query|cursor|table|schema|database)_to_xml|\bU&["']/i.exec(sqlIn);
+  return m ? `'${m[0]}' is not allowed in module SQL` : null;
+}

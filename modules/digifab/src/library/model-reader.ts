@@ -112,6 +112,7 @@ export async function modelNeeds(orgId: string, sourceId: string, viewer: Entity
 }
 
 export function registerModelReader(): void {
+  // SAYS-WHY: keeps what the attached file itself says beside that file; no record, stock or machine is changed.
   platform().events.on("core-files.attachment.created", "digifab.model-3mf.read", async (raw: unknown) => {
     const p = raw as { orgId?: string; fileId?: string; source_module?: string; source_type?: string; source_id?: string; role?: string | null };
     if (p.role !== "model" || !p.orgId || !p.fileId || !p.source_module || !p.source_type || !p.source_id) return;

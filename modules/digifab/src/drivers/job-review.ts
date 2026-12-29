@@ -39,7 +39,7 @@ function hasSpindleOrToolChange(bytes: Uint8Array): boolean {
   return dangerous();
 }
 
-export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array, filename: string, args: Omit<SubmitArgs, "fileId">, stationPermit?: StationPermit, beforeSubmit?: () => Promise<void>) {
+export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array, filename: string, args: Omit<SubmitArgs, "fileId">, stationPermit?: StationPermit, beforeSubmit?: () => Promise<void>, uploaded?: (fileId: string) => Promise<void>) {
   const posted = /\.(nc|tap)$/i.test(filename) || /\.(gcode|gco|g)$/i.test(filename) && hasSpindleOrToolChange(bytes);
   if (posted && await driver.jobReviewKind?.() !== "cnc") throw new ReviewRequired("Choose a CNC station connection for this posted program. It cannot start through an unreviewed connector.");
   if (await driver.jobReviewRequired?.()) {
@@ -54,7 +54,10 @@ export async function submitReviewedJob(driver: MachineDriver, bytes: Uint8Array
     return { up, sub: await driver.submitJob({ ...args, fileId: up.fileId, approval: { fileId: review.fileId, projectHash: review.projectHash } }) };
   }
   const up = await driver.uploadFile(bytes, filename).catch((e) => { throw beforeStartCommand(e); });
-  // The upload can take minutes: a Cancel pressed meanwhile must stop the print before it is told to start, not after.
-  await beforeSubmit?.();
+  try {
+    await uploaded?.(up.fileId);
+    // The upload can take minutes: a Cancel pressed meanwhile must stop the print before it is told to start, not after.
+    await beforeSubmit?.();
+  } catch (error) { throw beforeStartCommand(error); }
   return { up, sub: await driver.submitJob({ ...args, fileId: up.fileId }) };
 }

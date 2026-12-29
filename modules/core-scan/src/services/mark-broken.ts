@@ -93,6 +93,7 @@ export async function markBroken(db: Kysely<CoreScanDB>, orgId: string, userId: 
     .returningAll()
     .executeTakeFirstOrThrow();
   await appendScanHistory(db, id, { action: "broken", note: `marked broken; a repair entry is open on ${target.title}` });
+  // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
   void platform().events.emit("core-scan.scan.broken", { orgId, itemId: id, record: entity, entryId, note });
   return { ok: true, item: item as unknown as Record<string, unknown>, entry_id: entryId, record: target };
 }

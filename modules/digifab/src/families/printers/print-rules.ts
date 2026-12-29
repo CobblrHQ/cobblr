@@ -1,4 +1,7 @@
 import { connectedServiceFetch, redactConnectionReply } from "@cobblr/platform-contract/connected-service-fetch";
+import type { RuleTelemetry } from "../../rule-telemetry.js";
+import { gatherRulePost } from "./late-rule-posts.js";
+import { ObservationWatch, timingWords, type NoticeTiming } from "../../notice-timing.js";
 // Configurable print-update rules — the "post a photo + status to Discord as the
 // print runs" flow (the OctoEverywhere experience), but fully user-defined:
 //
@@ -12,6 +15,7 @@ import { connectedServiceFetch, redactConnectionReply } from "@cobblr/platform-c
 // jobs queued through Cobblr.
 
 // EGRESS-FILE: vendor-fixed - a Discord webhook, held to the https://discord.com/api/webhooks/ address before the send
+import { MACHINE_KIND } from "./loaded-spools.js";
 import { platform } from "@cobblr/platform-contract";
 import { escapeDiscord } from "@cobblr/platform-contract/discord-text";
 import { sql, type Kysely } from "kysely";
@@ -21,7 +25,7 @@ import { sendPrinterControl } from "../../control-guard.js";
 import { TEMPLATE_KIND, asTemplate, postToPrinterChannel, printerSubject } from "./discord-template.js";
 import { printerTraits, scopeMatches, type PrinterTraits } from "./print-rule-scope.js";
 import { keepPost, noticeOutsidePost } from "./print-rule-posts.js";
-import { currentPicture, rememberPicture, type CameraReader } from "./camera/camera-feed.js";
+import { currentPicture, lastKeptPicture, rememberPicture, type CameraReader } from "./camera/camera-feed.js";
 import { takeCameraPictureOrWhy } from "./camera/take-picture.js";
 
 export type Cadence = { type: "percent" | "minutes" | "layers"; every: number };
@@ -46,9 +50,8 @@ async function runSteps(orgId: string, connectionId: string, serial: string, ste
     try {
       const driver = await bambuLanDriverFor(orgId, connectionId, serial);
       // The same guard as the card's buttons: a step that moves or heats never reaches a printer that is printing.
-      if (!driver?.runControl) continue;
       const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
-      const sent = await sendPrinterControl(db, { connectionId, deviceId: serial, id: s.control, params: s.params, driver });
+      const sent = await sendPrinterControl(db, { orgId, recordKind: MACHINE_KIND, connectionId, deviceId: serial, id: s.control, params: s.params, driver });
       if (!sent.ok) console.warn(`[digifab] print rule step "${s.control}" (${serial}): ${sent.message}`);
     } catch {
       /* a hook step failing never blocks the rest */
@@ -113,6 +116,7 @@ export interface PrintFacts {
   bed: number | null;
   /** Why a failed print failed, in the printer's own words, when it says. */
   reason?: string | null;
+  timing?: NoticeTiming;
 }
 
 /** "Print started" is the new print's own numbers or none: a printer's last report of the print before still
@@ -218,14 +222,14 @@ const FRESH_PICTURE_MS = 15_000;
  *  watch's reading are the same picture, and the camera is asked once), else one taken now through the one
  *  camera path there is, whichever way it is reached (a Bambu on the cloud only still has one). When there is
  *  none, the reason. A rule's own photo choice is enough: the camera watch is a different question. */
-async function grabPhoto(orgId: string, connectionId: string, serial: string): Promise<{ photo: Buffer | null; why: string | null }> {
+async function grabPhoto(orgId: string, connectionId: string, serial: string): Promise<{ photo: Buffer | null; why: string | null; takenAt?: Date }> {
   const shared = currentPicture(connectionId, serial, FRESH_PICTURE_MS);
-  if (shared) return { photo: shared, why: null };
+  if (shared) return { photo: shared, why: null, takenAt: lastKeptPicture(connectionId, serial)?.at };
   try {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<DigifabDB>;
     const got = await takeCameraPictureOrWhy(db, orgId, connectionId, serial);
     if (got.jpeg) rememberPicture(connectionId, serial, got.jpeg);
-    return got.jpeg ? { photo: got.jpeg, why: null } : { photo: null, why: got.why };
+    return got.jpeg ? { photo: got.jpeg, why: null, takenAt: new Date() } : { photo: null, why: got.why };
   } catch (e) {
     return { photo: null, why: `the camera could not be asked (${(e as Error).message.slice(0, 80)})` };
   }
@@ -239,64 +243,79 @@ export async function fireRule(
   channelKind: string,
   creds: Record<string, unknown>,
   message: RuleMessage,
-  facts: PrintFacts,
+  facts: PrintFacts & { timing: NoticeTiming },
   hooks?: RuleHooks,
   keep?: (post: { title: string; body: string; photo: Buffer | null }) => Promise<unknown>,
   notePicture?: (why: string | null) => Promise<void>,
+  rendered?: { title: string; body: string },
+  onDelivery?: (accepted: boolean) => Promise<void>,
 ): Promise<void> {
   // PRE hook (e.g. chamber light on + settle) runs BEFORE the photo is grabbed.
   if (hooks?.pre?.length) await runSteps(orgId, connectionId, serial, hooks.pre);
   const params = buildParams(facts);
-  const wantsPhoto = message.photo !== false;
-  const got = wantsPhoto ? await grabPhoto(orgId, connectionId, serial) : { photo: null, why: null };
+  if (facts.reason === "Stopped at the printer") params.event = "stopped";
+  const wantsPhoto = message.photo !== false && facts.event !== "failed";
+  const got: { photo: Buffer | null; why: string | null; takenAt?: Date } = wantsPhoto ? await grabPhoto(orgId, connectionId, serial) : { photo: null, why: null };
   const photo = got.photo;
-  const noPicture = got.why ? `No picture: ${got.why}` : "";
+  const noPicture = got.why ? `No picture: ${got.why}` : facts.event === "failed" && message.photo !== false ? "No new picture was requested: the safety notice is sent immediately." : "";
   if (wantsPhoto) await notePicture?.(got.why).catch(() => {});
-  const title = renderTemplate(message.title || DEFAULT_TITLE, params);
+  const zone = facts.timing.kind === "late" || got.takenAt ? (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC" : "UTC";
+  const when = facts.timing ? timingWords(facts.timing, zone) : "";
+  const pictureTime = got.takenAt ? "Camera picture taken " + got.takenAt.toLocaleString("en-GB", { timeZone: zone }) : "";
+  const title = rendered?.title ?? [renderTemplate(message.title || DEFAULT_TITLE, params), when].filter(Boolean).join(" · ");
   // A body the person wrote without {{reason}} still says why a print failed.
   const reasonLine = facts.event === "failed" && facts.reason && message.body && !/\{\{\s*reason\s*\}\}/.test(message.body) ? `Reason · ${facts.reason}` : "";
-  const body = [renderTemplate(message.body || DEFAULT_BODY, params), reasonLine, noPicture].filter(Boolean).join("\n");
+  const body = rendered?.body ?? [when, pictureTime, renderTemplate(message.body || DEFAULT_BODY, params), reasonLine, noPicture].filter(Boolean).join("\n");
   // Discord reads the embed's description as markdown: what the printer or the
   // file supplied (a model called P1P1_0.4n_0.10mm_PETG.3mf) is escaped there;
   // the template's own **bold** is the person's and stays. The copy kept in
   // Cobblr is the plain `body`.
-  const discordBody = [renderTemplate(message.body || DEFAULT_BODY, params, escapeDiscord), escapeDiscord(reasonLine), escapeDiscord(noPicture)].filter(Boolean).join("\n");
+  const discordBody = rendered ? escapeDiscord(rendered.body) : [escapeDiscord(when), escapeDiscord(pictureTime), renderTemplate(message.body || DEFAULT_BODY, params, escapeDiscord), escapeDiscord(reasonLine), escapeDiscord(noPicture)].filter(Boolean).join("\n");
 
-  if (channelKind === "discord_bot") {
-    // PAID tier — delivered by the cloud overlay's managed Cobblr bot. Open core
-    // holds no bot token; it hands the rendered message off via the connector
-    // seam. In the FREE image no `discord-bot` connector is registered, so this
-    // throws and the caller (a try/catch per rule) simply skips it — a bot
-    // channel only exists in a workspace whose overlay can fulfil it anyway.
-    await platform().integrations.invokeConnector(
-      "discord-bot",
-      {
-        orgId,
-        rowId: "",
-        credentials: {},
-        args: {
-          guild_id: String(creds.guild_id ?? ""),
-          channel_id: String(creds.channel_id ?? ""),
-          brand_name: creds.brand_name ?? null,
-          brand_avatar: creds.brand_avatar ?? null,
-          title,
-          body: discordBody,
-          event: facts.event,
-          photo_b64: photo ? photo.toString("base64") : null,
+  try {
+    if (channelKind === "discord_bot") {
+      // PAID tier — delivered by the cloud overlay's managed Cobblr bot. Open core
+      // holds no bot token; it hands the rendered message off via the connector
+      // seam. In the FREE image no `discord-bot` connector is registered, so this
+      // throws and the caller (a try/catch per rule) simply skips it — a bot
+      // channel only exists in a workspace whose overlay can fulfil it anyway.
+      const delivered = await platform().integrations.invokeConnector(
+        "discord-bot",
+        {
+          orgId,
+          rowId: "",
+          credentials: {},
+          args: {
+            guild_id: String(creds.guild_id ?? ""),
+            channel_id: String(creds.channel_id ?? ""),
+            brand_name: creds.brand_name ?? null,
+            brand_avatar: creds.brand_avatar ?? null,
+            title,
+            body: discordBody,
+            event: facts.event,
+            photo_b64: photo ? photo.toString("base64") : null,
+          },
         },
-      },
-      "deliver",
-    );
-  } else if (channelKind === TEMPLATE_KIND) {
-    // A channel template: this printer's own channel in a linked Discord server,
-    // made on first use. See ./discord-template.ts.
-    const template = asTemplate(creds);
-    if (template) await postToPrinterChannel(orgId, template, printerSubject(connectionId, serial, facts.printer), { embeds: [printEmbed({ title, body, event: facts.event, photo })], photo });
-  } else {
-    // FREE tier — post straight to the channel's incoming webhook.
-    const webhook = String(creds.webhook_url ?? "");
-    if (webhook) await postDiscord(webhook, { title, body: discordBody, event: facts.event, photo });
+        "deliver",
+      );
+      if (delivered && typeof delivered === "object" && "ok" in delivered && delivered.ok === false) throw new Error("The printer channel did not accept the message.");
+    } else if (channelKind === TEMPLATE_KIND) {
+      // A channel template: this printer's own channel in a linked Discord server,
+      // made on first use. See ./discord-template.ts.
+      const template = asTemplate(creds);
+      if (!template) throw new Error("The printer channel settings are incomplete.");
+      await postToPrinterChannel(orgId, template, printerSubject(connectionId, serial, facts.printer), { embeds: [printEmbed({ title, body, event: facts.event, photo })], photo });
+    } else {
+      // FREE tier — post straight to the channel's incoming webhook.
+      const webhook = String(creds.webhook_url ?? "");
+      if (!webhook) throw new Error("The printer rule has no delivery address.");
+      await postDiscord(webhook, { title, body: discordBody, event: facts.event, photo });
+    }
+  } catch (error) {
+    await onDelivery?.(false).catch(() => {});
+    throw error;
   }
+  await onDelivery?.(true).catch(() => {});
 
   // The post stays in Cobblr, words and picture (best-effort; never undoes the delivery).
   if (keep) await keep({ title, body, photo }).catch(() => {});
@@ -335,29 +354,19 @@ export function eventFor(prevState: string | null, state: string | null): PrintE
   const was = prevState ?? "";
   if (now === "printing" && was && was !== "printing" && was !== "paused") return "started";
   if (now === "completed" && PRINTING.has(was)) return "completed";
-  if (now === "failed" && PRINTING.has(was)) return "failed";
+  if ((now === "failed" || now === "cancelled") && PRINTING.has(was)) return "failed";
   if (now === "printing") return "progress";
   return null;
 }
 
-export interface RuleTelemetry {
-  deviceName: string;
-  state: string | null; // printing/paused/completed/failed/idle
-  prevState: string | null; // state before this update (transition detection)
-  percent: number | null; // 0..100
-  layer: number | null;
-  total_layers: number | null;
-  remaining_min: number | null;
-  model: string | null;
-  nozzle: number | null;
-  bed: number | null;
-  jobKey: string | null; // identifies the current print session
-  reason?: string | null; // why a failed print failed, when the printer says
-}
+export type { RuleTelemetry };
+
+const ruleObservations = new ObservationWatch();
+/** A print that ended longer ago than this is no news. */
+const PENDING_READING_KEPT_MS = 2 * 86_400_000;
 
 /** Evaluate every print-update rule that covers this printer against one telemetry
- *  tick, and deliver any that fire. Best-effort: a failing rule/channel never
- *  breaks the poll. Call once per printer per poll (the pump does). */
+ *  tick. A finish must be saved before its caller advances the telemetry baseline. */
 export async function evaluatePrintRules(
   db: Kysely<DigifabDB>,
   orgId: string,
@@ -365,7 +374,46 @@ export async function evaluatePrintRules(
   serial: string,
   t: RuleTelemetry,
 ): Promise<void> {
-  const ev = eventFor(t.prevState, t.state);
+  return platform().activity.decision("The printer reading reached a saved print-update rule.", async () => {
+    // Kept before the caller saves this reading: the next one says nothing ended.
+    const ended = !!t.prevState && t.prevState !== t.state && ["completed", "failed", "cancelled"].includes(t.state ?? "");
+    if (ended) {
+      await db.insertInto("digifab_pending_rule_readings").values({ connection_id: connectionId, serial,
+        event_key: JSON.stringify([t.jobKey, t.prevState, t.state]), telemetry: JSON.stringify({ ...t, observedAt: t.observedAt ?? new Date() }) })
+        .onConflict((oc) => oc.columns(["connection_id", "serial", "event_key"]).doNothing()).execute();
+    }
+    // From here a fault keeps the reading for the next try and never holds up the printer's own status.
+    try {
+      const pending = await db.selectFrom("digifab_pending_rule_readings").selectAll()
+        .where("connection_id", "=", connectionId).where("serial", "=", serial).execute();
+      for (const row of pending) {
+        const saved = row.telemetry;
+        const observedAt = new Date(saved.observedAt);
+        if (Date.now() - observedAt.getTime() < PENDING_READING_KEPT_MS) {
+          await evaluatePrintRulesInChain(db, orgId, connectionId, serial, { ...saved, observedAt, lastKnownAt: saved.lastKnownAt ? new Date(saved.lastKnownAt) : null });
+        }
+        await db.deleteFrom("digifab_pending_rule_readings").where("id", "=", row.id).execute();
+      }
+      if (!ended) await evaluatePrintRulesInChain(db, orgId, connectionId, serial, t);
+    } catch (err) {
+      platform().health.notePassFailure("digifab.print-update-rules", orgId, err);
+    }
+  }, orgId);
+}
+
+async function evaluatePrintRulesInChain(db: Kysely<DigifabDB>, orgId: string, connectionId: string, serial: string, t: RuleTelemetry): Promise<void> {
+  const machine = await db.selectFrom("digifab_device_links").select("machine_id").where("connection_id", "=", connectionId).where("remote_device_id", "=", serial).executeTakeFirst();
+  const note = async (ruleId: string, why: string, held: boolean, said?: string): Promise<void> => {
+    if (!machine?.machine_id) return;
+    const [module, entityType] = MACHINE_KIND.split(":") as [string, string];
+    await platform().activity.explain({ orgId, ref: { module, entityType, entityId: machine.machine_id },
+      said: said ?? (held ? "A print-update message was held back." : "A print-update rule became due."),
+      because: { rule: why, leftAlone: held, subject: `print-rule:${ruleId}:${t.jobKey ?? "current"}` } });
+  };
+  const timing = ruleObservations.observe(orgId + ":" + connectionId + ":" + serial, t.lastKnownAt ?? null, t.observedAt ?? new Date(), 120_000, !["completed", "failed", "cancelled"].includes(t.state ?? ""));
+  const ev = eventFor(t.prevState, t.state) ?? (timing.kind === "late" && t.prevState && t.prevState !== t.state
+    ? t.state === "completed" ? "completed" : t.state === "failed" || t.state === "cancelled" ? "failed" : null
+    : null);
   if (!ev) return;
 
   const rules = await db
@@ -377,8 +425,7 @@ export async function evaluatePrintRules(
     ])
     .where("r.enabled", "=", true)
     .where("c.enabled", "=", true)
-    .execute()
-    .catch(() => []);
+    .execute();
   if (!rules.length) return;
 
   const me = `${connectionId}:${serial}`;
@@ -388,7 +435,8 @@ export async function evaluatePrintRules(
     t.percent != null && t.percent > 0 && t.percent < 100 && t.remaining_min != null
       ? (t.remaining_min * t.percent) / (100 - t.percent)
       : null;
-  const facts: PrintFacts = settleFacts({
+  const facts = { ...settleFacts({
+    timing,
     printer: t.deviceName,
     model: t.model,
     event: ev,
@@ -399,24 +447,27 @@ export async function evaluatePrintRules(
     total_layers: t.total_layers,
     nozzle: t.nozzle,
     bed: t.bed,
-    reason: ev === "failed" ? (t.reason ?? null) : null,
-  });
+    reason: ev === "failed" ? (t.state === "cancelled" ? "Stopped at the printer" : t.reason ?? null) : null,
+  }), timing };
 
+  const states = new Map((await db.selectFrom("digifab_print_rule_state")
+    .select(["rule_id", "job_key", "last_percent", "last_layer", "last_fire_at"])
+    .where("rule_id", "in", rules.map((r) => r.rule_id)).where("serial", "=", serial).execute())
+    .map((row) => [row.rule_id, row]));
+  const zone = timing.kind === "late" ? (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC" : "UTC";
   let traits: PrinterTraits | null = null;
+  let storageFailure: unknown;
   for (const r of rules) {
+    let savingFinish = ev === "completed";
     try {
       // Scope match: all printers, this printer, or a tag or family it belongs to.
       if (r.scope_type === "tag" || r.scope_type === "family") traits ??= await printerTraits(db, connectionId, serial);
       if (!scopeMatches(r.scope_type, r.scope_value, me, traits ?? { tags: [], family: [] })) continue;
       const events = (r.events ?? {}) as RuleEvents;
       if (!events[ev]) continue;
+      if (timing.kind === "late" && (ev === "started" || ev === "progress")) continue;
 
-      const prev = await db
-        .selectFrom("digifab_print_rule_state")
-        .select(["job_key", "last_percent", "last_layer", "last_fire_at"])
-        .where("rule_id", "=", r.rule_id)
-        .where("serial", "=", serial)
-        .executeTakeFirst();
+      const prev = states.get(r.rule_id);
 
       const newJob = !prev || prev.job_key !== t.jobKey;
       // Progress events are cadence-gated; lifecycle events (started/completed/
@@ -428,6 +479,7 @@ export async function evaluatePrintRules(
           // without it the previous print's announcements would suppress this
           // one's.
           await upsertState(db, r.rule_id, serial, { job_key: t.jobKey, last_percent: t.percent ?? 0, last_layer: t.layer ?? 0, last_fire_at: new Date(now), fired: [] });
+          await note(r.rule_id, "A newly seen print starts the progress clocks; it does not send a progress message immediately.", true);
           continue;
         }
         const due = cadenceDue(
@@ -436,7 +488,28 @@ export async function evaluatePrintRules(
           { last_percent: prev.last_percent, last_layer: prev.last_layer, last_fire_at: prev.last_fire_at },
           { percent: t.percent, layer: t.layer, now },
         );
-        if (!due) continue;
+        if (!due) { await note(r.rule_id, "The saved progress cadence or minimum interval has not reached its next step.", true); continue; }
+      }
+
+      if (timing.kind === "late" && ev === "completed") {
+        const params = buildParams(facts);
+        const title = renderTemplate(((r.message ?? {}) as RuleMessage).title || DEFAULT_TITLE, params) + " · " + timingWords(timing, zone);
+        const body = renderTemplate(((r.message ?? {}) as RuleMessage).body || DEFAULT_BODY, params);
+        savingFinish = true;
+        const claimed = await db.transaction().execute(async (trx) => {
+          if (!await claimLifecycle(trx, r.rule_id, serial, t.jobKey, ev, {
+            last_percent: t.percent ?? prev?.last_percent ?? 0, last_layer: t.layer ?? prev?.last_layer ?? 0, last_fire_at: new Date(now),
+          })) return false;
+          await gatherRulePost(trx, { ruleId: r.rule_id, connectionId, serial, printer: facts.printer, title, body });
+          return true;
+        });
+        savingFinish = false;
+        if (claimed) {
+          await note(r.rule_id, "The finish was found after a gap, so it is told with its time, together with other late updates.", false, "A print-update message found late was gathered.");
+          await keepPost(db, orgId, { ruleId: r.rule_id, connectionId, serial, event: ev, title, body, channel: r.channel_label ?? null, photo: null }).catch(() => null);
+          await noticeOutsidePost(db, orgId, { connectionId, serial, event: ev, title, photoFileId: null, printKey: t.jobKey, timing });
+        }
+        continue;
       }
 
       // A LIFECYCLE event is claimed per (rule, printer, print, event) — not
@@ -454,12 +527,14 @@ export async function evaluatePrintRules(
           last_layer: t.layer ?? prev?.last_layer ?? 0,
           last_fire_at: new Date(now),
         });
-        if (!claimedEvent) continue; // already announced for this print
+        if (!claimedEvent) { await note(r.rule_id, "This print event already has a claimed delivery attempt. It is not sent twice; the earlier attempt keeps its outcome.", true); continue; }
       }
 
+      savingFinish = false;
       const creds = await platform().integrations.decryptCredentials(orgId, r.credentials_enc);
       const kind = String(r.channel_kind ?? "discord");
-      if (kind !== "discord_bot" && kind !== TEMPLATE_KIND && !creds.webhook_url) continue; // webhook channel with no URL
+      if (kind === TEMPLATE_KIND && !asTemplate(creds)) { await note(r.rule_id, "This rule’s printer-channel settings are incomplete, so no post can be sent.", true); continue; }
+      if (kind !== "discord_bot" && kind !== TEMPLATE_KIND && !creds.webhook_url) { await note(r.rule_id, "This rule has no configured delivery address, so no post can be sent.", true); continue; } // webhook channel with no URL
 
       // CLAIM the cadence slot before firing. The write advances the state so
       // this process's next poll won't re-fire — but it is also what stops a
@@ -479,7 +554,7 @@ export async function evaluatePrintRules(
           last_layer: t.layer ?? prev?.last_layer ?? 0,
           last_fire_at: new Date(now),
         });
-        if (!claimed) continue; // another process got this slot — it is posting
+        if (!claimed) { await note(r.rule_id, "Another server already claimed this progress step and owns its delivery attempt.", true); continue; }
       }
       // Say what went out, and from which process. A duplicate card was
       // diagnosed twice from reasoning alone because nothing recorded a fire;
@@ -487,17 +562,21 @@ export async function evaluatePrintRules(
       console.log(`[digifab] print-rule ${r.rule_id} → ${ev} for ${serial} (${t.percent ?? "?"}%)`);
       // Fire DETACHED — the pre/post hook delays (light settle, etc.) must
       // never block the telemetry poll.
+      await note(r.rule_id, "This reading met the enabled rule's event, scope, cadence and send cap.", false);
       const hooks: RuleHooks = { pre: (r.pre_actions ?? []) as RuleStep[], post: (r.post_actions ?? []) as RuleStep[] };
       const keep = async (post: { title: string; body: string; photo: Buffer | null }) => {
         const photoFileId = await keepPost(db, orgId, { ruleId: r.rule_id, connectionId, serial, event: ev, channel: r.channel_label ?? null, ...post });
-        await noticeOutsidePost(db, orgId, { connectionId, serial, event: ev, title: post.title, photoFileId, printKey: t.jobKey });
+        await noticeOutsidePost(db, orgId, { connectionId, serial, event: ev, title: post.title, photoFileId, printKey: t.jobKey, timing });
       };
       const notePicture = (why: string | null) => notePictureError(db, r.rule_id, why);
-      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, hooks, keep, notePicture).catch(() => {});
-    } catch {
-      /* one rule/channel failing never breaks the poll */
+      void fireRule(orgId, connectionId, serial, kind, creds, (r.message ?? {}) as RuleMessage, facts, ev === "failed" ? undefined : hooks, keep, notePicture, undefined,
+        (accepted) => note(r.rule_id, accepted ? "The configured channel completed the print-update delivery attempt." : "The configured channel did not confirm this print-update attempt. The claimed event is not blindly resent.", !accepted, accepted ? "The print-update message was accepted." : "The print-update message could not be confirmed."))
+        .catch(() => {});
+    } catch (error) {
+      if (savingFinish) storageFailure = error;
     }
   }
+  if (storageFailure) throw storageFailure;
 }
 
 /**
@@ -651,6 +730,6 @@ export function printUpdateReader(): CameraReader {
     id: PRINT_UPDATE_READER_ID,
     wantsEvery: async (db, _orgId, connId, deviceId) => ((await photoRuleCovers(db, connId, deviceId)) ? PRINT_UPDATE_PICTURE_SEC : null),
     accept: (db, picture) => evaluate(db, picture.orgId, picture.connId, picture.deviceId, "printing", picture.print, picture.printKey),
-    stateChanged: (db, c) => evaluate(db, c.orgId, c.connId, c.deviceId, c.prev, c.print, c.printKey),
+    stateObserved: (db, c) => evaluate(db, c.orgId, c.connId, c.deviceId, c.prev, c.print, c.printKey),
   };
 }

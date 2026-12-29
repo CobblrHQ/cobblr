@@ -111,6 +111,7 @@ async function restoreFileLocked(db: Kysely<CoreFilesDB>, orgId: string, fileId:
   const fits = quotaDecision(await bytesUsed(db), Number(row.size_bytes), QUOTA_BYTES);
   if (!fits.allow) return { ok: false, code: "quota_exceeded", message: fits.reason ?? "That would not fit." };
   await db.updateTable("core_files_files").set({ deleted_at: null }).where("id", "=", fileId).execute();
+  // event-loss-ok: The file or link is already saved or removed; this optional Files notice does not drive attachment parsing, whose creation event is kept.
   await platform().events.emit("core-files.file.restored", { orgId, fileId });
   await platform().deletedRecords.forget(orgId, "core-files:file", fileId);
   return { ok: true };
@@ -129,6 +130,7 @@ export function registerRestoreAction(): void {
 }
 
 export function registerPurgeSweep(): void {
+  // SAYS-WHY: Purges already deleted bytes after their existing retention window; no live record or new deletion choice.
   platform().sweeps.register({
     name: PURGE_PASS,
     everyMs: 6 * 60 * 60 * 1000,

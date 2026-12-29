@@ -1,11 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { errorSentence, useToast, usePageTitle } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { api, type AssistantApproval } from "../lib/api";
+import { SettingStepsAnswer } from "../components/SettingStepsAnswer";
+import type { OwnerSettingResult } from "@cobblr/platform-contract/person-settings";
+import { copyText } from "@cobblr/platform-web/copy-text";
+import { onSessionChange } from "../lib/session-identity";
 
-type Result = { kind: "setting" | "start"; id: string; ok: boolean; message: string };
+type Result = { kind: "setting" | "start"; id: string; ok: boolean; message: string; owner_results?: OwnerSettingResult[] };
 const keyOf = (a: { kind: string; id: string }) => `${a.kind}:${a.id}`;
 
 /** Everything the owner's assistants are waiting on, in one place: settings they
@@ -14,6 +18,13 @@ const keyOf = (a: { kind: string; id: string }) => `${a.kind}:${a.id}`;
  *  each result is shown. Only a signed-in person can answer (the route refuses
  *  every assistant), so nothing here can be pressed for them. */
 export function ApprovalsPage() {
+  const { activeSlug } = useActiveOrg();
+  const [session, setSession] = useState(0);
+  useEffect(() => onSessionChange(() => setSession((before) => before + 1)), []);
+  return <WorkspaceApprovals key={`${activeSlug ?? ""}:${session}`} />;
+}
+
+function WorkspaceApprovals() {
   usePageTitle("Approvals");
   const { activeSlug, activeOrg } = useActiveOrg();
   const slug = activeSlug ?? "";
@@ -28,6 +39,8 @@ export function ApprovalsPage() {
     enabled: !!slug,
     refetchInterval: 30_000,
   });
+  const plans = useQuery({ queryKey: ["script-plans", slug], queryFn: () => api.scriptPlans(slug), enabled: !!slug });
+  const openPlans = plans.data?.items.filter((p) => (p.status === "open" && Date.parse(p.expires_at) > Date.now()) || p.status === "confirming") ?? [];
   // A secret to hand over is answered on its own page; say so here, where they came looking.
   // role-gate: exact: an admin has no part in the hand-off; the server answers the owner alone.
   const handoff = useQuery({ queryKey: ["secret-handoff", slug], queryFn: () => api.getSecretHandoff(slug), enabled: !!slug && activeOrg?.role === "owner", refetchInterval: 30_000 });
@@ -52,8 +65,8 @@ export function ApprovalsPage() {
     }
   };
   // Ticking is for answering several at once; one request has only its own two buttons.
-  const several = items.filter((i) => !i.bed).length > 1;
-  const chosen = items.filter((i) => picked.has(keyOf(i)));
+  const several = items.filter((i) => !i.bed && !i.steps).length > 1;
+  const chosen = items.filter((i) => !i.steps && picked.has(keyOf(i)));
   const toggle = (i: AssistantApproval) =>
     setPicked((p) => {
       const n = new Set(p);
@@ -69,19 +82,21 @@ export function ApprovalsPage() {
       <p className="text-sm text-muted">
         Things your AI assistants asked for. Nothing changes and nothing starts until you approve it here. The words quoted are the assistant's report of what you said; they cannot be checked as yours.
       </p>
+      {plans.isError && <p role="alert">Script plans could not be read.</p>}
+      {openPlans.map((p) => <Link key={p.id} to={`/approvals/plans/${p.id}`} className="block rounded-xl border border-line p-3">{p.summary} · Review plan</Link>)}
       {secrets > 0 && (
         <Link to="/configuration/secret-handoff" data-testid="approvals-handoff" className="flex min-h-11 items-center rounded-xl border border-line bg-surface p-3 text-sm font-medium text-accent hover:underline">
           {secrets === 1 ? "A request to hand over a secret is waiting. Answer it" : `${secrets} requests to hand over a secret are waiting. Answer them`}
         </Link>
       )}
-      {items.length === 0 && secrets === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
+      {items.length === 0 && secrets === 0 && openPlans.length === 0 && <p data-testid="approvals-empty">Nothing is waiting for you.</p>}
       {several && (
         <div className="flex flex-wrap gap-2">
           <button type="button" disabled={busy || chosen.length === 0} onClick={() => void answer("approve", chosen)} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
             Approve selected{chosen.length ? ` (${chosen.length})` : ""}
           </button>
-          <button type="button" disabled={busy || items.every((i) => i.bed)} onClick={() => void answer("approve", "all")} className="min-h-11 rounded-lg border border-line px-4 text-sm font-medium disabled:opacity-50">
-            Approve all ({items.filter((i) => !i.bed).length})
+          <button type="button" disabled={busy || items.every((i) => i.bed || i.steps)} onClick={() => void answer("approve", items.filter((i) => !i.steps && !i.bed))} className="min-h-11 rounded-lg border border-line px-4 text-sm font-medium disabled:opacity-50">
+            Approve all ({items.filter((i) => !i.bed && !i.steps).length})
           </button>
         </div>
       )}
@@ -89,7 +104,7 @@ export function ApprovalsPage() {
         {items.map((i) => (
           <li key={keyOf(i)} data-testid="approval-row" className="rounded-xl border border-line bg-surface p-3 space-y-2">
             <div className="space-y-1">
-              {several && !i.bed && (
+              {several && !i.bed && !i.steps && (
                 <label className="flex min-h-11 items-center gap-2 text-xs text-muted">
                   <input type="checkbox" className="h-5 w-5 shrink-0" checked={picked.has(keyOf(i))} onChange={() => toggle(i)} aria-label={`Select: ${i.title}`} />
                   Select, to answer several at once
@@ -100,10 +115,15 @@ export function ApprovalsPage() {
               {i.note && <span className="block text-xs text-muted break-words">{i.note}</span>}
               <span className="block text-xs text-muted">Asked {new Date(i.asked_at).toLocaleString()} · lapses {new Date(i.expires_at).toLocaleString()}</span>
             </div>
+            {i.steps && <SettingStepsAnswer slug={slug} request={i} busy={busy} onAnswer={(done) => {
+              setResults((before) => [{ kind: i.kind, id: i.id, ...done }, ...before]);
+              void qc.invalidateQueries({ queryKey: ["assistant-approvals", slug] });
+              void qc.invalidateQueries({ queryKey: ["attention", slug] });
+            }} />}
             <div className="flex flex-wrap gap-2">
-              <button type="button" disabled={busy} onClick={() => void answer("approve", [i])} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
+              {!i.steps && <button type="button" disabled={busy} onClick={() => void answer("approve", [i])} className="min-h-11 rounded-lg bg-cobble-600 px-4 text-sm font-medium text-white disabled:opacity-50">
                 {i.bed ? "Bed is clear, start it" : i.kind === "start" ? "Start" : "Approve"}
-              </button>
+              </button>}
               <button type="button" disabled={busy} onClick={() => void answer("decline", [i])} className="min-h-11 rounded-lg border border-line px-4 text-sm disabled:opacity-50">
                 {i.bed ? "Not now" : i.kind === "start" ? "Don't start" : "Decline"}
               </button>
@@ -119,6 +139,14 @@ export function ApprovalsPage() {
               <li key={`${keyOf(r)}-${r.message}`} data-testid="approval-result" className={`text-sm break-words ${r.ok ? "" : "text-ember-700 dark:text-ember-300"}`}>
                 {r.ok ? "Done: " : "Not done: "}
                 {r.message}
+                {r.owner_results?.map((value) => <div key={value.step} className="space-y-2 rounded-lg border border-line p-3">
+                  <p>Step {value.step}: save this token now. It is shown once to you.</p>
+                  <code className="block break-all">{value.token}</code>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="min-h-11 rounded-lg border border-line px-4 text-sm" onClick={() => void copyText(value.token).then((copied) => { if (!copied) toast.error("Could not copy. Select the token and copy it."); })}>Copy token</button>
+                    <button type="button" className="min-h-11 rounded-lg border border-line px-4 text-sm" onClick={() => setResults((before) => before.map((old) => old.id === r.id ? { ...old, owner_results: old.owner_results?.filter((v) => v.step !== value.step) } : old))}>I saved it, hide it</button>
+                  </div>
+                </div>)}
               </li>
             ))}
           </ul>

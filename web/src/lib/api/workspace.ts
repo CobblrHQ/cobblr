@@ -72,7 +72,6 @@ export interface QuickstartMaterializeResult {
 export interface QueueJob {
   id: string;
   queue: string;
-  payload: Record<string, unknown>;
   status: "queued" | "running" | "done" | "failed";
   attempts: number;
   max_attempts: number;
@@ -222,6 +221,8 @@ export const workspaceApi = {
       link_open: boolean;
       /** Set when an owner asked for the workspace to be deleted: the day it goes. */
       deletion_due_at?: string | null;
+      backup_destinations?: string[];
+      backup_notice?: string | null;
     }>("GET", `/orgs/${slug}/trial`),
 
   /** Owner only: delete this workspace after the grace period. `confirmName`
@@ -230,7 +231,7 @@ export const workspaceApi = {
   finishWorkspaceSetup: (slug: string) => request<{ finished: boolean; already: boolean }>("POST", `/orgs/${slug}/finish-setup`, {}),
 
   scheduleWorkspaceDeletion: (slug: string, confirmName: string) =>
-    request<{ deletion_due_at: string }>("POST", `/orgs/${slug}/deletion`, { confirm_name: confirmName }),
+    request<{ deletion_due_at: string; backup_destinations: string[]; backup_notice: string | null }>("POST", `/orgs/${slug}/deletion`, { confirm_name: confirmName }),
 
   /** Owner only: keep a workspace that was set to be deleted. */
   keepWorkspace: (slug: string) => request<void>("DELETE", `/orgs/${slug}/deletion`),

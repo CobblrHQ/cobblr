@@ -1,3 +1,4 @@
+import { capturePublicFields } from "@cobblr/platform-contract/public-field-publication";
 // /surfaces — authenticated CRUD for the surface configs. The
 // public read path is the platform's /api/v1/public/:token, not
 // this router (modules can't easily mount un-authenticated routes
@@ -85,12 +86,14 @@ export async function createSurface(
   userId: string | null,
   input: z.infer<typeof SurfaceCreate>,
 ) {
+  const publishedFields = await capturePublicFields(orgId);
   const token = mintToken();
   const expiresAt = instantFromInput(input.expires_at, null, "end");
   const write = async (trx: typeof db) => {
     const made = await trx
       .insertInto("core_public_surfaces_surfaces")
       .values({
+        published_fields: publishedFields,
         name: input.name,
         token,
         scope_type: input.scope_type,
@@ -108,6 +111,7 @@ export async function createSurface(
     return made;
   };
   const row = db.isTransaction ? await write(db) : await db.transaction().execute((trx) => write(trx as unknown as typeof db));
+  // event-loss-ok: Publication and revocation are enforced from saved state on every read; this optional surface notice is not the access decision.
   await platform().events.emit("core-public-surfaces.surface.created", {
     orgId,
     surfaceId: row.id,
@@ -325,6 +329,7 @@ surfacesRouter.patch(
         .execute();
     }
 
+    // event-loss-ok: Publication and revocation are enforced from saved state on every read; this optional surface notice is not the access decision.
     await platform().events.emit("core-public-surfaces.surface.updated", {
       orgId: ctx.org.id,
       surfaceId: row.id,
@@ -365,6 +370,7 @@ surfacesRouter.delete(
       .deleteFrom("public_surface_tokens")
       .where("token", "=", row.token)
       .execute();
+    // event-loss-ok: Publication and revocation are enforced from saved state on every read; this optional surface notice is not the access decision.
     await platform().events.emit("core-public-surfaces.surface.revoked", {
       orgId: ctx.org.id,
       surfaceId: row.id,

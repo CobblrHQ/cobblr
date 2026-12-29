@@ -27,7 +27,6 @@
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { dispatch } from "./notifications.js";
-import { howLongAgo } from "./edge.js";
 import { bridgeDisplayName } from "@cobblr/platform-contract/edge-channel";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { couldNotHear, heardWellSince } from "./server-hearing.js";
@@ -55,6 +54,8 @@ export interface BridgeOutageNotice {
   name: string;
   state: "offline" | "online";
   lastSeen: Date;
+  foundLate?: boolean;
+  after?: Date | null;
 }
 
 /** Split a channel key into its workspace and bridge. Null for a personal
@@ -64,11 +65,15 @@ function splitKey(key: string): { orgId: string; bridge: string | null } {
   return i < 0 ? { orgId: key, bridge: null } : { orgId: key.slice(0, i), bridge: key.slice(i + 2) };
 }
 
-export function outageMessage(n: BridgeOutageNotice, now: Date): string {
+export function outageMessage(n: BridgeOutageNotice, now: Date, timeZone = "UTC"): string {
+  const stamp = (at: Date) => at.toLocaleString("en-GB", { timeZone });
   return n.state === "offline"
-    ? `Your bridge “${n.name}” stopped answering ${howLongAgo(n.lastSeen, now)} ago. Printers, imports and anything else that goes through it will wait until it is back. Check that the box it runs on has power and a network connection.`
+    ? `Your bridge “${n.name}” is not answering. Last heard at ${stamp(n.lastSeen)}; checked at ${stamp(now)}. Printers, imports and anything else that goes through it will wait until it is back. Check that the box it runs on has power and a network connection.`
+    : n.foundLate ? `Your bridge “${n.name}” returned ${n.after ? `some time between ${stamp(n.after)} and ${stamp(n.lastSeen)}` : `before ${stamp(n.lastSeen)} (the earlier time is unknown)`} (noticed late; checked at ${stamp(now)}).`
     : `Your bridge “${n.name}” is back online.`;
 }
+
+let previousRound: Date | null = null;
 
 /** One round: claim every outage that crossed the line and every return, and
  *  hand each to `tell`. Returns what was told, for a test to read. */
@@ -99,6 +104,12 @@ export async function noticeBridgeOutages(
     .returning(["channel_key", "name", "last_seen"])
     .execute();
 
+  const returnBounds = await meta.selectFrom("edge_bridges").select(["channel_key", "offline_noticed_at"])
+    .where("offline_noticed_at", "is not", null)
+    .where((eb) => eb("last_seen", ">", eb.ref("offline_noticed_at")))
+    .$if(!!keyLike, (q) => q.where("channel_key", "like", keyLike!)).execute();
+  const lowerBound = new Map(returnBounds.map((r) => [r.channel_key, r.offline_noticed_at]));
+  const listened = previousRound !== null && previousRound > hearingSince && now >= previousRound && now.getTime() - previousRound.getTime() <= 2 * WATCH_EVERY_MS;
   const cameBack = await meta
     .updateTable("edge_bridges")
     .set({ offline_noticed_at: null })
@@ -108,6 +119,18 @@ export async function noticeBridgeOutages(
     .returning(["channel_key", "name", "last_seen"])
     .execute();
 
+  const owners = new Map<string, { people: Array<{ user_id: string }>; timeZone: string }>();
+  const orgIds = [...new Set([...wentQuiet, ...cameBack].map((row) => splitKey(row.channel_key).orgId))];
+  if (tell === tellOwners && orgIds.length) {
+    const rows = await meta.selectFrom("orgs as o").leftJoin("org_memberships as m", "m.org_id", "o.id")
+      .select(["o.id", "o.time_zone", "m.user_id", "m.role"]).where("o.id", "in", orgIds).execute();
+    for (const row of rows) {
+      const plan: { people: Array<{ user_id: string }>; timeZone: string } = owners.get(row.id) ?? { people: [], timeZone: row.time_zone || "UTC" };
+      if (row.user_id && row.role && roleSatisfies(row.role, ["owner", "admin"])) plan.people.push({ user_id: String(row.user_id) });
+      owners.set(row.id, plan);
+    }
+  }
+  previousRound = now;
   const told: BridgeOutageNotice[] = [];
   for (const [rows, state] of [
     [wentQuiet, "offline"],
@@ -121,9 +144,12 @@ export async function noticeBridgeOutages(
         name: bridgeDisplayName({ bridge, name: r.name }),
         state,
         lastSeen: new Date(r.last_seen),
+        foundLate: state === "online" && (!listened || new Date(r.last_seen) <= hearingSince),
+        after: lowerBound.get(r.channel_key) ?? null,
       };
       try {
-        await tell(n);
+        if (tell === tellOwners) await tellOwners(n, owners.get(orgId));
+        else await tell(n);
         told.push(n);
       } catch (err) {
         console.error(`[edge] could not tell org ${orgId} its bridge is ${state}:`, (err as Error)?.message ?? err);
@@ -134,17 +160,16 @@ export async function noticeBridgeOutages(
 }
 
 /** The people who can do something about a bridge: the owners and admins. */
-async function tellOwners(n: BridgeOutageNotice): Promise<void> {
-  const people = (
-    await meta.selectFrom("org_memberships").select(["user_id", "role"]).where("org_id", "=", n.orgId).execute()
-  ).filter((m) => roleSatisfies(m.role, ["owner", "admin"]));
-  const message = outageMessage(n, new Date());
+async function tellOwners(n: BridgeOutageNotice, plan?: { people: Array<{ user_id: string }>; timeZone: string }): Promise<void> {
+  const people = plan?.people ?? [];
+  const message = outageMessage(n, new Date(), plan?.timeZone || "UTC");
   for (const p of people) {
     await dispatch({
       orgId: n.orgId,
       userId: String(p.user_id),
       eventType: BRIDGE_NOTIFICATION_KINDS[n.state === "offline" ? 0 : 1].eventType,
       message,
+      observation: { kind: n.foundLate ? "late" : "live", urgency: "ordinary" },
       // PAGE-LINK: the bridges page, where the bridge's status, host and last
       // contact are shown and it can be set up again.
       link_url: "/configuration/devices",

@@ -19,6 +19,7 @@ import {
   type BluetoothPrinterSettings,
 } from "@cobblr/platform-web";
 import { flushDecision } from "../flush-policy.js";
+import { captionOnPaper } from "../sensitive-caption.js";
 import { liveQrUrl } from "../live-qr-url.js";
 import { useLabels } from "./context.js";
 import type { LabelsApi } from "./api.js";
@@ -66,7 +67,7 @@ async function tick(): Promise<void> {
     const batch = items.slice(0, decision.flush).map((it) => ({
       id: it.id,
       qrPayload: liveQrUrl(it.qr_payload, base), // the minted scan URL, never a guess
-      caption: it.description || undefined,
+      caption: captionOnPaper(it) || undefined,
       copies: it.qty,
     }));
     const res = await printBatchOverBluetooth(batch, settings);

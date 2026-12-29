@@ -28,12 +28,12 @@ import { applyBlueprint, BlueprintManifest } from "./blueprint.js";
 import { provisionWholeOrRemove, WorkspaceNotProvisioned, WORKSPACE_NOT_CREATED_MESSAGE } from "../platform/provision-workspace.js";
 import type { TemplateSet } from "../db/workspace-template.js";
 import { slugifyBase } from "../lib/slugify.js";
-import { hashPassword } from "../auth/password.js";
+import { fipsResetHint, hashPassword } from "../auth/password.js";
 import { TRIAL_MODE, TRIAL_TTL_DAYS } from "../platform/trial.js";
 import { captchaVerdict, captchaRefusal, captchaEnabled } from "../platform/captcha.js";
 import { blockDisposableEnabled, isDisposableEmail } from "../platform/disposable-emails.js";
 import { confirmEmailChange, revertEmailChange } from "../platform/email-change.js";
-import { linkOrigin } from "../platform/link-origin.js";
+import { tokenLinkOrigin } from "../platform/link-origin.js";
 import { productName } from "../platform/product-name.js";
 
 // A throwaway hash, computed once, so the "no such user / inactive" login
@@ -59,6 +59,9 @@ import {
 } from "../auth/identity-client.js";
 import { hardDeleteUser } from "../platform/delete-user.js";
 import { announceSignInsEnded, endSignIns } from "../platform/sign-ins-ended.js";
+import { emailAddressQuestion, proveAddress } from "../platform/prove-address.js";
+import { verifySession } from "../auth/jwt.js";
+import { signInStands } from "../platform/sign-ins-ended.js";
 import { passwordSignInOn } from "../platform/oidc.js";
 import { isPlatformAdmin, requireAuth } from "../auth/middleware.js";
 import { publicSignupEnabled, managedAppSignupEnabled, selfServeInvitesEnabled } from "../auth/signup-gate.js";
@@ -320,8 +323,9 @@ export async function provisionOrgForUser(
 }
 
 /** `signedInAt` defaults to now, for a door that just took a credential; one
- *  that carries an earlier sign-in over passes it, or null for none. */
-export async function buildAuthResponse(userId: string, signedInAt: number | null = Date.now() / 1000): Promise<AuthResponse> {
+ *  that carries an earlier sign-in over passes it, or null for none. `aq`: the nonce of
+ *  a sign-in that proved an address and may answer its question. */
+export async function buildAuthResponse(userId: string, signedInAt: number | null = Date.now() / 1000, aq?: string): Promise<AuthResponse> {
   // Shared with GET /me. The two used to select their own columns and drifted:
   // /me carried the account preferences and this did not, so signing in landed
   // you in the wrong theme until you refreshed.
@@ -329,7 +333,7 @@ export async function buildAuthResponse(userId: string, signedInAt: number | nul
 
   const orgs = await listMembershipsForUser(userId);
 
-  const token = await signSignInSession(userId, signedInAt);
+  const token = await signSignInSession(userId, signedInAt, aq ? { aq } : {});
   return {
     token,
     user: {
@@ -692,6 +696,8 @@ authRouter.post("/signup", async (req, res, next) => {
       return res.status(201).json({ needs_verification: true, email });
     }
 
+    // A session from signing up is a sign-in: an account that has had one is in use (prove-address.ts).
+    await meta.updateTable("users").set({ last_login_at: new Date() }).where("id", "=", userId).execute();
     const out = await buildAuthResponse(userId);
     return res.status(201).json({ ...out, ...(blueprintApplied ? { blueprint_applied: blueprintApplied } : {}) });
   } catch (err) {
@@ -774,7 +780,7 @@ authRouter.post("/login", async (req, res, next) => {
     // which names are registered.
     const denied = () =>
       res.status(401).json({
-        error: { code: "invalid_credentials", message: "That email or username and password do not match." },
+        error: { code: "invalid_credentials", message: `That email or username and password do not match.${fipsResetHint()}` },
       });
 
     // The password and the shared per-account lockout (auth/password-login.ts):
@@ -880,13 +886,22 @@ const IdentityCallbackBody = z.object({
 });
 
 type AdoptResult =
-  | { userId: string; provisioned: { slug: string; app: string | null } | null }
+  | { userId: string; provisioned: { slug: string; app: string | null } | null; aq?: string }
   | { status: number; error: { code: string; message: string } };
 
 const NO_LOCAL_ACCOUNT = {
   status: 404,
   error: { code: "no_local_account", message: "No workspace for this account on this surface." },
 } as const;
+
+/** Why a central account may not sign in here yet, or null. Every door asks, a linked account's too: the link alone
+ *  does not say the account service ever saw its address proven. */
+function centralAccountRefusal(profile: Awaited<ReturnType<typeof fetchIdentityProfile>>): { status: number; error: { code: string; message: string } } | null {
+  if (!profile) return { status: 502, error: { code: "identity_unreachable", message: "The account service did not answer. Try again in a moment." } };
+  if (!profile.emailVerified) return { status: 403, error: emailUnverified() };
+  return null;
+}
+const emailUnverified = () => ({ code: "email_unverified", message: `Confirm your email address on your ${productName()} account first.` });
 
 /** A verified central account arrived and has no user here yet. Decide what that means.
  *
@@ -912,10 +927,7 @@ async function adoptOrProvisionIdentity(
   const profile = await fetchIdentityProfile(identityToken);
   if (!profile) return NO_LOCAL_ACCOUNT;
   if (!profile.emailVerified) {
-    return {
-      status: 403,
-      error: { code: "email_unverified", message: `Confirm your email address on your ${productName()} account first.` },
-    };
+    return { status: 403, error: emailUnverified() };
   }
 
   const byEmail = await meta
@@ -931,7 +943,15 @@ async function adoptOrProvisionIdentity(
     // central accounts claim one address here, and quietly re-pointing the link would
     // hand one person the other's workspace.
     if (byEmail.identity_id && byEmail.identity_id !== identityId) return NO_LOCAL_ACCOUNT;
+    // A verified proof of the address ends whatever an unconfirmed account
+    // made with it held: its password, sign-ins and tokens.
+    const proof = await proveAddress(meta, byEmail.id, { requireConfirmation: requireEmailVerify() });
     await meta.updateTable("users").set({ identity_id: identityId }).where("id", "=", byEmail.id).execute();
+    if (proof.kind === "taken_over") announceSignInsEnded(byEmail.id);
+    if (proof.kind === "asked") {
+      if (proof.first) await emailAddressQuestion(byEmail.id, profile.email);
+      return { userId: byEmail.id, provisioned: null, aq: proof.nonce };
+    }
     // Adopted as it is, whatever app the link named (planIdentityWorkspace).
     return { userId: byEmail.id, provisioned: null };
   }
@@ -1067,16 +1087,36 @@ async function completeIdentitySignIn(
   }
   let userId = linked?.id;
   let provisioned: { slug: string; app: string | null } | null = null;
+  let aq: string | undefined;
   if (!userId) {
     const outcome = await adoptOrProvisionIdentity(identityId, identityToken, app, source, locale);
     if ("error" in outcome) return { status: outcome.status, body: { error: outcome.error } };
     userId = outcome.userId;
     provisioned = outcome.provisioned;
+    aq = outcome.aq;
+  } else if (linked) {
+    const profile = await fetchIdentityProfile(identityToken);
+    const refused = centralAccountRefusal(profile);
+    if (refused) return { status: refused.status, body: { error: refused.error } };
+    const own = await meta.selectFrom("users").select("email").where("id", "=", linked.id).executeTakeFirstOrThrow();
+    // It proves this account's address only when it is the same address; confirmed at another, it signs in and no more.
+    if (profile!.email === own.email.toLowerCase()) {
+      const proof = await proveAddress(meta, linked.id, { requireConfirmation: requireEmailVerify() });
+      if (proof.kind === "taken_over") {
+        // Taking over ends the link too, and this sign-in is the one that proved the address.
+        await meta.updateTable("users").set({ identity_id: identityId }).where("id", "=", linked.id).execute();
+        announceSignInsEnded(linked.id);
+      }
+      if (proof.kind === "asked") {
+        aq = proof.nonce;
+        if (proof.first) await emailAddressQuestion(linked.id, profile!.email);
+      }
+    }
   }
   await meta.updateTable("users").set({ last_login_at: new Date() }).where("id", "=", userId).execute();
   // `provisioned` says what THIS sign-in made, so the page can land the person
   // in the app they asked for rather than on the generic home.
-  return { status: 200, body: { ...(await buildAuthResponse(userId)), provisioned } };
+  return { status: 200, body: { ...(await buildAuthResponse(userId, undefined, aq)), provisioned } };
 }
 
 /** The origin the page was opened on, for the address a confirmation link comes
@@ -1216,6 +1256,8 @@ authRouter.post("/identity/exchange", async (req, res, next) => {
     if (!user || !user.active) {
       return res.status(404).json({ error: { code: "no_local_account", message: "No workspace for this account on this surface." } });
     }
+    const refused = centralAccountRefusal(await fetchIdentityProfile(token));
+    if (refused) return res.status(refused.status).json({ error: refused.error });
     await meta.updateTable("users").set({ last_login_at: new Date() }).where("id", "=", user.id).execute();
     return res.json(await buildAuthResponse(user.id));
   } catch (err) {
@@ -1381,7 +1423,7 @@ authRouter.post("/magic/request", async (req, res, next) => {
     // requester won't see the link in the response.
     const issued = await issueSignInLink({
       email,
-      absBase: linkOrigin(req),
+      absBase: tokenLinkOrigin(req),
       requestIp: req.ip ?? null,
       requestUa: req.get("user-agent") ?? null,
       ...(viaInvite
@@ -1411,6 +1453,18 @@ authRouter.post("/magic/request", async (req, res, next) => {
     return next(err);
   }
 });
+
+/** Who the request is already signed in as, by a live session in its Authorization header, or null. */
+async function signedInAs(req: Request): Promise<string | null> {
+  const h = req.headers.authorization;
+  if (!h?.startsWith("Bearer ") || h.startsWith("Bearer cbt_")) return null;
+  try {
+    const c = await verifySession(h.slice(7));
+    return c.aud === undefined && !c.obo && (await signInStands({ userId: c.sub, issuedAt: c.iat, apiTokenId: null })) ? c.sub : null;
+  } catch {
+    return null;
+  }
+}
 
 const MagicConsume = z.object({
   token: z.string().min(8).max(200),
@@ -1451,11 +1505,20 @@ authRouter.post("/magic/consume", async (req, res, next) => {
       });
       return;
     }
-    await meta
+    // One statement spends it: two requests that both read it open, only one wins.
+    const spent = await meta
       .updateTable("auth_magic_tokens")
       .set({ consumed_at: new Date() })
       .where("id", "=", row.id)
-      .execute();
+      .where("consumed_at", "is", null)
+      .returning("id")
+      .executeTakeFirst();
+    if (!spent) {
+      res.status(410).json({
+        error: { code: "already_consumed", message: "Token already used." },
+      });
+      return;
+    }
 
     // Find-or-create the user for this email. If they're new, we
     // also provision a default workspace so the post-login flow has
@@ -1481,6 +1544,7 @@ authRouter.post("/magic/consume", async (req, res, next) => {
     }
 
     let userId: string;
+    let askedNonce: string | undefined;
     if (existing) {
       if (!existing.active) {
         res.status(403).json({
@@ -1489,6 +1553,12 @@ authRouter.post("/magic/consume", async (req, res, next) => {
         return;
       }
       userId = existing.id;
+      const proof = await proveAddress(meta, userId, { requireConfirmation: requireEmailVerify(), signedInAsThem: (await signedInAs(req)) === userId });
+      if (proof.kind === "taken_over") announceSignInsEnded(userId);
+      if (proof.kind === "asked") {
+        askedNonce = proof.nonce;
+        if (proof.first) await emailAddressQuestion(userId, row.email);
+      }
     } else {
       // Invite-only gate: a magic link is NOT a signup backdoor. Only mint a
       // fresh account if public signup is open, OR the email is a platform admin
@@ -1569,7 +1639,7 @@ authRouter.post("/magic/consume", async (req, res, next) => {
       ref: { module: null, entityType: "user", entityId: userId },
       diff: { method: "magic_link" },
     }).catch((err) => console.error("[magic] activity log failed:", err));
-    const out = await buildAuthResponse(userId);
+    const out = await buildAuthResponse(userId, undefined, askedNonce);
     // Back to the page they asked from (the item they scanned), else into the
     // workspace the link joined them to.
     return res.json({ ...out, next: row.next_path ?? (joinedSlug ? `/w/${joinedSlug}` : null) });
@@ -1644,7 +1714,7 @@ authRouter.post("/password/forgot", async (req, res, next) => {
           request_ua: (req.get("user-agent") ?? null) as string | null,
         })
         .execute();
-      const absLink = `${linkOrigin(req)}/reset/${plain}`;
+      const absLink = `${tokenLinkOrigin(req)}/reset/${plain}`;
       const emailed = await sendAuthEmail({
         to: email,
         subject: `Reset your ${productName()} password`,
@@ -1711,6 +1781,8 @@ authRouter.post("/password/reset", async (req, res, next) => {
     }
 
     const newHash = await hashPassword(parsed.data.password);
+    let askedNonce: string | undefined;
+    let firstAsked = false;
     const changed = await meta.transaction().execute(async (trx) => {
       const at = new Date();
       const claimed = await trx
@@ -1722,7 +1794,13 @@ authRouter.post("/password/reset", async (req, res, next) => {
         .returning("id")
         .executeTakeFirst();
       if (!claimed) return false;
-      await endSignIns(trx, row.user_id, at, { password_hash: newHash, must_reset_password: false });
+      // A reset sent to an address proves it: an unconfirmed account's old holder loses everything it had.
+      const proof = await proveAddress(trx, row.user_id, { requireConfirmation: requireEmailVerify(), resetHash: newHash });
+      if (proof.kind === "asked") {
+        askedNonce = proof.nonce;
+        firstAsked = proof.first;
+      }
+      if (proof.kind === "already") await endSignIns(trx, row.user_id, at, { password_hash: newHash, must_reset_password: false });
       return true;
     });
     if (!changed) {
@@ -1735,6 +1813,7 @@ authRouter.post("/password/reset", async (req, res, next) => {
       return;
     }
     announceSignInsEnded(row.user_id);
+    if (firstAsked) await emailAddressQuestion(row.user_id, (await meta.selectFrom("users").select("email").where("id", "=", row.user_id).executeTakeFirstOrThrow()).email);
     // A kept sandbox's links close once its owner has a password.
     await revokeSandboxLinksForUser(row.user_id);
 
@@ -1755,7 +1834,7 @@ authRouter.post("/password/reset", async (req, res, next) => {
         .catch((err) => console.error("[password/reset] activity log failed:", err));
     }
 
-    const out = await buildAuthResponse(row.user_id);
+    const out = await buildAuthResponse(row.user_id, undefined, askedNonce);
     return res.json({ ...out, api_tokens: await apiTokensStillWorkingAfterChange(row.user_id) });
   } catch (err) {
     return next(err);
@@ -1784,7 +1863,7 @@ export async function issueAndSendVerifyEmail(
       request_ua: (req.get("user-agent") ?? null) as string | null,
     })
     .execute();
-  const absLink = `${linkOrigin(req)}/verify/${plain}`;
+  const absLink = `${tokenLinkOrigin(req)}/verify/${plain}`;
   const emailed = await sendAuthEmail({
     to: normalized,
     subject: `Verify your ${productName()} email`,
@@ -1818,7 +1897,7 @@ for (const [path, act] of [
         res.status(400).json({ error: { code: "invalid_body", message: "The link is incomplete." } });
         return;
       }
-      const origin = linkOrigin(req);
+      const origin = tokenLinkOrigin(req);
       const out = act === "confirm" ? await confirmEmailChange(parsed.data.token, origin) : await revertEmailChange(parsed.data.token);
       if ("refused" in out) {
         res.status(out.refused.status).json({ error: { code: out.refused.code, message: out.refused.message } });

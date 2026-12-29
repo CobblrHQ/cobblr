@@ -125,6 +125,8 @@ export interface PartListItem extends HomeBoxFields {
   cost: number | null;
   min_qty: number | null;
   manufacturer: string | null;
+  /** Whose stock it is, when it is a customer's and not ours. */
+  owner_name?: string | null;
   supplier_url: string | null;
   image_path: string | null;
   notes: string | null;
@@ -212,6 +214,8 @@ export interface Part extends HomeBoxFields {
   cost: string | null;
   min_qty: string | null;
   manufacturer: string | null;
+  /** Whose stock it is, when it is a customer's and not ours. */
+  owner_name?: string | null;
   supplier_url: string | null;
   image_path: string | null;
   notes: string | null;
@@ -920,17 +924,6 @@ export class InventoryApi {
       `/api/v1/orgs/${this.slug}/modules/core-search/search?${new URLSearchParams(
         { q, per_kind: String(perKind) },
       )}`,
-    );
-
-  /** Every module instance in this workspace (Yarn, Designs, Hooks…), across
-   *  all modules. Used to word UI placeholders in the workspace's OWN
-   *  vocabulary instead of hardcoded generic nouns — e.g. the reserve-for
-   *  search hint reads "search a design, project…" on a yarn+design
-   *  workspace. Read-only; safe to fail soft. */
-  listWorkspaceInstances = () =>
-    this.requestAbs<{ items: Array<{ module_name: string; instance_name: string; display_name: string }> }>(
-      "GET",
-      `/api/v1/orgs/${this.slug}/instances`,
     );
 
   /** Writes a `relationship_kind=matches` row in entity_pairings.

@@ -39,9 +39,8 @@ export async function hoursReport(db: Db, orgId: string, input: unknown) {
   const end = dayStart(addDays(to, 1), zone);
   const rows = await db.selectFrom("workforce_clock_entries as e")
     .innerJoin("workforce_workers as w", "w.id", "e.worker_id")
-    .leftJoin("workforce_shifts as s", "s.id", "w.shift_id")
     .leftJoin("workforce_pay_codes as p", "p.id", "e.pay_code_id")
-    .select(["e.id", "e.worker_id", "e.clocked_in_at", "e.clocked_out_at", "e.pay_code_id", "p.code as pay_code", "s.unpaid_break_minutes", "e.edited_at"])
+    .select(["e.id", "e.worker_id", "e.clocked_in_at", "e.clocked_out_at", "e.pay_code_id", "p.code as pay_code", "e.unpaid_break_minutes", "e.edited_at"])
     .where("e.clocked_in_at", "<", end)
     .where((eb) => eb.or([eb("e.clocked_out_at", "is", null), eb("e.clocked_out_at", ">", loadFrom)]))
     .orderBy("e.clocked_in_at")

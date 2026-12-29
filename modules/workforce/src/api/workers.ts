@@ -1,3 +1,4 @@
+import { workerSession } from "@cobblr/platform-contract/worker-session";
 // Workers, their PINs and skills, and who is at the station.
 //
 // pin_hash never leaves this file: every answer is built field by field
@@ -54,7 +55,7 @@ export const WorkerCreate = z.object({
   notes: optionalText(4000),
   metadata: z.record(z.unknown()).optional(),
 });
-export const WorkerUpdate = WorkerCreate.omit({ person_id: true, another_person: true }).partial();
+export const WorkerUpdate = WorkerCreate.omit({ another_person: true }).partial();
 
 const jsonb = (v: unknown) => sql`${JSON.stringify(v ?? {})}::jsonb`;
 
@@ -102,8 +103,12 @@ export async function createWorker(db: Db, orgId: string, input: z.output<typeof
   }
   try {
     const row = await platform().activity.transaction(orgId, db, async (trx, log) => {
-      person ??= await platform().accounts.addPerson(orgId, name!);
-      const row = await trx.insertInto("workforce_workers").values({ ...rest, name: person.name, person_id: person.id, user_id: rest.user_id ?? person.user_id, metadata: jsonb(rest.metadata) as never }).returningAll().executeTakeFirstOrThrow();
+      let row = await trx.insertInto("workforce_workers").values({ ...rest, name: person?.name ?? name!, person_id: person?.id ?? null, user_id: rest.user_id ?? person?.user_id ?? null, metadata: jsonb(rest.metadata) as never }).returningAll().executeTakeFirstOrThrow();
+      // The People list is outside this transaction: a new name goes on it only once the worker was taken.
+      if (!person) {
+        person = await platform().accounts.addPerson(orgId, name!);
+        row = await trx.updateTable("workforce_workers").set({ name: person.name, person_id: person.id }).where("id", "=", row.id).returningAll().executeTakeFirstOrThrow();
+      }
       await log({ orgId, userId: actor.userId, action: "worker_created", ref: { module: "workforce", entityType: "worker", entityId: row.id }, diff: { name: row.name } });
       return row;
     });
@@ -116,7 +121,8 @@ export async function createWorker(db: Db, orgId: string, input: z.output<typeof
 export async function updateWorker(db: Db, orgId: string, id: string, input: z.output<typeof WorkerUpdate>, actor: Actor) {
   const before = await db.selectFrom("workforce_workers").selectAll().where("id", "=", id).executeTakeFirst();
   if (!before) return refuse("Worker not found.", 404);
-  const { metadata, name, ...rest } = input;
+  const { metadata, name, person_id, ...rest } = input;
+  if (person_id && person_id !== before.person_id) return refuse(`${before.name} stays the person they were added as. Add the other person as a worker of their own.`, 409);
   if (name && before.person_id && name !== before.name) return refuse(`${before.name} is on the people list under that name. Rename them there and it changes here too.`, 409);
   const patch: Record<string, unknown> = { ...rest, ...(name && !before.person_id ? { name } : {}), updated_at: new Date() };
   if (metadata !== undefined) patch.metadata = platform().db.mergeJsonb("metadata", metadata);
@@ -213,7 +219,7 @@ export async function workerByCredentials(db: Db, input: z.output<typeof Credent
   return { worker };
 }
 
-export async function identify(db: Db, orgId: string, input: unknown) {
+export async function identify(db: Db, orgId: string, input: unknown, userId: string | null = null) {
   await syncWorkerNames(db, orgId);
   const r = read(Credentials, input);
   if ("refusal" in r) return r.refusal;
@@ -223,7 +229,7 @@ export async function identify(db: Db, orgId: string, input: unknown) {
   const crew = w.crew_id ? await db.selectFrom("workforce_crews").select("name").where("id", "=", w.crew_id).executeTakeFirst() : null;
   const skills = currentSkills(await skillsOf(db, w.id), await today(orgId));
   const open = await db.selectFrom("workforce_clock_entries").select("clocked_in_at").where("worker_id", "=", w.id).where("clocked_out_at", "is", null).executeTakeFirst();
-  return done({ worker: { id: w.id, name: w.name, crew: crew?.name ?? null, skills, clocked_in_at: open?.clocked_in_at ?? null } }, `This is ${w.name}.`);
+  return done({ worker: { id: w.id, worker_session: workerSession(orgId, userId, w.id), name: w.name, crew: crew?.name ?? null, skills, clocked_in_at: open?.clocked_in_at ?? null } }, `This is ${w.name}.`);
 }
 
 // ── skills ─────────────────────────────────────────────────────────────────

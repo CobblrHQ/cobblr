@@ -13,6 +13,7 @@
 // Before this, only pages inside web/src could — which is why cross-module
 // panels kept getting hardcoded into the host module's own UI instead.
 
+import { RecordBanner } from "./RecordBanner";
 import {
   Suspense,
   useSyncExternalStore,
@@ -236,8 +237,19 @@ const spinner = (
   </div>
 );
 
-/** Render every contributed panel for `target`. One line in a host page. */
-export function ContributedDetailPanels({
+/** Render every contributed panel for `target`. One line in a host page. On a
+ *  record's own page it also draws the record's sensitivity banner, whatever
+ *  panels the workspace shows: a page that hosts panels cannot leave it out. */
+export function ContributedDetailPanels(props: Parameters<typeof DetailPanels>[0]) {
+  return (
+    <>
+      {props.universal !== false && <RecordBanner kind={props.ctx.kind ?? props.target} id={props.ctx.entityId} />}
+      <DetailPanels {...props} />
+    </>
+  );
+}
+
+function DetailPanels({
   target,
   ctx,
   universal = true,

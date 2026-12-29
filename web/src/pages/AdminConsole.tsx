@@ -286,7 +286,7 @@ function WorkspacesTab() {
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2"><DemoWorkspaceControl /><AccountNoticeControl workspaces={q.data?.items ?? []} /></div>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <SearchInput value={search} onChange={setSearch} placeholder="Search name, slug, or owner…" aria-label="Search workspaces" wrapperClassName="w-full max-w-sm" />
         <select
           value={sortBy}
@@ -303,8 +303,8 @@ function WorkspacesTab() {
         </span>
       </div>
     <div className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 overflow-hidden overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead className="bg-subtle/50 dark:bg-slate-800/40">
+      <table className="w-full text-sm max-md:block">
+        <thead className="max-md:sr-only bg-subtle/50 dark:bg-slate-800/40">
           <tr>
             <Th>Workspace</Th>
             <Th>Owner</Th>
@@ -314,14 +314,20 @@ function WorkspacesTab() {
             <Th right> </Th>
           </tr>
         </thead>
-        <tbody className="divide-y divide-line dark:divide-slate-800">
+        <tbody className="max-md:block divide-y divide-line dark:divide-slate-800">
           {items.map((w) => (
-            <tr key={w.id}>
+            <tr key={w.id} className="max-md:grid max-md:grid-cols-1 max-md:py-3 [&>td]:min-w-0 [&>td]:[overflow-wrap:anywhere]">
               <td className="px-3 py-2">
-                <div className="text-sm text-content dark:text-mortar-100">{w.name}</div>
+                <div className="text-sm text-content dark:text-mortar-100 break-words [overflow-wrap:anywhere]">{w.name}</div>
+                {w.dropping_at ? (
+                  <p className="text-xs text-ember-700 dark:text-ember-300">Deletion in progress. Cleanup will be retried until it finishes.</p>
+                ) : w.deletion_due_at ? (
+                  <p className="text-xs text-muted">Set to be deleted on {new Date(w.deletion_due_at).toLocaleString()}.</p>
+                ) : null}
                 <div className="text-[10px] font-mono text-faint">{w.slug}</div>
               </td>
-              <td className="px-3 py-2 text-xs">
+              <td className="px-3 py-2 text-xs break-words [overflow-wrap:anywhere]">
+                <span className="md:hidden text-faint">Owner: </span>
                 {w.owner ? (
                   <>
                     <div className="text-content dark:text-mortar-100">{w.owner.display_name}</div>
@@ -331,8 +337,9 @@ function WorkspacesTab() {
                   <span className="text-faint italic">—</span>
                 )}
               </td>
-              <td className="px-3 py-2 text-right font-mono text-xs">{w.member_count}</td>
+              <td className="px-3 py-2 md:text-right font-mono text-xs"><span className="md:hidden">Members: </span>{w.member_count}</td>
               <td className="px-3 py-2 text-xs text-muted">
+                <span className="md:hidden">Last activity: </span>
                 {w.last_activity_at ? new Date(w.last_activity_at).toLocaleString() : "—"}
               </td>
               <td className="px-3 py-2">
@@ -341,9 +348,9 @@ function WorkspacesTab() {
                 <select aria-label="Plan"
                   value={w.plan}
                   onChange={(e) => setPlan.mutate({ id: w.id, plan: e.target.value as "free" | "paid" | "disabled" })}
-                  disabled={setPlan.isPending}
+                  disabled={setPlan.isPending || !!w.dropping_at}
                   className={
-                    "rounded-md border bg-surface dark:bg-slate-900 px-1.5 py-1 text-[10px] uppercase tracking-widest " +
+                    "min-h-11 max-w-full rounded-md border bg-surface dark:bg-slate-900 px-1.5 py-1 text-[10px] uppercase tracking-widest " +
                     (w.plan === "disabled"
                       ? "border-ember-400 text-ember-600 dark:text-ember-400"
                       : "border-line dark:border-slate-700 text-accent")
@@ -358,8 +365,8 @@ function WorkspacesTab() {
                 <button
                   aria-label="Delete workspace (hard delete - drops its tenant DB)"
                   onClick={() => void handleDelete(w)}
-                  disabled={del.isPending}
-                  className="text-faint hover:text-ember-500 transition p-1"
+                  disabled={del.isPending || !!w.dropping_at}
+                  className="text-faint hover:text-ember-500 transition p-1 min-h-11 min-w-11"
                   title="Delete workspace (hard delete - drops its tenant DB)"
                 >
                   <Trash2 size={14} />
@@ -851,6 +858,12 @@ function HealthTab() {
     queryFn: () => api.superAdminSandboxTelemetry(),
     refetchInterval: 10_000,
   });
+  const retention = useQuery({
+    queryKey: ["super-admin-retention"],
+    queryFn: () => api.superAdminRetention(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
   if (q.isLoading) return <div className="text-xs text-faint">Loading…</div>;
   if (!q.data) return null;
   return (
@@ -867,12 +880,41 @@ function HealthTab() {
           detail={`${q.data.activity_1h} events`}
         />
         <HealthCard label="Backup" ok={q.data.backup.ok} detail={q.data.backup.note} />
+        {q.data.orphan_tenant_databases && (
+          <HealthCard
+            label="Databases with no workspace"
+            ok={q.data.orphan_tenant_databases.count === 0}
+            detail={
+              q.data.orphan_tenant_databases.count === 0
+                ? "none"
+                : `${q.data.orphan_tenant_databases.count}: ${q.data.orphan_tenant_databases.names.slice(0, 3).join(", ")}`
+            }
+          />
+        )}
         <HealthCard
           label="Timestamp"
           ok={true}
           detail={new Date(q.data.timestamp).toLocaleString()}
         />
       </div>
+
+      {retention.data && (
+        <div>
+          <h2 className="text-[10px] uppercase tracking-widest text-muted dark:text-slate-400 mb-2">
+            Retention (counts only, nothing is removed from here)
+          </h2>
+          <div className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 grid grid-cols-1 md:grid-cols-2 gap-x-6 gap-y-2 text-sm">
+            {retention.data.kinds.map((k) => (
+              <div key={k.kind} className="flex flex-col gap-1 min-w-0" data-retention-kind={k.kind}>
+                <span className="text-[10px] uppercase tracking-wider text-faint [overflow-wrap:anywhere]">{k.setting}</span>
+                <span className="text-xs">
+                  {k.days === null ? "off: nothing is deleted" : `${k.days} days: ${k.would_remove ?? 0} past it`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Which mode is this instance in — stops "what's the signup gate set
           to?" requiring a box ssh. Read-only booleans; secrets never leave

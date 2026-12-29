@@ -36,7 +36,8 @@ export async function restoreHistoryVersion(orgId: string, userId: string, role:
   const selected = () => meta.selectFrom("activity_log").where("org_id", "=", orgId).where("module_name", "=", module!).where("entity_type", "=", type!).where("entity_id", "=", entityId);
   const entry = await selected().where("id", "=", entryId).select(["diff"]).executeTakeFirst();
   if (!entry || !Object.keys(historyBag(historyBag(entry.diff).version_before)).length) throw new HistoryRestoreError(404, "This entry has no saved version to restore.");
-  const latest = await selected().select("id").orderBy("id", "desc").executeTakeFirst();
+  // A reason written beside a change is not a change, so it never makes the reader's page stale.
+  const latest = await selected().where("action", "<>", "explained").select("id").orderBy("id", "desc").executeTakeFirst();
   if (Number(latest?.id) !== expectedLatestId) throw new HistoryRestoreError(409, "This record changed while you were reading its history. Refresh it before restoring.");
   const writer = await getHistoryWriterFor(orgId, kind);
   if (!writer?.snapshot || !writer.restore) throw new HistoryRestoreError(409, "This kind of record cannot restore a saved version.");
@@ -52,6 +53,6 @@ export async function restoreHistoryVersion(orgId: string, userId: string, role:
     if (err instanceof RecordRestoreRefused) throw new HistoryRestoreError(err.status, err.message);
     throw err;
   });
-  const restored = await selected().select("id").orderBy("id", "desc").executeTakeFirst();
+  const restored = await selected().where("action", "<>", "explained").select("id").orderBy("id", "desc").executeTakeFirst();
   return Number(restored!.id);
 }

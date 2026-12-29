@@ -73,13 +73,23 @@ export interface Job extends JobRow {
 export type Routing = { ok: true } | { ok: false; code: string; message: string; module?: string };
 export interface Paged<T> { items: T[]; total: number | null; complete: boolean }
 export interface Option { id: string; title: string; subtitle?: string; fields: Record<string, unknown> }
-export type WorkCentreInput = Partial<Omit<WorkCentreView, "id" | "minutes_per_day">>;
+type Rates = "labour_rate" | "machine_rate";
+export type WorkCentreInput = Partial<Omit<WorkCentreView, "id" | "minutes_per_day" | Rates>> & Partial<Record<Rates, number | null>>;
 
 export class EstimatesApiError extends Error {
   constructor(public status: number, public code: string, message: string) { super(message); }
 }
 
+export interface DatedRate { id: string; effective_on: string; labour_rate: number; machine_rate: number; setup_rate: number | null }
 export class EstimatesApi {
+  async costRates(centre: string): Promise<{ hidden?: boolean; unavailable?: boolean; items?: DatedRate[] }> {
+    const res = await workspaceFetch(`/api/v1/orgs/${this.slug}/modules/builds/cost-rates?${new URLSearchParams({ work_centre: centre })}`, { headers: this.headers() });
+    if (res.status === 404) return { unavailable: true };
+    const answer = await this.parse<{ ok: boolean; error?: string; data?: { hidden?: boolean; items?: DatedRate[] } }>(res);
+    if (!answer.ok) throw new Error(answer.error ?? "Rates could not be read.");
+    return answer.data ?? {};
+  }
+
   constructor(readonly slug: string, readonly getToken: () => string | null) {}
 
   private headers(json = false): Record<string, string> {

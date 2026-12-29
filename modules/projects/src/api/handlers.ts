@@ -294,6 +294,7 @@ export function registerProjectsHandlers(): void {
       .returning(["id"])
       .executeTakeFirst();
     if (!updated) return { ok: true, completed: 0, reason: "missing or already done" };
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit("projects.task.completed", { orgId: ctx.orgId, taskId: updated.id });
     await releaseDependentsOf(ctx.orgId, db, updated.id);
     const next = await makeNextOccurrence(ctx.orgId, db, updated.id);

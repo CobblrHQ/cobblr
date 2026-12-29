@@ -1,3 +1,4 @@
+import { costsRouter } from "./costs.js";
 import { outlook, registerMaterialOutlookAction } from "./material-outlook-action.js";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
 import { inspectionRouter, registerInspectionActions } from "./inspection.js";
@@ -28,6 +29,8 @@ import { registerLogStepCountAction } from "./log-step-count-action.js";
 import { registerPlanBuildAction } from "./plan-build-action.js";
 import { registerChangePlanAction } from "./change-plan-action.js";
 import { registerRemovePlanAction } from "./remove-plan-action.js";
+import { registerStopActions } from "./stop-actions.js";
+import { registerStopSource, stopsRouter } from "./stops.js";
 import { registerJobActions } from "./job-actions.js";
 import { jobsRouter } from "./jobs.js";
 
@@ -37,6 +40,9 @@ import { TRAVELER_FORM } from "../print-forms.js";
 
 platform().printForms.register(TRAVELER_FORM);
 registerRemovePlanAction();
+
+registerStopActions();
+registerStopSource();
 
 registerChangePlanAction();
 
@@ -77,6 +83,7 @@ registerBuildsResolvers();
 registerBuildsActionHandlers();
 
 const router = Router({ mergeParams: true });
+router.use("/", costsRouter);
 registerMaterialOutlookAction();
 // AI-REACH: action builds:material-outlook
 router.get("/material-outlook", asyncHandler(async (req, res) => {
@@ -88,6 +95,7 @@ router.use("/", assemblyOrdersRouter);
 router.use("/", placementRouter);
 router.use("/", reflowRouter);
 router.use("/", inspectionRouter);
+router.use("/", stopsRouter);
 router.use("/", jobsRouter);
 router.use("/", changesRouter);
 router.use("/", buildsRouter);

@@ -62,6 +62,7 @@ export async function healOldMoveReferences(tenant: Kysely<never>, orgId: string
 }
 
 export function registerOldMoveReferencesHeal(): void {
+  // SAYS-WHY: a person moved the record and that move is in its history; this only brings its links to the same place.
   for (const ref of OLD_MOVE_REFS) registerHealPass({
     shim: "api/src/platform/heal-old-move-references.ts",
     name: `platform.heal-old-move-${ref.table.replaceAll("_", "-")}`, since: "2026-12-26T03:53:19Z",

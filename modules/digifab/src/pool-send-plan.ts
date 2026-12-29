@@ -13,6 +13,7 @@ export function planForRefusal(code: Refusal): PoolRefusalPlan {
   switch (code) {
     case "machine_held":
     case "printer_lent":
+    case "machine_problem":
     case "already_sending":
     case "bed_not_clear":
     case "material_not_ready":

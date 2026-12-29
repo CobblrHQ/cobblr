@@ -14,7 +14,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-ai",
-  version: "0.43.31",
+  version: "0.44.3",
   displayName: "AI",
   description:
     "Let AI help with your things: recognise photos, read text, sum up and match items to catalogs, using the provider you choose.",
@@ -40,6 +40,7 @@ export default defineModule({
   },
 
   exposes: {
+    notifications: [{ eventType: "core-ai.plan_waiting", label: "Assistant plan waiting", description: "A script proposed changes for you to review." }],
     events: [
       "core-ai.provider.created",
       "core-ai.provider.updated",

@@ -19,7 +19,7 @@ export function HoldPanel({ api, order }: { api: SalesApi; order: SalesOrderDeta
   };
   const release = useMutation({
     mutationFn: () => api.releaseHold(order.id),
-    onSuccess: () => { toast.success("Hold released."); refresh(); },
+    onSuccess: () => { toast.success("Stock released."); refresh(); },
     onError: (e) => toast.error(errorSentence(e)),
   });
   const held = !!order.held_at;
@@ -28,21 +28,21 @@ export function HoldPanel({ api, order }: { api: SalesApi; order: SalesOrderDeta
   const who = order.customer_name?.trim() || "this order";
   return (
     <div data-testid="hold-panel" className="space-y-1.5 border border-line dark:border-slate-700 rounded p-3">
-      <span className="text-[10px] uppercase tracking-widest text-muted">Hold</span>
+      <span className="text-[10px] uppercase tracking-widest text-muted">Stock kept</span>
       {held ? (
         <>
           <p data-testid="hold-state" className="text-sm">
-            Held for {who}{order.hold_until ? ` until ${order.hold_until.slice(0, 10)}` : ""}. Nobody else can sell it.
+            Stock kept for {who}{order.hold_until ? ` until ${order.hold_until.slice(0, 10)}` : ""}. Nobody else can sell it.
           </p>
           <div className="flex flex-wrap gap-3">
             <button type="button" onClick={() => setOpen(true)} className="text-xs text-accent hover:underline">Change the day…</button>
-            <button type="button" disabled={release.isPending} onClick={() => release.mutate()} className="text-xs text-accent hover:underline">Release the hold</button>
+            <button type="button" disabled={release.isPending} onClick={() => release.mutate()} className="text-xs text-accent hover:underline">Release the stock</button>
           </div>
         </>
       ) : (
         <>
           <p className="text-sm text-muted">Set this order's stock aside so it is not sold to someone else.</p>
-          <button type="button" onClick={() => setOpen(true)} className="text-xs text-accent hover:underline">Hold this stock…</button>
+          <button type="button" onClick={() => setOpen(true)} className="text-xs text-accent hover:underline">Keep this stock aside…</button>
         </>
       )}
       {open && <HoldForm api={api} order={order} who={who} onClose={() => setOpen(false)} onDone={refresh} />}
@@ -60,24 +60,24 @@ function HoldForm({ api, order, who, onClose, onDone }: { api: SalesApi; order: 
       onDone();
       onClose();
       // UNDO: this hold only, while the order still has it; the route refuses over a teammate's hold since (#9421)
-      toast.action("Held.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoHold(order.id, held); toast.success(held.previous ? "Back to the hold it had." : "Hold released."); } catch (e) { toast.error(errorSentence(e)); } onDone(); } });
+      toast.action("Stock kept.", { actionLabel: "Undo", duration: 8000, onAction: async () => { try { await api.undoHold(order.id, held); toast.success(held.previous ? "Back to the stock kept before." : "Stock released."); } catch (e) { toast.error(errorSentence(e)); } onDone(); } });
     },
     onError: (e) => setError(errorSentence(e)),
   });
   const input = "w-full rounded-lg border border-line bg-surface px-3 py-2 text-content dark:border-slate-600";
   return (
-    <Modal open onClose={onClose} title="Hold this stock" size="sm">
+    <Modal open onClose={onClose} title="Keep this stock aside" size="sm">
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); setError(null); save.mutate(); }}>
         <p className="text-sm">The stock on this order's lines is set aside for {who}. It shows as held, and is never sold twice.</p>
         <label className="block space-y-1">
-          <span className="text-sm font-medium">Until (optional)</span>
+          <span className="text-sm font-medium">Stock kept until (optional)</span>
           <input className={input} type="date" value={day} onChange={(e) => setDay(e.target.value)} />
-          <span className="block text-xs text-muted">Leave empty to hold it until you let it go. It also lets go if the order is cancelled or fulfilled.</span>
+          <span className="block text-xs text-muted">Leave empty to keep it until you let it go. It also lets go if the order is cancelled or fulfilled.</span>
         </label>
         {error && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{error}</p>}
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onClose} className="px-3 py-2 text-sm text-muted">Cancel</button>
-          <button type="submit" disabled={save.isPending} className="px-3 py-2 text-sm rounded bg-cobble-600 text-white disabled:opacity-60">Hold</button>
+          <button type="submit" disabled={save.isPending} className="px-3 py-2 text-sm rounded bg-cobble-600 text-white disabled:opacity-60">Keep it</button>
         </div>
       </form>
     </Modal>

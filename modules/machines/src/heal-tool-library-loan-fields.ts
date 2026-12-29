@@ -26,7 +26,7 @@
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 
 export const TOOL_LIBRARY_BUNDLE = "cobblr.community.tool-library";
 const KIND = "machines:machine";
@@ -108,6 +108,7 @@ export function kyselyToolLibraryFieldsStore(orgId: string, db: Kysely<unknown>,
         .values({ org_id: orgId, entity_kind: KIND, name, display_label: null, hidden: true, position: 0, bundle_id: null, source_module: null, section_id: null })
         .onConflict((c) => c.columns(["org_id", "entity_kind", "name"]).doNothing())
         .execute();
+      await explainRepair(orgId, "machines:settings", "tool-library", "An unused shipped loan field duplicates the platform loan controls. Only untouched fields with no values are hidden.", { [name]: "shown" }, { [name]: "hidden" });
     },
   };
 }

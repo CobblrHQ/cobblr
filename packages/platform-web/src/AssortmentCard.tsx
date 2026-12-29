@@ -106,10 +106,16 @@ export function AssortmentCard({
         <div className="p-4 sm:p-5">
           <div className={`text-lg font-semibold ${onPhoto}`}>{title}</div>
           <div className={`text-3xl font-light ${behind ? "text-cobble-200" : "text-accent"}`}>
-            ~{approximateQty}{" "}
-            <span className={`text-[13px] font-normal ${behind ? "text-slate-200" : "text-muted"}`}>
-              estimated, not counted
-            </span>
+            {Number(approximateQty) > 0 ? (
+              <>
+                ~{approximateQty}{" "}
+                <span className={`text-[13px] font-normal ${behind ? "text-slate-200" : "text-muted"}`}>
+                  estimated, not counted
+                </span>
+              </>
+            ) : (
+              <span className="text-xl">Not counted</span>
+            )}
           </div>
           {note && (
             <p className={`mt-1 max-w-[54ch] text-sm ${behind ? "text-slate-200" : "text-muted"}`}>

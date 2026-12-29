@@ -23,7 +23,9 @@ import { healCalledOffArrivalsIn } from "./share-offers.js";
 
 /** Call from boot. A registered pass: the kernel's walk and budget. */
 export function registerCalledOffArrivalsHeal(): void {
+  // SAYS-WHY: share-offers.ts withdraws the waiting inbox arrival through its native writer and activity line, under the withdrawn-offer rule.
   registerHealPass({
+    why: "The sharing offer was withdrawn, so its unanswered inbox arrival must be removed.",
     name: "shares.heal-called-off-arrivals",
     since: "2026-11-03T02:35:00Z",
     shim: "api/src/platform/heal-called-off-arrivals.ts",

@@ -19,6 +19,13 @@ type ImportChoices = { delimiter?: "," | ";" | "\t"; number_style?: "decimal-dot
 /** A native column by its name in the app; a table's own field by its own. */
 const labelFor = (field: string) => (PART_FIELD_LABELS as Record<string, string>)[field] ?? field.replace(/_/g, " ");
 
+function previewValue(row: ImportResponse["rows"][number], field: string): string {
+  const values = row as unknown as Record<string, unknown>;
+  if (field === "qty" && row.qty === 0 && values.approximate_qty != null && Number(values.approximate_qty) === 0) return "not counted";
+  const value = field === "qty" && values.approximate_qty != null ? `~${String(values.approximate_qty)}` : row.metadata?.[field] ?? values[field === "category" ? "category_name" : field === "location" ? "location_name" : field];
+  return value == null ? "—" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value);
+}
+
 export function ImportDialog({ onClose }: { onClose: (importedCount: number) => void }) {
   const { api, itemNounPlural } = useInventory();
   const qc = useQueryClient();
@@ -138,16 +145,16 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
                 noneLabel="No default"
               />
             </div>
-            <label className="flex items-center gap-2 text-sm text-content dark:text-mortar-200">
+            <label className="flex min-h-11 items-center gap-2 text-sm text-content dark:text-mortar-200">
               <input type="checkbox" checked={makeCategories} onChange={(e) => setMakeCategories(e.target.checked)} />
               Make the categories the file names that are not here yet
             </label>
             {error && <div className="text-xs text-ember-500">{error}</div>}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => onClose(0)}
-                className="flex-1 rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition py-2"
+                className="min-h-11 min-w-0 basis-40 flex-1 rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition py-2"
               >
                 Cancel
               </button>
@@ -155,7 +162,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
                 type="button"
                 onClick={() => dryRun.mutate(choices)}
                 disabled={!csv.trim() || dryRun.isPending}
-                className="flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50"
+                className="min-h-11 min-w-0 basis-40 flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50"
               >
                 {dryRun.isPending ? "…" : "Preview"}
               </button>
@@ -189,7 +196,18 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
               const link = document.createElement("a"); link.href = url; link.download = "problem-rows.csv"; link.click(); URL.revokeObjectURL(url);
             }}>Save problem rows as CSV</button>}
             <ImportNotes preview={preview} />
-            <div className="rounded-md border border-line dark:border-slate-700 max-w-full max-h-[280px] overflow-auto">
+            <ol aria-label="Rows to import" className="space-y-3 sm:hidden">
+              {preview.rows.map((row) => <li key={row.row_number} className="min-w-0 rounded-md border border-line p-3">
+                <p className="text-sm font-medium">Row {row.row_number}</p>
+                <dl className="space-y-2">
+                  {Object.entries(preview.detected_headers).filter(([, source]) => source !== null).map(([field]) => <div key={field}>
+                    <dt className="text-xs text-muted">{labelFor(field)}</dt>
+                    <dd className="text-sm [overflow-wrap:anywhere]">{previewValue(row, field)}</dd>
+                  </div>)}
+                </dl>
+              </li>)}
+            </ol>
+            <div className="hidden sm:block rounded-md border border-line dark:border-slate-700 max-w-full max-h-[280px] overflow-auto">
               <table className="w-full text-xs">
                 <thead className="bg-mortar-100 dark:bg-slate-800 sticky-in-scroller">
                   <tr className="text-[10px] uppercase tracking-widest text-muted dark:text-slate-400">
@@ -201,22 +219,18 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
                   {preview.rows.map((r) => (
                     <tr key={r.row_number} className="border-t border-line dark:border-slate-700">
                       <td className="px-2 py-1 text-faint dark:text-slate-500 font-mono">{r.row_number}</td>
-                      {Object.entries(preview.detected_headers).filter(([, v]) => v !== null).map(([field]) => {
-                        const values = r as unknown as Record<string, unknown>;
-                        const value = field === "qty" && values.approximate_qty != null ? `~${String(values.approximate_qty)}` : r.metadata?.[field] ?? values[field === "category" ? "category_name" : field === "location" ? "location_name" : field];
-                        return <td key={field} className="px-2 py-1">{value == null ? "—" : typeof value === "boolean" ? (value ? "Yes" : "No") : String(value)}</td>;
-                      })}
+                      {Object.entries(preview.detected_headers).filter(([, v]) => v !== null).map(([field]) => <td key={field} className="px-2 py-1">{previewValue(r, field)}</td>)}
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
             {error && <div className="text-xs text-ember-500">{error}</div>}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={reset}
-                className="flex-1 rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition py-2"
+                className="min-h-11 min-w-0 basis-40 flex-1 rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition py-2"
               >
                 Back
               </button>
@@ -224,7 +238,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
                 type="button"
                 onClick={() => commit.mutate()}
                 disabled={commit.isPending || preview.rows.length === 0}
-                className="flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50 flex items-center justify-center gap-2"
+                className="min-h-11 min-w-0 basis-40 flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50 flex items-center justify-center gap-2"
               >
                 <FileUp size={14} />
                 {commit.isPending ? "…" : `Import ${countOf(preview.rows.length, "row")}`}

@@ -6,6 +6,7 @@ import { matchByLabel } from "@cobblr/platform-contract/said-names";
 //
 // See docs/architecture/instances.md for the full design.
 
+import { hiddenFromThisRequest, privateListIds, retireListRestriction } from "./record-access.js";
 import { sql } from "kysely";
 import { perRequest } from "../lib/request-context.js";
 import { applyContributedFieldDefsToCollection } from "./contributed-fields.js";
@@ -42,6 +43,7 @@ const SLUG_RE = /^[a-z0-9][a-z0-9-]*$/;
 
 export interface ModuleInstance {
   id: string;
+  is_private?: boolean;
   org_id: string;
   module_name: string;
   instance_name: string;
@@ -133,7 +135,10 @@ export async function listInstances(
     .selectAll()
     .where("org_id", "=", orgId);
   if (moduleName) q = q.where("module_name", "=", canonicalModuleName(moduleName));
-  return (await q.orderBy("module_name").orderBy("created_at").execute()) as ModuleInstance[];
+  const hidden = await hiddenFromThisRequest(orgId);
+  const privateIds = await privateListIds(orgId);
+  // registry-filter-ok: a list hidden by its audience is absent; this does not select kinds by routing shape.
+  return ((await q.orderBy("module_name").orderBy("created_at").execute()) as ModuleInstance[]).filter((row) => !hidden.has(row.id) && !hidden.has(row.instance_name)).map((row) => privateIds.has(row.id) ? { ...row, is_private: true } : row);
 }
 
 /**
@@ -188,7 +193,7 @@ export async function getInstance(
       .where("org_id", "=", orgId)
       .where("instance_name", "=", instanceName)
       .executeTakeFirst();
-    return (row as ModuleInstance | undefined) ?? null;
+    return row && !(await hiddenFromThisRequest(orgId)).has(row.id) && !(await hiddenFromThisRequest(orgId)).has(row.instance_name) ? row as ModuleInstance : null;
   });
 }
 
@@ -212,6 +217,7 @@ export async function deleteInstance(
       { code: "cannot_delete_default" },
     );
   }
+  await retireListRestriction(orgId, row.id);
   await meta
     .deleteFrom("workspace_module_instances")
     .where("id", "=", row.id)
@@ -282,6 +288,7 @@ export async function releaseEmptyDefaultInstance(orgId: string, moduleName: str
   // collection nobody has renamed or reshaped is only scaffolding enable will
   // make again; one a person has customised stays.
   if (count === null && Object.keys(await getOverrideConfig(orgId, "instance", `${moduleName}:${inst.instance_name}`)).length > 0) return false;
+  await retireListRestriction(orgId, inst.id);
   await meta.deleteFrom("workspace_module_instances").where("id", "=", inst.id).execute();
   await deleteOverride(orgId, "instance", `${moduleName}:${inst.instance_name}`);
   await removeNavMember(orgId, "instance", inst.instance_name);
@@ -292,6 +299,7 @@ export async function releaseEmptyDefaultInstance(orgId: string, moduleName: str
 export async function tearDownInstance(orgId: string, instanceName: string): Promise<void> {
   const inst = await getInstance(orgId, instanceName);
   if (!inst || inst.is_default) return;
+  await retireListRestriction(orgId, inst.id, true);
   const entry = getEntry(inst.module_name);
   if (entry?.manifest.schema) {
     const prefix = entry.manifest.schema.tablePrefix;
@@ -317,6 +325,7 @@ export async function tearDownInstance(orgId: string, instanceName: string): Pro
       console.error(`[instances] tenant cleanup for ${inst.module_name}/${instanceName} failed:`, err);
     }
   }
+  await retireListRestriction(orgId, inst.id);
   await meta.deleteFrom("workspace_module_instances").where("id", "=", inst.id).execute();
   await deleteOverride(orgId, "instance", `${inst.module_name}:${instanceName}`);
   // Drop any navbar-menu (heading) membership for this instance. Without this a

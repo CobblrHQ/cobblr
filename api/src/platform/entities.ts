@@ -1,3 +1,5 @@
+import { hiddenFromThisRequest, visibleInstances } from "./record-access.js";
+import { publicFieldPublished, publishedRecordFields, publicationCustomId, publicationCustomIds, type PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 import { aggregateOf } from "@cobblr/platform-contract/field-aggregate";
 import { GroupingError, normalizeGrouping } from "@cobblr/platform-contract/grouped-list";
 import { moneyStorageOf } from "@cobblr/platform-contract/money";
@@ -60,7 +62,7 @@ import { applyRelationFields } from "./relation-fields.js";
 import { applyMemberFields } from "./member-fields.js";
 import { applyServedTitle } from "./served-title.js";
 import { normalizeEntitySort } from "./sort.js";
-import { fieldsNamedBy, refuseUnreadableFields } from "./field-scope-projection.js";
+import { fieldsNamedBy, refuseUnreadableFields, withoutHiddenFields } from "./field-scope-projection.js";
 import { effectiveCapabilities } from "../auth/effective-capabilities.js";
 import { ORG_ROLE_RANK } from "@cobblr/platform-contract/org-roles";
 import { ttlCache } from "../lib/ttl-cache.js";
@@ -202,7 +204,8 @@ const instanceModuleInFlight = ttlCache<{ module_name: string } | undefined>(0);
 /** The module an instance belongs to, asked once per read request: the
  *  dashboard's per-collection reads asked it again for every record and kind
  *  (#9024). Concurrent askers share one query either way. */
-function instanceModuleOf(orgId: string, instanceName: string): Promise<{ module_name: string } | undefined> {
+async function instanceModuleOf(orgId: string, instanceName: string): Promise<{ module_name: string } | undefined> {
+  if ((await hiddenFromThisRequest(orgId)).has(instanceName)) return undefined;
   return perReadRequest(`instance-module:${orgId}:${instanceName}`, () =>
     instanceModuleInFlight.get(`${orgId}:${instanceName}`, () =>
       meta.selectFrom("workspace_module_instances").select(["module_name"]).where("org_id", "=", orgId).where("instance_name", "=", instanceName).executeTakeFirst(),
@@ -442,7 +445,7 @@ async function getFieldReadScopes(
   // and was half of a meta-pool burst in CI (#4876). Still read fresh on the
   // next request, so an admin's edit takes effect at once.
   const kinds = base === kind ? [kind] : [base, kind];
-  const perOrg = await perRequest(`field-scopes:${orgId}:${kinds.join(",")}`, () =>
+  const storedScopes = await perRequest(`field-scopes:${orgId}:${kinds.join(",")}`, () =>
     meta
       .selectFrom("workspace_field_scopes")
       .select(["kind", "field", "capability"])
@@ -450,11 +453,35 @@ async function getFieldReadScopes(
       .where("kind", "in", kinds)
       .execute(),
   );
+  const perOrg = [...storedScopes];
+  const publicReader = reader as EntityViewer | undefined;
+  if (publicReader?.publicRead || publicReader?.publishedFields !== undefined) {
+    const rec = await kindRecordForOrg(orgId, kind);
+    const custom = await resolveFieldDefsForKind(orgId, kind);
+    for (const name of [...(rec?.fields ?? []).map((f) => f.name), ...custom.map((f) => f.name)]) {
+      if (!publicFieldPublished(publicReader.publishedFields, kind, name, custom.find((f) => f.name === name)?.id)) perOrg.push(...[name, `${name}_label`, `metadata.${name}`, `metadata.${name}_label`].map((field) => ({ kind, field, capability: "platform:unpublished-public-field" })));
+    }
+  }
+  if ((reader as { role?: string } | undefined)?.role === "guest") {
+    const portal = await perRequest(`portal-publication:${orgId}`, () => meta.selectFrom("orgs").select("portal_published_fields").where("id", "=", orgId).executeTakeFirst());
+    const rec = await kindRecordForOrg(orgId, kind);
+    const custom = await resolveFieldDefsForKind(orgId, kind);
+    for (const name of [...(rec?.fields ?? []).map((f) => f.name), ...custom.map((f) => f.name)]) {
+      if (!publicFieldPublished(portal?.portal_published_fields as PublishedFields | null, kind, name, custom.find((f) => f.name === name)?.id)) perOrg.push(...[name, `${name}_label`, `metadata.${name}`, `metadata.${name}_label`].map((field) => ({ kind, field, capability: "platform:unpublished-public-field" })));
+    }
+  }
   if (perOrg.length === 0) return manifest;
   const merged: Record<string, string> = { ...(manifest ?? {}) };
   // Per-org wins over the manifest, and the collection's own over its base's.
   for (const k of kinds) for (const r of perOrg) if (r.kind === k) merged[r.field] = r.capability;
   return merged;
+}
+
+async function applyPublicationForViewer(orgId: string, row: ResolvedEntity, viewer?: EntityViewer): Promise<ResolvedEntity> {
+  if (!viewer?.publicRead && viewer?.publishedFields === undefined && viewer?.role !== "guest") return row;
+  const snapshot = viewer.publicRead || viewer.publishedFields !== undefined ? viewer.publishedFields : (await perRequest(`portal-publication:${orgId}`, () => meta.selectFrom("orgs").select("portal_published_fields").where("id", "=", orgId).executeTakeFirst()))?.portal_published_fields;
+  const custom = await perRequest(`publication-field-defs:${orgId}:${row.kind}`, () => resolveFieldDefsForKind(orgId, row.kind));
+  return { ...row, fields: publishedRecordFields(row.fields, snapshot, row.kind, publicationCustomIds(custom)) };
 }
 
 /** Apply the read-trust boundary to a resolved entity, in two layers:
@@ -553,6 +580,16 @@ function applyExposableProjection(
     for (const field of hidden) {
       if (!secretContext || !isStoredSecret(fields[field])) delete fields[field];
     }
+    // Taken out wherever it sits, except the record's own stored secret: that
+    // stays, masked below, so its control shows.
+    const before = fields;
+    const keepSecrets = (from: unknown, to: unknown) => {
+      if (!secretContext || !from || !to || typeof from !== "object" || typeof to !== "object") return;
+      for (const field of hidden) if (isStoredSecret((from as Record<string, unknown>)[field])) (to as Record<string, unknown>)[field] = (from as Record<string, unknown>)[field];
+    };
+    fields = withoutHiddenFields(fields, new Set(hidden)) as Record<string, unknown>;
+    keepSecrets(before, fields);
+    keepSecrets(before.metadata, fields.metadata);
     // A custom field lives in the record's metadata (and is lifted to the top
     // level after this runs), so a gated one is dropped from there too, or
     // it would come back one step later.
@@ -793,6 +830,7 @@ async function linkedProjection(srcOrgId: string, kind: string): Promise<{ white
  *  refuses a record it cannot find must know which it was, or it refuses
  *  every kind nobody wrote a resolver for (#3141). */
 export async function canResolve(orgId: string, kind: string): Promise<boolean> {
+  if (kind === "platform:instance") return true;
   return !!(resolvers.get(kind) ?? (await instanceFallbackEntityResolver(orgId, kind)));
 }
 
@@ -806,7 +844,7 @@ export class GuestScopeError extends Error {
 async function guestRecordIds(orgId: string, kind: string, viewer?: EntityViewer): Promise<Set<string> | null> {
   if (viewer?.role !== "guest" || viewer.system) return null;
   return perRequest(`guest-records:${orgId}:${kind}:${viewer.userId ?? ""}`, async () => {
-    const org = await meta.selectFrom("orgs").select("portal_config").where("id", "=", orgId).executeTakeFirst();
+    const org = await meta.selectFrom("orgs").select(["portal_config", "portal_published_fields"]).where("id", "=", orgId).executeTakeFirst();
     const pinned = org?.portal_config?.pinned_views ?? [];
     const ids = new Set<string>();
     if (!pinned.length) return ids;
@@ -816,10 +854,15 @@ async function guestRecordIds(orgId: string, kind: string, viewer?: EntityViewer
       .where("id", "in", pinned).where("entity_kind", "=", kind)
       // A workspace view, the one kind a guest can open (core-views visibleTo): a private one shares nothing.
       .where("owner_user_id", "is", null).execute();
+    const customFields = await resolveFieldDefsForKind(orgId, kind);
     // A view shared with some roles only shares nothing with a guest unless guests are one.
     for (const view of views.filter((v) => !v.shared_roles || v.shared_roles.includes("guest"))) {
+      const query = viewQuery(view.config);
+      const published = (field: string) => publicFieldPublished(org?.portal_published_fields, kind, field.replace(/^-/, ""), publicationCustomId(customFields, field.replace(/^-/, "")));
+      if (fieldsNamedBy({ filter: query.filter, where: query.where }).some((field) => !published(field))) continue;
+      query.sort = query.sort?.filter(published);
       // SYSTEM-READ: evaluate the owner's selection, including hidden filter fields; only ids leave this scope.
-      const selected = await walkListPages((limit, offset) => listUnscoped(orgId, kind, { ...viewQuery(view.config), limit, offset }, SYSTEM_VIEWER));
+      const selected = await walkListPages((limit, offset) => listUnscoped(orgId, kind, { ...query, limit, offset }, SYSTEM_VIEWER));
       if (!selected.complete || selected.failed || selected.unapplied?.length) throw new GuestScopeError();
       for (const row of selected.items) ids.add(row.id);
     }
@@ -866,6 +909,11 @@ export async function lookup(
   viewer?: EntityViewer,
 ): Promise<ResolvedEntity | null> {
   if (!isRecordId(id)) return null;
+  if (kind === "platform:instance") {
+    const { listSubject } = await import("./record-access.js");
+    const list = await listSubject(orgId, id);
+    return list ? { kind, id, title: list.title, fields: {}, detailUrl: `/${list.instance}` } : null;
+  }
   const allowed = await guestRecordIds(orgId, kind, viewer);
   if (allowed && !allowed.has(id)) return null;
   const resolver = resolvers.get(kind) ?? (await instanceFallbackEntityResolver(orgId, kind));
@@ -896,7 +944,8 @@ export async function lookup(
       // consistent.
       const own = await ownWhitelist(orgId, kind, whitelist, viewer);
       const projected = { ...applyExposableProjection(resolved, own, fieldReadScopes, readScope, publicRead, viewer, secretContext), kind };
-      return applyServedTitle(await applyMemberFields(orgId, await applyRelationFields(orgId, await applyComputedFields(orgId, await applyCustomFieldValues(orgId, projected))), { publicRead }));
+      const decorated = await applyMemberFields(orgId, await applyRelationFields(orgId, await applyComputedFields(orgId, await applyCustomFieldValues(orgId, projected))), { publicRead });
+      return applyServedTitle(await applyPublicationForViewer(orgId, decorated, viewer));
     }
   } catch (err) {
     console.error(`[entities] resolver for ${kind} failed:`, err);
@@ -1000,7 +1049,7 @@ export async function lookupMany(
             // As the kind it was asked for, as lookup() presents it: a caller
             // matches results back by `${kind}:${id}`, and a relation to a
             // named collection's record read null under the base kind (#7153).
-            return r ? { ...applyExposableProjection(r, whitelist, fieldReadScopes, readScope, viewer?.publicRead, viewer, secretContext), kind } : null;
+            return r ? applyPublicationForViewer(orgId, { ...applyExposableProjection(r, whitelist, fieldReadScopes, readScope, viewer?.publicRead, viewer, secretContext), kind }, viewer) : null;
           } catch (err) {
             console.error(`[entities] resolver for ${kind}:${id} failed:`, err);
             return null;
@@ -1312,7 +1361,7 @@ async function listUnscoped(
     const rows = query.q && fieldReadScopes ? result.items.filter((r) => !matchedOnlyWhatIsHidden(r, query.q!, judged, fieldReadScopes, readScope, publicRead)) : result.items;
     items = await Promise.all(
       rows.map(async (r) =>
-        applyServedTitle(await applyMemberFields(orgId, await applyRelationFields(
+        applyServedTitle(await applyPublicationForViewer(orgId, await applyMemberFields(orgId, await applyRelationFields(
           orgId,
           await applyComputedFields(
             orgId,
@@ -1322,7 +1371,7 @@ async function listUnscoped(
             await applyCustomFieldValues(orgId, { ...applyExposableProjection(r, own, fieldReadScopes, readScope, publicRead, viewer), kind }),
             query.inputs,
           ),
-        ), { publicRead })),
+        ), { publicRead }), viewer)),
       ),
     );
     // A search's count cannot be told when rows were left out for matching
@@ -1391,6 +1440,7 @@ async function listUnscoped(
   }
   if (by.length && !query.group_plan?.result) throw new GroupingError("This collection does not support database grouping.");
   const keyLabels = by.length ? groupKeyLabels(by.map((g) => g.field), query.group_plan?.result?.groups ?? [], items) : undefined;
+  items = await Promise.all(items.map((row) => applyPublicationForViewer(orgId, row, viewer)));
   return { items, total, ...query.group_plan?.result, ...(keyLabels ? { key_labels: keyLabels } : {}), ...(unapplied ? { unapplied } : {}), ...(failed ? { failed: true as const } : {}) };
 }
 
@@ -1646,6 +1696,7 @@ async function loadKindsForOrg(orgId: string): Promise<EntityKindRecord[]> {
     console.error("[entities] instance-kind synthesis query failed:", (err as Error).message);
     return base;
   }
+  instances = await visibleInstances(orgId, instances);
   if (instances.length === 0) return base;
   const primaryByModule = new Map(
     base.filter((k) => k.is_primary).map((k) => [k.module_name, k] as const),

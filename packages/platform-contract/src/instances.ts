@@ -19,6 +19,8 @@ export interface WorkspaceFolder {
  *  workspace ACTUALLY has — enabled, instance-aware — instead of the global
  *  entity-kind registry. */
 export interface InstanceInfo {
+  id?: string;
+  is_private?: boolean;
   module_name: string;
   instance_name: string;
   display_name: string;

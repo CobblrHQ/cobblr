@@ -103,6 +103,7 @@ export async function applyPrinterChannels(orgId: string, userId: string, args: 
     }
     if (p.future && !laterAlreadyCovered) await db.insertInto("digifab_print_rules").values({ id: p.id, label: `Later printers in ${p.category}`, scope_type: "all", scope_value: `except:${JSON.stringify(p.initialKeys)}`, channel_id: p.id, events: jb(p.events), cadence: jb(p.cadence), cap_minutes: p.cap_minutes, message: jb(p.message), pre_actions: jb([]), post_actions: jb([]), enabled: true }).onConflict((oc) => oc.column("id").doNothing()).execute();
     if (p.future && laterAlreadyCovered) lines.push("Later printers: kept the existing rule.");
+    // capability-except digifab:device-notices-declare-observation: it answers the setup the person just approved, no device was read.
     await platform().notifications.dispatch({ orgId, userId, eventType: "digifab.print-channels-ready", idempotencyKey: p.id,
       message: lines.join("\n"), link_url: recordAddress(null, workspace.slug, `/digifab#print-updates-${p.id}`), card: { heading: "Printer channels", body: `${lines.join("\n")}\nUndo switches updates off; channels and history stay.` },
       actions: [{ id: "pause", label: "Switch these updates off", action: "digifab:pause-discord-printer-channels", args: { destination: p.id } }],

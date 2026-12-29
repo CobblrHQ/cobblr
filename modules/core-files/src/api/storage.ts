@@ -4,11 +4,11 @@
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import path, { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
 import sharp from "sharp";
-import { DrawnPdf, platform, type FilesDriver, type WorkspaceFolder } from "@cobblr/platform-contract";
+import { platform, type EraseWorkspaceOptions, type FilesDriver, type WorkspaceFolder, DrawnPdf } from "@cobblr/platform-contract";
 import type { FileKind, FileVariants } from "../db.js";
 import { PERSONAL_READER_PLACE, PersonalDocumentRefused, readSharedDocument } from "@cobblr/platform-contract/personal-documents";
 import { sniffType } from "@cobblr/platform-contract/sniff-type";
@@ -34,6 +34,11 @@ export function fileDir(orgId: string, fileId: string): string {
   return join(filesRoot(), orgId, fileId);
 }
 
+/** Both arguments must already be resolved by the same path flavour. */
+export function isInside(dir: string, abs: string, paths: { sep: string } = path): boolean {
+  return abs === dir || abs.startsWith(dir + paths.sep);
+}
+
 /** Resolve a variant's `path` (relative, as stored in `variants`) to
  *  the absolute on-disk path. Throws if the path tries to escape. */
 export function resolveVariantPath(
@@ -43,7 +48,7 @@ export function resolveVariantPath(
 ): string {
   const dir = fileDir(orgId, fileId);
   const abs = resolve(dir, relPath);
-  if (!abs.startsWith(dir + "/") && abs !== dir) {
+  if (!isInside(dir, abs)) {
     throw new Error("path traversal blocked");
   }
   return abs;
@@ -136,11 +141,14 @@ async function measure(path: string, t: { bytes: number; newestAt: number }): Pr
 
 /** Remove every stored byte of a workspace: each file through the active
  *  driver (object storage included), then whatever is left under its folder. */
-export async function eraseWorkspaceFiles(orgId: string, fileIds: string[]): Promise<void> {
+export async function eraseWorkspaceFiles(orgId: string, fileIds: string[], opts: EraseWorkspaceOptions = {}): Promise<void> {
+  // Before any driver sees it: "" is every workspace's prefix in object storage.
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(orgId)) throw new Error(`not a workspace id: ${JSON.stringify(orgId)}`);
   const d = driver();
+  if (opts.databaseGone && !d.removeWorkspace) throw new Error("File storage needs whole-workspace removal when the database is gone.");
   for (const id of fileIds) await d.remove(orgId, id);
   if (d.removeWorkspace) await d.removeWorkspace(orgId);
-  else if (d !== localDriver) await localDriver.removeWorkspace!(orgId);
+  if (d !== localDriver) await localDriver.removeWorkspace!(orgId);
 }
 
 /** The active blob driver: the overlay's override, else local disk. */

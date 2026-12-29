@@ -339,6 +339,7 @@ duplicatesRouter.post(
       return;
     }
 
+    // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
     void platform().events.emit("core-scan.records.merged", {
       orgId: ctx.org.id,
       kind,

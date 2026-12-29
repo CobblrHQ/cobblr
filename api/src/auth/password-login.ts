@@ -9,7 +9,7 @@
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { isLocked, lockoutState } from "./lockout.js";
-import { hashPassword, verifyPassword } from "./password.js";
+import { hashPassword, needsRehash, verifyPassword } from "./password.js";
 import { identifierKind, normalizeUsername } from "../platform/usernames.js";
 
 // A missing account spends the same ~bcrypt time as a real check, so latency
@@ -92,5 +92,18 @@ export async function attemptPasswordLogin(args: { identifier: string; password:
   const ok = user ? await verifyPassword(args.password, user.password_hash) : (await verifyPassword(args.password, await dummyPasswordHash()), false);
   if (!ok || !user) return { outcome: "denied", bucket, kind, user };
   if (args.limits) await clearLoginAttempts(bucket);
+  if (needsRehash(user.password_hash)) await rehash(user, args.password);
   return { outcome: "ok", bucket, kind, user };
+}
+
+/** The one moment the password is in hand. A failed write costs the upgrade,
+ *  never the sign-in; only the hash that was just checked is replaced. */
+async function rehash(user: SignInAccount, password: string): Promise<void> {
+  try {
+    const password_hash = await hashPassword(password);
+    await meta.updateTable("users").set({ password_hash }).where("id", "=", user.id).where("password_hash", "=", user.password_hash).execute();
+    user.password_hash = password_hash;
+  } catch (err) {
+    console.error(`[sign-in] could not move the password hash of ${user.id} to the approved format: ${(err as Error).message}`);
+  }
 }

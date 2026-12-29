@@ -19,6 +19,7 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { platform } from "@cobblr/platform-contract";
 import type { InventoryDB } from "./db.js";
 
@@ -35,14 +36,15 @@ export interface DefaultUnitChanged {
 /** Move one instance's records from the old default unit to the new one.
  *  Returns how many moved. Case-insensitive on the old unit, since a record
  *  typed "Skein" defaulted just the same. */
-export async function followDefaultUnit(db: Kysely<InventoryDB>, change: Omit<DefaultUnitChanged, "orgId" | "module">): Promise<number> {
+export async function followDefaultUnit(db: Kysely<InventoryDB>, change: Omit<DefaultUnitChanged, "orgId" | "module">, orgId?: string): Promise<number> {
   const res = await db
     .updateTable("inventory_parts")
     .set({ unit: change.to } as never)
     .where("instance", "=", change.instance as never)
     .where(sql<boolean>`lower(unit) = lower(${change.from})`)
-    .executeTakeFirst();
-  return Number(res.numUpdatedRows ?? 0);
+    .returning("id").execute();
+  for (const row of res) await explainRepair(orgId, "inventory:part", row.id, "The collection's default unit changed; records still using the old default now use the new one without changing the quantity.", { unit: change.from }, { unit: change.to });
+  return res.length;
 }
 
 let registered = false;
@@ -57,7 +59,7 @@ export function registerDefaultUnitFollows(): void {
     // A measure changing its scale is the bundle migration's to convert, never a label to swap.
     if ((await platform().units.convert(orgId, 1, from, to)) !== null) return;
     try {
-      const moved = await platform().tenants.withDb(orgId, (raw) => followDefaultUnit(raw as Kysely<InventoryDB>, { instance, from, to }));
+      const moved = await platform().tenants.withDb(orgId, (raw) => followDefaultUnit(raw as Kysely<InventoryDB>, { instance, from, to }, orgId));
       if (moved > 0) console.log(`[inventory] org ${orgId}: ${moved} ${instance} record(s) moved from ${from} to ${to}`);
     } catch (err) {
       console.warn(`[inventory] default unit ${from} -> ${to} for ${instance} not applied:`, (err as Error).message);

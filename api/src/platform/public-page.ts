@@ -1,3 +1,5 @@
+import { perRequest } from "../lib/request-context.js";
+import { publicFieldPublished, type PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 // A public page as a stranger sees it (#4502; docs/design-decisions/share-scope.md).
 //
 // The records come from the page's scope and each is projected through the
@@ -61,15 +63,18 @@ async function oneRecord(
   gated: ReadonlySet<string>,
   labels: Map<string, Map<string, string>>,
   showFields: readonly string[] | null = null,
+  published: PublishedFields | null = null,
 ): Promise<PublicRecord | null> {
-  const p = await project(orgId, ref, vis, gated);
+  const p = await project(orgId, ref, vis, gated, published);
   if (!p) return null;
   if (!labels.has(ref.entity_kind)) labels.set(ref.entity_kind, await labelsOf(orgId, ref.entity_kind));
   const said = labels.get(ref.entity_kind)!;
+  const custom = await perRequest(`public-field-ids:${orgId}:${ref.entity_kind}`, () => platform().entities.fieldsFor(orgId, ref.entity_kind));
   const fields: PublicRecord["fields"] = [];
   // A custom field is read out at the top level and in metadata both: once.
   const once = new Set<string>();
   for (const [k, v] of [...Object.entries(p.fields), ...Object.entries(p.metadata)]) {
+    if (!publicFieldPublished(published, ref.entity_kind, k, custom.find((f) => f.name === k)?.id)) continue;
     if (once.has(k)) continue;
     once.add(k);
     if (HIDDEN.has(k) || k.startsWith("origin_") || k.endsWith("_label") || v === null || v === undefined || v === "" || typeof v === "object") continue;
@@ -89,27 +94,28 @@ async function oneRecord(
 }
 
 /** Every record a public page's link shows, as a stranger sees it. */
-export async function publicPageRecords(orgId: string, linkId: string, token: string, scope: unknown, vis: VisibilityDef, showFields: readonly string[] | null = null): Promise<PublicRecord[]> {
+export async function publicPageRecords(orgId: string, linkId: string, token: string, scope: unknown, vis: VisibilityDef, showFields: readonly string[] | null = null, published: PublishedFields | null = null): Promise<PublicRecord[]> {
   const gated = new Set((await gatedFields(orgId)).map((f) => f.name));
-  const { refs } = await recordsInScope(orgId, readScope(scope), { cap: PAGE_CAP });
+  const { refs } = await recordsInScope(orgId, readScope(scope), { cap: PAGE_CAP, published });
   const labels = new Map<string, Map<string, string>>();
   const out: PublicRecord[] = [];
   for (const r of refs) {
-    const one = await oneRecord(orgId, linkId, token, r, vis, gated, labels, showFields).catch(() => null);
+    const one = await oneRecord(orgId, linkId, token, r, vis, gated, labels, showFields, published).catch(() => null);
     if (one) out.push(one);
   }
   return out.sort((a, b) => a.title.localeCompare(b.title));
 }
 
 /** One record of a page, by its ref, only if the scope still selects it. */
-export async function publicPageRecord(orgId: string, linkId: string, token: string, scope: unknown, vis: VisibilityDef, ref: string, showFields: readonly string[] | null = null): Promise<PublicRecord | null> {
-  const { refs } = await recordsInScope(orgId, readScope(scope), { cap: PAGE_CAP });
+export async function publicPageRecord(orgId: string, linkId: string, token: string, scope: unknown, vis: VisibilityDef, ref: string, showFields: readonly string[] | null = null, published: PublishedFields | null = null): Promise<PublicRecord | null> {
+  const { refs } = await recordsInScope(orgId, readScope(scope), { cap: PAGE_CAP, published });
   const hit = refs.find((r) => publicRef(linkId, r) === ref);
   if (!hit) return null;
-  return oneRecord(orgId, linkId, token, hit, vis, new Set((await gatedFields(orgId)).map((f) => f.name)), new Map(), showFields);
+  return oneRecord(orgId, linkId, token, hit, vis, new Set((await gatedFields(orgId)).map((f) => f.name)), new Map(), showFields, published);
 }
 
 interface LabelDoorPage {
+  published_fields: PublishedFields | null;
   id: string;
   name: string;
   scope: unknown;
@@ -209,7 +215,7 @@ async function labelDoorPages(orgId: string): Promise<LabelDoorPage[]> {
   const db = (await platform().tenants.getDb(orgId)) as unknown as Kysely<{ core_public_surfaces_pages: LabelDoorPage & { label_door: boolean } }>;
   const rows = await db
     .selectFrom("core_public_surfaces_pages")
-    .select(["id", "name", "scope", "visibility", "contact", "public_until", "footer", "show_fields", "about", "links", "skin_html", "indexable", "accent", "created_by"])
+    .select(["published_fields", "id", "name", "scope", "visibility", "contact", "public_until", "footer", "show_fields", "about", "links", "skin_html", "indexable", "accent", "created_by"])
     .where("label_door", "=", true)
     .execute()
     .catch(() => []);
@@ -220,7 +226,7 @@ async function labelDoorPages(orgId: string): Promise<LabelDoorPage[]> {
  *  page with its label door on whose scope selects the record. */
 async function pageForLabel(orgId: string, id: string): Promise<LabelDoorPage | null> {
   for (const p of await labelDoorPages(orgId)) {
-    const { refs } = await recordsInScope(orgId, readScope(p.scope), { cap: PAGE_CAP });
+    const { refs } = await recordsInScope(orgId, readScope(p.scope), { cap: PAGE_CAP, published: p.published_fields });
     if (refs.some((r) => r.id === id)) return p;
   }
   return null;
@@ -236,10 +242,10 @@ export async function labelIsPublic(orgId: string, id: string): Promise<boolean>
  *  label door). For the chip on the record's own header. */
 export async function recordPublicPages(orgId: string, id: string): Promise<Array<{ name: string; public_until: string | null; label_door: boolean; links: number }>> {
   const db = (await platform().tenants.getDb(orgId)) as unknown as Kysely<{
-    core_public_surfaces_pages: { id: string; name: string; scope: unknown; public_until: Date | null; label_door: boolean };
+    core_public_surfaces_pages: { published_fields: PublishedFields | null; id: string; name: string; scope: unknown; public_until: Date | null; label_door: boolean };
     core_public_surfaces_surfaces: { id: string; scope_type: string; scope_id: string; enabled: boolean; revoked_at: Date | null; expires_at: Date | null };
   }>;
-  const pages = await db.selectFrom("core_public_surfaces_pages").select(["id", "name", "scope", "public_until", "label_door"]).execute().catch(() => []);
+  const pages = await db.selectFrom("core_public_surfaces_pages").select(["published_fields", "id", "name", "scope", "public_until", "label_door"]).execute().catch(() => []);
   if (!pages.length) return [];
   const now = new Date();
   const links = await db
@@ -255,7 +261,7 @@ export async function recordPublicPages(orgId: string, id: string): Promise<Arra
     if (!pageIsLive(p)) continue;
     const n = links.filter((l) => l.scope_id === p.id).length;
     if (!n && !p.label_door) continue;
-    const { refs } = await recordsInScope(orgId, readScope(p.scope), { cap: PAGE_CAP });
+    const { refs } = await recordsInScope(orgId, readScope(p.scope), { cap: PAGE_CAP, published: p.published_fields });
     if (!refs.some((r) => r.id === id)) continue;
     out.push({ name: p.name, public_until: p.public_until ? p.public_until.toISOString() : null, label_door: p.label_door, links: n });
   }
@@ -272,12 +278,12 @@ export async function labelPublicRecord(
 ): Promise<{ page: PublicPageFrame; record: PublicRecord; photoFileId: string | null; skinHtml: string | null; pageId: string; ownerId: string | null } | null> {
   const page = await pageForLabel(orgId, id);
   if (!page) return null;
-  const { refs } = await recordsInScope(orgId, readScope(page.scope), { cap: PAGE_CAP });
+  const { refs } = await recordsInScope(orgId, readScope(page.scope), { cap: PAGE_CAP, published: page.published_fields });
   const ref = refs.find((r) => r.id === id) ?? { entity_kind: kind, id };
   const vis = readVisibility(page.visibility);
   const gated = new Set((await gatedFields(orgId)).map((f) => f.name));
-  const p = await project(orgId, ref, vis, gated);
-  const record = await oneRecord(orgId, `label:${page.id}`, "", ref, vis, gated, new Map(), page.show_fields);
+  const p = await project(orgId, ref, vis, gated, page.published_fields);
+  const record = await oneRecord(orgId, `label:${page.id}`, "", ref, vis, gated, new Map(), page.show_fields, page.published_fields);
   if (!record || !p) return null;
   const photoFileId = p.photo?.fileId ?? null;
   return {
@@ -317,12 +323,20 @@ export function skinDocument(skinHtml: string, data: { record: PublicRecord; pag
 
 /** Every field a page's records show under its visibility, once each, for the
  *  owner choosing which a stranger sees and in what order. */
-export async function publicPageFieldChoices(orgId: string, pageId: string): Promise<Array<{ name: string; label: string }>> {
-  const db = (await platform().tenants.getDb(orgId)) as unknown as Kysely<{ core_public_surfaces_pages: { id: string; scope: unknown; visibility: unknown } }>;
-  const page = await db.selectFrom("core_public_surfaces_pages").select(["scope", "visibility"]).where("id", "=", pageId).executeTakeFirst();
+export async function publicPageFieldChoices(orgId: string, pageId: string): Promise<Array<{ kind: string; name: string; label: string; published: boolean }>> {
+  const db = (await platform().tenants.getDb(orgId)) as unknown as Kysely<{ core_public_surfaces_pages: { id: string; scope: unknown; published_fields: PublishedFields | null } }>;
+  const page = await db.selectFrom("core_public_surfaces_pages").select(["scope", "published_fields"]).where("id", "=", pageId).executeTakeFirst();
   if (!page) return [];
-  const records = await publicPageRecords(orgId, `choices:${pageId}`, "", page.scope, readVisibility(page.visibility));
-  const out = new Map<string, string>();
-  for (const r of records.slice(0, 50)) for (const f of r.fields) if (!out.has(f.name)) out.set(f.name, f.label);
-  return [...out].map(([name, label]) => ({ name, label }));
+  const scope = readScope(page.scope);
+  const refs = await recordsInScope(orgId, scope, { cap: PAGE_CAP });
+  const kinds = new Set([...scope.rules.map((r) => r.entity_kind), ...scope.picks.map((r) => r.entity_kind), ...refs.refs.map((r) => r.entity_kind)]);
+  const choices: Array<{ kind: string; name: string; label: string; published: boolean }> = [];
+  for (const kind of kinds) {
+    const custom = await platform().entities.fieldsFor(orgId, kind);
+    for (const [name, label] of await labelsOf(orgId, kind)) {
+      if (!label || HIDDEN.has(name)) continue;
+      choices.push({ kind, name, label, published: publicFieldPublished(page.published_fields, kind, name, custom.find((f) => f.name === name)?.id) });
+    }
+  }
+  return choices;
 }

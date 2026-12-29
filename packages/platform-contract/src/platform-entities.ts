@@ -379,7 +379,7 @@ export interface PlatformEntities {
    *  record rather than act on meaning: a CSV export that drops these ships a
    *  bookshelf without its authors (2026-09-12), and an import that cannot
    *  name them has nowhere to put them back. */
-  fieldsFor(orgId: string, kind: string): Promise<DefinedField[]>;
+  fieldsFor(orgId: string, kind: string): Promise<Array<DefinedField & { id: string }>>;
   sealSecretFields(orgId: string, kind: string, fields: Record<string, unknown>, id?: string, current?: Record<string, unknown>): Promise<Record<string, unknown>>;
   /** What a kind counts as it is used: the module's own counters
    *  (EntityWriter.counters) and every number field marked with the `usage`

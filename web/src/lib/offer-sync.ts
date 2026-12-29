@@ -7,6 +7,7 @@
 // when somebody has. Before this, a reload showed the plans' titles as plain
 // text with no card and no Confirm (2026-10-02).
 
+import type { LineOutcome } from "@cobblr/platform-contract/script-plan";
 import type { AiChatOfferState, AiChatProposal } from "./api";
 
 export type OfferStatus = AiChatOfferState["status"];
@@ -15,6 +16,8 @@ export type OfferStatus = AiChatOfferState["status"];
 export interface OfferOutcome {
   status: Exclude<OfferStatus, "open">;
   message?: string;
+  /** A script's plan: what became of each line. */
+  lines?: LineOutcome[];
 }
 
 interface OfferMessage {
@@ -46,7 +49,7 @@ export function applyOfferStates<M extends OfferMessage>(messages: M[], states: 
       delete next.offerState;
     } else {
       next.resolved = true;
-      next.offerState = { status: s.status, ...(s.outcome?.message ? { message: s.outcome.message } : {}) };
+      next.offerState = { status: s.status, ...(s.outcome?.message ? { message: s.outcome.message } : {}), ...(s.outcome?.lines ? { lines: s.outcome.lines } : {}) };
     }
     if (JSON.stringify(next) !== JSON.stringify(m)) changed = true;
     return next;
@@ -69,6 +72,7 @@ export function offerOutcomeWords(o: OfferOutcome, later: readonly string[] = []
     case "confirming":
       return "Being done now";
     case "failed":
+      if (o.lines?.some((l) => l.state === "done")) return "Plan stopped. Completed changes are shown below.";
       return said ? `Didn't go through: ${said}` : "Didn't go through";
     case "cancelled":
       return "Cancelled";

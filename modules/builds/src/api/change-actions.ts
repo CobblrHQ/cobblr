@@ -66,6 +66,7 @@ export function registerChangeActions(): void {
     const title = text(ctx.args?.title, 200);
     if (!title) throw new ActionRefusal("Say what should change.");
     const c = await requestChange(db, who, id, { title, reason: text(ctx.args?.reason, 5_000) });
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     void platform().events.emit("builds.change.requested", { orgId: ctx.orgId, changeId: c.id, change: changeName(c), title: c.title });
     return { ok: true, summary: `${changeName(c)}, is asked for. Nothing changes until it is approved.`, data: { change: c.id, number: c.number } };
   });
@@ -131,6 +132,7 @@ export function registerChangeActions(): void {
     if (job.started) throw new ActionRefusal(`Work was already logged on revision ${r.rev}, so this job finishes on it. Plan a new one for the rest.`);
     if (!(await db.transaction().execute((trx) => moveJobs(trx, [job])))) throw new ActionRefusal(`${r.part_name} has no released recipe to move it to.`);
     const now = await db.selectFrom("builds_planned").select(["build_id", "item_rev"]).where("id", "=", plan.id).executeTakeFirstOrThrow();
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     void platform().events.emit("builds.planned.moved", { orgId: ctx.orgId, plannedId: plan.id, buildId: now.build_id, rev: now.item_rev, from: r.rev });
     return { ok: true, summary: `${countOf(Number(plan.qty), r.part_name)} will be made to revision ${now.item_rev}.`, data: { plan: plan.id, build: now.build_id, rev: now.item_rev } };
   });

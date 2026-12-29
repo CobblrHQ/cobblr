@@ -31,9 +31,11 @@ export async function reconcileProductionTests(db: Kysely<DigifabDB>, orgId: str
 let registered = false;
 export function registerProductionReconcile() {
  if (registered) return; registered = true;
+ // SAYS-WHY: finishes making the unit a person already asked for, under the serial saved then.
  platform().sweeps.register(narrowSweep({ name: "digifab.unit-allocation", module: "digifab", everyMs: 30_000,
   visit: async ({ orgId, db }) => { await recoverUnitAllocations(db as Kysely<DigifabDB>, orgId); },
  }, async ({ db }) => !!await (db as Kysely<DigifabDB>).selectFrom("digifab_test_unit_intents").select("request_key").where("delivered", "=", false).limit(1).executeTakeFirst()));
+ // SAYS-WHY: production-actions.ts syncProductionAttempt logs the saved verdict, then native writers project it; delivery markers only acknowledge that evidence.
  platform().sweeps.register(narrowSweep({ name: "digifab.production-test-sync", module: "digifab", everyMs: 30_000, firstAfterMs: 30_000, visit: async ({ orgId, db }) => { await reconcileProductionTests(db as Kysely<DigifabDB>, orgId); } }, hasProductionWork));
 }
 

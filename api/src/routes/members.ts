@@ -1,3 +1,4 @@
+import { ensurePortalPublication } from "../platform/portal-field-publication.js";
 // Workspace membership management — invites, members list, role
 // changes, removal. Scoped to an org. All admin-ish operations
 // require the caller to be owner or admin of the org.
@@ -173,6 +174,7 @@ membersRouter.patch("/:userId", requireAuth, withTenant, async (req, res, next) 
     const overAnOwner = target?.role === "owner" && parsed.data.role !== "owner";
     if (overAnOwner && (await refusedOverAnOwner(req, res))) return;
     const orgId = req.tenant!.org.id;
+    if (parsed.data.role === "guest") await ensurePortalPublication(orgId);
     const outcome = await withOwnersLock(orgId, async () => {
       // Can't strip the last owner, counted under the lock.
       if (parsed.data.role !== "owner" && (await roleOf(orgId, userId)) === "owner" && (await ownerCount(orgId)) <= 1) return "last_owner" as const;
@@ -461,6 +463,7 @@ membersRouter.post("/invites", requireAuth, withTenant, async (req, res, next) =
     }
     // A join link runs until it is revoked: the pace, not a date, is what
     // stops one that got out. An ordinary invite still lasts two weeks.
+    if (parsed.data.role === "guest") await ensurePortalPublication(req.tenant!.org.id);
     const expiresAt = parsed.data.expires_at
       ? instantFromInput(parsed.data.expires_at, null, "end")
       : parsed.data.reusable

@@ -41,6 +41,7 @@ export async function undoSplit(db: Kysely<CoreScanDB>, orgId: string, id: strin
       );
     }
     for (const childId of live) {
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.scan.discarded", { orgId, itemId: childId });
     }
     return { ok: true as const, parent: restored, live };

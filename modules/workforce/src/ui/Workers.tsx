@@ -106,22 +106,47 @@ const draftOf = (w?: Worker): Draft => ({
 /** The draft as the server stores it: an empty box is no value. */
 const bodyOf = (d: Draft) => Object.fromEntries(Object.entries(d).map(([k, v]) => [k, v === "" ? null : v]));
 
-function WorkerForm({ api, orgSlug, setup, onClose }: { api: WorkforceApi; orgSlug: string; setup: Setup; onClose: () => void }) {
+export function WorkerForm({ api, orgSlug, setup, onClose }: { api: WorkforceApi; orgSlug: string; setup: Setup; onClose: () => void }) {
   const [draft, setDraft] = useState(draftOf());
   const kept = useCreateDraft({ form: "workforce:new-worker", slug: orgSlug, token: api.token(), values: draft, empty: draftOf(), restore: (v) => setDraft({ ...draftOf(), ...(v as Partial<Draft>) }) });
+  const [chosen, setChosen] = useState<string | null>(null);
+  const [another, setAnother] = useState(false);
+  const people = useQuery({ queryKey: ["workforce", orgSlug, "people"], queryFn: () => api.people() });
+  const same = (people.data?.items ?? []).filter((p) => p.name.trim().toLowerCase() === draft.name.trim().toLowerCase());
+  const open = (people.data?.items ?? []).filter((p) => !p.worker_id);
+  const listed = another ? undefined : (same.find((p) => p.person_id === chosen && !p.worker_id) ?? same.find((p) => !p.worker_id));
+  const taken = !another && !listed && same.length > 0;
   const create = useWrite(orgSlug, async () => {
-    const w = await api.req<Worker>("POST", "/workers", draft);
+    const who = listed ? { person_id: listed.person_id } : another && same.length ? { another_person: true } : {};
+    const w = await api.req<Worker>("POST", "/workers", { ...draft, ...who });
     kept.clear();
     return { summary: `Added ${w.name}.` };
   }, onClose);
   return (
     <RecordFormModal open onClose={onClose} title="New worker">
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (draft.name.trim()) create.mutate(); }}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (draft.name.trim() && !taken) create.mutate(); }}>
         <CreateDraftNote draft={kept} />
-        <WorkerFields setup={setup} draft={draft} set={setDraft} />
+        {people.isError && <QueryError what="your people" onRetry={() => void people.refetch()} />}
+        {open.length > 0 && (
+          <Field label="From your people">
+            <select className={INPUT} value={listed?.person_id ?? ""} onChange={(e) => { const p = open.find((o) => o.person_id === e.target.value); setChosen(p?.person_id ?? null); setAnother(false); setDraft({ ...draft, name: p?.name ?? "" }); }}>
+              <option value="">Somebody new</option>
+              {open.map((p) => <option key={p.person_id} value={p.person_id}>{p.name}</option>)}
+            </select>
+          </Field>
+        )}
+        <WorkerFields setup={setup} draft={draft} set={(d) => { if (d.name !== draft.name) setAnother(false); setDraft(d); }} />
+        {same.length > 0 && (
+          <div className="text-sm text-muted">
+            {taken ? `${same[0]!.name} is already a worker.` : listed ? `${listed.name} is on your People list, and will clock in as that person.` : `A new person called ${draft.name.trim()} is added to your People list.`}
+            <label className="flex min-h-11 items-center gap-2">
+              <input type="checkbox" checked={another} onChange={(e) => setAnother(e.target.checked)} /> Somebody else with the same name
+            </label>
+          </div>
+        )}
         <div className="flex justify-end gap-2">
           <button type="button" className={SECONDARY} onClick={onClose}>Cancel</button>
-          <button type="submit" className={PRIMARY} disabled={!draft.name.trim() || create.isPending}>Add worker</button>
+          <button type="submit" className={PRIMARY} disabled={!draft.name.trim() || taken || create.isPending}>Add worker</button>
         </div>
       </form>
     </RecordFormModal>

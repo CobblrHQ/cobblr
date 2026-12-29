@@ -87,6 +87,7 @@ export async function createTag(
     }
     throw err;
   }
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await platform().events.emit("core-tags.tag.created", { orgId: w.orgId, tagId: row.id, name: row.name });
   return row;
 }
@@ -141,6 +142,7 @@ export async function updateTag(db: Db, w: Writer, id: string, patch: Record<str
   }
   if (!row) return null;
   if (Object.keys(changed).length) {
+    // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
     await platform().events.emit("core-tags.tag.updated", { orgId: w.orgId, tagId: row.id, name: row.name, changed });
   }
   return row;
@@ -156,6 +158,7 @@ export async function deleteTag(db: Db, w: Writer, id: string) {
     return row;
   });
   if (!row) return null;
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await platform().events.emit("core-tags.tag.deleted", { orgId: w.orgId, tagId: row.id, name: row.name });
   return row;
 }
@@ -184,6 +187,7 @@ export async function attachTag(db: Db, w: Writer, tag: { id: string; name: stri
       .executeTakeFirstOrThrow();
     return { row, created: false };
   }
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await platform().events.emit("core-tags.assignment.created", { orgId: w.orgId, tagId: tag.id, ...s });
   return { row: inserted, created: true };
 }
@@ -208,6 +212,7 @@ export async function detachTag(db: Db, w: Writer, by: { id: string } | { tag_id
   });
   if (!row) return null;
   const s: Source = { source_module: row.source_module, source_type: row.source_type, source_id: row.source_id };
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await platform().events.emit("core-tags.assignment.deleted", { orgId: w.orgId, tagId: row.tag_id, ...s });
   return row;
 }
@@ -241,8 +246,11 @@ export async function mergeTag(db: Db, w: Writer, source: { id: string; name: st
     return { moved, dropped: dropped.rows };
   });
   const events = platform().events;
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   for (const s of [...moved, ...dropped]) await events.emit("core-tags.assignment.deleted", { orgId: w.orgId, tagId: source.id, ...s });
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   for (const s of moved) await events.emit("core-tags.assignment.created", { orgId: w.orgId, tagId: target.id, ...s });
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await events.emit("core-tags.tag.deleted", { orgId: w.orgId, tagId: source.id, name: source.name });
   return moved.length;
 }
@@ -349,6 +357,7 @@ export async function restoreTag(db: Db, orgId: string, id: string, by: string |
     return putBack;
   });
   await platform().deletedRecords.forget(orgId, "core-tags:tag", id);
+  // event-loss-ok: Readers use the saved tags and assignments; this optional classification notice is not a business operation.
   await platform().events.emit("core-tags.tag.created", { orgId, tagId: id, name: row.name });
   return { name: row.name, assignments: putBack, mergedInto: kept.merged_into };
 }

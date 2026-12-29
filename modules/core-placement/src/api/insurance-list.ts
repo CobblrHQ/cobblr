@@ -51,6 +51,7 @@ export async function readInsuranceList(orgId: string, within: EntityRef, viewer
 }
 
 export async function insurancePdf(orgId: string, title: string, worth: PlacementWorth, rows: InsuranceRow[]): Promise<Uint8Array> {
+  await platform().recordAccess.assertPaperReadable({ title, worth, rows }, orgId);
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
   // Preserve characters outside the PDF's built-in font as their Unicode

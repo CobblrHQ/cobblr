@@ -24,3 +24,18 @@ export async function noteDrawnFrom(db: Kysely<CoreFilesDB>, fileId: string, fro
     .where(sql<boolean>`not (metadata ? 'made_by')`)
     .execute();
 }
+
+export async function assertDrawnPaperReadable(orgId: string, metadata: unknown): Promise<void> {
+  if (!metadata || typeof metadata !== "object") return;
+  const made = (metadata as Record<string, unknown>).made_by;
+  if (!made || typeof made !== "object") return;
+  const source = made as Record<string, unknown>;
+  if (source.by !== "cobblr" || typeof source.source_module !== "string" || typeof source.source_type !== "string" || typeof source.source_id !== "string") return;
+  const hidden = await platform().recordAccess.unreadableFields(orgId);
+  if (!hidden.size) return;
+  const kind = `${source.source_module}:${source.source_type}`;
+  const native = await platform().entities.getKind(kind);
+  const custom = await platform().entities.fieldsFor(orgId, kind);
+  const fields = [...(native?.fields ?? []), ...custom];
+  if (fields.some((field) => hidden.has(field.name))) await platform().recordAccess.assertPaperReadable(undefined, orgId);
+}

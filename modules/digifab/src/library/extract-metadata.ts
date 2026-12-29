@@ -139,7 +139,10 @@ export function fromFilename(filename: string): PlateMetadata {
 function from3mf(bytes: Buffer): PlateMetadata {
   const cfg = readZipEntry(bytes, (n) => /(?:^|\/)metadata\/slice_info\.config$/i.test(n));
   if (!cfg) return {};
-  const xml = cfg.toString("utf8");
+  const allPlates = cfg.toString("utf8");
+  const plateStart = /<plate(?:\s|>)/i.exec(allPlates)?.index;
+  const plateEnd = plateStart === undefined ? -1 : allPlates.indexOf("</plate>", plateStart);
+  const xml = plateStart !== undefined && plateEnd >= 0 ? allPlates.slice(plateStart, plateEnd + 8) : allPlates;
   const out: PlateMetadata = {};
   let g = 0;
   const types: string[] = [];
@@ -183,7 +186,7 @@ export function extractPlateMetadata(filename: string, bytes: Buffer): PlateMeta
     const from3 = from3mf(bytes);
     return { ...fromName, ...from3, ...(fromName.parts_per_plate ? { parts_per_plate: fromName.parts_per_plate } : {}) };
   }
-  if (!/\.gcode$/i.test(filename)) return fromName;
+  if (!/\.(gcode|gco)$/i.test(filename)) return fromName;
   const head = bytes.subarray(0, SCAN_BYTES).toString("latin1");
   const tail = bytes.byteLength > SCAN_BYTES ? bytes.subarray(bytes.byteLength - SCAN_BYTES).toString("latin1") : "";
   const fromHeader = fromComments(head + "\n" + tail);

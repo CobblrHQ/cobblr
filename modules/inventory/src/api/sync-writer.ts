@@ -25,6 +25,7 @@ import { ActionRefusal, findRowIdByKey, mergeRowMetadata, platform, restoreRow, 
 import { storedPicture } from "@cobblr/platform-contract/image-reference";
 import { sql, type Kysely } from "kysely";
 import type { InventoryDB } from "../db.js";
+import { costOnOwned, ownerOf } from "../owner.js";
 import { adoptAxisValuesInto } from "./adopt-axis-values.js";
 
 let registered = false;
@@ -62,6 +63,10 @@ async function patchOf(db: Kysely<InventoryDB>, id: string, fields: Record<strin
   if (typeof patch.unit === "string") {
     const refusal = await stockUnitRefusal(db, id, patch.unit);
     if (refusal) throw new ActionRefusal(refusal);
+  }
+  if (patch.cost !== undefined && patch.cost !== null) {
+    const { owner_name: owner } = await ownerOf(db, id);
+    if (owner) throw new ActionRefusal(costOnOwned(owner));
   }
   if (fields.metadata !== undefined) {
     patch.metadata = sql`${JSON.stringify(fields.metadata ?? {})}::jsonb`;

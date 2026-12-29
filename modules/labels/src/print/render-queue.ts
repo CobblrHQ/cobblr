@@ -5,6 +5,8 @@
 // Kept req-agnostic (takes the resolved QR `base`, not a Request) so a background
 // dispatch can call it too.
 
+import { captionOnPaper, withSensitivity } from "../sensitive-caption.js";
+import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { LabelsDB } from "../db.js";
 import { liveQrUrl } from "../live-qr-url.js";
@@ -75,19 +77,23 @@ export async function renderRowsToPdf(
   sizeKey: string,
   opts: { markPrinted?: boolean } = {},
 ): Promise<RenderedRows> {
+  await platform().recordAccess.assertPaperReadable(rows, orgId);
   const printRefs = rows.map((r) => ({ kind: `${r.module_name}:${r.entity_type}`, id: r.entity_id }));
   const codes = await assignCodes(orgId, db, printRefs);
   if (opts.markPrinted) await freezePrintedGroups(db, printRefs);
   const overlay = await getOverlayForRefs(db, printRefs);
+  const marked = withSensitivity(rows, await platform().recordAccess.labelsOf(orgId, rows.map((r) => r.entity_id)));
   const items: PrintItem[] = [];
-  rows.forEach((r, i) => {
+  marked.forEach((r, i) => {
     const overlayOn = overlay.get(r.entity_id) ?? true;
     const centerCode = overlayOn ? codes.get(r.entity_id) : undefined;
     for (let n = 0; n < (r.qty ?? 1); n++) {
-      items.push({ kind: r.entity_type, id: i + 1, title: r.description, url: liveQrUrl(r.qr_payload, base), centerCode });
+      items.push({ kind: r.entity_type, id: i + 1, title: captionOnPaper(r), url: liveQrUrl(r.qr_payload, base), centerCode });
     }
   });
   const custom = await customSheetFor(db, sizeKey);
   const out = await renderLabelsPdf({ size_key: sizeKey, items, ...(custom ? { extraSizes: [custom] } : {}) });
+  const refs = [...new Map(rows.map((r) => [r.entity_id, { kind: `${r.module_name}:${r.entity_type}`, id: r.entity_id }])).values()];
+  if (opts.markPrinted) await platform().recordAccess.logExport(orgId, refs, { how: "Label" });
   return { pdf: out.pdf, sheets: out.sheets, warnings: out.warnings, labels: items.length };
 }

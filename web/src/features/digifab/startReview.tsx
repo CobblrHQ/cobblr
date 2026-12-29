@@ -1,3 +1,4 @@
+import { JobFilamentSources } from "./FilamentSources";
 import { productName } from "@cobblr/platform-web";
 import { laserLayerLabel } from "../../lib/laser-layer-label";
 import { useState, useRef, type ReactNode } from "react";
@@ -93,16 +94,19 @@ export function useJobStartReview(onStarted: () => void) {
   const toast = useToast();
   const [pending, setPending] = useState<{ id: string; review: DigifabJobReview } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sourcesReady, setSourcesReady] = useState(false);
+  const [sourceJob, setSourceJob] = useState<{ id: string; otherwise: () => Promise<void> } | null>(null);
   const [station, setStation] = useState<{ connectionId: string; deviceId: string | null } | null>(null);
   const working = useRef(false);
   const beforeStart = async (id: string, otherwise: () => Promise<void>) => {
-    if (working.current || pending) return;
+    if (working.current || pending || sourceJob) return;
     working.current = true;
     setBusy(true);
     try {
-      const { review, stationRequired } = await api.prepareDigifabJob(activeSlug, id);
+      const { review, stationRequired, filamentSources } = await api.prepareDigifabJob(activeSlug, id);
       if (stationRequired) setStation(stationRequired);
       else if (review) setPending({ id, review });
+      else if (filamentSources) { setSourcesReady(false); setSourceJob({ id, otherwise }); }
       else await otherwise();
     } catch (e) { toast.error(errorSentence(e)); }
     finally { working.current = false; setBusy(false); }
@@ -119,5 +123,14 @@ export function useJobStartReview(onStarted: () => void) {
     } catch (e) { toast.error(errorSentence(e)); setPending(null); }
     finally { working.current = false; setBusy(false); }
   };
-  return { beforeStart, busy, sheet: station ? <Modal open onClose={() => setStation(null)} title="Approve at the laser's station"><p className="mb-4">The job is queued. Load and confirm its sheet at the laser before Start.</p>{station.deviceId ? <Link className="inline-flex min-h-11 items-center rounded bg-ember-600 text-white px-4 py-2" to={`/station/machine/${station.connectionId}/${encodeURIComponent(station.deviceId)}`}>Open machine station</Link> : <p>Choose this laser as the job's target machine first.</p>}</Modal> : pending ? <LightBurnReview slug={activeSlug} review={pending.review} starting={busy} onStart={() => void start()} onClose={() => { if (!working.current) setPending(null); }} /> : null };
+  const continueSend = async () => {
+    if (!sourceJob || !sourcesReady || working.current) return;
+    working.current = true;
+    setBusy(true);
+    const next = sourceJob.otherwise;
+    setSourceJob(null);
+    try { await next(); } catch (error) { toast.error(errorSentence(error)); }
+    finally { working.current = false; setBusy(false); }
+  };
+  return { beforeStart, busy, sheet: sourceJob ? <Modal open title="Filament sources before Send" onClose={() => { if (!working.current) setSourceJob(null); }}><div className="space-y-4"><JobFilamentSources slug={activeSlug} jobId={sourceJob.id} onReadyChange={setSourcesReady} /><p className="text-sm">Send uploads this file and physically starts the printer. Check and save the sources above before continuing.</p><button type="button" disabled={busy || !sourcesReady} className="min-h-11 px-3 py-2 rounded bg-ember-600 text-white disabled:opacity-50" onClick={() => void continueSend()}>Continue to Send</button></div></Modal> : station ? <Modal open onClose={() => setStation(null)} title="Approve at the laser's station"><p className="mb-4">The job is queued. Load and confirm its sheet at the laser before Start.</p>{station.deviceId ? <Link className="inline-flex min-h-11 items-center rounded bg-ember-600 text-white px-4 py-2" to={`/station/machine/${station.connectionId}/${encodeURIComponent(station.deviceId)}`}>Open machine station</Link> : <p>Choose this laser as the job's target machine first.</p>}</Modal> : pending ? <LightBurnReview slug={activeSlug} review={pending.review} starting={busy} onStart={() => void start()} onClose={() => { if (!working.current) setPending(null); }} /> : null };
 }

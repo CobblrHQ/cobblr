@@ -22,7 +22,7 @@
 // The tablet's token reaches only its own address (api/src/auth/scopes.ts,
 // `station:<address>`); which records it may count is this station's
 // collections, checked here.
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { hashPin, pinMatches, pinNeedsSettingAgain } from "@cobblr/platform-contract/approved-crypto";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
@@ -111,20 +111,6 @@ async function screenOf(db: Db, address: string): Promise<{ label: string; setti
   return { label: row.label, settings: stationSettingsOf(row.settings), has_pin: !!row.pin_hash, pin_hash: row.pin_hash };
 }
 
-function hashPin(pin: string): string {
-  const salt = randomBytes(12).toString("base64url");
-  return `${salt}:${scryptSync(pin, salt, 32).toString("base64url")}`;
-}
-
-function pinMatches(stored: string | null, pin: unknown): boolean {
-  if (!stored || typeof pin !== "string") return false;
-  const [salt, want] = stored.split(":");
-  if (!salt || !want) return false;
-  const got = scryptSync(pin, salt, 32);
-  const exp = Buffer.from(want, "base64url"); // b64-lenient-ok: the hash this server stored, never a value from the request
-  return got.length === exp.length && timingSafeEqual(got, exp);
-}
-
 /** A few wrong PINs per station per minute, then a wait. */
 const pinTries = new Map<string, number[]>();
 function pinThrottled(key: string): boolean {
@@ -170,6 +156,9 @@ stationsRouter.put(
       // never sets or takes away the PIN itself.
       const key = `${tenantContext(req).org.id}:${address}`;
       if (pinThrottled(key)) return void res.status(429).json({ error: { code: "pin_wait", message: "Too many tries. Wait a minute." } });
+      if (pinNeedsSettingAgain(cur.pin_hash)) {
+        return void res.status(403).json({ error: { code: "pin_reset", message: "This station's PIN was set before FIPS mode was turned on. Set a new one from a signed-in phone or computer." } });
+      }
       if (!pinMatches(cur.pin_hash, parsed.data.pin)) {
         pinTries.get(key)!.push(Date.now());
         return void res.status(403).json({

@@ -7,7 +7,7 @@
 import { fork, type ChildProcess } from "node:child_process";
 import { createRequire } from "node:module";
 import { existsSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describeTool } from "@cobblr/platform-contract/tool-words";
 import { foldAlike, oneLine, plainHeading, STEPS_MAX, type RunCall, type RunRecord } from "@cobblr/platform-contract/run-record";
@@ -56,13 +56,15 @@ export type RunOutcome =
 export type RunEvent =
   | { t: "step"; heading: string | null }
   | { t: "call"; id: number; tool: string; args: Record<string, unknown>; text: string }
-  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; why?: string; result: unknown };
+  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; planned?: true; why?: string; result: unknown };
 
 /** What a script's tool calls are answered by. `names` is the whole of what
- *  the script can name; `call` is asked for each, and decides again. */
+ *  the script can name; `call` is asked for each, and decides again. It is told
+ *  the heading the call was made under. `planned` on an answer: the call asked
+ *  for a change, which was written down and not made. */
 export interface ToolHost {
   names: string[];
-  call(name: string, args: unknown): Promise<{ ok: true; value: unknown } | { ok: false; error: string }>;
+  call(name: string, args: unknown, heading: string | null): Promise<{ ok: true; value: unknown; planned?: true } | { ok: false; error: string }>;
 }
 
 export interface RunOptions {
@@ -95,8 +97,8 @@ function permissionArgs(childFile: string): string[] {
   }
   try {
     const resolved = createRequire(import.meta.url).resolve("quickjs-emscripten-core");
-    const at = resolved.lastIndexOf("/node_modules/");
-    reads.add(at >= 0 ? resolved.slice(0, at + "/node_modules".length) : dirname(resolved));
+    const at = resolved.lastIndexOf(`${sep}node_modules${sep}`);
+    reads.add(at >= 0 ? resolved.slice(0, at + `${sep}node_modules`.length) : dirname(resolved));
   } catch {
     // Not found here: the child will say so itself when it starts.
   }
@@ -232,7 +234,7 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
       }
       const id = msg.id;
       const n = calls;
-      let reply: { ok: true; value: unknown } | { ok: false; error: string };
+      let reply: { ok: true; value: unknown; planned?: true } | { ok: false; error: string };
       const name = typeof msg.tool === "string" ? msg.tool : "";
       let args: unknown;
       try {
@@ -247,7 +249,8 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
       const shownArgs = args && typeof args === "object" && !Array.isArray(args) ? (args as Record<string, unknown>) : {};
       const line: RunCall & { open?: boolean } = { tool: known ? name : "", ...(known && typeof shownArgs.kind === "string" && shownArgs.kind.length <= 80 ? { kind: shownArgs.kind } : {}), text: known ? oneLine(describeTool(name, shownArgs)) : "Something that is not a tool here", state: "done", open: true };
       if (!steps.length) steps.push({ heading: null, calls: [] });
-      steps[steps.length - 1]!.calls.push(line);
+      const under = steps[steps.length - 1]!;
+      under.calls.push(line);
       tell({ t: "call", id: n, tool: line.tool, args: shownArgs, text: line.text });
       await acquire();
       // Stopped while it waited its turn: it never ran, and must not now.
@@ -260,7 +263,7 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
         // list is refused whatever the child says, so a child that escaped
         // its sandbox asks for the same short list and nothing else.
         reply = known
-          ? await opts.host.call(name, args)
+          ? await opts.host.call(name, args, under.heading)
           : { ok: false, error: `There is no tool called "${name}" here. cobblr_types lists the tools a script can call.` };
         if (reply.ok) {
           const text = JSON.stringify(reply.value ?? null);
@@ -276,8 +279,8 @@ export function runScript(opts: RunOptions): Promise<RunOutcome> {
       if (reply.ok === false) {
         line.state = "failed";
         line.why = oneLine(reply.error);
-      }
-      tell({ t: "result", id: n, tool: line.tool, args: shownArgs, text: line.text, ok: reply.ok, ...(line.why ? { why: line.why } : {}), result: reply.ok ? { ok: true, data: reply.value } : { ok: false, error: reply.error } });
+      } else if (reply.planned) line.state = "planned";
+      tell({ t: "result", id: n, tool: line.tool, args: shownArgs, text: line.text, ok: reply.ok, ...(line.state === "planned" ? { planned: true as const } : {}), ...(line.why ? { why: line.why } : {}), result: reply.ok ? { ok: true, data: reply.value } : { ok: false, error: reply.error } });
       if (c.connected) c.send({ t: "result", id, reply });
     }
 

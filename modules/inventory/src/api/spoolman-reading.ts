@@ -49,6 +49,7 @@ export function registerSpoolmanReading(): void {
     visit: ({ orgId, db, now }) => readWorkspaceSpoolmans(orgId, db as Kysely<InventoryDB>, now),
   }, hasSpoolmanToRead);
   const candidates = pass.candidates!;
+  // SAYS-WHY: syncSpoolman explains actual spool repairs and stockWrite records weight changes; unchanged readings only refresh internal retry state.
   platform().sweeps.register({
     ...pass,
     candidates: async (orgIds, ctx) => {

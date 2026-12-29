@@ -204,6 +204,11 @@ export function TokenManager({
                   ? ` · last used ${new Date(t.last_used_at).toLocaleString()}`
                   : " · never used"}
               </div>
+              {t.request && <div className="text-xs text-muted mt-1">
+                Asked by {t.request.asked_by} on {new Date(t.request.asked_at).toLocaleString()}. Approved by {t.request.approved_name} on {new Date(t.request.approved_at).toLocaleString()}.
+                {t.request.recipient && <> Encrypted for {t.request.recipient}.{t.request.collect_by && !t.request.collected_at && <> Collect by {new Date(t.request.collect_by).toLocaleString()}; uncollected tokens are revoked.</>}</>}
+                {t.request.reason && <> Reason: {t.request.reason}</>}
+              </div>}
             </div>
             {!t.revoked_at && (
               <button

@@ -56,6 +56,7 @@ export function registerParcelTrackingInbound(): void {
           : { status: 400, body: { error: "expected { event: \"tracker.updated\", tracker: { tracking_code } }" } };
       }
 
+      // event-loss-ok: This push carries only a tracking number and requests an earlier carrier poll; the regular tracking sweeps still run if the hint is lost.
       await ctx.emit("core-shipments.tracker.pushed", {
         orgId: ctx.orgId,
         tracking_number: number,

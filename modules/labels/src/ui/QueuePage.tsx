@@ -16,6 +16,7 @@ import { renderPrintSheetHtml } from "./renderPrintSheet";
 import { LabelPrintLayer } from "./LabelPrintLayer";
 import { useScreenCalibration } from "./useScreenCalibration";
 import { ActualSizeControl } from "./ActualSizeControl";
+import { captionOnPaper } from "../sensitive-caption.js";
 import { liveQrUrl } from "../live-qr-url";
 import {
   printBatchOverBluetooth,
@@ -602,7 +603,7 @@ export function QueuePage() {
       // Include the description, not just the id — the printed caption IS the
       // description, so a rename must bust this cache or the preview goes stale
       // (it did: the rename showed only after a manual refresh).
-      expanded.map((e) => `${e.id}:${e.description}`).join(","),
+      expanded.map((e) => `${e.id}:${captionOnPaper(e)}`).join(","),
       codes.data ? "c" : "0",
       overlayCfg.data ? Object.entries(overlayCfg.data).map(([k, v]) => `${k}:${v ? 1 : 0}`).join(",") : "o",
     ],
@@ -623,7 +624,7 @@ export function QueuePage() {
           const payload = liveUrl(it.qr_payload);
           return {
             queue_id: it.id,
-            description: it.description,
+            description: captionOnPaper(it),
             qr_svg: await svgFor(payload, !!code),
             center_code: code,
             qr_modules: qrModuleCount(payload, code ? "H" : "M"),
@@ -772,7 +773,7 @@ export function QueuePage() {
         const batch = items.map((it) => ({
           id: it.id,
           qrPayload: liveUrl(it.qr_payload),   // the minted scan URL, never a guess
-          caption: it.description || undefined,
+          caption: captionOnPaper(it) || undefined,
           centerCode: codes.data?.[it.entity_id] || undefined,  // the QR-centre badge, as on screen
           copies: it.qty,
         }));
@@ -939,7 +940,7 @@ export function QueuePage() {
         <button
           type="button"
           disabled={expanded.length === 0 || qrBase.isLoading || qrBase.isError}
-          onClick={() => setTagTargets(expanded.map((it) => ({ title: it.description, url: liveUrl(it.qr_payload) })))}
+          onClick={() => setTagTargets(expanded.map((it) => ({ title: captionOnPaper(it), url: liveUrl(it.qr_payload) })))}
           className="rounded-md border border-line dark:border-slate-600 px-3 py-2 text-sm hover:border-accent disabled:opacity-50"
         >{isWebNfcAvailable() ? "Write to NFC tag" : "Copy tag link"}</button>
 

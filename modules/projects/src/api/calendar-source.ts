@@ -33,6 +33,7 @@ export function registerProjectsCalendarSource(): void {
       `.compile(tdb);
       const { rows } = (await tdb.executeQuery(compiled)) as { rows: DueTaskRow[] };
       return rows.map<CalendarEvent>((r) => ({
+        publication: { kind: "projects:task", field: "due_date" },
         id: `task:${r.id}`,
         title: r.title,
         date: dayStoredAt(r.due_date, "UTC")!,

@@ -130,6 +130,7 @@ export function registerTimelapse(): void {
     }
   });
 
+  // SAYS-WHY: Maintains the saved camera recording; print rules and message delivery record their decisions separately.
   platform().sweeps.register(
     narrowSweep(
       {

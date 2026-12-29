@@ -7,7 +7,7 @@ import type { EstimatesDB } from "../db.js";
 import type { Who } from "../doors.js";
 import { Refusal } from "../refusal.js";
 
-type Run = (a: { db: Kysely<EstimatesDB>; who: Who; id: string; args: Record<string, unknown>; ctx: ActionInvokeContext }) => Promise<Record<string, unknown>>;
+type Run = (a: { db: Kysely<EstimatesDB>; who: Who; id: string; args: Record<string, unknown>; ctx: ActionInvokeContext }) => Promise<Record<string, unknown> & { summary: string }>;
 
 export const parsed = <T>(r: { success: true; data: T } | { success: false; error: { issues: Array<{ message: string }> } }): T => {
   if (r.success) return r.data;

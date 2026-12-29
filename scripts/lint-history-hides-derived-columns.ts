@@ -40,6 +40,7 @@ const CONTRACT = "packages/platform-contract/src/activity-changes.ts";
 
 /** Generated columns that never reach a record's History, each with why. */
 const EXEMPT: Record<string, string> = {
+  "accounting_items.owed": "worked out from the item's kind, which the database never lets change, so no History line can hold it",
   "inventory_stock.shape": "inventory_stock is a part's stock config, not a record with its own History, and `shape` is a name a person's field may carry on another kind",
 };
 

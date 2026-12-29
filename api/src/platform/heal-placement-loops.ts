@@ -88,6 +88,7 @@ export function kyselyPlacementLoopsStore(orgId: string, db: Kysely<unknown>, si
 export function registerPlacementLoopsHeal(): void {
   registerHealPass({
     name: "placement.heal-loops",
+    why: "The newest move closes a containment loop, so it is undone while keeping the records.",
     since: "2026-11-19T22:00:00Z",
     shim: "api/src/platform/heal-placement-loops.ts",
     visit: async ({ orgId, db, since }) => {

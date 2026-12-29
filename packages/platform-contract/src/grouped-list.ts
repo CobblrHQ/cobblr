@@ -77,7 +77,17 @@ const numeric = (value: ReturnType<typeof sql>) => sql`case when (${value}) ~ '^
 /** Groups in the order people count, a parent before its own groups: compared
  *  level by level, so the path is still a list when it is sorted. */
 const pathOrder = (path: RawBuilder<unknown>) =>
-  sql`(regexp_replace(lower(${path}::text), '[[:space:]]+', '', 'g')::text[]) collate ${sql.id(NAME_COLLATION)}`;
+  sql`array(select (
+    select string_agg(case when token ~ '^[0-9]' then
+      case when token like '%/%' then
+        coalesce(to_char(case when mixed is not null then mixed[1]::numeric + mixed[2]::numeric / nullif(mixed[3]::numeric, 0)
+          else split_part(token, '/', 1)::numeric / nullif(split_part(token, '/', 2)::numeric, 0) end, 'FM00000000000000000000.00000000000000000000'), token)
+      else to_char(replace(token, ',', '.')::numeric, 'FM00000000000000000000.00000000000000000000') end
+    else regexp_replace(lower(token), '[[:space:]]+', '', 'g') end, '' order by token_order)
+    from regexp_matches(key, '[0-9]+(?:[[:space:]-]+[0-9]+[[:space:]]*/[[:space:]]*[0-9]+|[.,][0-9]+|[[:space:]]*/[[:space:]]*[0-9]+)?|[^0-9]+', 'g') with ordinality as tokens(matched, token_order)
+    cross join lateral (select matched[1] as token) t
+    cross join lateral (select regexp_match(token, '^([0-9]+)[[:space:]-]+([0-9]+)[[:space:]]*/[[:space:]]*([0-9]+)$') as mixed) fractions
+  ) from unnest(${path}) with ordinality as levels(key, level_order) order by level_order) collate ${sql.id(NAME_COLLATION)}`;
 
 export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan: GroupPlan, page: GroupPage) {
   const keys = plan.by.map(({ field, bucket }) => {
@@ -125,7 +135,7 @@ export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan:
     counts as (select path, count(*)::int as count from levels group by path),
     ${totals}
     chosen as (
-      select keys from keyed ${pathFilter} group by keys order by ${pathOrder(sql`keys`)}
+      select keys from keyed ${pathFilter} group by keys order by ${pathOrder(sql`keys`)}, keys
       limit ${Math.min(Math.max(page.group_limit ?? 20, 1), 20)} offset ${Math.max(page.group_offset ?? 0, 0)}
     ), ranked as (
       select keyed.*, row_number() over (partition by keyed.keys order by position) as rn
@@ -137,7 +147,7 @@ export function groupedListSql<O>(source: SelectQueryBuilder<any, any, O>, plan:
     )
     select coalesce((
       select jsonb_agg(jsonb_build_object('keys', h.path, 'count', c.count, 'totals', coalesce(t.totals, '{}'::jsonb),
-        'item_ids', coalesce((select jsonb_agg(data->>'id' order by position) from shown where keys = h.path), '[]'::jsonb)) order by ${pathOrder(sql`h.path`)})
+        'item_ids', coalesce((select jsonb_agg(data->>'id' order by position) from shown where keys = h.path), '[]'::jsonb)) order by ${pathOrder(sql`h.path`)}, h.path)
       from headers h join counts c on c.path is not distinct from h.path left join all_totals t on t.path is not distinct from h.path
     ), '[]'::jsonb) as groups,
     coalesce((select totals from all_totals where cardinality(path) = 0), '{}'::jsonb) as totals,

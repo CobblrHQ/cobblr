@@ -223,8 +223,10 @@ export async function healScannedTypeFactsIn(orgId: string, db: Kysely<HealDB>, 
 /** Call from onBoot. A registered pass (heal-pass.ts): the kernel's walk,
  *  budget and stagger, never a walk of its own at boot. */
 export function registerScannedTypeFactsHeal(): void {
+  // SAYS-WHY: entities.mergeMetadata uses history-writes.ts; the supported-scan-facts rule stays on each record’s existing change line.
   registerHealPass({
     name: "core-scan.heal-scanned-type-facts",
+    why: "Supported scan facts fill missing filed-record and type fields; values a person already set are preserved.",
     since: "2026-09-29T14:59:51Z",
     shim: "modules/core-scan/src/heal-scanned-type-facts.ts",
     module: "core-scan",

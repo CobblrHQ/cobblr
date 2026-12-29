@@ -13,6 +13,7 @@
 
 import { sql } from "kysely";
 import { refusedOurOwnModelName } from "@cobblr/platform-contract/ai-models";
+import { explain } from "./explain.js";
 import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { meta } from "../db/meta.js";
 import { env } from "../env.js";
@@ -40,6 +41,10 @@ export async function healPersonalConnectionsRefusedOurOwnName(orgId: string, si
     // Not settled (no network, the provider is busy): the next round asks again.
     if (!verdict || verdict.state === "unverifiable") continue;
     await updateUserCredential(r.user_id, r.id, { verification: verdict });
+    await explain({ orgId, userId: r.user_id, ref: { module: null, entityType: "credential", entityId: r.id },
+      said: "The connection was checked again.",
+      because: { rule: "The earlier check used an obsolete model alias; this check uses the model sent by a real request.", saw: { after: { state: verdict.state } } },
+    }, { credential: { id: r.id, userId: r.user_id } });
   }
   return wrong.length;
 }

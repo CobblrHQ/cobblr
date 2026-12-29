@@ -8,6 +8,7 @@ import { useMemo } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { usePageTitle } from "@cobblr/platform-web";
+import { PrintedRecordBanner } from "../features/core-record-access/PrintedRecordBanner";
 import { api, type Location } from "../lib/api";
 import {
   planOwnerOf,
@@ -57,6 +58,7 @@ export function PlanPrintPage() {
         fontFamily: "-apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
       }}
     >
+      <PrintedRecordBanner slug={slug!} records={[{ kind: "core-locations:location", id: root.id }, ...plans.filter((p) => p.id !== root.id).map((p) => ({ kind: "core-locations:location", id: p.id }))]} />
       <style>{`@media print { .no-print { display: none !important; } }`}</style>
       <div style={{ display: "flex", alignItems: "baseline", gap: 12, marginBottom: 4 }}>
         <h1 style={{ fontSize: 22, margin: 0 }}>{root.name}</h1>

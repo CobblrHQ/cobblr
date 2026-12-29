@@ -42,6 +42,7 @@ export const RETRIM_PASS = "core-scan.retrim-sweep";
  *  per-workspace visit and its cadence; a full page reports a backlog and
  *  the next round comes after DRAIN_MS instead. */
 export function startRetrimSweeper(): void {
+  // SAYS-WHY: Each changed or refused trim goes through activity.explain; the version marker only prevents repeating that same picture decision.
   platform().sweeps.register(retrimPass());
   console.log(`[core-scan] retrim sweeper registered — every ${TICK_MS / 60_000} min, a page a minute while there is a backlog`);
 }
@@ -140,5 +141,9 @@ export async function retrimRow(orgId: string, row: UntrimmedRow): Promise<TrimV
     `.compile(tdb);
     await tdb.executeQuery(q);
   });
+  await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: row.id },
+    said: verdict.status === "trimmed" ? "Empty margins were trimmed from the suggested picture." : "The suggested picture was left untrimmed.",
+    because: { rule: verdict.status === "trimmed" ? "The stored catalog picture had removable empty margins; the full original was kept." : verdict.status === "failed" ? "The stored picture could not be decoded, so no crop was applied." : "The picture did not meet the safe margin-trimming rule.",
+      leftAlone: verdict.status !== "trimmed", subject: "catalog-margin-trim", about: ["catalog_image_file_id"] } });
   return verdict;
 }

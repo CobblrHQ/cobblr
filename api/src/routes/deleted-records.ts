@@ -1,4 +1,5 @@
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
+import { optionalText } from "@cobblr/platform-contract/optional-fields";
 import { requireRole } from "../auth/capability.js";
 import { Router } from "express";
 import { z } from "zod";
@@ -11,7 +12,7 @@ deletedRecordsRouter.use(requireAuth, withTenant, (req, res, next) => { if (requ
 deletedRecordsRouter.get("/", async (req, res, next) => {
   try {
     const offset = z.coerce.number().int().min(0).max(100_000).default(0).parse(req.query.offset);
-    res.json(await listDeleted(req.tenant!.org.id, req.session!.id, req.tenant!.role, offset, typeof req.query.kind === "string" ? req.query.kind : undefined));
+    res.json(await listDeleted(req.tenant!.org.id, req.session!.id, req.tenant!.role, offset, typeof req.query.kind === "string" ? req.query.kind : undefined, optionalText(200).parse(req.query.q) ?? ""));
   } catch (err) { next(err); }
 });
 // AI-REACH: action platform:restore-deleted-record

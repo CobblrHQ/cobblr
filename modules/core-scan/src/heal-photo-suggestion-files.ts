@@ -31,7 +31,7 @@
 
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { FileDescription } from "@cobblr/platform-contract";
 
 interface HealDB {
@@ -140,6 +140,7 @@ export async function healPhotoSuggestionFilesIn(orgId: string, db: Kysely<HealD
       if ((await seams.remove(orgId, fileId)) === true) {
         await update({ file_id: null });
         tally.moved++;
+        await explainRepair(orgId, r.entity_kind, r.entity_id, "An unused suggested picture belongs in the suggestion store. Its bytes were kept before removing its unused file.", { suggested_file: fileId }, { suggested_file: null, picture_kept: true });
       }
     } catch (err) {
       platform().health.notePassFailure("core-scan.heal-photo-suggestion-files", orgId, err);
@@ -153,6 +154,7 @@ export async function healPhotoSuggestionFilesIn(orgId: string, db: Kysely<HealD
 /** Call from onBoot. A registered pass (heal-pass.ts): the kernel's walk,
  *  budget and stagger. */
 export function registerPhotoSuggestionFilesHeal(): void {
+  // SAYS-WHY: An unused file moves only after its bytes are kept; explainRepair records that move. Used or unrelated files stay, with no record mutation.
   registerHealPass({
     name: "core-scan.heal-photo-suggestion-files",
     since: "2026-10-20T00:00:00Z",

@@ -15,7 +15,7 @@
 
 import { Kysely, sql } from "kysely";
 import { countOf, platform, type TidyCandidate } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { codeKindOf, isAdvertNotABook, type BarcodeHit } from "./services/barcode-lookup.js";
 import { mergeMeta } from "./services/metadata.js";
 import { catalogAnswerForCode } from "./services/catalog-answer.js";
@@ -136,6 +136,14 @@ export async function healBooksNamedByAnAdvertIn(orgId: string, db: Kysely<HealD
       // A name changed since the read is a person's, and stays.
       .where("suggested_name", "=", advert)
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "Advertising text is not a book title, so the unsupported title was checked again.", r, {
+        // Blank when no book answers: a person or a photo can name it.
+        suggested_name: hit?.title ?? null,
+        suggested_manufacturer: hit?.brand ?? null,
+        suggested_metadata: mergeMeta(metadata) as never,
+        suggested_candidates: JSON.stringify(withoutTheAdvert(r.suggested_candidates ?? [], advert, book)) as never,
+        ai_notes: hit ? "Renamed: the book catalog had answered with an advert for this ISBN." : "Left blank: the book catalog answered with an advert for this ISBN.",
+      });
     renamed++;
   }
   if (renamed > 0) console.log(`[core-scan] org ${orgId}: ${renamed} pending book row(s) no longer named by an advert`);

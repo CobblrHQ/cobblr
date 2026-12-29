@@ -19,7 +19,7 @@
 
 import { Kysely, sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { FILED_INTO_KEY, type FiledInto } from "@cobblr/platform-contract/scan-triage";
 
 interface HealDB {
@@ -87,11 +87,12 @@ export async function healFiledIntoIn(orgId: string, db: Kysely<HealDB>, since: 
     const filed = filedIntoFrom(r, recordInstance, instances);
     if (!filed) continue;
     // Merged against the live row: only the record is added.
-    await db
+    const repairWrite1 = await db
       .updateTable("core_scan_inbox_items")
       .set({ suggested_metadata: sql`coalesce(suggested_metadata, '{}'::jsonb) || ${JSON.stringify({ [FILED_INTO_KEY]: filed })}::jsonb` as never })
       .where("id", "=", r.id)
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "The scan had been filed without keeping its destination; restored the destination from the linked record.", r, { suggested_metadata: sql`coalesce(suggested_metadata, '{}'::jsonb) || ${JSON.stringify({ [FILED_INTO_KEY]: filed })}::jsonb` as never }, repairWrite1);
     n++;
   }
   if (n > 0) console.log(`[core-scan] org ${orgId}: recorded where ${n} filed row(s) went`);

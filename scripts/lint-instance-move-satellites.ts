@@ -31,6 +31,7 @@
 
 import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
+import { recordReferenceColumns, RECORD_KIND_COLUMN } from "../api/src/platform/record-reference-columns.js";
 
 /** A column naming an entity KIND. `*_module` alone is not enough (it says
  *  which module, not which kind), but it always sits beside one of these.
@@ -40,43 +41,15 @@ import { join } from "node:path";
  *  `target_*`, `source_*`, and `consumed_by_*`. The live tags table uses
  *  `source_type` and was invisible to an earlier version of this regex that
  *  only knew the first two. */
-const KIND_COL =
-  /^\s*(record_kind|entity_kind|entity_type|target_kind|target_entity_type|source_kind|source_type|consumed_by_entity_type)\b/m;
-
 const MIGRATION_DIRS = ["api/migrations/platform", "api/migrations/tenant-base"];
-
 type Table = { name: string; file: string };
-
-/** table -> its column names, harvested from the create-table bodies. */
 const columnsByTable = new Map<string, Set<string>>();
 
-/** Parse `create table <name> ( ... );` blocks and report the ones whose body
- *  names a kind column. Deliberately dumb: migrations here are hand-written
- *  SQL in a consistent house style, and a parser clever enough to be wrong is
- *  worse than one that is obviously limited. */
 function kindTablesIn(sql: string, file: string): Table[] {
   const found: Table[] = [];
-  const re = /create table (?:if not exists )?([a-z0-9_]+)\s*\(([\s\S]*?)\n\);/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(sql))) {
-    const [, name, body] = m;
-    if (!name || !body) continue;
-    // Record every column, so a descriptor can be checked against the real DDL
-    // rather than against a naming pattern that happens to be wrong.
-    const cols = new Set<string>();
-    for (const line of body.split("\n")) {
-      const c = /^\s+([a-z][a-z0-9_]*)\s+(text|uuid|int|integer|boolean|numeric|timestamptz|date|jsonb|bigint|smallint|real)/i.exec(line);
-      if (c?.[1]) cols.add(c[1]);
-    }
-    if (cols.size) columnsByTable.set(name, new Set([...(columnsByTable.get(name) ?? []), ...cols]));
-    if (KIND_COL.test(body)) found.push({ name, file });
-  }
-  // `alter table X add column entity_kind ...` counts too.
-  const alter = /alter table\s+([a-z0-9_]+)\s+add column\s+([a-z0-9_]+)/gi;
-  while ((m = alter.exec(sql))) {
-    const [, name, col] = m;
-    if (!name || !col) continue;
-    if (KIND_COL.test(`  ${col} `)) found.push({ name, file });
+  for (const [name, cols] of recordReferenceColumns(sql)) {
+    columnsByTable.set(name, new Set([...(columnsByTable.get(name) ?? []), ...cols]));
+    if ([...cols].some((c) => RECORD_KIND_COLUMN.test(c))) found.push({ name, file });
   }
   return found;
 }

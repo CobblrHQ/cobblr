@@ -209,6 +209,7 @@ async function visitWorkspace(orgId: string, tdb: Kysely<unknown>, now: Date): P
       // `retrying: true` - the sweep is the retry; the function must not
       // schedule another of its own on top of it.
       const outcome = await refreshCatalogImageByName(orgId, r.id, r.suggested_name!, r.suggested_manufacturer, soldBy, category, true);
+      await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: r.id }, said: outcome === "throttled" ? "The picture search is waiting." : "The picture search was retried.", because: { rule: "An unpictured pending scan has supported facts and its retry interval passed. A refused engine pauses the remaining searches.", subject: `picture-search:${r.id}`, saw: { after: { outcome } } } });
       asked++;
       if (outcome === "throttled") {
         // The engine said no. The rest of this round would be the burst all

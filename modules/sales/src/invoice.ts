@@ -42,7 +42,8 @@ function invoice(order: InvoiceOrder, fallbackCurrency: string, unusable: "refus
     const qty = Number(it.qty);
     const price = it.unit_price === null ? null : Number(it.unit_price);
     if (unusable === "refuse" && lineCannotAddUp(it)) throw new Error(`Line ${i + 1} (${lineName(it)}) has a quantity or price that can't be right, so this can't be made yet. Check the quantities and prices, then try again.`);
-    return { description: it.description || "Item", qty, unit: it.id ? units.get(it.id)?.trim() || "" : "", price, total: price === null ? null : roundMoneyAmount(qty * price, currency) };
+    const identity: { line_id?: string } = it.id ? { line_id: it.id } : {};
+    return { ...identity, description: it.description || "Item", qty, unit: it.id ? units.get(it.id)?.trim() || "" : "", price, total: price === null ? null : roundMoneyAmount(qty * price, currency) };
   });
   const sum = orderTotal(order.items, currency);
   return { unpriced: sum.unpriced, impossible: sum.impossible, total: sum.complete ? sum.amount : null, reference: order.order_number || order.id, customer: order.customer_name || "Not recorded", date: order.order_date?.slice(0, 10) || "Not recorded", dateOrBlank: order.order_date?.slice(0, 10) || "", currency, payment, lines };

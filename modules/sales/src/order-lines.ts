@@ -67,6 +67,10 @@ async function refuseMissingPart(orgId: string, partId: string | null | undefine
   if (partId && (await platform().entities.recordIsGone(orgId, "inventory:part", partId))) {
     throw new LineRefused("part_not_here", "That part isn't in this workspace. Pick one you track, or say what is being sold.", 400);
   }
+  const owner = partId ? (await platform().entities.lookup(orgId, "inventory:part", partId).catch(() => null))?.fields?.owner_name : null;
+  if (typeof owner === "string" && owner) {
+    throw new LineRefused("not_ours_to_sell", `That stock belongs to ${owner}, so it cannot be sold. Sell the work done on it as a line of its own.`, 400);
+  }
 }
 
 export async function addLine(db: Db, orgId: string, userId: string | null, orderId: string, v: LineValues & { qty: number }, afterCommit?: Array<() => Promise<void>>, log?: HistoryLog) {

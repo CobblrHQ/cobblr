@@ -7,6 +7,7 @@ import { alreadyThere } from "./lib/already-there.js";
 import { answerServerError } from "./lib/server-error.js";
 import { tenantTeardownErrors } from "./middleware/tenant-errors.js";
 import { appliedBudget, connectionRefusals, lastConnectionRefusal } from "./db/connection-budget.js";
+import { migrationDrift } from "./db/migrate.js";
 import { cspReportsRouter } from "./routes/csp-reports.js";
 import { GroupingError } from "@cobblr/platform-contract/grouped-list";
 import { deletedRecordsRouter } from "./routes/deleted-records.js";
@@ -50,6 +51,7 @@ import cors from "cors";
 import express, { type Application, type Router } from "express";
 import helmet from "helmet";
 import morgan from "morgan";
+import { maskUrl } from "./platform/log-url.js";
 import { env } from "./env.js";
 import { authRouter } from "./routes/auth.js";
 import { tryRouter } from "./routes/try.js";
@@ -60,6 +62,7 @@ import { publicRouter } from "./routes/public.js";
 import { changelogRouter } from "./routes/changelog.js";
 import { frameDocsRouter } from "./routes/frame-docs.js";
 import { meRouter } from "./routes/me.js";
+import { addressQuestionRouter } from "./routes/me/address-question.js";
 import { securityCardRouter } from "./routes/me/security-card.js";
 import { mePushOrgRouter, mePushRouter } from "./routes/me-push.js";
 import { oidcAdminRouter, oidcAuthRouter, oidcMeRouter } from "./routes/oidc.js";
@@ -204,6 +207,8 @@ export function createApp(): AppHandles {
       },
     }),
   );
+  // The request log shows the route, never the secret that travels in it (log-url.ts).
+  morgan.token("url", (req) => maskUrl((req as { originalUrl?: string; url?: string }).originalUrl ?? (req as { url?: string }).url));
   if (env.NODE_ENV !== "test") {
     app.use(morgan(devMode() ? "dev" : "combined"));
   }
@@ -317,6 +322,9 @@ export function createApp(): AppHandles {
       // (connection-budget.ts).
       db_connections: { ...(appliedBudget() ?? {}), refusals_10m: connectionRefusals(), last_refusal_at: lastConnectionRefusal() },
       migrations_pending: pending,
+      // Applied migrations whose file was edited afterwards, as this process
+      // met them (db/migrate.ts). Information, never a refusal; empty is healthy.
+      migration_drift: migrationDrift(),
       // Pairs whose ledger a declared shared-database peer has taken past
       // this build, harmlessly (additive only). Information for the deploy
       // readers, never a refusal: the canary channel is this state.
@@ -458,6 +466,7 @@ export function createApp(): AppHandles {
   // answering only where COBBLR_CARRY_SOURCES names somewhere to read from.
   v1.use(carryRouter);
   v1.use(meRouter);
+  v1.use(addressQuestionRouter);
   v1.use(securityCardRouter);
   v1.use(mePushRouter);
   v1.use(oidcMeRouter);

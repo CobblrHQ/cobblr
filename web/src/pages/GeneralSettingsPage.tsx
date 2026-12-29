@@ -121,7 +121,7 @@ function FocusedModeCard({ slug, focused }: { slug: string; focused: boolean }) 
 function DeleteWorkspaceCard({ slug, name }: { slug: string; name: string }) {
   const toast = useToast();
   const qc = useQueryClient();
-  const { dueAt, loading } = useWorkspaceDeletion(slug);
+  const { dueAt, loading, backupNotice } = useWorkspaceDeletion(slug);
   const keep = useKeepWorkspace(slug);
   const [typed, setTyped] = useState("");
   const [busy, setBusy] = useState(false);
@@ -159,12 +159,13 @@ function DeleteWorkspaceCard({ slug, name }: { slug: string; name: string }) {
               Everything in it goes: records, photos, files and history, for everyone in it. It is not deleted at once:
               everyone sees the date, and any owner can keep it until then. A full backup is taken just before it goes and
               kept for 30 days under Your account.{" "}
-              <Link to="/configuration/backup" className="underline">
+              <Link to="/configuration/backup" className="min-h-11 inline-flex items-center underline">
                 Download a backup
               </Link>{" "}
               now as well if you want one in hand.
             </p>
           )}
+          {backupNotice && <p className="text-xs text-faint dark:text-slate-400">{backupNotice}</p>}
         </div>
       </div>
       {loading ? null : dueAt != null ? (
@@ -172,7 +173,7 @@ function DeleteWorkspaceCard({ slug, name }: { slug: string; name: string }) {
           type="button"
           onClick={() => keep.mutate()}
           disabled={keep.isPending}
-          className="rounded-md bg-cobble-600 hover:bg-cobble-700 text-white text-sm font-medium px-3 py-1.5 transition disabled:opacity-50"
+          className="min-h-11 rounded-md bg-cobble-600 hover:bg-cobble-700 text-white text-sm font-medium px-3 py-1.5 transition disabled:opacity-50"
         >
           {keep.isPending ? "Keeping…" : "Keep this workspace"}
         </button>
@@ -185,14 +186,14 @@ function DeleteWorkspaceCard({ slug, name }: { slug: string; name: string }) {
               onChange={(e) => setTyped(e.target.value)}
               placeholder={`Type ${name} to confirm`}
               autoComplete="off"
-              className="w-full rounded-md border border-line dark:border-slate-600 bg-surface dark:bg-slate-950 px-3 py-1.5 text-sm"
+              className="min-h-11 w-full rounded-md border border-line dark:border-slate-600 bg-surface dark:bg-slate-950 px-3 py-1.5 text-sm"
             />
           </label>
           <button
             type="button"
             onClick={schedule}
             disabled={!matches || busy}
-            className="shrink-0 rounded-md bg-ember-600 hover:bg-ember-700 text-white text-sm font-medium px-3 py-1.5 transition disabled:opacity-40"
+            className="min-h-11 shrink-0 whitespace-normal rounded-md bg-ember-600 hover:bg-ember-700 text-white text-sm font-medium px-3 py-1.5 transition disabled:opacity-40"
           >
             {busy ? "…" : "Delete workspace"}
           </button>

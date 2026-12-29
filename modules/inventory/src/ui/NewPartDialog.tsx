@@ -1,3 +1,4 @@
+import { fieldsOfferedByName } from "./name-field-offers";
 import { readStockCount } from "@cobblr/platform-contract/stock-count";
 import { errorSentence } from "@cobblr/platform-web";
 import type { RenewalReceiptDraft } from "@cobblr/platform-contract/record-creation";
@@ -14,7 +15,7 @@ import { CreateDraftNote, EntityThumb, LocationPicker, useCreateDraft, useNewRec
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CatalogTypeahead,
   FieldPack,
@@ -134,6 +135,9 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
   }, [catalogsQ.data, customFields]);
 
   const [matched, setMatched] = useState<CatalogTypeaheadHit | null>(null);
+  const queryClient = useQueryClient();
+  const addAnotherRequested = useRef(false);
+  const form = useRef<HTMLFormElement>(null);
   const [name, setName] = useState(seed?.name ?? "");
   const [qty, setQty] = useState(seed?.qty != null ? String(seed.qty) : "1");
   // Counted or guessed at. The SAME number field either way: what changes is
@@ -196,14 +200,22 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
   // (#4115, useCreateDraft). A form opened with a seed (a scan, a receipt) has
   // its own source and keeps no draft.
   const { getToken } = useInventory();
+  const keptFields = (values: Record<string, unknown>) => Object.fromEntries(customFields
+    .filter(def => def.type !== "secret" && Object.hasOwn(values, def.name))
+    .map(def => [def.name, values[def.name]]));
   const draft = useCreateDraft({
     form: `inventory:new-part:${instance ?? ""}`,
     slug: orgSlug,
     token: getToken(),
-    open: !seed,
-    values: { name, qty, unit, categoryId, locationId, manufacturer, cost },
-    empty: { name: "", qty: "1", unit: qtyUnit ?? "each", categoryId: "", locationId: "", manufacturer: "", cost: null },
+    open: !seed && !receipt && fieldDefs.isSuccess,
+    values: { name, qty, unit, categoryId, locationId, manufacturer, cost, costCurrency, meta: JSON.stringify(keptFields(meta)), estimated },
+    empty: { name: "", qty: "1", unit: qtyUnit ?? "each", categoryId: "", locationId: "", manufacturer: "", cost: null, costCurrency: mainCurrency, meta: "{}", estimated: false },
     restore: (v) => {
+      try {
+        const fields: unknown = JSON.parse(v.meta || "{}");
+        setMeta(fields && typeof fields === "object" && !Array.isArray(fields) ? keptFields(fields as Record<string, unknown>) : {});
+      } catch { setMeta({}); }
+      setEstimated(v.estimated === true);
       setName(String(v.name ?? ""));
       setQty(String(v.qty ?? "1"));
       setUnit(String(v.unit ?? qtyUnit ?? "each"));
@@ -211,6 +223,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
       setLocationId(String(v.locationId ?? ""));
       setManufacturer(String(v.manufacturer ?? ""));
       setCost(typeof v.cost === "number" ? v.cost : null);
+      setCostCurrency(typeof v.costCurrency === "string" ? v.costCurrency : mainCurrency);
     },
   });
   const { appMode } = usePlatformWeb();
@@ -292,6 +305,9 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
 
   async function submit(e: FormEvent, anyway = false) {
     e.preventDefault();
+    if (form.current && !form.current.reportValidity()) return;
+    if (!anyway) addAnotherRequested.current = !seed && !receipt && (e.nativeEvent as SubmitEvent).submitter?.getAttribute("name") === "add-another";
+    const addAnother = addAnotherRequested.current;
     if (barcode.blocked) return;
     const count = readStockCount(qty, typeof navigator === "undefined" ? undefined : navigator.language);
     if (count.count === null) {
@@ -374,6 +390,24 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         }
       }
       draft.clear();
+      if (addAnother) {
+        setName("");
+        setNameError(null);
+        setSelectedTemplate("");
+        setMatched(null);
+        setBarcodeImage("");
+        setBarcodeCategory("");
+        setParentRef(null);
+        setMeta(current => {
+          const next = { ...current };
+          if (barcode.barcodeName) delete next[barcode.barcodeName];
+          return next;
+        });
+        void queryClient.invalidateQueries({ queryKey: ["inventory-parts"] });
+        void queryClient.invalidateQueries({ queryKey: ["inventory-facets", orgSlug] });
+        toast.success(`${itemNoun} created. Ready for another.`);
+        return;
+      }
       onClose(true);
       if (onCreated) {
         onCreated(part.id);
@@ -400,11 +434,17 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
 
   // The instance's own fields as the Form layout page arranged them, headings and all (#7894).
   const customRows = customFieldRows(customFields, fieldDefs.data?.sections, barcode.barcodeName);
+  const nameOffers = fieldsOfferedByName(name, customFields, meta);
 
   return (
     <RecordFormModal open onClose={() => onClose(false)} title={`New ${itemNoun.toLowerCase()}`} dismissOnBackdrop={false}>
-      <form onSubmit={submit} className="space-y-3">
+      <form ref={form} onSubmit={submit} className="space-y-3">
         <CreateDraftNote draft={draft} />
+        {nameOffers.length > 0 && <div className="rounded-md border border-line p-3 text-sm"><p>From the name: {nameOffers.map(o => `${o.def.display_label}: ${o.value}`).join(", ")}</p><button type="button" className="underline" onClick={() => setMeta(current => {
+          const next = { ...current };
+          for (const offer of nameOffers) if (next[offer.def.name] == null || next[offer.def.name] === "") next[offer.def.name] = offer.value;
+          return next;
+        })}>Fill these empty fields</button></div>}
         {!!recordTemplates?.length && <label className="block text-sm">Starter template<select aria-label="Starter template" className={"input " + fieldPackControlClass} value={selectedTemplate} onChange={e => {
           setSelectedTemplate(e.target.value);
           const template = recordTemplates[Number(e.target.value)];
@@ -624,7 +664,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         {error && (
           <div className="text-xs text-ember-500 bg-ember-50 rounded-md px-3 py-2">{error}</div>
         )}
-        <div className="flex gap-2 pt-2">
+        <div className="flex flex-wrap gap-2 pt-2">
           <button
             type="button"
             onClick={() => onClose(false)}
@@ -632,6 +672,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
           >
             Cancel
           </button>
+          {!seed && !receipt && <button type="submit" name="add-another" disabled={busy || barcode.blocked || !name.trim()} className="flex-1 rounded-md border border-line px-3 py-2 text-sm disabled:opacity-50">Create and add another</button>}
           <button
             type="submit"
             disabled={busy || barcode.blocked || !name.trim()}
@@ -770,6 +811,7 @@ export function CustomFieldInput({
   return (
     <Field label={def.required ? `${def.display_label} *` : def.display_label}>
       <NumberInput
+        unit={def.unit}
         type={inputType}
         step={control === "number" ? "any" : undefined}
         value={draft}

@@ -24,7 +24,7 @@
 // the environment and exits without it, which would take down a unit test
 // that only wants the pure helpers.
 
-import { runExclusive } from "./exclusive.js";
+import { runExclusive, runSerialised } from "./exclusive.js";
 
 import { countOf } from "@cobblr/platform-contract/plural";
 /** Days between asking and the drop, fail-safe: a missing or non-numeric
@@ -48,6 +48,26 @@ export function deletionReapMax(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(m) && m >= 0 ? m : 10;
 }
 
+/** The most a fleet-scaled cap ever reaches. 1% of a very large server is a
+ *  great many people's data in one sweep; past this an operator raises
+ *  COBBLR_WORKSPACE_DELETE_REAP_MAX on purpose, for one sweep. */
+export const SCALED_CAP_CEILING = 100;
+
+/** The cap grows with the fleet: at least 1% of the workspaces (never above
+ *  SCALED_CAP_CEILING unless `base` is), never under `base`. 11 workspaces
+ *  falling due together is an ordinary day at 10,000 (or after a day's
+ *  outage), and a fixed 10 refused every later sweep too. A cap of 0 stays
+ *  "no cap". An unreadable fleet size is no growth. Pure. */
+export function scaledDeletionCap(base: number, fleetSize: number): number {
+  if (base === 0) return 0;
+  const n = Number.isFinite(fleetSize) ? Math.max(0, fleetSize) : 0;
+  return Math.max(base, Math.min(Math.ceil(n * 0.01), SCALED_CAP_CEILING));
+}
+
+/** How far this server's clock may sit from the database's before the sweep
+ *  distrusts its own idea of "due". */
+export const CLOCK_SKEW_MS = 5 * 60_000;
+
 export interface DeletionCandidate {
   id: string;
   slug: string;
@@ -69,11 +89,22 @@ export interface DeletionReapDeps {
   listDropping?: () => Promise<Array<{ id: string; slug: string }>>;
   /** Whether the workspace's database is still there. */
   databaseExists?: (orgId: string) => Promise<boolean>;
+  /** Just before a drop: stamps the workspace as being deleted if it is STILL
+   *  due (or still mid-delete) by the database's clock, and says whether it did.
+   *  An owner who kept the workspace while its backup was being taken makes
+   *  this false and nothing is dropped. */
+  claim?: (orgId: string, kind: "due" | "dropping") => Promise<boolean>;
   /** The final backup; throws unless it landed. */
   exportOrg?: (orgId: string) => Promise<unknown>;
   deleteOrg?: (orgId: string) => Promise<void>;
   now?: number;
   max?: number;
+  /** How many workspaces there are, for the cap. */
+  fleetSize?: () => Promise<number>;
+  /** The database's own clock, to tell a wrong server clock from a real backlog. */
+  databaseNow?: () => Promise<number>;
+  /** Tell the operators; called when a sweep refuses. */
+  alarm?: (subject: string, text: string) => Promise<void>;
 }
 
 export interface DeletionReapResult {
@@ -83,6 +114,8 @@ export interface DeletionReapResult {
   finished: string[];
   /** Due, but kept this sweep because the final backup did not land. */
   kept: string[];
+  /** Due when the sweep began, no longer by the time of the drop: kept by its owner meanwhile. */
+  cancelled: string[];
   /** Set when the cap refused the whole sweep. */
   refused?: string;
 }
@@ -120,17 +153,66 @@ async function defaultDatabaseExists(orgId: string): Promise<boolean> {
   return !!rows[0]?.there;
 }
 
+async function defaultClaim(orgId: string, kind: "due" | "dropping"): Promise<boolean> {
+  const { meta } = await import("../db/meta.js");
+  const { sql } = await import("kysely");
+  const still = kind === "due" ? sql`deletion_due_at is not null and deletion_due_at <= now()` : sql`dropping_at is not null`;
+  return runSerialised(`workspace-backup:${orgId}`, async () => {
+    const { rows } = await sql<{ id: string }>`update orgs set dropping_at = coalesce(dropping_at, now()) where id = ${orgId} and ${still} returning id`.execute(meta);
+    return rows.length === 1;
+  });
+}
+
+async function defaultFleetSize(): Promise<number> {
+  const { meta } = await import("../db/meta.js");
+  const r = await meta.selectFrom("orgs").select(meta.fn.countAll<string>().as("n")).executeTakeFirst();
+  return Number(r?.n ?? 0);
+}
+
+async function defaultDatabaseNow(): Promise<number> {
+  const { meta } = await import("../db/meta.js");
+  const { sql } = await import("kysely");
+  const { rows } = await sql<{ t: Date }>`select now() as t`.execute(meta);
+  return new Date(rows[0]!.t).getTime();
+}
+
+// One alarm a day for the same refusal: the sweep is hourly, the operator is told once.
+let lastAlarmAt = 0;
+async function defaultAlarm(subject: string, text: string): Promise<void> {
+  if (Date.now() - lastAlarmAt < 24 * 3_600_000) return;
+  lastAlarmAt = Date.now();
+  const { notifyOperators } = await import("./operator-alert.js");
+  await notifyOperators({ subject, text });
+}
+
 export async function reapRequestedDeletions(deps: DeletionReapDeps = {}): Promise<DeletionReapResult> {
   const now = deps.now ?? Date.now();
-  const max = deps.max ?? deletionReapMax();
+  const alarm = deps.alarm ?? defaultAlarm;
+  const tell = async (refused: string) => {
+    console.error(`[reap-deletions] ${refused}`);
+    await alarm("Workspace deletions are paused", refused).catch((err) => console.error("[reap-deletions] the alarm failed:", (err as Error).message));
+  };
+  // The sweep's idea of "due" is this server's clock. A clock that is wrong
+  // makes every date look past, so it is compared with the database's own.
+  // A clock that cannot be read is not a clock that agrees: nothing is deleted.
+  const dbNow = await (deps.databaseNow ?? defaultDatabaseNow)().catch(() => null);
+  if (dbNow === null || !Number.isFinite(dbNow) || Math.abs(dbNow - now) > CLOCK_SKEW_MS) {
+    const refused = dbNow === null || !Number.isFinite(dbNow)
+      ? "the database's clock could not be read; nothing was deleted this sweep."
+      : `this server's clock is ${Math.round(Math.abs(dbNow - now) / 60_000)} minutes away from the database's; nothing was deleted until they agree.`;
+    await tell(refused);
+    return { due: 0, deleted: [], finished: [], kept: [], cancelled: [], refused };
+  }
   const due = dueForDeletion(await (deps.listCandidates ?? defaultCandidates)(), now);
   const dropping = await (deps.listDropping ?? defaultDropping)();
+  const base = deps.max ?? deletionReapMax();
+  const max = base > 0 && (due.length > base || dropping.length > base) ? scaledDeletionCap(base, await (deps.fleetSize ?? defaultFleetSize)()) : base;
   if (max > 0 && (due.length > max || dropping.length > max)) {
     const refused = due.length > max
-      ? `${countOf(due.length, "workspace")} are due at once, over the cap of ${max}; nothing was deleted. Check the clock and the deletion_due_at stamps, then raise COBBLR_WORKSPACE_DELETE_REAP_MAX for one sweep if they are right.`
+      ? `${countOf(due.length, "workspace")} are due at once, over the cap of ${max} (1% of the workspaces, at least ${base}); nothing was deleted. The clock agrees with the database's, so check the deletion_due_at stamps, then raise COBBLR_WORKSPACE_DELETE_REAP_MAX for one sweep if they are right.`
       : `${countOf(dropping.length, "workspace")} have a delete that began and did not finish, over the cap of ${max}; nothing was deleted. Check orgs.dropping_at, then raise COBBLR_WORKSPACE_DELETE_REAP_MAX for one sweep if they are right.`;
-    console.error(`[reap-deletions] ${refused}`);
-    return { due: due.length, deleted: [], finished: [], kept: [], refused };
+    await tell(refused);
+    return { due: due.length, deleted: [], finished: [], kept: [], cancelled: [], refused };
   }
   const drop =
     deps.deleteOrg ??
@@ -144,9 +226,11 @@ export async function reapRequestedDeletions(deps: DeletionReapDeps = {}): Promi
       const { takeFinalExport } = await import("./workspace-final-export.js");
       return takeFinalExport(orgId);
     });
+  const claim = deps.claim ?? (deps.deleteOrg ? async () => true : defaultClaim);
   const deleted: string[] = [];
   const finished: string[] = [];
   const kept: string[] = [];
+  const cancelled: string[] = [];
   // A delete that began is finished. Its database already gone, there is
   // nothing to back up, and asking a backup of it could only fail and keep a
   // workspace nobody can open, every sweep, for good (#9071). Still there,
@@ -162,6 +246,10 @@ export async function reapRequestedDeletions(deps: DeletionReapDeps = {}): Promi
       continue;
     }
     try {
+      if (!(await claim(o.id, "dropping"))) {
+        cancelled.push(o.id);
+        continue;
+      }
       await drop(o.id);
       finished.push(o.id);
       console.log(`[reap-deletions] finished deleting workspace ${o.slug} (${o.id}): its delete had begun and stopped part way`);
@@ -182,6 +270,11 @@ export async function reapRequestedDeletions(deps: DeletionReapDeps = {}): Promi
       continue;
     }
     try {
+      if (!(await claim(o.id, "due"))) {
+        cancelled.push(o.id);
+        console.log(`[reap-deletions] workspace ${o.slug} (${o.id}) was kept by its owner while its final backup was taken; not dropped`);
+        continue;
+      }
       await drop(o.id);
       deleted.push(o.id);
       console.log(`[reap-deletions] deleted workspace ${o.slug} (${o.id}), due ${new Date(o.deletion_due_at!).toISOString()}`);
@@ -189,7 +282,7 @@ export async function reapRequestedDeletions(deps: DeletionReapDeps = {}): Promi
       console.error(`[reap-deletions] workspace ${o.slug} (${o.id}) not deleted: ${(err as Error).message}`);
     }
   }
-  return { due: due.length, deleted, finished, kept };
+  return { due: due.length, deleted, finished, kept, cancelled };
 }
 
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -209,4 +302,13 @@ export function startDeletionReaper(): void {
     }).catch((err) => console.error("[reap-deletions] sweep failed:", (err as Error).message));
   void run();
   timer = setInterval(run, deletionReapIntervalMs());
+}
+
+export async function keepRequestedWorkspace(orgId: string): Promise<boolean> {
+  const { meta } = await import("../db/meta.js");
+  const kept = await meta.updateTable("orgs")
+    .set({ deletion_requested_at: null, deletion_requested_by: null, deletion_due_at: null, updated_at: new Date() })
+    .where("id", "=", orgId).where("dropping_at", "is", null)
+    .returning("id").executeTakeFirst();
+  return !!kept;
 }

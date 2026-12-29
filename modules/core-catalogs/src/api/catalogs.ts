@@ -345,6 +345,7 @@ catalogsRouter.post(
       });
       return created;
     });
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-catalogs.catalog.created", {
       orgId: ctx.org.id,
       catalogId: created.id,
@@ -404,6 +405,7 @@ catalogsRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "catalog not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-catalogs.catalog.updated", {
       orgId: ctx.org.id,
       catalogId: id,
@@ -439,6 +441,7 @@ catalogsRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "catalog not found" } });
       return;
     }
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-catalogs.catalog.deleted", {
       orgId: ctx.org.id,
       catalogId: id,
@@ -552,6 +555,7 @@ export async function importCsvIntoCatalog(
   const result = db.isTransaction ? await writeAll(db) : await db.transaction().execute((tx) => writeAll(tx as unknown as typeof db));
 
   if (!result.ok) return result;
+  // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
   void platform().events.emit("core-catalogs.catalog.synced", {
     orgId,
     catalogId: catalog.id,

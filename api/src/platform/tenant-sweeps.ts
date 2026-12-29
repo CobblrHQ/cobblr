@@ -33,6 +33,7 @@
 // lint:tenant-sweep-registered refuses a new bare loop over the workspaces
 // reaching tenants.getDb / withDb outside this file, so the next pass is a
 // registration.
+import { runBecause, runChain } from "../lib/request-context.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sql, type Kysely } from "kysely";
 import type { MetaDB } from "../db/schema.js";
@@ -540,7 +541,7 @@ export async function walkWith(
         for (const s of here) {
           if (s.result.stopped) continue;
           try {
-            const r = (await s.pass.visit({ orgId, db, now: opts.now })) as TenantSweepVisitResult | void;
+            const r = (await runChain(() => runBecause({ rule: s.pass.why ?? `The scheduled ${s.pass.name.replace(/[._-]/g, " ")} check found work to do.` }, () => s.pass.visit({ orgId, db, now: opts.now }), orgId))) as TenantSweepVisitResult | void;
             s.result.visited++;
             noteVisitDone(s.pass, orgId);
             if (opts.orgIds === undefined && quiet.has(orgId)) noteQuietVisit(s.pass, orgId, opts.now.getTime());

@@ -22,7 +22,7 @@
 //    entry was written, so its entry has the cut name too: that title is
 //    only the person's to retype.
 import { sql, type Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { platform } from "@cobblr/platform-contract";
 import { METADATA_LABELS, nameHoldsMetadata, recordName } from "@cobblr/platform-contract/record-name";
 import type { InventoryDB } from "./db.js";
@@ -48,7 +48,7 @@ export function restoredName(created: string, current: string): string | null {
   return built;
 }
 
-export async function healRecordNamesIn(db: Kysely<InventoryDB>, since: Date): Promise<number> {
+export async function healRecordNamesIn(db: Kysely<InventoryDB>, since: Date, orgId?: string): Promise<number> {
   const rows = await db
     .selectFrom("inventory_parts")
     .select(["id", "name"])
@@ -61,7 +61,8 @@ export async function healRecordNamesIn(db: Kysely<InventoryDB>, since: Date): P
     if (!nameHoldsMetadata(r.name)) continue;
     const built = recordName(r.name);
     if (!built || built === r.name) continue;
-    await db.updateTable("inventory_parts").set({ name: built, updated_at: new Date() }).where("id", "=", r.id).execute();
+    const repairWrite1 = await db.updateTable("inventory_parts").set({ name: built, updated_at: new Date() }).where("id", "=", r.id).execute();
+    await explainRepair(orgId, "inventory:part", r.id, "An older cleanup damaged this name; restored readable words from the saved evidence.", r, { name: built, updated_at: new Date() }, repairWrite1);
     healed += 1;
   }
   return healed;
@@ -79,7 +80,8 @@ export async function restoreDamagedNamesIn(orgId: string, db: Kysely<InventoryD
     if (current == null) continue;
     const back = restoredName(m.name, current);
     if (!back) continue;
-    await db.updateTable("inventory_parts").set({ name: back, updated_at: new Date() }).where("id", "=", m.entityId).execute();
+    const repairWrite2 = await db.updateTable("inventory_parts").set({ name: back, updated_at: new Date() }).where("id", "=", m.entityId).execute();
+    await explainRepair(orgId, "inventory:part", m.entityId, "An older cleanup damaged this name; restored readable words from the saved evidence.", m, { name: back, updated_at: new Date() }, repairWrite2);
     restored += 1;
   }
   return restored;
@@ -91,6 +93,6 @@ export function registerRecordNamesHeal() {
     since: "2026-10-13T21:44:02Z",
     shim: "modules/inventory/src/heal-record-names.ts",
     module: "inventory",
-    visit: async ({ orgId, db, since }) => (await healRecordNamesIn(db as Kysely<InventoryDB>, since)) + (await restoreDamagedNamesIn(orgId, db as Kysely<InventoryDB>, since)),
+    visit: async ({ orgId, db, since }) => (await healRecordNamesIn(db as Kysely<InventoryDB>, since, orgId)) + (await restoreDamagedNamesIn(orgId, db as Kysely<InventoryDB>, since)),
   });
 }

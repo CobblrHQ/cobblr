@@ -7,7 +7,8 @@
 
 import { productName } from "@cobblr/platform-web";
 import { useState } from "react";
-import { Download, ArrowRight, Zap, FileUp, type LucideIcon } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { Download, ArrowRight, Zap, FileUp, Truck, type LucideIcon } from "lucide-react";
 import { Modal } from "@cobblr/platform-web";
 import { HomeboxImportModal } from "./HomeboxImportModal";
 import { HomeboxLiveImportModal } from "./HomeboxLiveImportModal";
@@ -22,6 +23,12 @@ export type Source = { id: string; name: string; blurb: string; methods: Method[
 // One entry per app you can migrate FROM. A source declares its own methods;
 // a single-method source skips the chooser and opens straight through.
 export const SOURCES: Source[] = [
+  {
+    id: "business",
+    name: "A whole business",
+    blurb: "Customers, vendors, parts, stock and open orders from the system you run on now. Practise on a copy first.",
+    methods: [{ id: "cutover", label: "Move a business here", desc: "", icon: Truck }],
+  },
   {
     id: "spreadsheet",
     name: "A spreadsheet",
@@ -78,6 +85,7 @@ export const SOURCES: Source[] = [
 export function MigrateInSection() {
   // The app whose method chooser is open (null = none).
   const [picked, setPicked] = useState<Source | null>(null);
+  const navigate = useNavigate();
   const [homeboxLive, setHomeboxLive] = useState(false);
   const [homeboxCsv, setHomeboxCsv] = useState(false);
   const [partdbLive, setPartdbLive] = useState(false);
@@ -90,6 +98,7 @@ export function MigrateInSection() {
     else if (sourceId === "partdb" && methodId === "live") setPartdbLive(true);
     else if (sourceId === "snipeit" && methodId === "live") setSnipeitLive(true);
     else if (sourceId === "spreadsheet") openSheetImport();
+    else if (sourceId === "business") navigate("/configuration/cutover");
   }
 
   function openSource(s: Source) {

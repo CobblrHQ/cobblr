@@ -102,3 +102,5 @@ export * from "@cobblr/platform-contract/roled-facts";
 export * from "@cobblr/platform-contract/row-history";
 export * from "@cobblr/platform-contract/text-search";
 export * from "@cobblr/platform-contract/tidy";
+
+export type { ProducerEvent } from "@cobblr/platform-contract/event-outbox";

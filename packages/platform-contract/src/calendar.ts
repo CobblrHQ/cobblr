@@ -6,6 +6,7 @@ import type { OverdueRow, OverdueSource } from "@cobblr/platform-contract/overdu
  *  CalendarSource; aggregated by core-calendar for the in-app month view
  *  and the iCal feed. */
 export interface CalendarEvent {
+  publication?: { kind: string; field: string; fieldId?: string; locationFields?: string[]; locationFieldIds?: Record<string, string> };
   /** Stable within a source across reads — used as the iCal UID and the
    *  React key. Convention: `<source>:<entityId>:<yyyy-mm-dd>`. */
   id: string;
@@ -106,9 +107,11 @@ export interface CalendarSourceOwner {
   /** The owning module's name ("projects"), or "platform" for the kernel's own. */
   module: string;
   part?: string;
+  publication?: { kind: string; fields: string[] };
 }
 
 export interface PlatformCalendar {
+  publicationFields?(): Record<string, string[]>;
   registerSource(id: string, source: CalendarSource, owner: CalendarSourceOwner): void;
   /** Register the generic date-custom-field calendar source for an entity kind.
    *  Called by the OWNING module at boot (e.g. inventory for inventory:part),
@@ -129,7 +132,7 @@ export interface PlatformCalendar {
     field: string,
     fromISO: string,
     toISO: string,
-  ): Promise<Array<{ id: string; name: string; value: string }>>;
+  ): Promise<Array<{ id: string; name: string; value: string; publication?: CalendarEvent["publication"] }>>;
   /** The rows of `kind` whose `field` holds a value that names no day (see
    *  field-day.ts). queryDateField leaves them out and hides nothing else;
    *  a reader that found nothing due asks here so it can SAY which record

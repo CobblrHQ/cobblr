@@ -84,6 +84,7 @@ export function registerSalesActionHandlers(): void {
       return { ok: false, error: result.message, code: result.code, shortages: result.shortages };
     }
     const decremented = result.shipped.map((s) => ({ part_id: s.part_id, qty: s.qty }));
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     void platform().events.emit("sales.order.fulfilled", { orgId: ctx.orgId, orderId, decremented, complete: result.complete, viaWire: ctx.event?.trigger_type === "event" });
     const credit_warning = was?.status === "draft" ? await creditWarningFor(db, was.customer_id, await platform().money.currency(ctx.orgId)) : null;
     return { ok: true, orderId, decremented, complete: result.complete, credit_warning };

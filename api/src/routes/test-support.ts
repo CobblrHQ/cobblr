@@ -29,6 +29,7 @@ import { readProbe } from "../platform/meta-probe.js";
 import { forgetPoolPeak, poolHolders, poolPeak } from "../db/client-error-guard.js";
 import { forgetOrgInTtlCaches } from "../lib/ttl-cache.js";
 import { sql } from "kysely";
+import { env } from "../env.js";
 import {
   forgetOutboundHold,
   outboundHoldStatus,
@@ -59,6 +60,7 @@ testSupportRouter.post("/test-support/checkout-org", async (req, res, next) => {
 // Run a workspace's heal inside the arrival gap, before its lines are received.
 // This forces the overlap a contended runner otherwise hits only sometimes.
 const arrivalHeals = new Map<string, { ran: boolean; failed: boolean }>();
+// SAYS-WHY: Only the isolated test harness; the invoked purchase heal owns its record explanations.
 on("purchases.order.arrived", "test-support", async (payload) => {
   const orgId = (payload as { orgId: string }).orgId;
   const pending = arrivalHeals.get(orgId);
@@ -471,6 +473,45 @@ testSupportRouter.post("/test-support/fault", async (req, res, next) => {
     if (release) faults.releaseTestPause(name, o.id);
     else if (pause) faults.armTestPause(name, o.id);
     else faults.armTestFault(name, o.id, times ?? 1);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+// Make a record's history older, so a rule about its age can be walked end to
+// end (#10085). Body: { slug, entity_id, hours }.
+testSupportRouter.post("/test-support/age-history", async (req, res, next) => {
+  try {
+    const { slug, entity_id, hours } = (req.body ?? {}) as { slug?: string; entity_id?: string; hours?: number };
+    const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
+    if (!o || typeof entity_id !== "string" || typeof hours !== "number") {
+      res.status(400).json({ error: { code: "bad_body", message: "slug of a workspace, a record id and hours required" } });
+      return;
+    }
+    await sql`update activity_log set occurred_at = occurred_at - make_interval(hours => ${Math.trunc(hours)}) where org_id = ${o.id} and entity_id = ${entity_id}`.execute(meta);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+// Take away a table that a later migration made, leaving the workspace as one
+// that turned the module off before it (#10085). Body: { slug, table }.
+const LATER_TABLES = ["core_scan_record_photo_suggestions", "core_scan_record_photo_searches", "core_cadence_events", "core_cadence_signals"];
+testSupportRouter.post("/test-support/drop-table", async (req, res, next) => {
+  try {
+    // Staging holds copies of real scans.
+    if (env.COBBLR_ENV === "staging") {
+      res.status(403).json({ error: { code: "not_here", message: "no table is dropped on staging" } });
+      return;
+    }
+    const { slug, table } = (req.body ?? {}) as { slug?: string; table?: string };
+    const o = slug ? await meta.selectFrom("orgs").select("id").where("slug", "=", slug).executeTakeFirst() : undefined;
+    if (!o || !LATER_TABLES.includes(table ?? "")) {
+      res.status(400).json({ error: { code: "bad_body", message: `slug of a workspace and one of ${LATER_TABLES.join(", ")} required` } });
+      return;
+    }
+    const db = await platform().tenants.getDb(o.id);
+    await sql`drop table if exists ${sql.table(table!)} cascade`.execute(db as never);
     res.json({ ok: true });
   } catch (err) {
     next(err);

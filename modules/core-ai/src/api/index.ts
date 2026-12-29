@@ -12,6 +12,7 @@ import { invokeRouter } from "./invoke.js";
 import { usageRouter } from "./usage.js";
 import { matchToCatalogRouter } from "./match-to-catalog.js";
 import { chatRouter } from "./chat.js";
+import { plansRouter } from "./plans.js";
 import { basicsRouter } from "./basics.js";
 import { activityRouter } from "./activity.js";
 import { register as registerOllama } from "../providers/ollama.js";
@@ -31,6 +32,10 @@ let registered = false;
 function registerBuiltins(): void {
   if (registered) return;
   registered = true;
+  platform().entities.registerResolver("core-ai:plan", async (_orgId, id) => ({
+    kind: "core-ai:plan", id, title: "Script plan", fields: {}, detailUrl: `/approvals/plans/${id}`,
+  }));
+
   registerOllama();
   registerGoogleAiStudio();
   registerOpenAI();
@@ -80,6 +85,7 @@ router.use("/invoke", invokeRouter);
 router.use("/usage", usageRouter);
 router.use("/match-to-catalog", matchToCatalogRouter);
 router.use("/chat", chatRouter);
+router.use("/plans", plansRouter);
 router.use("/basics", basicsRouter);
 router.use("/activity", activityRouter);
 router.use("/edge-status", edgeStatusRouter);

@@ -12,14 +12,14 @@
 // plan-clearance.ts, hasSomethingToRead in api/util.ts).
 
 import { sql, type Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { drawableWalls } from "@cobblr/platform-contract/plan-clearance";
 import type { CoreLocationsDB } from "./db.js";
 import { hasSomethingToRead } from "./api/util.js";
 
 export const NO_NAME = "Unnamed place";
 
-export async function healUnreadablePlaces(db: Kysely<CoreLocationsDB>, since: Date): Promise<number> {
+export async function healUnreadablePlaces(db: Kysely<CoreLocationsDB>, since: Date, orgId?: string): Promise<number> {
   const rows = await sql<{ id: string; name: string; walls: unknown }>`
     select id, name, metadata->'floorplan'->'walls' as walls from core_locations_locations
     where created_at < ${since} and (jsonb_typeof(metadata->'floorplan'->'walls') is not null or name !~ '[[:alnum:]]')
@@ -36,6 +36,7 @@ export async function healUnreadablePlaces(db: Kysely<CoreLocationsDB>, since: D
         metadata = case when ${wallsBad} then jsonb_set(metadata, '{floorplan,walls}', ${JSON.stringify(kept ?? [])}::jsonb) else metadata end
       where id = ${r.id}
     `.execute(db);
+    await explainRepair(orgId, "core-locations:location", r.id, "An unreadable place name or undrawable wall was repaired so the place can be opened.", { name: r.name }, { name: nameBad ? NO_NAME : r.name });
     healed++;
   }
   return healed;
@@ -47,6 +48,6 @@ export function registerUnreadablePlacesHeal(): void {
     since: "2026-11-04T17:16:00Z",
     shim: "modules/core-locations/src/heal-unreadable-places.ts",
     module: "core-locations",
-    visit: ({ db, since }) => healUnreadablePlaces(db as Kysely<CoreLocationsDB>, since),
+    visit: ({ db, orgId, since }) => healUnreadablePlaces(db as Kysely<CoreLocationsDB>, since, orgId),
   });
 }

@@ -162,7 +162,10 @@ export interface JobReview {
 }
 export type JobApproval = Pick<JobReview, "fileId" | "projectHash"> & { stationToken?: string; sheetId?: string; cnc?: import("@cobblr/platform-contract/cnc").CncApproval; cutterChecks?: import("zod").infer<typeof import("../cutter-checks.js").CutterChecksSchema> };
 
+export interface PrintFileOptions { bedClear?: boolean; plate?: number; filament_sources?: import("@cobblr/platform-contract/filament-sources").FilamentSource[] }
+
 export interface SubmitArgs {
+  filament_sources?: import("@cobblr/platform-contract/filament-sources").FilamentSource[];
   checkStartAllowed?: () => Promise<void>;
   approval?: JobApproval;
   fileId: string;
@@ -180,6 +183,8 @@ export interface SubmitArgs {
 }
 
 export interface MachineDriver {
+  readonly filamentSourceKind?: "bambu";
+  supportsAmsSlots?(): Promise<boolean>;
   productionRequest?(operation: string, args: Record<string, unknown>): Promise<unknown>;
   readonly benchInstrument?:boolean;
   identifyBench?():Promise<{identity:string;profile:string}>;
@@ -250,7 +255,7 @@ export interface MachineDriver {
   listFiles?(deviceId: string): Promise<RemoteFile[]>;
   /** OPTIONAL — start a file ALREADY on the machine's storage (no re-upload),
    *  e.g. one returned by listFiles. Undefined → not supported. */
-  printFile?(deviceId: string, name: string, opts?: { bedClear?: boolean }): Promise<CommandResult>;
+  printFile?(deviceId: string, name: string, opts?: PrintFileOptions): Promise<CommandResult>;
   /** OPTIONAL — "clear this bed": the printer's own procedure (cooling, the removal moves and
    *  the camera check sit behind it). It MOVES the machine, so Cobblr calls it only where the
    *  printer's removal switch is on. It answers `clear` (with `removalWatched` true only when the

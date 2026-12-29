@@ -6,7 +6,7 @@
 import type { AiChatProposal } from "../lib/api";
 import { PlanLines } from "./PlanLines";
 
-type Step = Extract<AiChatProposal, { kind: "plan" }>["steps"][number];
+type Step = Extract<AiChatProposal, { kind: "plan"; from?: undefined }>["steps"][number];
 
 /** What the step's own action says about putting it back. Unknown says
  *  nothing rather than guess. */

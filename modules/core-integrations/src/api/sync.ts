@@ -206,6 +206,7 @@ syncRouter.post(
       .values({ token, org_id: ctx.org.id, inbound_id: tokRow.id, connector_id: "sync", enabled: true })
       .execute();
 
+    // event-loss-ok: Connection state is stored and synchronization reads it; this optional connector notice neither schedules nor repeats an external invocation.
     void platform().events.emit("core-integrations.connector.created", { orgId: ctx.org.id, connectorId: conn.connector_id });
     answerIsNotKept(res);
     res.status(201).json({ ...conn, webhook_path: `/api/v1/integrations/sync/${token}/webhook` });

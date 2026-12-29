@@ -9,7 +9,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "workforce",
-  version: "0.1.0",
+  version: "0.1.1",
   displayName: "Workforce",
   description:
     "Keep your people, crews, shifts and certificates, let them clock in and out, and see hours, overtime and a payroll file.",
@@ -113,6 +113,7 @@ export default defineModule({
         invokeHandler: "workforce.clock-in",
         argsSchema: {
           worker_id: { label: "Worker id", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
           badge: { label: "Badge code", type: "text" },
           employee_no: { label: "Employee number", type: "text" },
           pin: { label: "PIN, with an employee number", type: "text" },
@@ -134,6 +135,7 @@ export default defineModule({
         invokeHandler: "workforce.clock-out",
         argsSchema: {
           worker_id: { label: "Worker id", type: "text" },
+          worker_session: { label: "Worker session returned by badge or PIN sign-in", type: "text" },
           badge: { label: "Badge code", type: "text" },
           employee_no: { label: "Employee number", type: "text" },
           pin: { label: "PIN, with an employee number", type: "text" },

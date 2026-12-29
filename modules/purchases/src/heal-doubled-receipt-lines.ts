@@ -27,7 +27,7 @@
 // twin and keeps the one the inventory item points at, which is also the one
 // the inbox row's undo knows by id.
 import { Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 
 interface HealDB {
   purchases_order_items: {
@@ -105,6 +105,7 @@ export async function healDoubledReceiptLinesIn(orgId: string, db: Kysely<HealDB
   if (drop.length === 0) return 0;
   const r = await db.deleteFrom("purchases_order_items").where("id", "in", drop).executeTakeFirst();
   const n = Number(r.numDeletedRows ?? 0);
+  for (const orderId of new Set(lines.filter((line) => drop.includes(line.id)).map((line) => line.order_id))) await explainRepair(orgId, "purchases:order", orderId, "The receipt repeated these order lines; kept the linked lines and removed the duplicate unlinked copies.", null, { duplicate_lines_removed: true });
   if (n > 0) console.log(`[purchases] org ${orgId}: dropped ${n} doubled receipt line(s) across ${candidates.length} order(s)`);
   return drop.length;
 }

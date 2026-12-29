@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Holds: what may not be used, continued or sent until somebody says so.
 //
 // Nothing else in the product reads this table. Inventory, builds and sales ask
@@ -32,18 +33,19 @@ export async function placeHoldIn(trx: Db, log: (p: Parameters<ReturnType<typeof
     .returningAll()
     .executeTakeFirstOrThrow();
   await log({ orgId, userId, action: "hold_created", ref: ref(row.id), diff: { name: holdNumber(row.number), subject: s.title, reason: h.reason, ...(h.qty ? { qty: h.qty } : {}), ...(h.lot ? { lot: h.lot } : {}) } });
+  await keepEvent(trx, `quality:hold:${row.id}`, "quality.hold.placed", { orgId, holdId: row.id, number: holdNumber(row.number), subjectKind: row.subject_kind, subjectId: row.subject_id, subjectTitle: row.subject_title, reason: row.reason });
   return row;
 }
 
-export const holdPlaced = (orgId: string, h: Hold) =>
-  platform().events.emit("quality.hold.placed", { orgId, holdId: h.id, number: holdNumber(h.number), subjectKind: h.subject_kind, subjectId: h.subject_id, subjectTitle: h.subject_title, reason: h.reason });
+export const holdPlaced = async (orgId: string, _h: Hold, db?: unknown) =>
+  deliverKeptEvents(orgId, db ?? await platform().tenants.getDb(orgId), [`quality:hold:${_h.id}`]);
 
-const holdReleased = (orgId: string, h: Hold) =>
-  platform().events.emit("quality.hold.released", { orgId, holdId: h.id, number: holdNumber(h.number), subjectKind: h.subject_kind, subjectId: h.subject_id, subjectTitle: h.subject_title });
+const holdReleased = async (orgId: string, _h: Hold, db?: unknown) =>
+  deliverKeptEvents(orgId, db ?? await platform().tenants.getDb(orgId), [`quality:hold:${_h.id}`]);
 
 export async function placeHold(db: Db, orgId: string, userId: string | null, s: Subject, h: HoldInput): Promise<Hold> {
   const row = await platform().activity.transaction(orgId, db, (trx, log) => placeHoldIn(trx as Db, log, orgId, userId, s, h));
-  await holdPlaced(orgId, row);
+  await holdPlaced(orgId, row, db);
   return row;
 }
 
@@ -58,6 +60,7 @@ export async function releaseHoldIn(trx: Db, log: (p: Parameters<ReturnType<type
     .executeTakeFirst();
   if (!row) return null;
   await log({ orgId, userId, action: "hold_released", ref: ref(row.id), diff: { name: holdNumber(row.number), subject: row.subject_title, ...(note ? { note } : {}) } });
+  await keepEvent(trx, `quality:hold:${row.id}`, "quality.hold.released", { orgId, holdId: row.id, number: holdNumber(row.number), subjectKind: row.subject_kind, subjectId: row.subject_id, subjectTitle: row.subject_title });
   return row;
 }
 
@@ -67,17 +70,17 @@ export async function releaseHold(db: Db, orgId: string, userId: string | null, 
   // A hold from a report is let go by deciding what happens to the parts, so
   // nonconforming work never goes back into use with its report undecided.
   if (hold.ncr_id) {
-    const ncr = await db.selectFrom("quality_ncrs").select(["number", "status", "disposition"]).where("id", "=", hold.ncr_id).executeTakeFirst();
-    if (ncr?.status === "open") throw new ActionRefusal(`This hold belongs to NCR-${String(ncr.number).padStart(4, "0")}. Decide what happens to the parts there and the hold follows.`);
+    const ncr = await db.selectFrom("quality_ncrs").select(["number", "status", "disposition", "disposition_done"]).where("id", "=", hold.ncr_id).executeTakeFirst();
+    if (ncr && (ncr.status === "open" || !ncr.disposition_done)) throw new ActionRefusal(`This hold belongs to NCR-${String(ncr.number).padStart(4, "0")}. Decide what happens to the parts there and the hold follows.`);
   }
   const row = await platform().activity.transaction(orgId, db, (trx, log) => releaseHoldIn(trx as Db, log, orgId, userId, id, note));
   if (!row) throw new ActionRefusal(`${holdNumber(hold.number)} is already released.`);
-  await holdReleased(orgId, row);
+  await holdReleased(orgId, row, db);
   return row;
 }
 
-export async function announceReleased(orgId: string, rows: readonly Hold[]): Promise<void> {
-  for (const r of rows) await holdReleased(orgId, r);
+export async function announceReleased(orgId: string, rows: readonly Hold[], db?: unknown): Promise<void> {
+  for (const r of rows) await holdReleased(orgId, r, db);
 }
 
 /** Every hold's answer to platform().blocks. */

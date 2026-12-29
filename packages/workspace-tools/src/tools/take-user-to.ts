@@ -11,10 +11,10 @@ const tool: WorkspaceTool = {
   // to choose this tool and to NOT choose it over an action - the longer
   // rationale that used to sit here cost 900 chars on every turn.
   description:
-    "ESCORT to setup you cannot do (prefill, never submit). Actions: list_actions, never this. Destinations: " +
+    "Settings: prefill only. Actions: list_actions; unprefixed ones are platform:. " +
     ESCORT_DESTINATIONS.map(
       (d) =>
-        `${d.id} (${d.why}${d.covered_by?.length ? `; actions: ${d.covered_by.join(", ")}` : ""})`,
+        `${d.id} (${d.why}${d.covered_by?.length ? `; actions: ${d.covered_by.map((id) => id.replace(/^platform:/, "")).join(",")}` : ""})`,
     ).join("; ") +
     ".",
   mode: "read",

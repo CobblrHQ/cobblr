@@ -6,7 +6,7 @@ import { arrivedEverywhere, platform } from "@cobblr/platform-contract";
 import type { PurchasesDB } from "./db.js";
 
 import { ORDER_ITEM_RECEIVED_KEYS } from "./receive-keys.js";
-import { amountOf, centsFromAmount } from "@cobblr/platform-contract/money";
+import { amountOf, centsFromAmount, fieldCurrency } from "@cobblr/platform-contract/money";
 
 type OrderItemReceived = { orgId: string } & Record<(typeof ORDER_ITEM_RECEIVED_KEYS)[number], unknown>;
 
@@ -19,13 +19,14 @@ type OrderItemReceived = { orgId: string } & Record<(typeof ORDER_ITEM_RECEIVED_
  *  0, so a past purchase being logged never moves the shelf. */
 export async function receiveOrderLines(db: Kysely<PurchasesDB>, orgId: string, orderId: string, receivedOn: string, addToStock?: boolean): Promise<number> {
   const adds = addToStock ?? (await orderAddsStock(db, orderId));
+  const currency = await platform().money.currency(orgId);
   const received = await db.transaction().execute(async trx => {
     const rows = await sql<ReceivedLine>`
       update purchases_order_items set received_at = ${receivedOn}
        where order_id = ${orderId} and received_at is null
        returning id, part_id, qty, unit_cost, line_amount, description, stock_withdrawn_at`.execute(trx);
     for (const it of rows.rows) {
-      if (it.part_id) await queueReceived(trx, orgId, orderId, it, adds);
+      if (it.part_id) await queueReceived(trx, orgId, currency, orderId, it, adds);
     }
     return rows.rows.length;
   });
@@ -34,6 +35,7 @@ export async function receiveOrderLines(db: Kysely<PurchasesDB>, orgId: string, 
 }
 
 export async function receiveOrderLine(db: Kysely<PurchasesDB>, orgId: string, lineId: string, receivedOn: string, partId: string | null): Promise<boolean> {
+  const currency = await platform().money.currency(orgId);
   const received = await db.transaction().execute(async trx => {
     const rows = await sql<ReceivedLine & { order_id: string }>`
       update purchases_order_items
@@ -42,7 +44,7 @@ export async function receiveOrderLine(db: Kysely<PurchasesDB>, orgId: string, l
        returning id, order_id, part_id, qty, unit_cost, line_amount, description, stock_withdrawn_at`.execute(trx);
     const it = rows.rows[0];
     if (!it) return false;
-    if (it.part_id) await queueReceived(trx, orgId, it.order_id, it, await orderAddsStock(trx, it.order_id));
+    if (it.part_id) await queueReceived(trx, orgId, currency, it.order_id, it, await orderAddsStock(trx, it.order_id));
     return true;
   });
   await flushReceipts(db, orgId, { lineId });
@@ -68,7 +70,17 @@ export async function receiveIfArrived(db: Kysely<PurchasesDB>, orgId: string, o
 
 type ReceivedLine = { id: string; part_id: string; qty: string | null; unit_cost: string | null; line_amount: string | null; description: string | null; stock_withdrawn_at?: Date | string | null };
 
-async function queueReceived(db: Kysely<PurchasesDB>, orgId: string, orderId: string, it: ReceivedLine, addsStock = true, spendTold = false): Promise<void> {
+/** Whose order a line is on and what its cost is in, on every receive event. The
+ *  workspace's own currency is read by the caller, before its transaction: read
+ *  here it would take a second connection while the first is held. */
+async function orderSaid(db: Kysely<PurchasesDB>, workspaceCurrency: string, orderId: string, lineId: string) {
+  const o = await db.selectFrom("purchases_orders").select(["vendor", "vendor_id", "order_number", "metadata"]).where("id", "=", orderId).executeTakeFirst();
+  const l = await db.selectFrom("purchases_order_items").select(["metadata", "received_at"]).where("id", "=", lineId).executeTakeFirst();
+  const currency = fieldCurrency(l?.metadata, "unit_cost", fieldCurrency(o?.metadata, "total_cost", workspaceCurrency));
+  return { vendorId: o?.vendor_id ?? null, vendor: o?.vendor ?? null, orderNumber: o?.order_number ?? null, currency, receivedOn: l?.received_at ? new Date(l.received_at).toISOString().slice(0, 10) : null };
+}
+
+async function queueReceived(db: Kysely<PurchasesDB>, orgId: string, currency: string, orderId: string, it: ReceivedLine, addsStock = true, spendTold = false): Promise<void> {
   const operationId = crypto.randomUUID();
   const qty = Number(it.qty ?? 0);
   const unitCost = it.unit_cost == null ? null : Number(it.unit_cost);
@@ -93,12 +105,14 @@ async function queueReceived(db: Kysely<PurchasesDB>, orgId: string, orderId: st
     description: it.description,
     // Stock that arrived: the shelf dates it as a lot of its own (#7511).
     restock: true,
+    ...(await orderSaid(db, currency, orderId, it.id)),
   };
   // Due to the retry sweep a minute on: the request that queued it delivers
   // it first, and a sweep reaching it mid-request held its lock, so the
   // request answered "still pending" for a delivery that was going fine.
+  const staged = await platform().events.stage?.(db, "purchases.order_item.received", payload, { id: operationId, completed: [], required: ["inventory:adjust-stock"], acknowledge: async () => {} });
   await db.insertInto("purchases_receive_outbox").values({
-    id: operationId, order_id: orderId, line_id: it.id, payload,
+    id: operationId, order_id: orderId, line_id: it.id, payload: { ...payload, __chain_id: platform().activity.context().chainId, __rule: platform().activity.context().reason?.rule, _wire_receipt_id: staged?.receiptId },
     completed_at: null, last_error: null,
     next_attempt_at: sql`now() + interval '1 minute'`,
   }).execute();
@@ -112,6 +126,7 @@ async function queueReceived(db: Kysely<PurchasesDB>, orgId: string, orderId: st
  *  (the part is still gone), it waits again and `refused` says why. Answers
  *  whether this call settled it. */
 export async function settleUnconfirmedLine(db: Kysely<PurchasesDB>, orgId: string, lineId: string, decision: "add" | "counted"): Promise<{ settled: boolean; refused: string | null }> {
+  const currency = await platform().money.currency(orgId);
   const settled = await db.transaction().execute(async trx => {
     const rows = await sql<ReceivedLine & { order_id: string; was_refused: string | null }>`
       update purchases_order_items i set receipt_unconfirmed = false, receipt_refused = null
@@ -120,7 +135,7 @@ export async function settleUnconfirmedLine(db: Kysely<PurchasesDB>, orgId: stri
        returning i.id, i.order_id, i.part_id, i.qty, i.unit_cost, i.line_amount, i.description, before.was_refused`.execute(trx);
     const it = rows.rows[0];
     if (!it) return false;
-    if (decision === "add" && it.part_id) await queueReceived(trx, orgId, it.order_id, it, true, it.was_refused !== null);
+    if (decision === "add" && it.part_id) await queueReceived(trx, orgId, currency, it.order_id, it, true, it.was_refused !== null);
     return true;
   });
   await flushReceipts(db, orgId, { lineId });
@@ -139,6 +154,7 @@ export async function settleUnconfirmedLine(db: Kysely<PurchasesDB>, orgId: stri
 export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string, orderId: string, reason: string, backToTransit = false, onlyLineId?: string): Promise<number> {
   await flushReceipts(db, orgId, { orderId });
   const adds = await orderAddsStock(db, orderId);
+  const currency = await platform().money.currency(orgId);
   // The way back is queued in the transaction that clears the receipt, beside
   // the order's own status change, so a crash leaves both or neither (ARCH-02).
   const taken = await db.transaction().execute(async trx => {
@@ -153,7 +169,7 @@ export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string
        where i.id = before.id and i.received_at is not null
       returning i.id, i.part_id, i.qty, i.unit_cost, i.line_amount, i.description, before.was_refused, before.last_taken_back`.execute(trx);
     for (const it of rows.rows) {
-      if (!it.part_id || it.was_refused !== null) continue;
+      if (!it.part_id) continue;
       const qty = Number(it.qty ?? 0);
       // What this line's own receipts put on the shelf since it was last taken
       // back (a take-back from before the outbox left no row, so the cycle
@@ -165,7 +181,6 @@ export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string
           from purchases_receive_outbox
          where line_id = ${it.id} and (${it.last_taken_back}::timestamptz is null or created_at > ${it.last_taken_back}::timestamptz)`.execute(trx);
       const net = own.rows[0] && Number(own.rows[0].rows) > 0 ? Number(own.rows[0].net ?? 0) : adds ? stockAddedBy(qty) : 0;
-      if (!(net > 0)) continue;
       const operationId = crypto.randomUUID();
       const payload: OrderItemReceived = {
         orgId,
@@ -173,16 +188,19 @@ export async function unreceiveOrderLines(db: Kysely<PurchasesDB>, orgId: string
         orderId,
         orderItemId: it.id,
         partId: it.part_id,
-        delta: -net,
+        // Zero when the shelf refused it: the books still hear the way back.
+        delta: net > 0 ? -net : 0,
         qty,
         unitCost: null,
         lineCost: null,
         reason: `${reason} (${it.description ?? "item"})`,
         description: it.description,
         restock: false,
+        ...(await orderSaid(trx, currency, orderId, it.id)),
       };
+      const staged = await platform().events.stage?.(trx, "purchases.order_item.unreceived", payload, { id: operationId, completed: [], required: ["inventory:adjust-stock"], acknowledge: async () => {} });
       await trx.insertInto("purchases_receive_outbox").values({
-        id: operationId, order_id: orderId, line_id: it.id, payload,
+        id: operationId, order_id: orderId, line_id: it.id, payload: { ...payload, __chain_id: platform().activity.context().chainId, __rule: platform().activity.context().reason?.rule, _wire_receipt_id: staged?.receiptId },
         event_name: "purchases.order_item.unreceived",
         completed_at: null, last_error: null,
         next_attempt_at: sql`now() + interval '1 minute'`,
@@ -224,6 +242,7 @@ export async function takeLineStockBack(db: Kysely<PurchasesDB>, orgId: string, 
  *  added no stock (no thing claimed the line yet); otherwise the receive
  *  stands and the count says what is in hand. */
 export async function setReceivedCount(db: Kysely<PurchasesDB>, orgId: string, lineId: string, received: number | { operationId: string }, receivedOn: string): Promise<{ received: number; qty: number; receivedAt: string | null; was: number; completed: boolean } | null> {
+  const currency = await platform().money.currency(orgId);
   const result = await db.transaction().execute(async trx => {
     const line = await trx.selectFrom("purchases_order_items").selectAll().where("id", "=", lineId).forUpdate().executeTakeFirst();
     if (!line) return null;
@@ -237,12 +256,12 @@ export async function setReceivedCount(db: Kysely<PurchasesDB>, orgId: string, l
     if (count >= qty && qty > 0 && !receivedAt) {
       receivedAt = new Date(receivedOn);
       metadata.received_by_count = true;
-      if (line.part_id) await queueReceived(trx, orgId, line.order_id, { ...line, part_id: line.part_id }, await orderAddsStock(trx, line.order_id));
     } else if (count < qty && receivedAt && metadata.received_by_count === true && !line.part_id) {
       receivedAt = null;
       delete metadata.received_by_count;
     }
     await trx.updateTable("purchases_order_items").set({ received_qty: count, received_at: receivedAt, metadata, updated_at: new Date() } as never).where("id", "=", lineId).execute();
+    if (!line.received_at && receivedAt && line.part_id) await queueReceived(trx, orgId, currency, line.order_id, { ...line, part_id: line.part_id }, await orderAddsStock(trx, line.order_id));
     return { received: count, qty, was: current, completed: !line.received_at && !!receivedAt, receivedAt: receivedAt ? new Date(receivedAt as unknown as string).toISOString() : null };
   });
   await flushReceipts(db, orgId, { lineId });
@@ -267,11 +286,20 @@ export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scop
         const ahead = await db.selectFrom("purchases_receive_outbox").select("id").where("line_id", "=", row.line_id).where("completed_at", "is", null).where("id", "<>", id).where("created_at", "<", row.created_at).executeTakeFirst();
         if (ahead) { deliveryFailed = true; return; }
       }
+      if (row.event_name === "purchases.order_item.received" && !row.payload.receivedOn) {
+        const line = await db.selectFrom("purchases_order_items").select("received_at").where("id", "=", row.line_id).executeTakeFirst();
+        if (line?.received_at) {
+          row.payload = { ...row.payload, receivedOn: new Date(line.received_at).toISOString().slice(0, 10) };
+          await db.updateTable("purchases_receive_outbox").set({ payload: row.payload }).where("id", "=", id).execute();
+        }
+      }
+      const { _wire_receipt_id: receiptId, __chain_id: chain, __rule: rule, ...payload } = row.payload;
       const completed = [...row.completed_recipients];
       const refusals: string[] = [];
       try {
-        await platform().events.emit(row.event_name, { ...row.payload, orgId }, {
-          id, completed,
+        await platform().activity.chain(() => platform().activity.decision(typeof rule === "string" ? rule : "The saved delivery or take-back is being completed once, with its original stock key.", () => platform().events.emit(row.event_name, { ...payload, orgId }, {
+          receiptId: receiptId === null || typeof receiptId === "string" ? receiptId : undefined,
+          id, completed, occurredAt: new Date(row.created_at).toISOString(),
           required: ["inventory:adjust-stock"],
           acknowledge: async key => {
             completed.push(key);
@@ -280,7 +308,7 @@ export async function flushReceipts(db: Kysely<PurchasesDB>, orgId: string, scop
           // The stock write said no for good (the part is gone or deleted):
           // retrying cannot change that, so the line waits for a person.
           refused: async (_key, message) => { refusals.push(refusalSentence(message)); },
-        });
+        }), orgId), typeof chain === "string" ? chain : undefined);
         await db.transaction().execute(async trx => {
           if (refusals.length && row.event_name === "purchases.order_item.received") {
             await trx.updateTable("purchases_order_items").set({ receipt_unconfirmed: true, receipt_refused: refusals.join(" ").slice(0, 500) }).where("id", "=", row.line_id).execute();
@@ -309,6 +337,7 @@ function refusalSentence(message: string): string {
 }
 
 export function registerReceiptRetries(): void {
+  // SAYS-WHY: Receipt outbox replay restores its saved chain and rule; inventory stock-write.ts owns the once-only stock movement.
   platform().sweeps.register(narrowSweep({
     name: "purchases.receipt-retries", module: "purchases", everyMs: 60_000,
     visit: async ({ orgId, db }) => { await flushReceipts(db as Kysely<PurchasesDB>, orgId); },

@@ -56,26 +56,32 @@ function sentence(kind: NoticeKind, who: string, n: number, titles: string[]): s
 /** Send what has settled: one notification per link and kind. */
 export async function sendDueShareNotices(): Promise<void> {
   const settled = new Date(Date.now() - SETTLE_MS);
-  const groups = await meta
-    .selectFrom("share_notices")
-    .select(["link_id", "kind", (eb) => eb.fn.max("created_at").as("last")])
-    .where("sent_at", "is", null)
-    .groupBy(["link_id", "kind"])
-    .execute();
-  for (const g of groups) {
-    if (new Date(g.last as unknown as string) > settled) continue;
+  const pending = await meta.selectFrom("share_notices as n")
+    .innerJoin("share_links as l", "l.id", "n.link_id")
+    .innerJoin("orgs as o", "o.id", "l.org_id")
+    .select(["n.id", "n.link_id", "n.kind", "n.title", "n.created_at", "l.org_id", "l.side", "l.status", "l.peer_name", "o.time_zone"])
+    .where("n.sent_at", "is", null).execute();
+  const groups = new Map<string, typeof pending>();
+  for (const row of pending) {
+    const key = JSON.stringify([row.link_id, row.kind]);
+    const rows = groups.get(key) ?? [];
+    rows.push(row);
+    groups.set(key, rows);
+  }
+  const sent: string[] = [];
+  for (const rows of groups.values()) {
+    const link = rows[0]!;
+    const g = { link_id: link.link_id, kind: link.kind };
+    const latest = new Date(Math.max(...rows.map((r) => new Date(r.created_at).getTime())));
+    if (latest > settled) continue;
+    if (link.status !== "active") { sent.push(...rows.map((r) => r.id)); continue; }
     try {
-      const link = await meta.selectFrom("share_links").select(["org_id", "side", "status", "peer_name"]).where("id", "=", g.link_id).executeTakeFirst();
-      const rows = await meta.selectFrom("share_notices").select(["id", "title"]).where("link_id", "=", g.link_id).where("kind", "=", g.kind).where("sent_at", "is", null).execute();
-      await meta
-        .updateTable("share_notices")
-        .set({ sent_at: new Date() })
-        .where("id", "in", rows.map((r) => r.id))
-        .execute();
-      if (!link || link.status !== "active" || !rows.length) continue;
       const who = link.peer_name ?? (link.side === "owner" ? "Someone you share with" : "The person who shared this");
       const titles = [...new Set(rows.map((r) => r.title).filter((t): t is string => !!t))];
-      const message = sentence(g.kind, who, rows.length, titles.length ? titles : ["a thing"]);
+      const zone = link.time_zone || "UTC";
+      const earliest = new Date(Math.min(...rows.map((r) => new Date(r.created_at).getTime())));
+      const late = Date.now() - latest.getTime() > 2 * 60_000;
+      const message = sentence(g.kind, who, rows.length, titles.length ? titles : ["a thing"]) + " (" + (late ? "found late; " : "") + "records received between " + earliest.toLocaleString("en-GB", { timeZone: zone }) + " and " + latest.toLocaleString("en-GB", { timeZone: zone }) + "; the time of the original edits is unknown)";
       if (link.side === "owner") {
         const route = g.kind === "applied" ? "/configuration/sharing" : "/suggestions";
         for (const userId of await platform().notifications.audienceFor(link.org_id, SHARE_EDITS_SUGGESTED)) {
@@ -87,8 +93,10 @@ export async function sendDueShareNotices(): Promise<void> {
           await platform().notifications.dispatch({ orgId: link.org_id, userId, eventType: SHARE_EDITS_DECIDED, message, link_url: "/configuration/sharing", priority: "normal", triggeredBy: "activity" }); // dispatch-per-row-ok: one per person the kind is for; the rows were folded into this one message
         }
       }
+      sent.push(...rows.map((r) => r.id));
     } catch (err) {
       console.error(`[share] notice for ${g.link_id} failed:`, err);
     }
   }
+  if (sent.length) await meta.updateTable("share_notices").set({ sent_at: new Date() }).where("id", "in", sent).execute();
 }

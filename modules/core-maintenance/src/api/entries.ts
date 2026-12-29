@@ -233,6 +233,7 @@ entriesRouter.post(
       return inserted;
     });
 
+    // event-loss-ok: The saved obligation remains visible in Needs you; this is an optional automation notice, separate from the human reminder dispatcher.
     void platform().events.emit("core-maintenance.entry.created", {
       orgId: ctx.org.id,
       entryId: row.id,
@@ -331,6 +332,7 @@ entriesRouter.patch(
       res.status(404).json({ error: { code: "not_found", message: "entry not found" } });
       return;
     }
+    // event-loss-ok: The saved obligation remains visible in Needs you; this is an optional automation notice, separate from the human reminder dispatcher.
     void platform().events.emit("core-maintenance.entry.updated", {
       orgId: ctx.org.id,
       entryId: row.id,
@@ -367,6 +369,7 @@ entriesRouter.delete(
       res.status(404).json({ error: { code: "not_found", message: "entry not found" } });
       return;
     }
+    // event-loss-ok: The saved obligation remains visible in Needs you; this is an optional automation notice, separate from the human reminder dispatcher.
     void platform().events.emit("core-maintenance.entry.deleted", {
       orgId: ctx.org.id,
       entryId: row.id,

@@ -1,3 +1,4 @@
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod";
@@ -142,7 +143,7 @@ export async function ingestArmEvents(db: Kysely<DigifabDB>, orgId: string, mach
  let fresh = 0, cycles = 0;
  const alarms: Array<Extract<ArmEvent, { type: "alarm" }>> = [];
  for (const ev of [...page.events].sort((a, b) => a.seq - b.seq)) {
-  await db.transaction().execute(async trx => {
+  await platform().activity.transaction(orgId, db, async (trx, log) => {
    const run = await trx.selectFrom("digifab_arm_runs").selectAll().where("machine_id", "=", machineId).where("status", "<>", "ended").forUpdate().executeTakeFirst();
    const inserted = await trx.insertInto("digifab_arm_events").values({ machine_id: machineId, event_id: ev.id, seq: ev.seq, type: ev.type, payload: JSON.stringify(ev), run_id: run?.id ?? null }).onConflict(oc => oc.columns(["machine_id", "event_id"]).doNothing()).returning("event_id").executeTakeFirst();
    if (!inserted) return;
@@ -153,6 +154,7 @@ export async function ingestArmEvents(db: Kysely<DigifabDB>, orgId: string, mach
    const program = run?.program_id ? await trx.selectFrom("digifab_arm_programs").select(["name", "revision"]).where("id", "=", run.program_id).executeTakeFirst() : undefined;
    const effect = eventEffect(ev, openRunOf(run, program ?? null));
    if (effect.kind === "release-control") await trx.updateTable("digifab_arm_ownership").set({ released_at: new Date(), release_reason: "pendant" }).where("machine_id", "=", machineId).where("released_at", "is", null).execute();
+   if (effect.kind === "release-control" || run && effect.kind !== "none") await log({ orgId, userId: null, action: "arm_observation_applied", ref: machineRef(machineId), diff: { event: ev.type, effect: effect.kind }, because: { rule: effect.kind === "release-control" ? "The pendant switched to local control, so the workspace gives up remote ownership." : "An unseen controller event matches the open run; only that run’s progress is advanced.", subject: `arm-event:${ev.id}` } });
    if (!run) return;
    if (effect.kind === "adopt") await trx.updateTable("digifab_arm_runs").set({ controller_run_id: effect.controller_run_id, status: "running" }).where("id", "=", run.id).execute();
    if (effect.kind === "cycle") await trx.updateTable("digifab_arm_runs").set({ cycles: sql`greatest(cycles, ${effect.cycle})`, good: sql`good + ${effect.good}`, scrap: sql`scrap + ${effect.scrap}` }).where("id", "=", run.id).execute();
@@ -186,19 +188,23 @@ export async function watchArm(db: Kysely<DigifabDB>, orgId: string, machineId: 
  const run = await db.selectFrom("digifab_arm_runs").selectAll().where("machine_id", "=", machineId).where("status", "<>", "ended").executeTakeFirst();
  if (!run) return { state, link_lost: lost };
  await db.updateTable("digifab_arm_runs").set({ link_lost: lost }).where("id", "=", run.id).execute();
+ if (run.link_lost !== lost) await explainRepair(orgId, "machines:machine", machineId, "The fresh controller reading determines whether this run’s connection is lost; no command is resent.", { link_lost: run.link_lost }, { link_lost: lost });
  const program = run.program_id ? await db.selectFrom("digifab_arm_programs").select(["name", "revision"]).where("id", "=", run.program_id).executeTakeFirst() : undefined;
  if (strandedStart(run, new Date())) {
-  await db.updateTable("digifab_arm_runs").set({ status: "uncertain", evidence: JSON.stringify({ ...run.evidence, start: "stranded" }) }).where("id", "=", run.id).where("status", "=", "starting").execute();
+  const repairWrite1 = await db.updateTable("digifab_arm_runs").set({ status: "uncertain", evidence: JSON.stringify({ ...run.evidence, start: "stranded" }) }).where("id", "=", run.id).where("status", "=", "starting").execute();
+  await explainRepair(orgId, "machines:machine", machineId, "The start’s reply window passed without confirmation. Its state is uncertain, so the start is never resent.", { status: run.status }, { status: "uncertain" }, repairWrite1);
   run.status = "uncertain";
  }
  const settled = reconcileStart({ status: run.status as OpenRun["status"], program: program ?? null, controller_run_id: run.controller_run_id }, state);
  if (settled?.status === "running") await db.updateTable("digifab_arm_runs").set({ status: "running", controller_run_id: settled.controller_run_id, evidence: JSON.stringify({ ...run.evidence, reconciled: state }) }).where("id", "=", run.id).where("status", "=", "uncertain").execute();
  if (settled?.status === "ended") await db.updateTable("digifab_arm_runs").set({ status: "ended", outcome: settled.outcome, ended_at: new Date(), evidence: JSON.stringify({ ...run.evidence, reconciled: state, why: settled.why }) }).where("id", "=", run.id).where("status", "=", "uncertain").execute();
+ if (settled) await explainRepair(orgId, "machines:machine", machineId, "The controller’s current program settles the uncertain start without sending another start.", { status: run.status }, { status: settled.status });
  return { state, link_lost: lost };
 }
 
 export function registerArmMonitor(): void {
- platform().sweeps.register(narrowSweep({ name: "digifab.arm-monitor", module: "digifab", everyMs: 10_000, firstAfterMs: 10_000,
+ // SAYS-WHY: ingestArmEvents logs accepted controller effects in its activity transaction; watchArm explains changed connection/start state without resending commands.
+ platform().sweeps.register(narrowSweep({ name: "digifab.arm-monitor", why: "The controller’s unseen events and fresh state reconcile the open run; commands are never replayed.", module: "digifab", everyMs: 10_000, firstAfterMs: 10_000,
   visit: async ({ orgId, db }) => {
    // A workspace with robot arms off has its arms hidden, not watched.
    if (!(await platform().parts.isOn(orgId, "digifab", "arms"))) return;

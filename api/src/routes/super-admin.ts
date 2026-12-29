@@ -525,10 +525,12 @@ superAdminRouter.get("/workspaces", async (_req, res, next) => {
         "o.slug",
         "o.plan",
         "o.created_at",
+        "o.deletion_due_at",
+        "o.dropping_at",
         eb.fn.count<number>("m.user_id").distinct().as("member_count"),
         sql<Date | null>`max(a.occurred_at)`.as("last_activity_at"),
       ])
-      .groupBy(["o.id", "o.name", "o.slug", "o.plan", "o.created_at"])
+      .groupBy(["o.id", "o.name", "o.slug", "o.plan", "o.created_at", "o.deletion_due_at", "o.dropping_at"])
       .orderBy("o.created_at", "desc")
       .execute();
     // Owner email for each workspace (one extra query, indexed).
@@ -562,6 +564,8 @@ superAdminRouter.get("/workspaces", async (_req, res, next) => {
         slug: r.slug,
         plan: r.plan,
         created_at: r.created_at,
+        deletion_due_at: r.deletion_due_at,
+        dropping_at: r.dropping_at,
         member_count: Number(r.member_count ?? 0),
         last_activity_at: r.last_activity_at,
         owner: ownersByOrg.get(r.id) ?? null,
@@ -1021,15 +1025,53 @@ superAdminRouter.get("/health", async (_req, res, next) => {
       .select(meta.fn.count<number>("id").as("c"))
       .where("occurred_at", ">", sql<Date>`now() - interval '1 hour'` as never)
       .executeTakeFirst();
+    const { orphanTenantDatabases } = await import("../platform/orphan-tenant-databases.js");
     res.json({
       db: { ok: true, latency_ms: dbLatencyMs },
       activity_1h: Number(recentActivity?.c ?? 0),
+      // Tenant databases no workspace row points at: a delete that lost its
+      // pointer. Above zero for more than a minute is an alarm.
+      orphan_tenant_databases: await orphanTenantDatabases().catch(() => null),
       // Backup status would come from a sidecar / restic state file.
       // Stub for v1 — operator confirms via `restic snapshots` on
       // the host. See docs/operations/PRODUCTION_DEPLOY.md §5.
       backup: { ok: null, note: "Verify via `restic snapshots` on host." },
       timestamp: new Date().toISOString(),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /super-admin/orphan-files/erase: erase the files of workspaces that no
+// longer exist (heal-orphan-files.ts). A DRY RUN unless the body says
+// {"dry_run": false}; at most `limit` (default 25) folders a call.
+// UI-REACH: an irreversible erase an operator runs by hand after reading the dry run (the default); deliberately no button.
+// REPLAY: erasing is idempotent: a second call finds fewer or no folders
+superAdminRouter.post("/orphan-files/erase", async (req, res, next) => {
+  try {
+    const { eraseOrphanFiles } = await import("../platform/heal-orphan-files.js");
+    const body = (req.body ?? {}) as { dry_run?: unknown; limit?: unknown };
+    const limit = Number.isInteger(body.limit) && (body.limit as number) > 0 ? Math.min(body.limit as number, 200) : undefined;
+    res.json(await eraseOrphanFiles({ dryRun: body.dry_run !== false, limit }));
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /super-admin/retention: what each retention kind would remove right now.
+// Counts only, removes nothing, whether the kind is on or not. A kind that is
+// off has no window to count against, so ?<kind>=<days> asks "what would N
+// days reach?" (e.g. ?inbound_email_bodies=30&inbound_email_rows=90&activity_log=365).
+superAdminRouter.get("/retention", async (req, res, next) => {
+  try {
+    const { RETENTION_KINDS, metaRetentionStore, retentionDryRun } = await import("../platform/retention.js");
+    const trial: Record<string, number> = {};
+    for (const k of RETENTION_KINDS) {
+      const raw = String(req.query[k] ?? "");
+      if (/^[0-9]+$/.test(raw) && Number(raw) > 0) trial[k] = Number(raw);
+    }
+    res.json({ kinds: await retentionDryRun(await metaRetentionStore(), { trial }) });
   } catch (err) {
     next(err);
   }

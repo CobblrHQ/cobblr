@@ -48,6 +48,8 @@ export interface NotificationEntry {
   settled?: { label: string; at: string | null } | null;
   read_at: string | null;
   created_at: string;
+  /** What set it off, for "Why?". */
+  chain_id?: string | null;
 }
 
 export interface CrossOrgNotificationEntry extends NotificationEntry {

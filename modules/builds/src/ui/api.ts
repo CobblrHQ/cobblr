@@ -14,7 +14,7 @@ import type { FloorPolicy } from "../job-flow.js";
 import type { OwnPlan } from "../own-plan.js";
 export type { OwnPlan };
 export type { FloorPolicy, FloorQueue, Job, JobOperation, JobStop, QueueRow, ReadyToRelease };
-export interface FloorWorker { id: string; name: string; crew: string | null; /** Null while they are not on the clock. */ clocked_in_at?: string | null }
+export interface FloorWorker { id: string; worker_session?: string; name: string; crew: string | null; /** Null while they are not on the clock. */ clocked_in_at?: string | null }
 
 export interface BuildSummary {
   id: string;
@@ -275,6 +275,10 @@ export interface PartOption {
   unit?: string | null;
 }
 
+/** A person's stop on a job, as the stop routes answer (api/stops.ts). */
+/** A stop a person put on a job, as its own panel shows it. JobStop above is any stop, a hold included, as a list says it. */
+export type PersonStop = import("../stops.js").Stop;
+
 export class BuildsApiError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -307,6 +311,9 @@ export class BuildsApi {
     noteWorkspaceWrite(`/api/v1/orgs/${this.slug}/modules/digifab/stations`, response);
     return result;
   }
+  jobStop(id: string) { return this.req<{ stopped: PersonStop | null; history: PersonStop[] }>("GET", `/builds/${id}/stop`); }
+  stopJob(id: string, body: { why: string; until?: string | null; who_may_lift?: "anyone" | "admin" | "stopper" }) { return this.req<PersonStop>("POST", `/builds/${id}/stop`, body); }
+  liftJobStop(id: string, note?: string, stop_id?: string) { return this.req<PersonStop>("POST", `/builds/${id}/stop/lift`, { note, stop_id }); }
   assemblyOrders(id: string) { return this.req<{ items: Array<{ id: string; qty: string; assembly: import("../api/assembly-orders.js").AssemblyOrder }> }>("GET", `/assembly-orders?${new URLSearchParams({ build_id: id })}`); }
   assemblyOrder(id: string) { return this.req<import("../api/assembly-orders.js").AssemblyOrderView>("GET", `/assembly-orders/${id}`); }
   constructor(private readonly slug: string, private readonly getToken: () => string | null) {}
@@ -457,19 +464,24 @@ export class BuildsApi {
   listJobs(f: { status?: "open" | "closed" | "all"; q?: string; offset?: number }) {
     return this.req<{ items: Job[]; total: number | null; complete: boolean; ready_to_release?: ReadyToRelease[] }>("GET", `/jobs?${new URLSearchParams({ status: f.status ?? "open", q: f.q ?? "", offset: String(f.offset ?? 0), limit: "50" })}`);
   }
+  async jobCost(id: string): Promise<({ hidden?: false } & NonNullable<Awaited<ReturnType<typeof import("../job-cost.js").jobCostState>>>) | { hidden: true } | null> {
+    const r = await this.req<{ ok: boolean; error?: string; data?: NonNullable<Awaited<ReturnType<typeof import("../job-cost.js").jobCostState>>> | { hidden: true } }>("GET", `/jobs/${id}/cost`);
+    if (!r.ok) throw new Error(r.error ?? "Job cost could not be read.");
+    return r.data ?? null;
+  }
   job(id: string) { return this.req<Job>("GET", `/jobs/${id}`); }
   jobHistory(id: string) { return this.req<{ items: Array<Omit<JobEvent, "at"> & { at: string }> }>("GET", `/jobs/${id}/history`); }
   createJob(body: Record<string, unknown>) { return this.req<{ job: Job; created: boolean }>("POST", "/jobs", body); }
   editJob(id: string, edit: Edit<JobWords | JobFields>) { return this.req<Job>("PATCH", `/jobs/${id}`, edit.body, edit.headers); }
   releasePlan(plannedId: string) { return this.req<Job>("POST", `/planned/${plannedId}/release`, {}); }
-  startOperation(job: string, op: string, body: { worker_id?: string; kind?: "labor" | "setup" }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/start`, body); }
-  pauseOperation(job: string, op: string, body: { worker_id?: string; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/pause`, body); }
-  reportOperation(job: string, op: string, body: { worker_id?: string; good: number; scrap: number; rework: number; reason?: string; request_key: string }) { return this.req<Reported>("POST", `/jobs/${job}/operations/${op}/report`, body); }
-  changeOperation(job: string, op: string, body: { worker_id?: string; change: "block" | "unblock" | "skip" | "reopen"; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/change`, body); }
-  splitJob(job: string, body: { worker_id?: string; operation: string; qty: number; reason?: string; back_to?: string; rework_step?: string }) { return this.req<{ job: Job; portion: Job }>("POST", `/jobs/${job}/split`, body); }
-  closeJobShort(job: string, body: { worker_id?: string; reason: string }) { return this.req<Job>("POST", `/jobs/${job}/close-short`, body); }
-  floorQueue(f: { work_centre?: string; waiting?: boolean; worker_id?: string; mine?: boolean } = {}) {
-    return this.req<FloorQueue>("GET", `/floor/queue?${new URLSearchParams({ ...(f.work_centre ? { work_centre: f.work_centre } : {}), ...(f.waiting ? { waiting: "1" } : {}), ...(f.worker_id ? { worker_id: f.worker_id } : {}), ...(f.mine ? { mine: "1" } : {}) })}`);
+  startOperation(job: string, op: string, body: { worker_id?: string; worker_session?: string; kind?: "labor" | "setup" }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/start`, body); }
+  pauseOperation(job: string, op: string, body: { worker_id?: string; worker_session?: string; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/pause`, body); }
+  reportOperation(job: string, op: string, body: { worker_id?: string; worker_session?: string; good: number; scrap: number; rework: number; reason?: string; request_key: string }) { return this.req<Reported>("POST", `/jobs/${job}/operations/${op}/report`, body); }
+  changeOperation(job: string, op: string, body: { worker_id?: string; worker_session?: string; change: "block" | "unblock" | "skip" | "reopen"; reason?: string }) { return this.req<Job>("POST", `/jobs/${job}/operations/${op}/change`, body); }
+  splitJob(job: string, body: { worker_id?: string; worker_session?: string; operation: string; qty: number; reason?: string; back_to?: string; rework_step?: string }) { return this.req<{ job: Job; portion: Job }>("POST", `/jobs/${job}/split`, body); }
+  closeJobShort(job: string, body: { worker_id?: string; worker_session?: string; reason: string }) { return this.req<Job>("POST", `/jobs/${job}/close-short`, body); }
+  floorQueue(f: { work_centre?: string; waiting?: boolean; worker_id?: string; mine?: boolean; worker_session?: string } = {}) {
+    return this.req<FloorQueue>("GET", `/floor/queue?${new URLSearchParams({ ...(f.work_centre ? { work_centre: f.work_centre } : {}), ...(f.waiting ? { waiting: "1" } : {}), ...(f.worker_id ? { worker_id: f.worker_id } : {}), ...(f.mine ? { mine: "1" } : {}) })}`, undefined, f.worker_session ? { "X-Worker-Session": f.worker_session } : undefined);
   }
   floorRules() { return this.req<FloorPolicy & { workers: boolean }>("GET", "/floor/rules"); }
   saveFloorRules(body: Partial<FloorPolicy>) { return this.req<FloorPolicy>("PATCH", "/floor/rules", body); }
@@ -485,9 +497,9 @@ export class BuildsApi {
   }
 
   /** On or off the clock, for the worker signed in at this screen. */
-  async clock(way: "in" | "out", worker_id: string): Promise<{ summary?: string }> {
+  async clock(way: "in" | "out", worker_id: string, worker_session?: string): Promise<{ summary?: string }> {
     const url = `/api/v1/orgs/${this.slug}/modules/workforce/clock-${way}`;
-    const res = await workspaceFetch(url, { method: "POST", headers: this.headers(true), body: JSON.stringify({ worker_id, source: "station" }) });
+    const res = await workspaceFetch(url, { method: "POST", headers: this.headers(true), body: JSON.stringify({ worker_id, worker_session, source: "station" }) });
     const out = await this.parse<{ summary?: string }>(res);
     noteWorkspaceWrite(url, res);
     return out;

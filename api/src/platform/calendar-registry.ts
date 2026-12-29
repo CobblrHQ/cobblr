@@ -54,3 +54,7 @@ export async function collect(
   events.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return events;
 }
+
+export function publicationFields(): Record<string, string[]> {
+  return Object.fromEntries([...sources.values()].flatMap(({ owner }) => owner.publication ? [[owner.publication.kind, owner.publication.fields]] : []));
+}

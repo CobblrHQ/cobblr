@@ -5,6 +5,7 @@
 // not busy, and a start counts only once the printer shows the job; the
 // transport is a seam so tests use a fake, never a broker.
 import type { CommandResult } from "../../../drivers/types.js";
+import { FilamentSourcesSchema, type FilamentSource } from "@cobblr/platform-contract/filament-sources";
 import { cloudStartGate } from "./bambu-lock.js";
 import { pickPurge, type Filament, type PurgeDecision, type PurgeSource } from "./bambu-purge.js";
 import { LOCK_REFUSAL, RUNNING_STATES, nextSequence, sameFile } from "./bambu-report.js";
@@ -47,7 +48,7 @@ export function cardFileError(file: string): string | null {
   return null;
 }
 
-export function projectFileMessage(sequence: string, file: string, plate = 1): Record<string, unknown> {
+export function projectFileMessage(sequence: string, file: string, plate = 1, sources: FilamentSource[] = [{ filament: 0, source: "external" }]): Record<string, unknown> {
   // Cobblr cannot read the card from the cloud, so it has no md5 to give. The
   // key is sent empty, which skips the check where the key alone is wanted.
   const name = file.replace(/\.3mf$/i, "");
@@ -68,15 +69,16 @@ export function projectFileMessage(sequence: string, file: string, plate = 1): R
       flow_cali: false,
       vibration_cali: true,
       layer_inspect: false,
-      use_ams: false,
-      ams_mapping: [0],
-      ams_mapping2: [{ ams_id: 255, slot_id: 0 }],
+      use_ams: sources.some(source => source.source === "ams"),
+      ams_mapping: sources.map(source => source.source === "ams" ? source.unit * 4 + source.tray : 0),
+      ams_mapping2: sources.map(source => source.source === "ams" ? { ams_id: source.unit, slot_id: source.tray } : { ams_id: 255, slot_id: 0 }),
       timelapse: false,
     },
   };
 }
 
 export interface StartFromCardInput {
+  filament_sources?: FilamentSource[];
   connId: string;
   serial: string;
   model: string;
@@ -97,6 +99,11 @@ const refused = (detail: string): CardStartResult => ({ ok: false, noAnswer: fal
 /** Refuses with a plain sentence (ok:false) before anything is published, and
  *  after it waits for the printer to show the job. */
 export async function startFromCard(t: BambuTransport, i: StartFromCardInput, sequence = nextSequence()): Promise<CardStartResult> {
+  const chosen = FilamentSourcesSchema.safeParse(i.filament_sources ?? []);
+  if (!chosen.success) return refused("Choose each file filament source once, with an AMS tray from 0 to 3.");
+  const sources = chosen.data.length ? [...chosen.data].sort((a, b) => a.filament - b.filament) : [{ filament: 0, source: "external" } as const];
+  if (sources.some((source, index) => source.filament !== index)) return refused("Choose a source for every file filament in file order.");
+  if (sources.some(source => source.source === "external") && sources.some(source => source.source === "ams")) return refused("A cloud card start cannot safely mix the external holder and AMS trays. Send the stored file through a bridge that declares ams-slots.");
   const fileError = cardFileError(i.file);
   if (fileError) return refused(fileError);
   const live = t.live(i.connId, i.serial);
@@ -115,7 +122,7 @@ export async function startFromCard(t: BambuTransport, i: StartFromCardInput, se
   const now = () => t.live(i.connId, i.serial);
   const lockedBefore = live.locked === true;
   const answer = t.expect(i.connId, i.serial, "project_file", sequence);
-  if (!t.publish(i.connId, i.serial, projectFileMessage(sequence, i.file, i.plate ?? 1))) return refused("No live cloud stream for this printer. Nothing was sent.");
+  if (!t.publish(i.connId, i.serial, projectFileMessage(sequence, i.file, i.plate ?? 1, sources))) return refused("No live cloud stream for this printer. Nothing was sent.");
 
   const running = () => {
     const f = now();
@@ -130,7 +137,7 @@ export async function startFromCard(t: BambuTransport, i: StartFromCardInput, se
     fresh = await waitFor(waits.report, () => (now()?.reports ?? 0) > reports);
   }
   const unknown = (detail: string): CardStartResult => ({ ok: false, noAnswer: true, detail });
-  if (running()) return { ok: true, ref: sequence, detail: `${i.file} is starting on the printer.`, ...(purge ? { purge } : {}) };
+  if (running()) return { ok: true, ref: sequence, detail: `${i.file} is starting on the printer.${chosen.data.length ? "" : " It will use the external holder."}`, ...(purge ? { purge } : {}) };
   const reply = answer();
   if (now()?.locked === true && !reply) return refused(LOCK_REFUSAL);
   if (reply && reply.result.toLowerCase() !== "success") return refused(`The printer refused the start: ${reply.reason || reply.result}.`);

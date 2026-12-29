@@ -3,6 +3,7 @@ type: feature
 scope: secrets
 date: 2026-12-23
 docs_target: docs/user-guide/fields.md#4.5 Custom fields
+docs_published: 2026-12-29
 ---
 
 The workspace owner can hand a stored code or key to something outside Cobblr under Configuration, Secret hand-off: an assistant asks, you approve, and it leaves only encrypted to a key you added

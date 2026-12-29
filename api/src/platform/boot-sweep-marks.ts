@@ -20,8 +20,16 @@
 // has a mark at all, its next full run comes after listen. The same night a
 // change to a shim's own text (the gate call, #8917) re-armed a 4,756-workspace
 // sweep inline, a killed roll never wrote its mark, and every retry swept
-// again from the start. Only a pass that has never swept here runs before
-// listen, which is a fresh database: nothing there to walk.
+// again from the start.
+//
+// A pass that has never swept here is a fresh database, or a heal that shipped
+// today on an install that has been running for a year. The second one walked
+// inline: on 2026-12-29 a new heal held staging's new api past the same limit
+// (3,652 workspaces), and every retry began again at the first. So a first
+// sweep runs before listen only where there are few enough workspaces to walk
+// (FIRST_SWEEP_INLINE_MAX); above that it waits for listen like the others. A
+// pass whose undone work a visitor would notice hands over `first`: the few
+// workspaces that cannot wait, done before listen.
 import { createHash } from "node:crypto";
 import { meta } from "../db/meta.js";
 
@@ -34,18 +42,28 @@ export function sweepVersion(...parts: Array<string | ((...args: never[]) => unk
   return h.digest("hex").slice(0, 16);
 }
 
+/** The most workspaces a pass's first sweep walks before the api listens: about 20 s at staging's ten a second. */
+export const FIRST_SWEEP_INLINE_MAX = 200;
+
 const afterListen = new Map<string, () => Promise<unknown>>();
 let rerunning: string | null = null;
 
-/** True when the boot may skip this sweep: it has a mark. A mark at another
- *  version (the pass changed, or a workspace failed) or a week old queues
- *  `rerun` for runSweepsAfterListen. Only a pass never swept here, or a mark
- *  it cannot read, sweeps before listen. Never throws. */
+async function moreWorkspacesThan(max: number): Promise<boolean> {
+  return (await meta.selectFrom("orgs").select("id").limit(max + 1).execute()).length > max;
+}
+
+/** True when the boot may skip this sweep. A mark at another version (the pass
+ *  changed, or a workspace failed) or a week old queues `rerun` for
+ *  runSweepsAfterListen; so does a pass never swept on an install with more than
+ *  `inlineMax` workspaces, once `first` has done the ones that cannot wait. Only a
+ *  first sweep of a small install, or a mark it cannot read, sweeps before
+ *  listen. Never throws. */
 export async function sweptClean(
   pass: string,
   version: string,
   rerun: () => Promise<unknown>,
   now: Date = new Date(),
+  opts: { first?: () => Promise<unknown>; inlineMax?: number } = {},
 ): Promise<boolean> {
   if (rerunning === pass) return false;
   try {
@@ -54,7 +72,13 @@ export async function sweptClean(
       .select(["version", "swept_at"])
       .where("pass", "=", pass)
       .executeTakeFirst();
-    if (!row) return false;
+    if (!row) {
+      if (!(await moreWorkspacesThan(opts.inlineMax ?? FIRST_SWEEP_INLINE_MAX))) return false;
+      afterListen.set(pass, rerun);
+      await opts.first?.().catch((err: unknown) => console.warn(`[boot-sweep] ${pass}: the workspaces that go first:`, (err as Error).message));
+      console.log(`[boot-sweep] ${pass}: first sweep of a large install, waits for listen`);
+      return true;
+    }
     if (row.version !== version || now.getTime() - new Date(row.swept_at).getTime() >= WEEK_MS) afterListen.set(pass, rerun);
     return true;
   } catch (err) {
@@ -79,12 +103,12 @@ export async function markSwept(pass: string, version: string, failed: number, n
   }
 }
 
-/** The passes whose clean mark is a week old, waiting for the api to listen. */
+/** The passes waiting for the api to listen. */
 export function sweepsAfterListen(): string[] {
   return [...afterListen.keys()];
 }
 
-/** Run each week-old sweep in full, one at a time, once the api is serving. */
+/** Run each waiting sweep in full, one at a time, once the api is serving. */
 export async function runSweepsAfterListen(): Promise<void> {
   for (const [pass, rerun] of afterListen) {
     afterListen.delete(pass);
@@ -92,7 +116,7 @@ export async function runSweepsAfterListen(): Promise<void> {
     try {
       await rerun();
     } catch (err) {
-      console.warn(`[boot-sweep] the weekly run of ${pass} failed:`, (err as Error).message);
+      console.warn(`[boot-sweep] the run of ${pass} after listen failed:`, (err as Error).message);
     } finally {
       rerunning = null;
     }

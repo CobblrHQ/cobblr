@@ -14,7 +14,7 @@ import { PART_FIELD_LABELS } from "./part-field-labels.js";
 
 export default defineModule({
   name: "inventory",
-  version: "0.25.0",
+  version: "0.25.3",
   displayName: "Inventory",
   description:
     "Parts and supplies: how many you have, where they are kept, and what is running low.",
@@ -128,6 +128,11 @@ export default defineModule({
           { name: "warranty_details", type: "text" },
           { name: "insured", type: "boolean" },
           { name: "archived", type: "boolean" },
+          // Whose it is when it is not ours: set by what brought it here (a
+          // customer receipt), never typed on the record.
+          { name: "owner_name", type: "text", readOnly: true },
+          { name: "owner_kind", type: "text", readOnly: true },
+          { name: "owner_id", type: "text", readOnly: true },
         ],
         // Cross-module readable: name + description for labels & rendering,
         // qty/min_qty for low-stock / dep-satisfied checks, unit for quantity
@@ -186,6 +191,11 @@ export default defineModule({
           // rollup silently reads zero.
           "approximate_qty",
           "estimated_at",
+          // Whose it is: anything adding up what the stock is worth, or
+          // offering it for sale, has to be able to leave it out.
+          "owner_name",
+          "owner_kind",
+          "owner_id",
           // `cost` IS exposable but capability-gated below — it flows
           // to member-facing reads only for viewers who hold
           // inventory:view-costs. supplier_url / manufacturer / notes
@@ -1070,7 +1080,7 @@ export default defineModule({
         undoable: true,
         label: "Add an item",
         description:
-          "Create an inventory item in an instance (name + custom fields (metadata) + an optional location / brand / qty. The canonical CREATE a custom (Tier B) app block performs (there was no invokable create before) only set-status / adjust-stock). Generic: the caller composes the name + fields and decides what to make. User-invokable so a granted worker can run it. Args: { instance, name, fields?, location_id?, manufacturer?, qty?, unit? }.",
+          "Create an inventory item in an instance (name + custom fields (metadata) + an optional location / brand / qty. The canonical CREATE a custom (Tier B) app block performs (there was no invokable create before) only set-status / adjust-stock). Generic: the caller composes the name + fields and decides what to make. User-invokable so a granted worker can run it. Args: { instance, name, fields?, location_id?, manufacturer?, qty?, unit?, owner? }. owner: { kind?, id?, name, ref? } when it belongs to a customer: it is counted and placed like any stock, holds no cost, adds nothing to what the stock is worth and cannot be sold; the same ref again answers the record it already made.",
         // Creating a NEW item is not an operation on an existing one, so this
         // is workspace-scoped. PartDetailPage used to hand-exclude it (and
         // create-items) from its action bar for exactly this reason; that
@@ -1082,6 +1092,7 @@ export default defineModule({
         argsSchema: {
           instance: { label: "Instance (table) name", type: "text" },
           name: { label: "Item name", type: "text", required: true },
+          owner: { label: "Whose it is, when it is not ours: { kind?, id?, name, ref? }", type: "json" },
         },
       },
       {
@@ -1406,6 +1417,10 @@ export default defineModule({
   // with a consume history, so idle workspaces pay nothing.
   lifecycle: {
     onBoot: async () => {
+      const { registerStockFigure } = await import("./books-figure.js");
+      registerStockFigure();
+      const { registerInventoryCutover } = await import("./cutover.js");
+      registerInventoryCutover();
       // Links saved before link fields took only web addresses, counted on /healthz (#9709).
       const { registerInventoryNonWebLinksCount } = await import("./count-non-web-links.js");
       registerInventoryNonWebLinksCount();

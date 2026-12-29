@@ -1,3 +1,7 @@
+import { sendDeviceNotice } from "../../../device-notice.js";
+import { noticeTiming } from "../../../notice-timing.js";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
+import type { ActivityLogParams } from "@cobblr/platform-contract";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 // Running a cell's job: Cobblr starts it once at the cell's station, the
 // bridge runs every step, and Cobblr records what the bridge reports. A
@@ -160,24 +164,25 @@ export async function endCellJobByPerson(db: Kysely<DigifabDB>, orgId: string, j
   return saved;
 }
 
-interface Notice { job: Job; reason: string; on: "timeout" | "fault" }
+interface Notice { job: Job; at: Date; reason: string; on: "timeout" | "fault" }
 interface Cycle { job: Job; cycle: number; parts: number }
 
 /** Record the events a cell reported after its cursor. Each id is recorded
  *  once; a replay changes nothing and nothing here commands a machine.
  *  Returns the pauses and cycles that were new, for telling people and
  *  counting stock once. */
-export async function ingestCellEvents(db: Kysely<DigifabDB>, cellId: string, page: CellEventPage): Promise<{ fresh: number; paused: Notice[]; cycles: Cycle[] }> {
+export async function ingestCellEvents(db: Kysely<DigifabDB>, cellId: string, page: CellEventPage, orgId?: string): Promise<{ fresh: number; paused: Notice[]; cycles: Cycle[] }> {
   let fresh = 0;
   const paused: Notice[] = [], cycles: Cycle[] = [];
   for (const ev of [...page.events].sort((a, b) => a.seq - b.seq)) {
-    await db.transaction().execute(async (trx) => {
+    const apply = async (trx: Kysely<DigifabDB>, log?: (line: ActivityLogParams) => Promise<void>) => {
       const job = await trx.selectFrom("digifab_cell_jobs").selectAll().where("id", "=", ev.job_id).where("cell_id", "=", cellId).forUpdate().executeTakeFirst();
       const inserted = await trx.insertInto("digifab_cell_events").values({ cell_id: cellId, event_id: ev.id, seq: ev.seq, type: ev.type, payload: JSON.stringify(ev), job_id: job?.id ?? null }).onConflict((oc) => oc.columns(["cell_id", "event_id"]).doNothing()).returning("event_id").executeTakeFirst();
       if (!inserted) return;
       fresh++;
       if (!job || job.status === "ended") return;
       const at = new Date(ev.at);
+      if (log && orgId) await log({ orgId, userId: null, action: "cell_observation_applied", ref: machineRef(cellId), diff: { event: ev.type, job: job.id }, because: { rule: "An unseen bridge event names the open cell job. Its progress advances once; finished jobs and repeated event ids are left alone.", subject: `cell-event:${ev.id}` } });
       if (ev.type === "job-started" && (job.status === "starting" || job.status === "uncertain")) await trx.updateTable("digifab_cell_jobs").set({ status: "running" }).where("id", "=", job.id).execute();
       if (ev.type === "step-started") await trx.insertInto("digifab_cell_steps").values({ job_id: job.id, cycle: ev.cycle, step: ev.step, kind: ev.kind, role: ev.role, outcome: null, detail: null, duration_ms: null, started_at: at, ended_at: null }).onConflict((oc) => oc.columns(["job_id", "cycle", "step"]).doNothing()).execute();
       if (ev.type === "step-ended") await trx.updateTable("digifab_cell_steps").set({ outcome: ev.outcome, detail: ev.detail, duration_ms: ev.duration_ms, ended_at: at }).where("job_id", "=", job.id).where("cycle", "=", ev.cycle).where("step", "=", ev.step).execute();
@@ -189,11 +194,13 @@ export async function ingestCellEvents(db: Kysely<DigifabDB>, cellId: string, pa
       }
       if (ev.type === "job-paused") {
         await trx.updateTable("digifab_cell_jobs").set({ status: "paused", paused_on: ev.on, paused_reason: ev.reason }).where("id", "=", job.id).execute();
-        paused.push({ job, reason: ev.reason, on: ev.on });
+        paused.push({ job, at, reason: ev.reason, on: ev.on });
       }
       if (ev.type === "job-resumed") await trx.updateTable("digifab_cell_jobs").set({ status: "running", paused_on: null, paused_reason: null }).where("id", "=", job.id).execute();
       if (ev.type === "job-ended") await trx.updateTable("digifab_cell_jobs").set({ status: "ended", outcome: ev.outcome, ended_at: at, detail: ev.detail ?? "", paused_on: null, paused_reason: null }).where("id", "=", job.id).execute();
-    });
+    };
+    if (orgId) await platform().activity.transaction(orgId, db, apply);
+    else await db.transaction().execute((trx) => apply(trx));
   }
   await db.updateTable("digifab_cells").set({ event_cursor: page.cursor }).where("machine_id", "=", cellId).execute();
   return { fresh, paused, cycles };
@@ -206,12 +213,15 @@ async function tellPaused(orgId: string, cell: Cell, notices: Notice[]) {
   const to = new Set<string>(cell.operators);
   for (const n of notices) if (n.job.started_by) to.add(n.job.started_by);
   if (!to.size) for (const id of await platform().notifications.orgMemberIds(orgId).catch(() => [] as string[])) to.add(id);
-  const lines = notices.map((n) => `${n.reason}${n.on === "timeout" ? " It can be resumed at the cell." : " Clear it at the machines, then stop the job."}`);
-  const message = `${title} paused: ${lines.join(" ")}`.slice(0, 500);
-  await Promise.all([...to].map((userId) =>
-    // dispatch-per-row-ok: one message per person told, holding every pause this pass found for this cell
-    platform().notifications.dispatch({ orgId, userId, eventType: "digifab.cell.paused", message, link_url: `/station/cell/${cell.machine_id}`, module: "digifab", entityType: "machines:machine", entityId: cell.machine_id, card: { heading: `${title} paused`, body: lines.join("\n") } }).catch(() => {}),
-  ));
+  const zone = (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC";
+  for (const n of notices) {
+    const line = n.reason + (n.on === "timeout" ? " It can be resumed at the cell." : " Clear it at the machines, then stop the job.") + " Recorded at " + n.at.toLocaleString("en-GB", { timeZone: zone }) + ".";
+    const now = new Date();
+    await Promise.all([...to].map((userId) =>
+      // dispatch-per-row-ok: safety pauses are each delivered immediately to every operator
+      sendDeviceNotice({ timing: noticeTiming(now.getTime() - n.at.getTime() < 120_000, n.at, now), urgency: "safety", orgId, userId, eventType: "digifab.cell.paused", message: title + " paused: " + line, link_url: "/station/cell/" + cell.machine_id, module: "digifab", entityType: "machines:machine", entityId: cell.machine_id, card: { heading: title + " paused", body: line } }).catch(() => {}),
+    ));
+  }
 }
 
 /** A cell's parts go to its output part, once per job and cycle. Each job
@@ -221,7 +231,7 @@ async function countParts(db: Kysely<DigifabDB>, orgId: string, cell: Cell) {
   const jobs = await db.selectFrom("digifab_cell_jobs").selectAll().where("cell_id", "=", cell.machine_id).whereRef("cycles", ">", "stock_cycles").orderBy("started_at").limit(5).execute();
   for (const job of jobs) {
     const perCycle = Number((job.definition as { parts_per_cycle?: unknown }).parts_per_cycle ?? 0);
-    if (!cell.output_part_id || perCycle <= 0) { await db.updateTable("digifab_cell_jobs").set({ stock_cycles: job.cycles }).where("id", "=", job.id).execute(); continue; }
+    if (!cell.output_part_id || perCycle <= 0) { await explainRepair(orgId, "machines:machine", cell.machine_id, "This cell has no configured positive output per cycle, so completed cycles do not add stock.", { cycles: job.stock_cycles }, { cycles: job.cycles, stock_added: false }); await db.updateTable("digifab_cell_jobs").set({ stock_cycles: job.cycles }).where("id", "=", job.id).execute(); continue; }
     for (let n = job.stock_cycles + 1; n <= job.cycles; n++) {
       const added = await stockWrite({ orgId, userId: job.started_by, entity: { kind: "inventory:part", id: cell.output_part_id }, args: { partId: cell.output_part_id, delta: perCycle, reason: `Cell job ${job.label || job.id.slice(0, 8)}, cycle ${n}` }, key: { once: true, sourceKind: "digifab:cell-job", sourceId: `${job.id}:${n}` }, event: { name: "digifab.cell.cycle", payload: { jobId: job.id, cycle: n } } });
       if (!actionActed(added)) throw new Error(`The cell's parts for cycle ${n} were not added to stock; the next pass tries again.`);
@@ -235,8 +245,9 @@ async function countParts(db: Kysely<DigifabDB>, orgId: string, cell: Cell) {
 export async function watchCell(db: Kysely<DigifabDB>, orgId: string, machineId: string) {
   const cell = await connected(db, machineId);
   const driver = await cellDriver(db, orgId, cell.connection_id);
-  const got = await ingestCellEvents(db, machineId, await driver.events(Number(cell.event_cursor)));
+  const got = await ingestCellEvents(db, machineId, await driver.events(Number(cell.event_cursor)), orgId);
   await tellPaused(orgId, cell, got.paused);
+  // event-loss-ok: Stock is reconciled from cycles versus stock_cycles with a per-cycle replay key; this cycle activity notice is optional.
   for (const c of got.cycles) void platform().events.emit("digifab.cell.cycle", { orgId, cellId: cell.machine_id, jobId: c.job.id, cycle: c.cycle, parts: c.parts, outputPartId: cell.output_part_id });
   try { await countParts(db, orgId, cell); }
   catch (err) { platform().health.notePassFailure("digifab.cell-monitor", `${orgId}:${machineId}:stock`, err); }
@@ -248,12 +259,14 @@ export async function watchCell(db: Kysely<DigifabDB>, orgId: string, machineId:
   // The bridge has no record of this job: a start it never received, or a
   // bridge that restarted. Nothing is resent; the job's outcome is said.
   const why = job.status === "uncertain" || job.status === "starting" ? { outcome: "not-started" as const, detail: "The bridge has no record of this start." } : { outcome: "unknown" as const, detail: "The bridge restarted or lost the job. Check the cell." };
-  await db.updateTable("digifab_cell_jobs").set({ status: "ended", outcome: why.outcome, detail: why.detail, ended_at: new Date() }).where("id", "=", job.id).where("status", "<>", "ended").execute();
+  const repairWrite1 = await db.updateTable("digifab_cell_jobs").set({ status: "ended", outcome: why.outcome, detail: why.detail, ended_at: new Date() }).where("id", "=", job.id).where("status", "<>", "ended").execute();
+  await explainRepair(orgId, "machines:machine", machineId, why.detail + " Nothing is resent automatically.", { status: job.status }, { status: "ended", outcome: why.outcome }, repairWrite1);
   return { state };
 }
 
 export function registerCellMonitor(): void {
-  platform().sweeps.register(narrowSweep({ name: "digifab.cell-monitor", module: "digifab", everyMs: 5_000, firstAfterMs: 10_000,
+  // SAYS-WHY: ingestCellEvents logs new applied events in its activity transaction; countParts uses stockWrite, and a missing bridge job is explained after its update.
+  platform().sweeps.register(narrowSweep({ name: "digifab.cell-monitor", why: "The cell’s unseen bridge events advance its open job once and completed cycles add only their configured output.", module: "digifab", everyMs: 5_000, firstAfterMs: 10_000,
     visit: async ({ orgId, db }) => {
       // A workspace with robot arms off has its cells hidden, not watched.
       if (!(await platform().parts.isOn(orgId, "digifab", "arms"))) return;

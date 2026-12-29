@@ -64,7 +64,21 @@ export interface HoldsTable extends Stamps {
   release_note: string | null;
 }
 
+export interface StockCost { qty: number; unitCost: number; currency: string; on: string }
+
+export interface StockCostOutboxTable {
+  ncr_id: string;
+  costs: Json<StockCost[]>;
+  seq: Generated<string>;
+  told_seq: Generated<string>;
+  completed: ColumnType<string[], never, unknown>;
+  attempts: Generated<number>;
+  last_error: string | null;
+  next_attempt_at: Generated<Date>;
+}
+
 export interface NcrsTable extends Stamps {
+  stock_cost: ColumnType<StockCost | null, StockCost | null | undefined, unknown>;
   id: Generated<string>;
   number: Generated<number>;
   title: string;
@@ -76,6 +90,8 @@ export interface NcrsTable extends Stamps {
   step: string | null;
   lot: string | null;
   qty: string | null;
+  covered_qty: ColumnType<string | null, string | null | undefined, string | null>;
+  split_from: ColumnType<string | null, string | null | undefined, string | null>;
   status: Generated<"open" | "dispositioned" | "closed">;
   disposition: Disposition | null;
   disposition_note: string | null;
@@ -142,6 +158,7 @@ export interface QualityDB {
   quality_inspections: InspectionsTable;
   quality_holds: HoldsTable;
   quality_ncrs: NcrsTable;
+  quality_stock_cost_outbox: StockCostOutboxTable;
 }
 
 export type Plan = Selectable<PlansTable>;

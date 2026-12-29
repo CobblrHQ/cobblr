@@ -107,6 +107,7 @@ function guardedSse(res: Response, mayHear: () => Promise<boolean>, subscribe: A
       if (!closed && !(await mayHear())) close();
     });
   };
+  // SAYS-WHY: Only subscribes to access changes to close a browser stream; no record, stock, machine or notification decision.
   const offs = subscribe.map((on) => on(askAgain));
   const offEnded = () => {
     for (const off of offs) off();

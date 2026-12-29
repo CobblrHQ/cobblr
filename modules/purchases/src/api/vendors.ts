@@ -124,6 +124,7 @@ vendorsRouter.post(
       });
       return inserted;
     });
+    // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
     platform().events.emit("purchases.vendor.created", { orgId: ctx.org.id, vendorId: inserted.id });
     // Its Undo, issued to the person who made it (purchases:take-back-vendor,
     // #9383). Made from an order's own Vendor field (`for_order`), the order

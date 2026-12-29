@@ -88,6 +88,7 @@ ingestRouter.post(
 
     try {
       // Emit for power-user wires, then resolve + apply the link (the common case).
+      // event-loss-ok: Live readings are superseded by the next sample; replaying an old reading could actuate a device on stale input.
       await platform().events.emit(event, payload);
       // As the caller: a reading does no more than the person (or the person
       // whose token the device holds) may do through the action itself.

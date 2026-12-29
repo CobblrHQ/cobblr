@@ -61,6 +61,12 @@ services:
     env_file: .env # the whole config surface (secrets, email, privacy, …)
     environment:
       NODE_ENV: production
+      # Only the proxy needs these; .env holds them for it, and the api never sees them.
+      CLOUDFLARE_API_TOKEN: ""
+      DUCKDNS_TOKEN: ""
+      TS_AUTHKEY: ""
+      # The address links in email point at: the site address unless .env says otherwise.
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-https://${COBBLR_SITE_ADDRESS}}
       # Derived from POSTGRES_* so the password lives in exactly ONE line of
       # .env. Using an external Postgres? Set DATABASE_URL /
       # SUPERUSER_DATABASE_URL in .env and they win over the derived values.

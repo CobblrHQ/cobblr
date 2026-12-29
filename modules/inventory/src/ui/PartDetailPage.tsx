@@ -1,4 +1,5 @@
 import { loanActionRefusal } from "@cobblr/platform-contract/loan";
+import { OwnerChip } from "./OwnerChip.js";
 import { PastePanel } from "./PastePanel";
 import { readRecordDisposition } from "@cobblr/platform-contract/disposition";
 import { useStockWrites } from "./stock-writes";
@@ -599,6 +600,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
                 className="font-display text-xl sm:text-2xl font-bold text-content dark:text-mortar-100"
               />
               <div className="flex flex-wrap items-center gap-2 mt-1">
+                <OwnerChip owner={p.owner_name} />
                 {p.asset_id != null && (
                   <span className="text-[11px] uppercase tracking-widest text-muted dark:text-slate-400 bg-mortar-100 dark:bg-slate-800 rounded px-2 py-0.5">
                     #{String(p.asset_id).padStart(3, "0")}
@@ -719,7 +721,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
                 </label>
               ),
             } : null,
-            !hide("cost") ? moneyFieldItem("cost", { label: fp.label("cost", "Cost"), value: p.cost, storage: "amount", currency: fieldCurrency(p.metadata, "cost", mainCurrency), onCurrencyChange: (currency) => update.mutate({ metadata: { money_currency_cost: currency } }), placeholder: "—", onCommit: (v) => update.mutate({ cost: v, metadata: { money_currency_cost: fieldCurrency(p.metadata, "cost", mainCurrency) } }) }) : null,
+            !hide("cost") && !p.owner_name ? moneyFieldItem("cost", { label: fp.label("cost", "Cost"), value: p.cost, storage: "amount", currency: fieldCurrency(p.metadata, "cost", mainCurrency), onCurrencyChange: (currency) => update.mutate({ metadata: { money_currency_cost: currency } }), placeholder: "—", onCommit: (v) => update.mutate({ cost: v, metadata: { money_currency_cost: fieldCurrency(p.metadata, "cost", mainCurrency) } }) }) : null,
             !hide("category")
               ? {
                   need: fieldNeed("category", { control: "choice", label: fp.label("category", "Category"), choices: (cats.data?.items ?? []).map((c) => c.name) }),
@@ -922,7 +924,7 @@ function PartDetailBody({ id, onClose, onDeleted }: { id: string; onClose: () =>
 
       {/* Where it is kept: this record's place, any other places the same
           thing is kept (one card, a row per place), and "somewhere else too". */}
-      {!hide("location") && !hide("qty") && <HoldingsPanel partId={p.id} unit={units.suffix(p.unit) || undefined} gone={gone} />}
+      {!hide("location") && !hide("qty") && <HoldingsPanel partId={p.id} unit={units.suffix(p.unit) || undefined} gone={gone} uncounted={isAssorted(p)} />}
 
       <div id="units">
         <FaceSection face="serialized" kind={entityKind} holds={(p.units_count ?? 0) > 0}>

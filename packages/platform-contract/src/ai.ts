@@ -561,7 +561,7 @@ export interface AiEntitlementGuard {
  *  Ollama lives on the LAN); "strict" blocks all private/loopback/
  *  metadata (a cloud tenant's "home" endpoint is reached over the
  *  public internet). Open core defaults to "lan"; the hosted overlay
- *  sets "strict" at boot. See docs/operations/security-audit.md §10. */
+ *  sets "strict" at boot. See docs/history/2026-05-25-security-audit.md §10. */
 export type AiEndpointPolicy = "lan" | "strict";
 
 /** One AI in the order a call would ask them (platform().ai.chainFor). */

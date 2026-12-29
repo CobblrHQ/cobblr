@@ -19,6 +19,10 @@ camera**, which is the one part that needs a little care.
 
 Everything below (HTTPS modes, privacy knobs, backups) applies to both paths.
 
+On **Windows Server**, see
+[`docs/operations/WINDOWS_SERVER.md`](./docs/operations/WINDOWS_SERVER.md): a
+Linux VM on Hyper-V running the paths above, or a native install.
+
 ## Why HTTPS is not optional (the camera)
 
 Browsers only allow a web app to use the **camera or microphone** in a *secure
@@ -341,6 +345,7 @@ push service cannot read it.
 
 | Variable | What it is |
 |---|---|
+| `EGRESS_ALLOW_LOCAL` | Services on this server itself (host or host:port, comma separated, e.g. `127.0.0.1:8123`) that a webhook or connector address typed by an admin may reach. Empty by default: loopback is refused like the cloud metadata address. |
 | `VAPID_SUBJECT` | Who the push services may contact about your server's pushes: `mailto:you@example.com` or an https address. Defaults to `PUBLIC_BASE_URL` when that is https. |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY_FILE` | Optional: your own key pair instead of the one the server makes. The private key goes in a file (never the variable itself). Set both or neither. Changing the pair later means every device turns notifications on again. |
 
@@ -387,6 +392,29 @@ Uploaded files have no limit unless you set one. `COBBLR_FILES_QUOTA_MB=10240` i
 `.env` caps each workspace at 10 GB: an upload, or a zip, that would go past it is
 refused with how full the workspace is, and the Files page shows "used of 10 GB".
 Deleting files gives the room back.
+
+## FIPS mode (optional)
+
+Only for a shop that has to use FIPS-validated cryptography. The published image has **no** FIPS provider: you
+build your own image on top of it with the OpenSSL 3 FIPS provider, its `fipsmodule.cnf`, and `OPENSSL_CONF` and
+`OPENSSL_MODULES` pointing at them (Node's own FIPS mode documentation has the format). The project has not built or
+validated such an image.
+
+Back up the database and keep `.env` with it, then:
+
+1. Set `COBBLR_FIPS_PREPARE=true` and restart. A password moves to the approved format at its owner's next sign-in.
+2. Re-seal what is stored, until `--status` lists nothing in an older format:
+
+   ```sh
+   docker compose exec api node dist/tools/rotate-tenant-creds-key.js
+   docker compose exec api node dist/tools/rotate-tenant-creds-key.js --status
+   ```
+
+3. Have everybody sign in once. Station PINs have to be set again.
+4. Set `COBBLR_FIPS_MODE=true` and restart. The log says `[fips] FIPS mode is on`; if something is missing the
+   server refuses to start and says what.
+
+Somebody who did not sign in during step 3 needs a password reset. `COBBLR_FIPS_MODE=false` turns it off again.
 
 ## Privacy - what leaves the box
 

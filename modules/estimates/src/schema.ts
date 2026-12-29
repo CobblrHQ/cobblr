@@ -1,3 +1,4 @@
+import { optionalField } from "@cobblr/platform-contract/optional-fields";
 // What an estimate is made of: the shapes the form, the routes, the actions
 // and the pricing all read. Lines carry their own ids so a job's step, its
 // actual times and the next estimate can name the same line.
@@ -100,6 +101,7 @@ export const EstimateCreate = z.object({ part_name: readableNameField(200), ...z
 export type EstimateInput = z.infer<typeof EstimateCreate>;
 
 export const WorkCentreCreate = z.object({
+  rate_effective_on: optionalField(day),
   name: readableNameField(200),
   description: words(2000),
   basis: z.enum(["piece", "load"]).optional(),

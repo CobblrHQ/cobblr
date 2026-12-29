@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-21
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-29
 ---
 
 Keep your 3D models in a Models table: one dropped zip is one model, named from its 3MF, and a MakerWorld print on a Bambu can be kept as a model.

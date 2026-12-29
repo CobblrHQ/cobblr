@@ -13,10 +13,30 @@
 // host in the api to this file, or to a line that says why it is safe.
 import type { Request } from "express";
 import { publicBaseUrl } from "./public-url.js";
+import { authEmailIntended } from "./auth-email-config.js";
 import { currentActor } from "../lib/request-context.js";
 
 export function linkOrigin(req: Request): string {
   return publicBaseUrl() || `${req.protocol}://${req.get("host") ?? ""}`;
+}
+
+/** The server was set up to send email but never told its own address, so a
+ *  link that carries a token cannot be built from anything the caller sent. */
+export class PublicAddressMissingError extends Error {
+  constructor() {
+    super("Set PUBLIC_BASE_URL to the address people open: this server sends email, and a link with a sign-in, reset or invite token in it is built only from that.");
+    this.name = "PublicAddressMissingError";
+  }
+}
+
+/** The address of a link that carries a token. With email configured it is the
+ *  configured public address or nothing; without email the link is only shown
+ *  on screen, so the request's own host remains the fallback. */
+export function tokenLinkOrigin(req: Request): string {
+  const configured = publicBaseUrl();
+  if (configured) return configured;
+  if (authEmailIntended()) throw new PublicAddressMissingError();
+  return linkOrigin(req);
 }
 
 /** A link to a page of the app for the BODY of a message, or null when this

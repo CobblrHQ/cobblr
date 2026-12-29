@@ -6,7 +6,7 @@
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
 import { z } from "zod";
-import { MachineCreate, MachineUpdate } from "./machine-fields.js";
+import { MachineCreate, MachineUpdate, problemWriteRefusal } from "./machine-fields.js";
 import { GONE_STATES } from "./resolvers.js";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
@@ -18,6 +18,7 @@ import { readFleet, typedStamp } from "./versions-store.js";
 import { setVersionTarget } from "./set-version-target-action.js";
 import { isRefusal, liftUnits, unitIdsIn, mergeInto, nameUnit, releaseForDelete, splitOne, splitUnit, unitsSummary, type Refusal, type UnitsCtx } from "./units.js";
 import { byName } from "@cobblr/platform-contract/name-order";
+import { problemsRouter, withProblems } from "./problems.js";
 
 function unitsCtx(req: Parameters<typeof tenantDb>[0]): UnitsCtx {
   return { db: tenantDb(req), orgId: tenantContext(req).org.id, userId: sessionUser(req).id, instance: instanceOf(req) };
@@ -39,6 +40,9 @@ machinesRouter.use((req, res, next) => {
   }
   next();
 });
+
+// A machine's problem: its own paths, ahead of /:id so "problems" is never read as a machine.
+machinesRouter.use("/", problemsRouter);
 
 const MACHINE_NATIVE_KEYS = new Set(Object.keys(MachineCreate.shape));
 
@@ -85,7 +89,7 @@ machinesRouter.get(
       .executeTakeFirst();
     const answer = pagedAnswer(rows, page);
     // A unit is one of its parent's N, never a machine of its own in the list.
-    res.json({ ...answer, items: await liftUnits(db, tenantContext(req).org.id, answer.items), gone_count: Number(left?.n ?? 0) });
+    res.json({ ...answer, items: await withProblems(db, tenantContext(req).org.id, await liftUnits(db, tenantContext(req).org.id, answer.items)), gone_count: Number(left?.n ?? 0) });
   }),
 );
 
@@ -133,7 +137,8 @@ machinesRouter.get(
       return;
     }
     const units = await unitsSummary(unitsCtx(req), id);
-    res.json({ ...row, units: units?.units ?? [], units_not_named: units?.not_named ?? 0, unit_of: units?.unit_of ?? null });
+    const [withProblem] = await withProblems(db, tenantContext(req).org.id, [row]);
+    res.json({ ...row, problem: withProblem?.problem ?? null, last_problem: withProblem?.last_problem ?? null, units: units?.units ?? [], units_not_named: units?.not_named ?? 0, unit_of: units?.unit_of ?? null });
   }),
 );
 
@@ -141,6 +146,8 @@ machinesRouter.get(
 machinesRouter.post(
   "/",
   asyncHandler(async (req, res) => {
+    const problemWrite = problemWriteRefusal(req.body);
+    if (problemWrite) return void res.status(422).json({ error: { code: "problem_has_its_own_door", message: problemWrite } });
     await refuseUnknownFields(req, req.body, MACHINE_NATIVE_KEYS, "machines:machine");
     const routed = routeUnknownToMetadata(req.body, MACHINE_NATIVE_KEYS);
     const parsed = MachineCreate.safeParse(routed);
@@ -181,6 +188,7 @@ machinesRouter.post(
       ref: { module: "machines", entityType: "machine", entityId: inserted.id },
       diff: { name: parsed.data.name, manufacturer: parsed.data.manufacturer },
     });
+    // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
     platform().events.emit("machines.machine.created", {
       orgId: ctx.org.id,
       machineId: inserted.id,
@@ -198,6 +206,8 @@ machinesRouter.patch(
       res.status(400).json({ error: { code: "missing_id", message: "id required" } });
       return;
     }
+    const problemWrite = problemWriteRefusal(req.body);
+    if (problemWrite) return void res.status(422).json({ error: { code: "problem_has_its_own_door", message: problemWrite } });
     await refuseUnknownFields(req, req.body, MACHINE_NATIVE_KEYS, "machines:machine");
     const routed = routeUnknownToMetadata(req.body, MACHINE_NATIVE_KEYS);
     const parsed = MachineUpdate.safeParse(routed);
@@ -254,6 +264,7 @@ machinesRouter.patch(
       before,
     });
     if (parsed.data.state && parsed.data.state !== before.state) {
+      // event-loss-ok: Enrollment, availability and versions are read from the saved machine; this optional record notice does not start work or count usage.
       platform().events.emit("machines.machine.state_changed", {
         orgId: ctx.org.id,
         machineId: id,

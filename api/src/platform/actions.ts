@@ -1,6 +1,7 @@
 // Capability Registry runtime. Mirrors entities.ts but for actions
 // rather than entities.
 
+import { SYSTEM_VIEWER } from "@cobblr/platform-contract/entity-resolvers";
 import { OFF_WHILE_LENT, loanActionRefusal } from "@cobblr/platform-contract/loan";
 import { isActionStep, onTheSameRecord, type ActionUndoStep, type ActionUndoer, type ActionUndoContext } from "@cobblr/platform-contract/action-undo";
 import type {
@@ -17,7 +18,9 @@ import { requiredArgsRefusal, typedArgs } from "@cobblr/platform-contract/action
 import { normaliseActionResult } from "@cobblr/platform-contract/action-result";
 import { ActionRefusal } from "@cobblr/platform-contract/action-refusal";
 import { meta } from "../db/meta.js";
-import { readingOnly } from "../lib/request-context.js";
+import { historyRefKey, watchingHistoryWrites } from "./activity.js";
+import { explain } from "./explain.js";
+import { currentBecause, runForWorkspace, runBecause, runChain, readingOnly, watchingWrites } from "../lib/request-context.js";
 import { actionPart, enabledOwnersWithParts, partOffRefusal, partOwner } from "./module-parts.js";
 import { listEntries } from "../modules/registry.js";
 import { facesForKind } from "./faces.js";
@@ -235,7 +238,19 @@ export async function recordCheckRefusal(actionId: string, orgId: string, entity
   if (!check) return null;
   const fields = entity.fields ?? (await lookup(orgId, entity.kind, entity.id))?.fields;
   if (!fields) return null;
-  return check({ orgId, entity: { kind: entity.kind, id: entity.id, fields: fields as Record<string, unknown> } });
+  const { asWorkspaceItself, unreadableFields } = await import("./record-access.js");
+  const refusal = await asWorkspaceItself(async () => {
+    // SYSTEM-READ: enforcement decides from complete fields before the reader gets a reason.
+    const complete = await lookup(orgId, entity.kind, entity.id, SYSTEM_VIEWER);
+    if (!complete) return "The record could not be checked.";
+    return check({ orgId, entity: { kind: entity.kind, id: entity.id, fields: complete.fields as Record<string, unknown> } });
+  });
+  if (!refusal) return null;
+  const readable = await lookup(orgId, entity.kind, entity.id);
+  const { withoutHiddenFields } = await import("./field-scope-projection.js");
+  const visibleFields = withoutHiddenFields(readable?.fields, await unreadableFields(orgId)) as Record<string, unknown>;
+  const visibleRefusal = readable ? await check({ orgId, entity: { kind: entity.kind, id: entity.id, fields: visibleFields } }) : null;
+  return visibleRefusal || "This action needs its checks cleared. Ask someone allowed to review the record.";
 }
 
 /** Every action with a record check that this record would refuse, by id,
@@ -399,6 +414,9 @@ async function actionScene(orgId: string | undefined, opts: { alsoOn?: readonly 
 async function applicableIn(scene: ActionScene, kind: string, orgId?: string): Promise<EntityActionRecord[]> {
   const { allActions, overrides, on } = scene;
   const opts = { alsoOn: scene.alsoOn };
+  if (kind === "platform:instance") return allActions
+    .filter((action) => action.id === "core-record-access:restrict-record" && (!on || on.has(action.module_name)))
+    .map(rowToActionRecord);
   // An INSTANCE kind ("supplies:item") is synthesized per-org and never lands
   // in entity_kinds, so getKind missed it and every caller got zero actions —
   // no error, just an empty Do… dropdown in the wire composer and an action-less
@@ -569,10 +587,42 @@ export async function actionLabelOf(actionId: string): Promise<string | null> {
   return row?.label?.trim() || null;
 }
 
-export async function invoke(
+async function invokeInWorkspace(
   actionId: string,
   ctx: ActionInvokeContext,
 ): Promise<unknown> {
+  if (!ctx.event || ctx.event.trigger_type === "user-invoked") return invokeInChain(actionId, ctx);
+  return runChain(async () => {
+    const rule = currentBecause()?.rule ?? `The ${(ctx.event.name ?? "scheduled").replace(/[._-]/g, " ")} event requested this action.`;
+    const writes = new Set<string>();
+    const committed = { wrote: false };
+    // The act is over when its line is written: a line that fails never makes it look failed.
+    const said = async (write: () => Promise<void>) => { try { await write(); } catch (err) { console.error(`[actions] saying why ${actionId} ran failed:`, (err as Error).message); } };
+    const stopped = () => said(async () => {
+      if (!ctx.entity?.id) return;
+      const [module, entityType] = (await baseKindOf(ctx.orgId, ctx.entity.kind)).split(":");
+      if (module && entityType) await explain({ orgId: ctx.orgId, ref: { module, entityType, entityId: ctx.entity.id },
+        said: committed.wrote ? "The automatic action stopped before finishing." : "The automatic action made no change.",
+        because: { rule, ledTo: [committed.wrote ? "Some changes may have been written. Read this chain before retrying." : "The action declined or refused this request; no change was made."], leftAlone: !committed.wrote, subject: `action:${actionId}` } });
+    });
+    let result: unknown;
+    try { result = await watchingWrites(committed, () => watchingHistoryWrites(writes, () => runBecause({ rule }, () => invokeInChain(actionId, ctx), ctx.orgId))); }
+    catch (error) { await stopped(); throw error; }
+    const outcome = result as { ok?: boolean; skipped?: boolean; error?: unknown } | null;
+    if (outcome?.ok === false || outcome?.skipped) await stopped();
+    const entity = ctx.entity;
+    if (entity?.id && outcome?.ok !== false && !outcome?.skipped) await said(async () => {
+      const [module, entityType] = (await baseKindOf(ctx.orgId, entity.kind)).split(":");
+      const ref = { module: module ?? null, entityType: entityType ?? entity.kind, entityId: entity.id };
+      if (!writes.has(historyRefKey(ref))) await explain({ orgId: ctx.orgId, ref,
+        said: `Ran "${(await actionLabelOf(actionId)) ?? actionId}".`,
+        because: { rule } });
+    });
+    return result;
+  });
+}
+
+async function invokeInChain(actionId: string, ctx: ActionInvokeContext): Promise<unknown> {
   const row = await meta
     .selectFrom("entity_actions")
     .selectAll()
@@ -829,3 +879,11 @@ export async function getActionScope(
 
 // Suppress unused warning — re-exported for tests
 export { listKinds };
+
+export async function invoke(actionId: string, ctx: ActionInvokeContext): Promise<unknown> {
+  return runForWorkspace(ctx.orgId, async () => {
+    const { unreadableFields } = await import("./record-access.js");
+    await unreadableFields(ctx.orgId);
+    return invokeInWorkspace(actionId, ctx);
+  });
+}

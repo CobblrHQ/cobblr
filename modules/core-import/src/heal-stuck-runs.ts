@@ -20,7 +20,11 @@ export function registerStuckImportRunsHeal(): void {
       .where("status", "=", "running").where("heartbeat_at", "is", null)
       .where("created_at", "<", since).where("created_at", "<", new Date(Date.now() - OLDER_THAN_ANY_IMPORT_MS))
       .execute();
-    for (const run of stuck) await platform().queue.enqueue({ orgId, queue: SHEET_IMPORT_QUEUE, payload: { runId: run.id }, idempotencyKey: `${run.id}:heal` });
+    for (const run of stuck) {
+      await platform().queue.enqueue({ orgId, queue: SHEET_IMPORT_QUEUE, payload: { runId: run.id }, idempotencyKey: `${run.id}:heal` });
+      await platform().activity.explain({ orgId, ref: { module: "core-import", entityType: "run", entityId: run.id }, said: "The interrupted import was queued to continue.",
+        because: { rule: "This older import still said running without a heartbeat; its saved resume point is safe to retry.", subject: "resume-import" } });
+    }
     return stuck.length;
   } });
 }

@@ -340,6 +340,12 @@ export interface PlatformWebApi {
    *  (`contributes.panels`). Optional: a host that doesn't wire it simply
    *  renders no contributed panels. See panels.tsx. */
   listContributedPanels?(slug: string): Promise<ContributedPanelSpec[]>;
+  /** Whether this workspace has any sensitivity label. */
+  recordLabelsUsed?(slug: string): Promise<boolean>;
+  /** The sensitivity labels on one record, for its banner. */
+  recordLabels?(slug: string, kind: string, id: string): Promise<Array<{ id: string; banner: string; color: string }>>;
+  /** A labelled record's page went to the printer. */
+  recordPrinted?(slug: string, kind: string, id: string): Promise<void>;
   /** The presence-declared panels that have something to show on one record
    *  (GET /orgs/:slug/panel-presence, #6337). */
   panelPresence?(slug: string, kind: string, id: string, collection?: string | null): Promise<{ present: string[] }>;

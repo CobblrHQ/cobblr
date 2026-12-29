@@ -1,3 +1,4 @@
+import { registerCostActions } from "./cost-actions.js";
 // The shop-floor actions, one file each.
 import { registerCreateJobAction } from "./create-job-action.js";
 import { registerTakeBackJobAction } from "./take-back-job-action.js";
@@ -18,7 +19,14 @@ import { registerRunningStepsAction } from "./running-steps-action.js";
 import { registerPrintTravelerAction } from "./print-traveler-action.js";
 import { registerReadJobAction } from "./read-job-action.js";
 
+import { registerEstimateMarkupAction } from "./estimate-markup-action.js";
+
+import { registerSetEstimateMarkupAction } from "./set-estimate-markup-action.js";
+
 export function registerJobActions(): void {
+  registerCostActions();
+  registerEstimateMarkupAction();
+  registerSetEstimateMarkupAction();
   registerCreateJobAction();
   registerTakeBackJobAction();
   registerReleaseJobAction();

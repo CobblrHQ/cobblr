@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { Router } from "express";
 import { isGone } from "./action-handlers.js";
 import { z } from "zod";
@@ -10,7 +11,7 @@ import { StockConfig, stockReading, consumeAmount } from "../stock-shapes.js";
 import { sheetSpec, emptySheetState, sheetArea, recordCut } from "../sheet-area.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { takeFreeStock } from "./on-hold.js";
-import { stockMoved } from "./stock-moved.js";
+import { stageStockMoved } from "./stock-moved.js";
 import { stockTrackerAllows } from "../stock-tracker.js";
 import { asyncHandler, badBody, requireCapability } from "./util.js";
 import { byName } from "@cobblr/platform-contract/name-order";
@@ -193,9 +194,11 @@ export function registerShapedStockActions() {
         if (qty !== Number(row.qty) || row.unit !== nextUnit) await recordConsumption(trx, { partId: id, delta: row.unit === nextUnit ? qty - Number(row.qty) : qty, kind: "correction", reason: "Stock recount", unit: nextUnit, byUser: ctx.userId });
       }
       const fresh = await trx.selectFrom("inventory_parts").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
-      return { before: current, view: (await stockViews(trx, [fresh])).get(id)! };
+      const view = (await stockViews(trx, [fresh])).get(id)!;
+      if (view.shape !== "sheet" && view.shape !== "wearing-tool") await stageStockMoved(trx, ctx.orgId, { partId: id, delta: view.remaining - Number(current.remaining), newQty: view.remaining, minQty: view.low_threshold, ledger: false, announceLow: false });
+      return { before: current, view };
     });
-    if (out.view.shape !== "sheet" && out.view.shape !== "wearing-tool") await stockMoved(db, ctx.orgId, { partId: id, delta: out.view.remaining - Number(out.before.remaining), newQty: out.view.remaining, minQty: out.view.low_threshold, ledger: false, announceLow: false });
+    await deliverKeptEvents(ctx.orgId, db, [`inventory:${id}`]);
     return { ok: true, changed: true, before: out.before, data: out.view, warning: await maintenance(ctx, out.view) };
   });
 
@@ -242,9 +245,10 @@ export function registerShapedStockActions() {
       // check-then-insert: the part row is locked before the source lookup, serializing writers for this stock.
       await trx.insertInto("inventory_stock_uses").values({ part_id: id, source: p.source, verdict: p.verdict, amount: String(amount), unit: view.unit, remaining: String(view.remaining), by_user: ctx.userId ?? null }).execute();
       await log({ orgId: ctx.orgId, userId: ctx.userId, action: "stock_used", ref: { module: "inventory", entityType: "part", entityId: id }, diff: { source: p.source, verdict: p.verdict, before: before.remaining, remaining: view.remaining } });
+      if (view.shape !== "sheet" && view.shape !== "wearing-tool") await stageStockMoved(trx, ctx.orgId, { partId: id, delta: view.remaining - before.remaining, newQty: view.remaining, minQty: view.low_threshold, ledger: false });
       return { before, view, duplicate: false };
     });
-    if (!out.duplicate && out.view.shape !== "sheet" && out.view.shape !== "wearing-tool") await stockMoved(db, ctx.orgId, { partId: id, delta: out.view.remaining - out.before.remaining, newQty: out.view.remaining, minQty: out.view.low_threshold, ledger: false });
+    await deliverKeptEvents(ctx.orgId, db, [`inventory:${id}`]);
     return { ok: true, changed: !out.duplicate, before: out.before, data: out.view, duplicate: out.duplicate, warning: await maintenance(ctx, out.view) };
   });
 

@@ -54,6 +54,7 @@ export function registerMaintenanceCalendarSource(): void {
         const due = dayStoredAt(dueAt, zone)!;
         const reminder = dayStoredAt(reminderAt(dueAt, r.remind), zone)!;
         const event: CalendarEvent = {
+        publication: { kind: "core-maintenance:calendar", field: "scheduled_at", locationFields: ["address"] },
         id: `maintenance:${r.id}`,
         title: r.name + (r.nag_stopped_at ? " (reminders off)" : r.nag_snoozed_until && new Date(r.nag_snoozed_until) > new Date() ? " (reminders snoozed)" : ""),
         date: due,
@@ -73,5 +74,5 @@ export function registerMaintenanceCalendarSource(): void {
       if (msg.includes("does not exist")) return [];
       throw err;
     }
-  }, { module: "core-maintenance" });
+  }, { module: "core-maintenance", publication: { kind: "core-maintenance:calendar", fields: ["scheduled_at", "address"] } });
 }

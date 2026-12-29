@@ -19,7 +19,7 @@
 
 import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { scanBetterTable, scanFitItem, storedDestinationOf, type ScanResolverTable } from "@cobblr/platform-contract/scan-triage";
 import { destinationTables } from "./services/destination.js";
 import type { ScanMenuEntry } from "./services/matchmaker.js";
@@ -130,6 +130,7 @@ export async function healIdentityLiftsIn(orgId: string, db: Kysely<HealDB>, sin
         .execute();
       // A row changed since it was read is left for the next round.
       if (!Number(done[0]?.numUpdatedRows ?? 0)) continue;
+      await explainRepair(orgId, "core-scan:item", r.id, "The older identity lift lacked supporting evidence, so the prior candidate order was restored.", null, { candidates_restored: true });
       healed++;
       console.log(`[core-scan] org ${orgId}: ${r.suggested_name ?? r.id} no longer goes to ${v.from}; ${v.to} again`);
     } catch (err) {

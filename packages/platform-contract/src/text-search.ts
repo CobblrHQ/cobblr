@@ -219,11 +219,11 @@ export function textSearchWhere<EB extends LikeBuilder>(eb: EB, q: string | unde
     // ask nine times slower than an unfolded one.
     const per = nearQueryPatterns(needle).map((patterns) =>
       eb.or(patterns.length > 1 && eb.fn.any ? anywhereLike(eb.fn.any(eb.val(patterns))) : patterns.flatMap((p) => anywhereLike(p))));
-    if (!text.length && !(columns.json ?? []).length) return null;
+    if (!text.length && !(columns.json ?? []).length) return eb.val(false);
     return per.length === 1 || !eb.and ? per[0] : eb.and(per);
   }
   const exprs = anywhere(needle);
-  if (exprs.length === 0) return null;
+  if (exprs.length === 0) return eb.val(false);
   const hasValues = !!(columns.json?.length || readings);
   const read = hasValues && eb.and && eb.not ? measureTokens(needle) : null;
   if (!read) {

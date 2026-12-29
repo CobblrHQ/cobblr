@@ -30,5 +30,9 @@ export const PINNED_WRITE_TOOLS = [
   // starts a job on a connected service, and whether it may run is the
   // service gate's to decide (service-consent.ts), never this tool's.
   "invoke_service",
+  // A whole script plan put back in one step, each change through its own undo:
+  // it takes back what a person approved and adds no new reach. Sent only where
+  // scripts are on.
+  "undo_script_plan",
   "update_record",
 ];

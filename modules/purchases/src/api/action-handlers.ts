@@ -1,3 +1,5 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { assertShopOwnedSubject } from "./line-subject.js";
 import { registerIncomingMaterialsAction } from "./incoming-materials-action.js";
 // purchases action handlers. `purchases:draft-po` is the wire target that
 // makes "stock that reorders itself" real: when a part runs low (or a user
@@ -74,6 +76,7 @@ export function registerPurchasesActionHandlers(): void {
       .where("o.status", "in", OPEN_STATUSES)
       .executeTakeFirst();
     if (inFlight) return { ok: true, skipped: "already on an open order" };
+    await assertShopOwnedSubject(ctx.orgId, { kind: "inventory:part", id: partId }, true);
 
     // 2. The USUAL vendor + quantity + cost: the part's most recent purchase
     //    line. History-derived, so it needs zero per-part setup and tracks
@@ -156,6 +159,7 @@ export function registerPurchasesActionHandlers(): void {
       .executeTakeFirstOrThrow();
 
     if (created) {
+      // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
       await platform().events.emit("purchases.order.created", {
         orgId: ctx.orgId,
         orderId: order.id,
@@ -238,13 +242,7 @@ async function markOrderArrived(
     .where("id", "=", orderId)
     .execute();
 
-  await platform().events.emit("purchases.order.status_changed", {
-    orgId: ctx.orgId,
-    orderId,
-    from: before.status,
-    to: "arrived",
-  });
-  await platform().events.emit("purchases.order.arrived", { orgId: ctx.orgId, orderId });
+  await deliverKeptEvents(ctx.orgId, db, [`purchases:${orderId}`]);
 
   // The lines not yet received are received now, the same way the status
   // dropdown receives them (receive.ts).

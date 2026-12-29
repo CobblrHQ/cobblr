@@ -18,7 +18,7 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { SCAN_REVIEW_CONFIDENCE } from "@cobblr/platform-contract/scan-triage";
 
 interface HealDB {
@@ -38,7 +38,7 @@ interface HealDB {
 export const GUESSED_PICTURE_WHY = "searched for a name nobody was sure of";
 
 /** Heal one workspace. Every row it finds it settles, so a second visit finds none. */
-export async function healGuessedReceiptPicturesIn(db: Kysely<HealDB>, since: Date): Promise<number> {
+export async function healGuessedReceiptPicturesIn(db: Kysely<HealDB>, since: Date, orgId?: string): Promise<number> {
   const rows = await db
     .selectFrom("core_scan_inbox_items")
     .select(["id", "catalog_image_file_id", "catalog_image_url", "suggested_metadata"])
@@ -67,6 +67,14 @@ export async function healGuessedReceiptPicturesIn(db: Kysely<HealDB>, since: Da
       .where("status", "=", "pending")
       .where(sql<boolean>`coalesce((suggested_metadata->>'catalog_image_user_set')::boolean, false) = false`)
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "A guessed picture is not receipt evidence, so the unsupported picture suggestion was removed.", r, {
+        catalog_image_file_id: null,
+        catalog_image_url: null,
+        suggested_metadata: sql`(coalesce(suggested_metadata, '{}'::jsonb) - 'catalog_image_from' - 'catalog_colour') || ${JSON.stringify({
+          catalog_image_withheld: { file_id: r.catalog_image_file_id, url: from ?? r.catalog_image_url, why: GUESSED_PICTURE_WHY, at: new Date().toISOString() },
+        })}::jsonb` as never,
+        updated_at: new Date(),
+      });
   }
   if (rows.length > 0) console.log(`[core-scan] heal-guessed-receipt-pictures: withheld ${rows.length} picture(s)`);
   return rows.length;
@@ -79,6 +87,6 @@ export function registerGuessedReceiptPicturesHeal(): void {
     since: "2026-11-07T00:00:00Z",
     shim: "modules/core-scan/src/heal-guessed-receipt-pictures.ts",
     module: "core-scan",
-    visit: ({ db, since }) => healGuessedReceiptPicturesIn(db as Kysely<HealDB>, since),
+    visit: ({ db, orgId, since }) => healGuessedReceiptPicturesIn(db as Kysely<HealDB>, since, orgId),
   });
 }

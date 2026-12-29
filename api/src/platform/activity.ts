@@ -2,22 +2,27 @@
 // here; modules will call `activity.log(...)` from their handlers.
 // Append-only — no updates, no deletes by hand.
 //
-// Retention (audit F8): the table grows forever by default — fine for a
-// personal box, a liability on a public host. Setting
-// ACTIVITY_LOG_RETENTION_DAYS enables a probabilistic sweep (~1% of writes
-// prune rows past the window; best-effort, never blocks the write) — same
-// pattern as product_events. Unset (default) = keep everything.
+// Retention (audit F8, DATA-21): the table grows forever by default — fine for
+// a personal box, a liability on a public host. Setting
+// ACTIVITY_LOG_RETENTION_DAYS prunes rows past the window in the daily
+// retention sweep (retention.ts: batches, an index on occurred_at, one api
+// process at a time). A write never prunes: the old one-in-a-hundred delete
+// read the whole table, several at once on a busy server. Unset (default) =
+// keep everything.
 
+import { noteHistoryWrite } from "./history-observations.js";
+import { reasonForChange } from "./explain.js";
 import { keepActivityReferenceTitles } from "./activity-references.js";
 import { currentHistoryWrite, historyDiff, noteCreatedLog } from "./record-history.js";
 import { diesHereForTests, insertLine, keepLine, metaRefusedForTests, type ActivityLine } from "./activity-trace.js";
+import type { Because } from "@cobblr/platform-contract/story";
 import { changesOf } from "@cobblr/platform-contract/activity-changes";
 import { secretHistoryDiff } from "@cobblr/platform-contract/secret-field";
-import { sql, type Kysely } from "kysely";
+import { sql, type Kysely, type RawBuilder } from "kysely";
 import type { MetaDB } from "../db/schema.js";
 import { meta } from "../db/meta.js";
-import { env } from "../env.js";
-import { currentActor, currentVia, runOutsideRequestScope, type Via } from "../lib/request-context.js";
+import { currentActor, currentVia, runOutsideRequestScope, type Via, perRequest, currentChainId } from "../lib/request-context.js";
+import { currentReader, hiddenCandidates, hiddenForUser } from "./record-access.js";
 import type { AuthMethod } from "../db/schema.js";
 
 export interface ActivityRef {
@@ -50,7 +55,11 @@ export interface LogParams {
   /** How the write was made (MCP, assistant, automation). Default: the
    *  current async chain's via (runVia), else none. Pass null to force none. */
   via?: Via | null;
+  /** Why an automatic act happened (explain.ts). */
+  because?: Because;
 }
+
+export { historyRefKey, watchingHistoryWrites, noteHistoryWrite } from "./history-observations.js";
 
 type WriteObserver = (orgId: string, ref: ActivityRef) => void;
 const writeObservers: WriteObserver[] = [];
@@ -92,6 +101,7 @@ export async function lineOf(p: LogParams, opts: { ownDiffOnly?: boolean } = {})
 
   const diff = opts.ownDiffOnly ? secretHistoryDiff(rawDiff) : await keepActivityReferenceTitles(p.orgId, [`${p.ref.module}:${p.ref.entityType}`], secretHistoryDiff(rawDiff));
 
+  const because = reasonForChange({ ...p, before: write?.before ?? p.before, diff: rawDiff });
   const line: ActivityLine = {
     org_id: p.orgId,
     user_id: userId,
@@ -106,13 +116,21 @@ export async function lineOf(p: LogParams, opts: { ownDiffOnly?: boolean } = {})
     via_label: via?.label ?? null,
     trace_id: write && !write.logged ? write.traceId ?? null : null,
     occurred_at: null,
+    ...chained(),
+    ...(because ? { because: secretHistoryDiff(because) } : {}),
   };
   return { line, write };
+}
+
+function chained(): { chain_id?: string } {
+  const id = currentChainId();
+  return id ? { chain_id: id } : {};
 }
 
 /** What follows a line landing: its write is logged, a create is noted, and
  *  whoever watches the workspace's writes is told. */
 export function afterLogged(p: Pick<LogParams, "orgId" | "action" | "ref">, write: ReturnType<typeof currentHistoryWrite>): void {
+  noteHistoryWrite(p.ref);
   if (write) write.logged = true;
   if (p.action.endsWith("_created")) noteCreatedLog(p.ref.module, p.ref.entityType, p.ref.entityId);
   for (const fn of writeObservers) {
@@ -121,15 +139,6 @@ export function afterLogged(p: Pick<LogParams, "orgId" | "action" | "ref">, writ
     } catch (err) {
       console.error("[activity] observer failed:", err);
     }
-  }
-
-  const days = env.ACTIVITY_LOG_RETENTION_DAYS;
-  if (days && Math.random() < 0.01) {
-    runOutsideRequestScope(() => void meta
-      .deleteFrom("activity_log")
-      .where("occurred_at", "<", sql<Date>`now() - interval '${sql.raw(String(days))} days'`)
-      .execute()
-      .catch((err) => console.error("[activity] retention sweep failed:", (err as Error).message)));
   }
 }
 
@@ -188,6 +197,7 @@ export async function newestChangeOn(orgId: string, ids: readonly string[]): Pro
     .select((eb) => eb.fn.max("id").as("id"))
     .where("org_id", "=", orgId)
     .where("entity_id", "in", [...ids])
+    .where("action", "<>", "explained")
     .executeTakeFirst();
   return row?.id == null ? null : Number(row.id);
 }
@@ -220,6 +230,8 @@ export async function changeSince(orgId: string, p: { ids: readonly string[]; af
     .where("a.entity_id", "in", [...p.ids])
     .where("a.id", ">", p.after)
     .where("a.auth_method", "!=", "system")
+    // A reason written beside a change is not a change.
+    .where("a.action", "<>", "explained")
     .where((eb) => (userId ? eb.or([eb("a.user_id", "is", null), eb("a.user_id", "!=", userId)]) : eb.val(true)))
     .orderBy("a.id", "desc")
     .limit(1)
@@ -266,6 +278,8 @@ export async function logMany(p: { orgId: string; userId?: string | null; rows: 
       via_label: via?.label ?? null,
       trace_id: null,
       occurred_at: null,
+      ...chained(),
+      ...(reasonForChange(r) ? { because: secretHistoryDiff(reasonForChange(r)) } : {}),
     };
     lines.push(line);
   }
@@ -282,6 +296,7 @@ export async function logMany(p: { orgId: string; userId?: string | null; rows: 
     }
   }
   for (const r of p.rows) {
+    noteHistoryWrite(r.ref);
     if (r.action.endsWith("_created")) noteCreatedLog(r.ref.module, r.ref.entityType, r.ref.entityId);
     for (const fn of writeObservers) {
       try {
@@ -318,6 +333,8 @@ export interface ListParams {
   cursorBeforeId?: number;
   /** Restrict to actions matching this list. */
   actions?: string[];
+  /** Also the lines that say why something happened, or did not. */
+  reasons?: boolean;
   /** Filter by auth method. */
   authMethods?: AuthMethod[];
   /** Filter by a specific API token id. */
@@ -326,8 +343,8 @@ export interface ListParams {
   entityType?: string;
   /** Only what one module wrote (an app's feed of one module). */
   moduleName?: string;
-  /** With entityType: one thing logged with no module of its own, like a
-   *  wire's firings (entity_type "binding", its id), #6129. */
+  /** One thing by its id: one logged with no module of its own, like a
+   *  wire's firings (entity_type "binding", its id), #6129. Never ignored. */
   entityId?: string;
   /** One record's history: the module, type and id it was logged under (the
    *  shape of activity_log_entity_idx). */
@@ -347,6 +364,8 @@ export interface ActivityEntry {
   via_kind: string | null;
   via_label: string | null;
   occurred_at: Date;
+  because: unknown;
+  chain_id: string | null;
 }
 
 /** The log rows these filters select, before any window. One definition, so
@@ -362,20 +381,53 @@ function selected(p: ListParams) {
   if (p.apiTokenId) q = q.where("api_token_id", "=", p.apiTokenId);
   if (p.moduleName) q = q.where("module_name", "=", p.moduleName);
   if (p.entityType) q = q.where("entity_type", "=", p.entityType);
-  if (p.entityType && p.entityId) q = q.where("entity_id", "=", p.entityId);
+  if (p.entityId) q = q.where("entity_id", "=", p.entityId);
   if (p.entity) {
     q = q.where("module_name", "=", p.entity.module).where("entity_type", "=", p.entity.type).where("entity_id", "=", p.entity.id);
   } else {
     // A feed reads a bulk write as its one summary line, never its rows.
     q = q.where(sql<boolean>`coalesce(diff->>${IMPORT_ROW}, '') <> 'true'`);
   }
+  // A list is what changed. Why, or why nothing did, comes only when asked for:
+  // a reader who takes the first line for the newest change is never handed a reason.
+  if (!p.reasons && !p.actions?.includes("explained")) q = q.where("action", "<>", "explained");
   return q;
+}
+
+export async function activityAudience(
+  refs: readonly { org_id: string; entity_id: string }[],
+  options: { userId?: string; orgColumn?: string; recordColumn?: string } = {},
+): Promise<{ condition: RawBuilder<boolean> }> {
+  const groups = new Map<string, string[]>();
+  for (const ref of refs) {
+    const ids = groups.get(ref.org_id) ?? [];
+    ids.push(ref.entity_id);
+    groups.set(ref.org_id, ids);
+  }
+  const conditions: RawBuilder<boolean>[] = [];
+  for (const [orgId, ids] of groups) {
+    const denied = options.userId ? await hiddenForUser(orgId, options.userId, ids) : await hiddenCandidates(orgId, ids);
+    if (denied.size) conditions.push(sql<boolean>`(${sql.ref(options.orgColumn ?? "org_id")} <> ${orgId}
+      or ${sql.ref(options.recordColumn ?? "entity_id")} <> all(${[...denied]}::text[]))`);
+  }
+  return { condition: conditions.length ? sql<boolean>`(${sql.join(conditions, sql` and `)})` : sql<boolean>`true` };
+}
+
+async function selectedForReader(p: ListParams) {
+  const q = selected(p);
+  if (await currentReader(p.orgId) === null) return { query: q };
+  const { limit: _limit, cursorBeforeId: _cursor, ...filters } = p;
+  const audience = await perRequest(`activity:audience:${JSON.stringify(filters)}`, async () => {
+    const refs = await selected(p).select("entity_id").distinct().execute();
+    return activityAudience(refs.map((row) => ({ ...row, org_id: p.orgId })));
+  });
+  return { query: q.where(audience.condition) };
 }
 
 // history-raw: the seam's own read; the one door that hands its lines to a person (routes/orgs.ts) takes them through readableHistory.
 export async function list(p: ListParams): Promise<ActivityEntry[]> {
   const limit = Math.min(Math.max(p.limit ?? 25, 1), 100);
-  let q = selected(p)
+  let q = (await selectedForReader(p)).query
     .select([
       "id",
       "user_id",
@@ -389,6 +441,8 @@ export async function list(p: ListParams): Promise<ActivityEntry[]> {
       "via_kind",
       "via_label",
       "occurred_at",
+      "because",
+      "chain_id",
     ])
     .orderBy("id", "desc")
     .limit(limit);
@@ -398,6 +452,6 @@ export async function list(p: ListParams): Promise<ActivityEntry[]> {
 
 /** How many entries the same filters select in all, whatever page is shown. */
 export async function count(p: ListParams): Promise<number> {
-  const r = await selected(p).select(({ fn }) => fn.countAll<number>().as("n")).executeTakeFirst();
+  const r = await (await selectedForReader(p)).query.select(({ fn }) => fn.countAll<number>().as("n")).executeTakeFirst();
   return Number(r?.n ?? 0);
 }

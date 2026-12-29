@@ -48,8 +48,33 @@ export interface MachinesVersionTargetsTable {
   updated_at: Generated<Date>;
 }
 
+/** One problem on one machine (0011): open until cleared_at is set. */
+export interface MachinesProblemsTable {
+  id: Generated<string>;
+  machine_id: string;
+  words: string;
+  since: Generated<Date>;
+  reported_by: string | null;
+  reported_by_name: string | null;
+  cleared_at: Date | null;
+  cleared_by: string | null;
+  what_was_done: string | null;
+  despite: ColumnType<ProblemDespite[], string | undefined, string | undefined>;
+  restored_at: Date | null;
+  carried_from: string | null;
+  created_at: Generated<Date>;
+}
+
+/** Someone started work on the machine while the problem was open. */
+export interface ProblemDespite {
+  user_id: string | null;
+  at: string;
+  what: string;
+}
+
 export interface MachinesDB {
   machines_machines: MachinesMachinesTable;
+  machines_problems: MachinesProblemsTable;
   machines_version_targets: MachinesVersionTargetsTable;
 }
 

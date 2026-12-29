@@ -274,9 +274,21 @@ export function isRecordScope(key: string): boolean {
   return RECORD_SCOPE_RE.test(key);
 }
 
+// The module collections that hold registered record kinds ("core-locations/locations"):
+// `records:*` reaches these and no other module route (a connector, an AI
+// provider setting). Nothing known yet means no module route at all.
+let recordCollections: ReadonlySet<string> = new Set();
+export function setRecordCollections(collections: Iterable<string>): void {
+  recordCollections = new Set(collections);
+}
+const reEscape = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** The path base a target clamps to (no `^`/`$`; the collection route itself). */
 function recordScopeBase(target: string): string {
-  if (target === "*") return "/orgs/[^/]+/(?:instances/[^/]+/items|modules/[^/]+/[^/]+)";
+  if (target === "*") {
+    const mods = [...recordCollections].map((c) => reEscape(c)).join("|");
+    return `/orgs/[^/]+/(?:instances/[^/]+/items${mods ? `|modules/(?:${mods})` : ""})`;
+  }
   if (target.includes("/")) {
     const [mod, coll] = target.split("/");
     return `/orgs/[^/]+/modules/${mod}/${coll}`;

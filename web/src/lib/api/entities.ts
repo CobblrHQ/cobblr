@@ -4,6 +4,7 @@ import type { PlatformResolvedEntity } from "./placement";
 import type { ResolveOutcome as RegistryResolveOutcome } from "@cobblr/platform-contract/resolvables";
 
 export interface ModuleInstance {
+  is_private?: boolean;
   id: string;
   org_id: string;
   module_name: string;

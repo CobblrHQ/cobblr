@@ -19,8 +19,8 @@
 // "✓ done — Undo" cards. Read results are clamped so a big list can't blow the
 // prompt; the round cap keeps a confused model from ping-ponging forever.
 
+import { claimedAfterHandBack, endsHonestly, leftOffTheCard, claimedWhilePlanned, claimedWithNoWrite, namedInside } from "./reported-truthfully.js";
 import { relayedReply, type RelayedWrites } from "./relayed-writes.js";
-import { claimedAfterHandBack, endsHonestly, leftOffTheCard, claimedWithNoWrite, namedInside } from "./reported-truthfully.js";
 import { yesNoAgrees } from "./yes-no-agrees.js";
 import { figureHandBack, figuresIn, scriptGrounds } from "./figures-from-tools.js";
 import { resultBudgetFor } from "@cobblr/workspace-tools";
@@ -63,7 +63,7 @@ export function writeKey(call: ToolCall): string {
 export type ScriptEvent =
   | { t: "step"; heading: string | null }
   | { t: "call"; id: number; tool: string; args: Record<string, unknown>; text: string }
-  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; why?: string; result: unknown };
+  | { t: "result"; id: number; tool: string; args: Record<string, unknown>; text: string; ok: boolean; planned?: true; why?: string; result: unknown };
 
 /** A code-mode tool's answer: text the model reads as it is, and for a script
  *  that ran, the record of what it did. */
@@ -71,6 +71,16 @@ export interface ScriptAnswer {
   text: string;
   isError: boolean;
   record?: RunRecord;
+  /** The script asked for changes, and they wait on a card. */
+  planned?: boolean;
+  /** The changes it asked for that Auto has already made. */
+  applied?: AppliedWrite[];
+}
+
+export interface ScriptInside {
+  callsLeft: number;
+  tell(ev: ScriptEvent): void;
+  mayApplyWrites(calls: ToolCall[]): boolean;
 }
 
 export interface AgentLoopDeps {
@@ -84,7 +94,7 @@ export interface AgentLoopDeps {
    *  guard on the reply. */
   codeMode?: {
     has(name: string): boolean;
-    run(name: string, args: Record<string, unknown>, inside: { callsLeft: number; tell(ev: ScriptEvent): void }): Promise<ScriptAnswer>;
+    run(name: string, args: Record<string, unknown>, inside: ScriptInside): Promise<ScriptAnswer>;
   };
   /** Is this tool a write (proposal/auto-apply) rather than an auto-run read? */
   isWrite(name: string): boolean;
@@ -163,7 +173,7 @@ export type AgentLoopEvent =
    *  is there to open. */
   | { kind: "step"; name: string; heading: string | null }
   | { kind: "tool"; name: string; call: number; text: string; write: false }
-  | { kind: "tool-result"; name: string; call: number; text: string; ok: boolean; summary: string; handed_back?: undefined }
+  | { kind: "tool-result"; name: string; call: number; text: string; ok: boolean; summary: string; planned?: true; handed_back?: undefined }
   | { kind: "applied"; name: string; summary: string }
   | { kind: "text-delta"; text: string };
 
@@ -359,6 +369,10 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
   // question met the same nudge the day before (#3154). So after a
   // hand-back the reply guards that want a write stand down.
   let handedBack = false;
+  // A script's changes are on a card for the person: asked for, not made. The
+  // guards that want a write stand down, and one that says it happened is
+  // told what is true.
+  let planWaits = false;
   // Every write handed back or held this turn, to say which never reached
   // the card (#9514).
   const notProposed: ToolCall[] = [];
@@ -378,13 +392,22 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
           return { ...t, tool_calls: t.tool_calls.map((c) => (deps.codeMode?.has(c.name) ? { ...c, args: {} } : c)) };
         });
   /** One code-mode call, run, shown and counted. */
-  const runCodeMode = async (call: ToolCall): Promise<string> => {
+  const runCodeMode = async (call: ToolCall, alikeThisRound: Map<string, number>): Promise<string> => {
     const read = new Set<number>();
     let made = 0;
     let answer: ScriptAnswer;
     try {
       answer = await deps.codeMode!.run(call.name, call.args ?? {}, {
         callsLeft: Math.max(0, MAX_READS_PER_TURN - readsSpent),
+        mayApplyWrites(calls) {
+          const counts = new Map(alikeThisRound);
+          return calls.every((write) => {
+            const key = callKey(write);
+            const n = (counts.get(key) ?? 0) + 1;
+            counts.set(key, n);
+            return !madeEarlier.has(key) && n <= alikeAskedFor(lastUserSaid, write);
+          });
+        },
         tell(ev) {
           if (ev.t === "step") {
             emit({ kind: "step", name: call.name, heading: ev.heading });
@@ -394,12 +417,16 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
           if (ev.t === "call") {
             made++;
             readsSpent++;
-            readsDone++;
-            readNames.push(name);
+            // A change it asks for is a call of the turn, and reads nothing.
+            if (!deps.isWrite(name)) {
+              readsDone++;
+              readNames.push(name);
+            }
             emit({ kind: "tool", name, call: ev.id, text: ev.text, write: false });
             return;
           }
-          emit({ kind: "tool-result", name, call: ev.id, text: ev.text, ok: ev.ok, summary: (ev.why ?? "").slice(0, 160) });
+          emit({ kind: "tool-result", name, call: ev.id, text: ev.text, ok: ev.ok, summary: (ev.why ?? "").slice(0, 160), ...(ev.planned ? { planned: true as const } : {}) });
+          if (ev.planned) return;
           for (const [id, label] of namesFromToolResults([ev.result])) seenNames.set(id, label);
           for (const n of figuresIn(JSON.stringify(ev.result) ?? "")) read.add(n);
         },
@@ -416,7 +443,17 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
       // Two scripts can answer in the same words; what either grounds stays.
       scriptGrounded.set(answer.text, `${scriptGrounded.get(answer.text) ?? ""} ${scriptGrounds(script, answer.text, made, read)}`);
     }
+    if (answer.planned) planWaits = true;
+    // The run's own result first: it closes the script's step with its record,
+    // which an "applied" ahead of it would have closed without.
     emit({ kind: "tool-result", name: call.name, ok: !answer.isError, summary: answer.isError ? answer.text.slice(0, 160) : "", ...(answer.record ? { run: answer.record } : {}) });
+    for (const w of answer.applied ?? []) {
+      applied.push(w);
+      const key = callKey(w.call);
+      alikeThisRound.set(key, (alikeThisRound.get(key) ?? 0) + 1);
+      succeeded(w.call);
+      emit({ kind: "applied", name: w.call.name, summary: clampJson(w.result, 160) });
+    }
     return answer.text;
   };
   /** Which read tools ran this turn - the act guard treats "asked what it
@@ -468,7 +505,7 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
         if (!nudgedForReport && applied.length === 0 && !handedBack) {
           // No write ran and none was proposed: a tick or an "I've added"
           // is a card the model drew itself (#9508).
-          const claimed = claimedWithNoWrite(r.content);
+          const claimed = planWaits ? claimedWhilePlanned(r.content) : claimedWithNoWrite(r.content);
           if (claimed) {
             nudgedForReport = true;
             transcript.push({ role: "assistant", content: r.content });
@@ -491,8 +528,8 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
           // at what the workspace can do before saying so (#5067).
           const nudge =
             readsDone === 0
-              ? (deps.groundingNudge?.(lastUserSaid, r.content) ?? (handedBack ? null : ((await deps.actNudge?.(lastUserSaid, r.content, readNames)) ?? null)))
-              : handedBack
+              ? (deps.groundingNudge?.(lastUserSaid, r.content) ?? (handedBack || planWaits ? null : ((await deps.actNudge?.(lastUserSaid, r.content, readNames)) ?? null)))
+              : handedBack || planWaits
                 ? null
                 : ((await deps.actNudge?.(lastUserSaid, r.content, readNames)) ??
                   deps.absenceNudge?.(lastUserSaid, r.content, readNames) ??
@@ -570,12 +607,12 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
       if (deps.isWrite(call.name)) {
         const n = (alikeThisRound.get(key) ?? 0) + 1;
         alikeThisRound.set(key, n);
-        const first = turnResults.find((tr) => callKey(tr.call) === key);
+        const first = turnResults.find((tr) => callKey(tr.call) === key) ?? applied.find((w) => callKey(w.call) === key);
         if (n > alikeAskedFor(lastUserSaid, call) && first) {
           repeats++;
           repeatedAWrite = true;
           emit({ kind: "tool-result", name: call.name, ok: true, summary: "the same change, already made in this step", handed_back: true });
-          turnResults.push({ call, text: clampJson({ ok: true, already_done: true, note: "This exact change was already made in this same step, so it was not made again. Make a change once unless the person asked for that many.", earlier: first.text }, maxChars) });
+          turnResults.push({ call, text: clampJson({ ok: true, already_done: true, note: "This exact change was already made in this same step, so it was not made again. Make a change once unless the person asked for that many.", earlier: "text" in first ? first.text : first.result }, maxChars) });
           continue;
         }
       }
@@ -608,7 +645,7 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
         readsSpent++;
         if (deps.codeMode?.has(call.name)) {
           emit({ kind: "tool", name: call.name, args: call.args, write: false });
-          turnResults.push({ call, text: await runCodeMode(call) });
+          turnResults.push({ call, text: await runCodeMode(call, alikeThisRound) });
           continue;
         }
         // Read — always executes.
@@ -723,6 +760,7 @@ export async function runAgentLoop(turns: ChatTurn[], deps: AgentLoopDeps): Prom
       pendingProposals.push(call);
     }
     for (const tr of turnResults) if (!madeEarlier.has(callKey(tr.call))) madeEarlier.set(callKey(tr.call), tr.text);
+    for (const w of applied) if (!madeEarlier.has(callKey(w.call))) madeEarlier.set(callKey(w.call), clampJson(w.result, maxChars));
     // Nothing new asked for: a repeated change ends the turn on the code's
     // words (the model's next ones described the change it kept making); a
     // repeated read, or reads spent, goes to the one last call that answers

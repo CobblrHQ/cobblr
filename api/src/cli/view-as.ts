@@ -33,6 +33,7 @@
 // person clicking in the console.
 
 // EGRESS-FILE: own-api - the operator's audited read-only view of an instance's own API, at the address the operator names
+import { viewAsPathRefusal } from "../platform/view-as-path.js";
 import { writeSync } from "node:fs";
 
 import { meta } from "../db/meta.js";
@@ -138,6 +139,8 @@ async function read(): Promise<void> {
     .executeTakeFirst();
   if (!sess) fail(`no session ${sessionId}`, 2);
   if (sess.ended_at) fail(`session ${sessionId} was ended`, 2);
+  const unavailable = viewAsPathRefusal(path, sess.slug);
+  if (unavailable) fail(unavailable, 2);
   const remainingSec = Math.floor((sess.expires_at.getTime() - Date.now()) / 1000);
   if (remainingSec <= 0) fail(`session ${sessionId} expired`, 2);
 

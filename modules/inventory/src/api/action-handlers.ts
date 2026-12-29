@@ -1,3 +1,7 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { dispositionFor } from "@cobblr/platform-contract/quality-disposition";
+import { recordStockCustody } from "@cobblr/platform-contract/stock-custody";
+import { assertTargetOwner } from "../custody.js";
 import { assertStorageReady } from "./storage.js";
 import { ownerOfFields, sameStockOwner } from "@cobblr/platform-contract/stock-free";
 import { PART_EDITABLE_KEYS, updatePartFields } from "./update-fields.js";
@@ -16,14 +20,15 @@ import { stockTrackerAllows } from "../stock-tracker.js";
 //  module, bricklink-connector — it drives create-items + update-item.)
 
 import { sql, type Kysely, type Transaction } from "kysely";
-import { ActionRefusal, columnSet, isActionRefusal, platform, quantityWithUnit, requireActionEntity, wholeBlock, type ActionInvokeContext, type ActivityLogParams, type RecordBlock } from "@cobblr/platform-contract";
+import { ActionRefusal, columnSet, isActionRefusal, platform, quantityWithUnit, requireActionEntity, wholeBlock, type ActionInvokeContext, type ActivityLogParams, type RecordBlock, readJsonArg } from "@cobblr/platform-contract";
 import type { ActionUndoStep } from "@cobblr/platform-contract/action-undo";
 import { statedQuantity } from "@cobblr/platform-contract/stated-quantity";
 import { PICTURE_REFUSED, canBeAPicture } from "@cobblr/platform-contract/image-reference";
 import type { InventoryDB } from "../db.js";
+import { readOwner } from "../owner.js";
 import { logPartCreated } from "./part-created.js";
 import { recordConsumption } from "./stock-ledger.js";
-import { stockMoved } from "./stock-moved.js";
+import { stockMoved, stageStockMoved, type StockNotifications } from "./stock-moved.js";
 import { reserveAllocation, settleAllocation } from "./allocations.js";
 import {
   estimateShelfLife,
@@ -124,6 +129,7 @@ async function logTap(log: (p: ActivityLogParams) => Promise<void>, orgId: strin
 export async function announce(orgId: string, userId: string | null | undefined, applied: Record<string, unknown>, obs: StockObservation[]): Promise<void> {
   if (applied.ok !== true || applied.skipped) return;
   for (const o of obs) {
+    // event-loss-ok: This standalone forwarder makes no write; native stock writers retain observations on their own transaction.
     await platform().events.emit("inventory.stock.observed", { orgId, userId: userId ?? null, ...o });
   }
 }
@@ -294,27 +300,31 @@ const NO_SUCH_LOT = "That lot is not there any more. Refresh the list and try ag
  *  opt-out. A non-zero `delta` is assumed (callers guard). */
 export async function applyStockDelta(
   orgId: string,
-  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean },
+  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; observations?: StockObservation[]; userId?: string | null },
 ): Promise<Record<string, unknown>> {
   const { delta } = p;
   if (p.operationKey !== undefined && (typeof p.operationKey !== "string" || !p.operationKey.trim() || p.operationKey.length > 200 || delta >= 0)) {
     throw new ActionRefusal("A stock draw receipt needs a key of at most 200 characters and a negative quantity.");
   }
   const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
-  const movement = await db.transaction().execute((trx) => stockDeltaIn(trx, orgId, p));
+  const movement = await db.transaction().execute(async trx => {
+    const movement = await stockDeltaIn(trx, orgId, p);
+    if (movement.updated) for (const o of p.observations ?? []) await keepEvent(trx, `inventory:${p.partId}`, "inventory.stock.observed", { orgId, userId: p.userId ?? null, ...o });
+    return movement;
+  });
   return afterStockDelta(db, orgId, p.reason, movement);
 }
 
-export type StockMovement = Record<string, unknown> & { updated?: { id: string; name: string; qty: unknown; min_qty: unknown }; applied?: number; requested?: number; verdict?: { kind: string; note?: string } };
+export type StockMovement = Record<string, unknown> & { notifications?: StockNotifications; updated?: { id: string; name: string; qty: unknown; min_qty: unknown }; applied?: number; requested?: number; verdict?: { kind: string; note?: string } };
 
 /** The stock write itself, on the caller's transaction: the row lock, the
  *  floor, the new count and its ledger line. Nothing here may reach for a
- *  second connection: a caller holding this transaction and waiting on the
+ *  second tenant connection: a caller holding this transaction and waiting on the
  *  pool is how a small pool deadlocks. */
 export async function stockDeltaIn(
   trx: Transaction<InventoryDB>,
   orgId: string,
-  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean; byUser?: string | null; alreadyGone?: boolean },
+  p: { partId: string; delta: number; reason: string; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; reporter?: "firmware"; operationKey?: string; operationId?: string; exact?: boolean; optional?: boolean; byUser?: string | null; announceLow?: false; alreadyGone?: boolean },
 ): Promise<StockMovement> {
   const { partId, delta, reason } = p;
   // Externally-tracked stock (e.g. a Spoolman spool, metadata.tracked_by): the
@@ -322,7 +332,7 @@ export async function stockDeltaIn(
   // too would double-count. Generic — any external tracker opts a part out.
   const ext = await trx
     .selectFrom("inventory_parts")
-    .select([sql<string | null>`metadata->>'tracked_by'`.as("tracked_by"), "qty", "metadata", "name"])
+    .select([sql<string | null>`metadata->>'tracked_by'`.as("tracked_by"), "qty", "metadata", "name", "owner_kind", "owner_id", "owner_name", "owner_ref"])
     .where("id", "=", partId)
     .forUpdate().executeTakeFirst();
   if (!ext) return { ok: false, error: "part_not_found", final: true };
@@ -372,6 +382,14 @@ export async function stockDeltaIn(
   }
   const applied = verdict.applied;
 
+  if (applied !== 0 && ext.owner_name) {
+    if (applied < 0 && p.sourceKind === "allocation" && p.sourceId) {
+      const allocation = await trx.selectFrom("inventory_allocations").selectAll().where("id", "=", p.sourceId).executeTakeFirst();
+      if (!allocation || allocation.part_id !== partId || allocation.status !== "reserved") throw new ActionRefusal("Customer stock needs its confirmed reservation.");
+      await assertTargetOwner(trx, ext, allocation);
+    }
+    await recordStockCustody({ trx, orgId, partId, ownerRef: ext.owner_ref, sourceKind: p.sourceKind, sourceId: p.sourceId, delta: applied, operationId: p.operationId, operationKey: p.operationKey });
+  }
   if (p.operationId) {
     // check-then-insert: the part row is locked before the operation lookup, serializing writers for this stock.
     await trx.insertInto("inventory_stock_operations").values({ operation_id: p.operationId, part_id: partId }).execute();
@@ -387,7 +405,8 @@ export async function stockDeltaIn(
   if (applied < 0) await keepHeldLots(trx, asItWas, blocks, -applied);
 
   await recordConsumption(trx, { partId: updated.id, delta: applied, reason, sourceKind: p.sourceKind ?? null, sourceId: p.sourceId ?? null, kind: p.correction ? "correction" : null, operationKey: p.operationKey, ...(p.byUser ? { byUser: p.byUser } : {}), ...(p.takesBack ? { takesBack: true } : {}) });
-  return { updated, applied, verdict, requested: delta };
+  const notifications = await stageStockMoved(trx, orgId, { partId: updated.id, delta: applied, newQty: Number(updated.qty), minQty: updated.min_qty == null ? null : Number(updated.min_qty), reason, ledger: false, ...(p.announceLow === false ? { announceLow: false } : {}) });
+  return { updated, applied, verdict, requested: delta, notifications };
 }
 
 /** What follows a committed count change: the statement line's event, the
@@ -411,7 +430,7 @@ export async function afterStockDelta(db: Kysely<InventoryDB>, orgId: string, re
     minQty,
     reason,
     ledger: false,
-  });
+  }, movement.notifications);
   // `delta` is what actually moved (the inverse of this is +delta); a clamp
   // says what was asked and why less happened.
   return {
@@ -674,6 +693,7 @@ async function restorePart(ctx: ActionInvokeContext): Promise<Record<string, unk
     for (const k of absent) expr = sql`(${expr} - ${k}::text)`;
     await db.updateTable("inventory_parts").set({ metadata: expr as never, updated_at: new Date() }).where("id", "=", partId).execute();
   }
+  // event-loss-ok: Undo retains its quantity reversal through the stock seam; identity and metadata restoration here are separate autocommit writes. This catalogue hint has no owning transaction.
   await platform().events.emit("inventory.part.updated", { orgId: ctx.orgId, partId });
   return {
     ok: true,
@@ -766,7 +786,7 @@ export async function withBatches(
   reason: string,
   delta: number,
   mutate: (batches: Batch[], ctx: { today: string; shelfLifeDays: number | null; qtyBefore: number }) => Batch[],
-  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; setTo?: number; operationId?: string; tap?: "part_used" | "part_restocked"; history?: (trx: Transaction<InventoryDB>, log: (p: ActivityLogParams) => Promise<void>) => Promise<void> } = {},
+  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; setTo?: number; operationId?: string; observations?: StockObservation[]; tap?: "part_used" | "part_restocked"; history?: (trx: Transaction<InventoryDB>, log: (p: ActivityLogParams) => Promise<void>) => Promise<void> } = {},
 ): Promise<Record<string, unknown>> {
   const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
   const prep = await prepareBatches(orgId, partId, opts);
@@ -776,7 +796,9 @@ export async function withBatches(
     if (run.extra && opts.history) await opts.history(trx, log);
     return run;
   }) : await db.transaction().execute(trx => withBatchesIn(trx, orgId, partId, reason, delta, mutate, opts, prep));
-  return finishBatches(db, orgId, run);
+  const result = await finishBatches(db, orgId, run);
+  await deliverKeptEvents(orgId, db, [`inventory:${partId}`]);
+  return result;
 }
 
 /** The lots and the count of one record, changed together on the caller's
@@ -792,7 +814,7 @@ export async function withBatchesIn(
   reason: string,
   deltaAsked: number,
   mutate: (batches: Batch[], ctx: { today: string; shelfLifeDays: number | null; qtyBefore: number }) => Batch[],
-  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; operationId?: string; /** Set the count to this: the change is worked out from the count read under the lock, so a use that landed a moment ago is not written over. */ setTo?: number },
+  opts: { timezone?: string; userId?: string | null; sourceKind?: string | null; sourceId?: string | null; correction?: boolean; takesBack?: boolean; operationId?: string; /** Set the count to this: the change is worked out from the count read under the lock, so a use that landed a moment ago is not written over. */ setTo?: number; announceLow?: false; observations?: StockObservation[]; tap?: "part_used" | "part_restocked" },
   prep: BatchPrep,
 ): Promise<BatchRun> {
   if (deltaAsked < 0 && !opts.correction) await assertStorageReady(trx, orgId, partId);
@@ -873,6 +895,7 @@ export async function withBatchesIn(
           sourceKind: opts.sourceKind ?? null,
           sourceId: opts.sourceId ?? null,
           operationId: opts.operationId,
+          ...(opts.announceLow === false ? { announceLow: false as const } : {}),
           ...(opts.correction ? { correction: true } : {}),
           ...(opts.takesBack ? { takesBack: true } : {}),
         });
@@ -890,6 +913,8 @@ export async function withBatchesIn(
     .where("id", "=", partId)
     .execute();
 
+  const observations = opts.observations ?? (opts.tap ? [observation(partId, opts.tap === "part_restocked" ? "purchase" : "consume", delta)] : []);
+  for (const o of observations) await keepEvent(trx, `inventory:${partId}`, "inventory.stock.observed", { orgId, userId: opts.userId ?? null, ...o });
   return { out: {}, movement, reason, extra: { batches: next, expires_on: visible.expires_on, qty: qtyAfter, lot_changes: lotChanges(current, next) } };
 }
 
@@ -1119,6 +1144,11 @@ export function registerInventoryActionHandlers(): void {
       if (takeBack && !(sourceKind && sourceId)) return { ok: true, skipped: true, reason: "nothing to take back without a source" };
       const inUnit = takeBack || restoreSource ? { ok: true as const, delta: stated } : await inPartUnit(ctx.orgId, partId, stated, args.unit ?? ev.unit);
       if (!inUnit.ok) return { ok: true, skipped: true, reason: inUnit.reason };
+      // All of it or none, once: another module's own record of the move (stockWrite's operationId) says how much.
+      if (args.exact === true && ev.operationId !== undefined) {
+        if (typeof ev.operationId !== "string" || !/^[0-9a-f-]{36}$/i.test(ev.operationId)) throw new ActionRefusal("A stock operation needs a valid ID.");
+        return applyStockDelta(ctx.orgId, { partId, delta: inUnit.delta, reason, sourceKind, sourceId, operationId: ev.operationId, exact: true });
+      }
       if (args.operationKey !== undefined) {
         return applyStockDelta(ctx.orgId, { partId, delta: inUnit.delta, reason, sourceKind: args.sourceKind, sourceId: args.sourceId, operationKey: args.operationKey, exact: (args.exact ?? ev.exact) === true });
       }
@@ -1138,6 +1168,12 @@ export function registerInventoryActionHandlers(): void {
       // that follow a count change wait for the commit.
       const settled = await db.transaction().execute(async (trx): Promise<{ skipped: Record<string, unknown> } | { after: () => Promise<Record<string, unknown>> }> => {
         await trx.selectFrom("inventory_parts").select("id").where("id", "=", partId).forUpdate().execute();
+        const disposition = dispositionFor(ctx.orgId, partId);
+        if (disposition) {
+          if (sourceKind !== disposition.source.kind || sourceId !== disposition.source.id || inUnit.delta !== -disposition.qty || !once) throw new ActionRefusal("The stock adjustment must match the saved quality decision.");
+          const part = await trx.selectFrom("inventory_parts").select("qty").where("id", "=", partId).executeTakeFirstOrThrow();
+          if (Number(part.qty) < disposition.qty && !(await alreadyApplied(ctx.orgId, partId, sourceKind!, sourceId!, inUnit.delta, false, trx))) throw new ActionRefusal("There is not enough stock to complete this decision. Its hold stays in place.");
+        }
         if (args.takesBack) await refuseOverLaterCount(trx, partId, args.takesBack);
         let delta = inUnit.delta;
         if (restoreSource) {
@@ -1188,6 +1224,7 @@ export function registerInventoryActionHandlers(): void {
             },
             prep,
           );
+          if (disposition && !run.movement?.updated) throw new ActionRefusal("The requested stock was not removed, so its quality hold stays in place.");
           if (restoreSource && !run.movement?.updated) throw new ActionRefusal("The original stock movement could not be restored. Check its holding before trying again.");
           return { after: () => finishBatches(db, ctx.orgId, run) };
         }
@@ -1268,7 +1305,7 @@ export function registerInventoryActionHandlers(): void {
         (batches) => consumeOldest(batches, 1).batches,
         { ...(tz ? { timezone: tz } : {}), userId: ctx.userId, tap: "part_used" },
       );
-      await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "consume", -1)]);
+
       return applied;
     }),
   );
@@ -1299,7 +1336,7 @@ export function registerInventoryActionHandlers(): void {
         },
         { ...(args.timezone ? { timezone: args.timezone } : {}), userId: ctx.userId, tap: "part_restocked" },
       );
-      await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "purchase", add)]);
+
       return applied;
     }),
   );
@@ -1330,13 +1367,13 @@ export function registerInventoryActionHandlers(): void {
           qty: 1,
         });
       },
-      { ...(args.timezone ? { timezone: args.timezone } : {}) },
+      { ...(args.timezone ? { timezone: args.timezone } : {}), userId, observations: swapFreshObservations(partId) },
     );
     if (applied.ok !== true) return applied;
     // withBatches skipped the stock write (delta 0) and says so; the swap is
     // still a real event, so the "skipped" is not passed on.
     const { skipped: _skipped, reason: _reason, ...rest } = applied;
-    await announce(ctx.orgId, ctx.userId, { ok: true }, swapFreshObservations(partId));
+
     return { ...rest, ok: true, swapped: 1 };
   }
 
@@ -1410,7 +1447,7 @@ export function registerInventoryActionHandlers(): void {
         }
         return taken.batches;
       },
-      { ...(timezone ? { timezone } : {}), userId },
+      { ...(timezone ? { timezone } : {}), userId, observations: [observation(partId, ended === "used" ? "consume" : "discard", -1)] },
     );
     if (vanished) return { ok: false, error: NO_SUCH_LOT };
     // Nothing ended: nothing to learn from. A refused decrement (the record
@@ -1520,7 +1557,7 @@ export function registerInventoryActionHandlers(): void {
       const partId = ctx.entity?.id ?? args.partId;
       if (!partId) return { ok: false, error: "missing_part" };
       const applied = await endOldestLot(ctx.orgId, partId, "used", args.timezone, "finished it", ctx.userId, lotPickOf(args));
-      await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "consume", -1)]);
+
       return applied;
     }),
   );
@@ -1534,7 +1571,7 @@ export function registerInventoryActionHandlers(): void {
       const partId = ctx.entity?.id ?? args.partId;
       if (!partId) return { ok: false, error: "missing_part" };
       const applied = await endOldestLot(ctx.orgId, partId, "spoiled", args.timezone, "threw it out", ctx.userId, lotPickOf(args));
-      await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "discard", -1)]);
+
       return applied;
     }),
   );
@@ -1592,7 +1629,7 @@ export function registerInventoryActionHandlers(): void {
       // oldest lot and learns from how long it lasted; plain stock just empties.
       if (isPerishable(row.metadata)) {
         const applied = await endOldestLot(ctx.orgId, partId, "used", args.timezone, "used up", ctx.userId, lotPickOf(args));
-        await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "consume", -1)]);
+
         return applied;
       }
       const cur = Number(row.qty);
@@ -1600,8 +1637,8 @@ export function registerInventoryActionHandlers(): void {
       // decrement gives. ok, because tossing an empty that is already recorded
       // empty is not a mistake to undo.
       if (!(cur > 0)) return { ok: true, skipped: true, partId, delta: 0, newQty: Math.max(0, cur), note: "already empty", reason: NOTHING_ON_HAND };
-      const applied = await applyStockDelta(ctx.orgId, { partId, delta: -cur, reason: "used up" });
-      await announce(ctx.orgId, ctx.userId, applied, [observation(partId, "consume", -cur)]);
+      const applied = await applyStockDelta(ctx.orgId, { partId, delta: -cur, reason: "used up", observations: [observation(partId, "consume", -cur)], userId: ctx.userId });
+
       return applied;
     }),
   );
@@ -1798,6 +1835,11 @@ export function registerInventoryActionHandlers(): void {
       : photo?.fileId && slug ? `/api/v1/orgs/${slug}/modules/core-files/files/${photo.fileId}/raw?variant=medium` : null;
 
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<InventoryDB>;
+    const owner = readOwner(readJsonArg(a, "owner"));
+    if (owner && "error" in owner) return { ok: false, error: owner.error };
+    const already = async () => (owner?.owner_ref ? db.selectFrom("inventory_parts").select(["id", "name", "instance"]).where("owner_ref", "=", owner.owner_ref).executeTakeFirst() : undefined);
+    const had = await already();
+    if (had) return { ok: true, item_id: had.id, name: had.name, instance: had.instance, existing: true };
     const created = await platform().activity.transaction(ctx.orgId, db, async (trx, log) => {
       const created = await trx
         .insertInto("inventory_parts")
@@ -1807,16 +1849,23 @@ export function registerInventoryActionHandlers(): void {
           unit,
           instance,
           manufacturer,
+          ...(owner ?? {}),
           image_path: imagePath,
           metadata: sql`${JSON.stringify(fields)}::jsonb` as never,
         })
+        // Two calls with one ref at once: the second finds the first's record below.
+        .onConflict((oc) => oc.column("owner_ref").where("owner_ref", "is not", null).doNothing())
         .returning(["id", "name"])
         .executeTakeFirst();
 
       if (created) await logPartCreated(ctx.orgId, created.id, { name: created.name, qty, instance: instance ?? "inventory" }, ctx.userId, log);
+      if (created) await keepEvent(trx, `inventory:${created.id}`, "inventory.part.created", { orgId: ctx.orgId, partId: created.id });
       return created;
     });
-    if (!created) return { ok: false, error: "create_failed" };
+    if (!created) {
+      const raced = await already();
+      return raced ? { ok: true, item_id: raced.id, name: raced.name, instance: raced.instance, existing: true } : { ok: false, error: "create_failed" };
+    }
 
     // Create-then-place (placement-cutover-plan step 1); place() mirrors the
     // legacy column. Fall back to the direct write if placement refuses.
@@ -1837,7 +1886,8 @@ export function registerInventoryActionHandlers(): void {
     }
 
     if (photo?.fileId) await platform().files.attach(ctx.orgId, { fileId: photo.fileId, source_module: "inventory", source_type: "part", source_id: created.id, role: "gallery" });
-    await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: created.id });
+    await deliverKeptEvents(ctx.orgId, db, [`inventory:${created.id}`]);
+
     return {
       ok: true,
       item_id: created.id,
@@ -1942,6 +1992,7 @@ export function registerInventoryActionHandlers(): void {
             .execute();
         }
       }
+      // event-loss-ok: This command writes identity fields and placement through separate autocommit seams, with no stock quantity change. The saved fields remain authoritative for catalogue reads.
       await platform().events.emit("inventory.part.updated", { orgId: ctx.orgId, partId: id });
       return { ok: true, id };
     }),
@@ -2199,6 +2250,7 @@ export function registerInventoryActionHandlers(): void {
           }
         }
         const runs = await moveStockIn(trx, ctx.orgId, { fromId: partId, toId: created.id, qty: splitQty, fromReason: "split-lot", toReason: "split-lot", userId: ctx.userId, sourceKind: "inventory:part" }, { from: prep, to: prep });
+        await keepEvent(trx, `inventory:${created.id}`, "inventory.part.created", { orgId: ctx.orgId, partId: created.id });
         return { src, created, runs };
       });
     } catch (error) {
@@ -2209,10 +2261,6 @@ export function registerInventoryActionHandlers(): void {
     }
     const { src, created, runs } = split;
     const srcQty = Number(src.qty);
-    // Moved, not used: no statement line (the burn rate would read it as use).
-    await finishBatches(db, ctx.orgId, runs.from);
-    await finishBatches(db, ctx.orgId, runs.to);
-
     // The split-off item inherits the lot's home via the placement seam
     // (placement-cutover-plan step 1); fallback: direct column write.
     if (src.location_id) {
@@ -2243,8 +2291,10 @@ export function registerInventoryActionHandlers(): void {
       linkedToType = true;
     }
 
-    // 4. A new item exists.
-    await platform().events.emit("inventory.part.created", { orgId: ctx.orgId, partId: created.id });
+    // Moved, not used: no statement line (the burn rate would read it as use).
+    await finishBatches(db, ctx.orgId, runs.from);
+    await finishBatches(db, ctx.orgId, runs.to);
+    await deliverKeptEvents(ctx.orgId, db, [`inventory:${created.id}`]);
 
     return { ok: true, sourceId: partId, newId: created.id, newQty: srcQty - splitQty, splitQty, linkedToType };
   });

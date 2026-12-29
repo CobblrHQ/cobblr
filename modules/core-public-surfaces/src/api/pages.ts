@@ -1,3 +1,4 @@
+import { capturePublicFields } from "@cobblr/platform-contract/public-field-publication";
 // /pages: public pages and their links (#4502; docs/design-decisions/share-scope.md).
 //
 // A page is a scope (which records) and a visibility (what of them), the very
@@ -155,6 +156,7 @@ pagesRouter.post(
     const page = await db
       .insertInto("core_public_surfaces_pages")
       .values({
+        published_fields: await capturePublicFields(tenantContext(req).org.id),
         name: parsed.data.name,
         scope: JSON.stringify(readScope(parsed.data.scope)) as never,
         visibility: JSON.stringify(readVisibility(parsed.data.visibility)) as never,

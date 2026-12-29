@@ -11,6 +11,7 @@
 
 import { platform } from "@cobblr/platform-contract";
 import { SHARE_COMMENT_ARRIVED } from "@cobblr/platform-contract/share-offer";
+import { explain } from "./explain.js";
 import { meta } from "../db/meta.js";
 import { lookup } from "./entities.js";
 import { ORIGIN_REF_KEY, copyOf, originRef } from "./share-mirror.js";
@@ -24,6 +25,7 @@ interface Posted {
   source_type?: unknown;
   source_id?: unknown;
   author_kind?: unknown;
+  author_user_id?: unknown;
   author_name?: unknown;
   body?: unknown;
 }
@@ -36,7 +38,7 @@ async function destinations(orgId: string, kind: string, id: string): Promise<Ar
   const out: Array<{ linkId: string; origin: { kind: string; id: string } }> = [];
   const shareSide = await meta.selectFrom("share_links").select("id").where("org_id", "=", orgId).where("side", "=", "share").where("status", "=", "active").execute();
   if (shareSide.length) {
-    const rec = await lookup(orgId, kind, id).catch(() => null);
+    const rec = await lookup(orgId, kind, id);
     const m = ((rec?.fields as Record<string, unknown> | undefined)?.metadata ?? {}) as Record<string, unknown>;
     const ref = str(m[ORIGIN_REF_KEY]).split("/");
     if (ref.length === 3 && shareSide.some((l) => l.id === ref[0])) out.push({ linkId: ref[0]!, origin: { kind: ref[1]!, id: ref[2]! } });
@@ -65,8 +67,12 @@ export function registerShareComments(): void {
     const body = str(p.body);
     if (!orgId || !id || !body.trim()) return;
     const kind = `${str(p.source_module)}:${str(p.source_type)}`;
-    for (const d of await destinations(orgId, kind, id).catch(() => [])) {
-      await enqueueShareOp(d.linkId, "comment.posted", { origin: d.origin, body, author_name: str(p.author_name), ref: `${d.linkId}:${str(p.comment_id)}` });
+    const userId = str(p.author_user_id);
+    const authorName = str(p.author_name) || (userId ? (await platform().accounts.displayNames(orgId, [userId]))[userId] : "") || "";
+    for (const d of await destinations(orgId, kind, id)) {
+      await enqueueShareOp(d.linkId, "comment.posted", { origin: d.origin, body, author_name: authorName, ref: `${d.linkId}:${str(p.comment_id)}` }, `comment:${str(p.comment_id)}`);
+      const [module, entityType] = kind.split(":") as [string, string];
+      await explain({ orgId, ref: { module, entityType, entityId: id }, said: "A shared discussion update was queued.", because: { rule: "An active share carries comments to the other side once; comments received from there are never echoed.", subject: `share-comment:${str(p.comment_id)}`, ledTo: ["The existing share outbox will retry delivery until acknowledged."] } });
     }
   });
 
@@ -87,6 +93,6 @@ export function registerShareComments(): void {
       body: str(p.body),
       author_name: str(p.author_name) || link.peer_name || "Someone you share with",
       external_ref: str(p.ref),
-    });
+    }, { id: `share-comment:${str(p.ref)}`, occurredAt: new Date().toISOString(), completed: [], acknowledge: async () => {} });
   });
 }

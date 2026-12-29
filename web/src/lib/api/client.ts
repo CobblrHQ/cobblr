@@ -4,7 +4,7 @@
 import { getShareViewToken, setShareViewToken } from "../share-view";
 import { getStationTokenOverride, noteStationTokenRefused } from "../station-token";
 import { sessionChanged, sessionIdentityOf } from "../session-identity";
-import { getImpersonationToken } from "../impersonation";
+import { VIEW_AS_UNAVAILABLE, getImpersonationToken, refusedForViewedAccount } from "../impersonation";
 import { forgetDashboardCopies } from "../../dashboard/device-copy";
 import { UploadError, noteSavedEdit, beginWrite, isAWrite, describeUnreadableBody, outcomeOf, noteWorkspaceWrite, primedRead, productName, resetPrimedReads, sendUpload, sharedRead, uploadErrorOf, browserOffline, keepWaitingWrite, keptEditedFrom, landedWrite, madeByAMutation, madeByAPerson, sendingFailed, sendingWaits, withWaitingWrites, ASKS_NOW_HEADER, networkFailureMessage, OFFLINE_SENTENCE, KEPT_OFFLINE, KEPT_SENTENCE } from "@cobblr/platform-web";
 import { approvalDedupeKey } from "@cobblr/platform-contract/blocked-action";
@@ -360,6 +360,7 @@ async function sendRequest<T>(
   // refused (#9129).
   if (getShareViewToken() && !shareViewPathAllowed(method, `/api/v1${path}`, null)) throw new ApiError(403, "share_view_read_only", SHARE_VIEW_READ_ONLY, undefined, SHARE_VIEW_BLOCKED);
   if (refusedForSupportSession(method, path)) throw new ApiError(403, "impersonation_read_only", SUPPORT_READ_ONLY);
+  if (refusedForViewedAccount(method, path)) throw new ApiError(403, "impersonation_unavailable", VIEW_AS_UNAVAILABLE);
   // The page is going, with other credentials than it ran on (leaving View
   // as, opening a share's View as): it asks nothing more (page-leaving.ts).
   if (isPageLeaving()) return new Promise<T>(() => {});

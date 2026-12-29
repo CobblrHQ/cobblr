@@ -6,14 +6,21 @@
 // hands its parts here instead, and every primitive that has a working stand-in
 // arrives with it: add the next one to DEFAULTS, once.
 import { mapLimit } from "@cobblr/platform-contract/map-limit";
+import { setPlatform } from "@cobblr/platform-contract/platform-runtime";
 import type { Platform } from "./platform.js";
 
 /** As many branches as a server's pool of five leaves a fan-out. */
 const FAN_OUT_SHARE = 3;
 
 const DEFAULTS = {
+  auth: { userHasRole: async () => false },
+  entities: { hiddenFields: async () => new Set<string>() },
   printForms: { layout: async () => null },
-  exclusive: { serial: <T>(_name: string, work: () => Promise<T>) => work() },
+  exclusive: {
+    serial: <T>(_name: string, work: () => Promise<T>): Promise<T> => work(),
+    run: async (_name: string, work: () => Promise<void>) => { await work(); return { ran: true as const }; },
+  },
+  activity: { context: () => ({ orgId: null, chainId: null, reason: null }), decision: <T>(_rule: string, fn: () => T): T => fn(), explain: async (line: import("./story.js").ExplainedLine, persist?: (line: import("./story.js").ExplainedLine) => Promise<void>): Promise<void> => { if (persist) await persist(line); }, chain: <T>(fn: () => T, _id?: string): T => fn() },
   deletedRecords: { exclusive: <T>(_orgId: string, _kind: string, _id: string, work: () => Promise<T>) => work() },
   fields: { hiddenNative: async () => [] as string[] },
   db: {
@@ -22,6 +29,19 @@ const DEFAULTS = {
   },
   // A workspace where nothing is on hold.
   blocks: { on: async () => [], read: async () => ({ blocks: [], unchecked: [] }) },
+  // A workspace that restricts nothing.
+  recordAccess: {
+    changed: async () => undefined,
+    listSubject: async () => null,
+    enforcingRead: async <T>(_orgId: string | null, db: unknown, read: (db: unknown) => Promise<T>) => read(db),
+    unreadableFields: async () => new Set<string>(),
+    assertPaperReadable: async () => undefined,
+    pdfLeaves: async (_orgId: string, _refs: unknown, pdf: Uint8Array) => pdf,
+    logExport: async () => undefined,
+    labelsOf: async () => new Map(),
+    hiddenFrom: async () => new Set<string>(),
+    heldInside: async () => new Set<string>(),
+  },
 };
 
 /** Every platform() namespace, as the contract's Platform interface lists
@@ -29,6 +49,7 @@ const DEFAULTS = {
  *  two equal. */
 export const PLATFORM_NAMESPACES = [
   "vault",
+  "recordAccess",
   "deletedRecords",
   "dispositions",
   "money",
@@ -107,6 +128,8 @@ function withRegistrars(own: Record<string, unknown>): Record<string, unknown> {
   });
 }
 
+const kept: Array<{ record: string; name: string; payload: Record<string, unknown>; delivery?: import("./activity-and-events.js").EventDelivery }> = [];
+
 /** A platform() for a test: its own parts, over the stand-ins every test gets.
  *  A namespace the test gives keeps the stand-ins it did not name. The parts
  *  are filled in place and handed back, so a test that keeps its fake and
@@ -119,6 +142,25 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
     if (!own) out[name] = { ...members };
     else for (const [key, value] of Object.entries(members)) if (!(key in own)) own[key] = value;
   }
+  // Older writer tests stand in a database's business tables. Save their
+  // events in this double until the postcommit flush, rather than asking that
+  // fake to implement platform storage. Queue durability tests supply the real
+  // keep/flush implementations explicitly.
+  const events = (out.events ??= {}) as Record<string, unknown>;
+  // platform() getters may construct a fresh double on each call. The queue
+  // belongs to the fake workspace, rather than that temporary object.
+  if (!("keep" in events)) events.keep = async (_trx: unknown, record: string, name: string, payload: Record<string, unknown>) => {
+    const delivery = typeof events.stage === "function" ? await (events.stage as (trx: unknown, name: string, payload: unknown) => Promise<import("./activity-and-events.js").EventDelivery | undefined>)(_trx, name, payload) : undefined;
+    kept.push({ record, name, payload, delivery });
+  };
+  if (!("flush" in events)) events.flush = async (orgId: string, _db: unknown, records?: readonly string[]) => {
+    for (let i = 0; i < kept.length;) {
+      const event = kept[i]!;
+      if (event.payload.orgId !== orgId || (records && !records.includes(event.record))) { i++; continue; }
+      if (typeof events.emit === "function") await (events.emit as (name: string, payload: unknown, delivery?: import("./activity-and-events.js").EventDelivery) => Promise<void>)(event.name, event.payload, ...(event.delivery ? [event.delivery] : []));
+      kept.splice(i, 1);
+    }
+  };
   // A test that stands in a single lookup gets the batched one from it: an
   // entries list that moved from lookup per record to lookupMany (#9021)
   // threw inside every test that faked only lookup. Read at call time, so a
@@ -132,6 +174,13 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
         return e ? { ...e, kind: (e.kind as string | undefined) ?? r.kind, id: (e.id as string | undefined) ?? r.id } : null;
       }));
       return found.filter((e) => e !== null);
+    };
+  }
+  if (entities && typeof entities.lookup === "function" && !("snapshot" in entities)) {
+    entities.snapshot = async (orgId: string, kind: string, id: string) => {
+      const lookup = entities.lookup as (o: string, k: string, i: string) => Promise<{ id?: string; fields?: Record<string, unknown> } | null>;
+      const row = await lookup(orgId, kind, id);
+      return row ? { id: row.id ?? id, ...(row.fields ?? {}) } : null;
     };
   }
   const placement = out.placement as Record<string, unknown> | undefined;
@@ -164,12 +213,12 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
   // log, after the change, as the kernel does once it commits. A fake
   // database with no transactions runs the change on itself.
   const activity = out.activity as Record<string, unknown> | undefined;
-  if (activity && typeof activity.log === "function" && !("transaction" in activity)) {
+  if (activity && !("transaction" in activity)) {
     activity.transaction = async (_orgId: string, db: { transaction?: () => { execute: (fn: (trx: unknown) => Promise<unknown>) => Promise<unknown> } }, work: (trx: unknown, log: (p: unknown) => Promise<void>) => Promise<unknown>) => {
       const later: unknown[] = [];
       const run = (trx: unknown) => work(trx, async (p) => void later.push(p));
       const result = typeof db?.transaction === "function" ? await db.transaction().execute(run) : await run(db);
-      for (const p of later) await (activity.log as (p: unknown) => Promise<void>)(p);
+      if (typeof activity.log === "function") for (const p of later) await (activity.log as (p: unknown) => Promise<void>)(p);
       return result;
     };
   }
@@ -181,4 +230,17 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
     if (own && typeof own === "object" && !Object.isFrozen(own)) out[name] = withRegistrars(own as Record<string, unknown>);
   }
   return parts as T & Platform;
+}
+
+let inUse: Record<string, unknown> | null = null;
+
+/** Make this double the one code reads through platform(), as often as a test
+ *  likes. setPlatform refuses a second call, which is right at boot and turns
+ *  every case after the first red in a file whose cases each bring their own. */
+export function usePlatformDouble<T extends object>(parts: T): T & Platform {
+  const next = platformDouble(parts);
+  const first = inUse === null;
+  inUse = next as Record<string, unknown>;
+  if (first) setPlatform(new Proxy({}, { get: (_t, key) => inUse![key as string] }) as Platform);
+  return next;
 }

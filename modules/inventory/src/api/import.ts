@@ -1,3 +1,4 @@
+import { readUnitNumber } from "@cobblr/platform-contract/unit-number";
 import { readStockCount } from "@cobblr/platform-contract/stock-count";
 // CSV bulk import: paste, preview, commit.
 //
@@ -99,9 +100,9 @@ export interface ImportPlan {
 /** Each native column: the headers that mean it (first match wins, in
  *  this order, and a header is claimed once), and what a person calls it. */
 const COLUMNS: Record<string, { headers: string[]; label: string }> = {
-  name: { headers: ["name", "part", "item", "title", "description", "product"], label: "Name" },
+  name: { headers: ["name", "part", "item", "title", "description", "product", "size"], label: "Name" },
   description: { headers: ["description"], label: "Description" },
-  qty: { headers: ["qty", "quantity", "count", "stock", "on_hand", "on hand"], label: "Quantity" },
+  qty: { headers: ["qty", "quantity", "count", "stock", "on_hand", "on hand", "how many"], label: "Quantity" },
   approximate_qty: { headers: ["approximate_qty", "approx_qty", "estimated_qty", "estimate", "roughly"], label: "Estimated quantity" },
   unit: { headers: ["unit", "uom"], label: "Unit" },
   cost: { headers: ["cost", "price", "unit_cost", "unit_price", "unit cost", "each", "value"], label: "Cost" },
@@ -156,7 +157,9 @@ function detectOwnFields(rawHeaders: string[], fields: DefinedField[], claimed: 
   for (const field of fields) {
     const wants = [field.name.toLowerCase(), field.display_label.toLowerCase()];
     const exact = norm.findIndex((h, i) => !claimed.has(i) && h === wants[0]);
-    const idx = exact >= 0 ? exact : norm.findIndex((h, i) => !claimed.has(i) && h === wants[1] && !fields.some((f) => f.name.toLowerCase() === h));
+    const labelled = exact >= 0 ? exact : norm.findIndex((h, i) => !claimed.has(i) && h === wants[1] && !fields.some((f) => f.name.toLowerCase() === h));
+    const shortLabel = (f: DefinedField) => f.unit ? f.display_label.toLowerCase().replace(/\s*\([^()]+\)$/, "").trim() : f.display_label.toLowerCase();
+    const idx = labelled >= 0 ? labelled : norm.findIndex((h, i) => !claimed.has(i) && !!field.unit && h === shortLabel(field) && fields.filter(f => f.name.toLowerCase() === h || shortLabel(f) === h).length === 1);
     if (idx >= 0) {
       out.push({ field, idx });
       claimed.add(idx);
@@ -215,6 +218,11 @@ function readOwn(field: DefinedField, raw: string | undefined, style: string): R
   if (field.type === "number") {
     const plain = readNumber(raw, field.display_label, style);
     if (plain.ok || !field.unit) return plain;
+    if (/["″]|\bin(?:ch(?:es)?)?$/i.test(raw)) {
+      const inches = readUnitNumber(raw, field.unit, style === "decimal-comma" ? "de-DE" : "en-US");
+      if (inches.value !== null) return { ok: true, value: inches.value };
+      return { ok: false, reason: `${field.display_label}: couldn't read "${raw}" in ${field.unit}` };
+    }
     const measured = parseMeasure(raw, { unit: field.unit });
     const target = measureUnitCode(field.unit);
     const value = measured && (measured.unit === target ? measured.value : convertBetween(measured.value, resolveUnitIn(measured.unit, BUILTIN_UNITS), resolveUnitIn(target, BUILTIN_UNITS)));
@@ -301,7 +309,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = [], options: I
   if (colIdx.name === undefined) {
     return {
       rows: [],
-      errors: [{ row_number: 1, message: "No 'name' column detected — couldn't find one of: " + COLUMNS.name!.headers.join(", ") }],
+      errors: records.slice(1).map(row => ({ row_number: row.row_number, message: "Choose the column that names each item in Change which goes where." })),
       detected_headers,
       unread_columns, reading, source_headers: headers,
     };
@@ -338,7 +346,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = [], options: I
       name,
       description: get("description"),
       qty: count.count !== null ? count.estimate ? 0 : count.count : take(readNumber(get("qty"), COLUMNS.qty!.label, style)),
-      approximate_qty: get("approximate_qty") ? take(readNumber(get("approximate_qty"), COLUMNS.approximate_qty!.label, style)) : count.estimate ? count.count : undefined,
+      approximate_qty: get("approximate_qty") ? take(readNumber(get("approximate_qty"), COLUMNS.approximate_qty!.label, style)) : count.estimate ? count.count : get("qty") === undefined ? 0 : undefined,
       unit: get("unit"),
       cost: take(readNumber(get("cost"), COLUMNS.cost!.label, style)),
       min_qty: take(readNumber(get("min_qty"), COLUMNS.min_qty!.label, style)),
@@ -390,7 +398,7 @@ export function planCsv(text: string, ownFields: DefinedField[] = [], options: I
       barcode: get("barcode")?.replace(/[\s-]/g, "") || null,
       metadata,
       row_number,
-      warnings: colIdx.qty !== undefined && !get("qty") && !get("approximate_qty") ? ["No count given, will be 0"] : [],
+      warnings: colIdx.qty !== undefined && !get("qty") && !get("approximate_qty") ? ["No count given, kept as not counted"] : [],
     });
   }
   return { rows, errors, detected_headers, unread_columns, reading, source_headers: headers };
@@ -444,23 +452,49 @@ export async function resolveNames(req: Request, plan: ImportPlan, defaults: { c
   // through the platform resolver, never a direct SELECT.
   const locsResult = await platform().entities.listAll(ctx.org.id, "core-locations:location", {}, undefined, { cap: 20_000 });
   if (!locsResult.complete) throw new PlacesUnreadable();
-  const locByName = new Map<string, Array<{ id: string; path: string }>>();
   const locations = locsResult.items;
   const locById = new Map(locations.map((l) => [l.id, l]));
-  const pathOf = (id: string, seen = new Set<string>()): string => {
-    const loc = locById.get(id);
-    if (!loc || seen.has(id)) return "";
-    seen.add(id);
-    const parent = loc.fields?.parent_id;
-    const prefix = typeof parent === "string" ? pathOf(parent, seen) : "";
-    return [prefix, String(loc.title ?? "")].filter(Boolean).join(" > ");
-  };
-  for (const loc of locations) {
-    const path = pathOf(loc.id);
-    for (const key of new Set([String(loc.title ?? "").toLowerCase(), path.toLowerCase()])) {
-      locByName.set(key, [...(locByName.get(key) ?? []), { id: loc.id, path }]);
+  const namesOf = (loc: (typeof locations)[number]): string[] => [...new Set([
+    loc.fields?.name, loc.fields?.short_name,
+    ...(typeof loc.fields?.name === "string" ? [] : [loc.title]),
+  ].filter((name): name is string => typeof name === "string" && !!name.trim()).map(name => name.trim().toLowerCase()))];
+  const ancestorsOf = (id: string) => {
+    const chain: typeof locations = [];
+    const seen = new Set<string>();
+    let at: string | undefined = id;
+    while (at && !seen.has(at)) {
+      const loc = locById.get(at);
+      if (!loc) break;
+      seen.add(at);
+      chain.unshift(loc);
+      at = typeof loc.fields?.parent_id === "string" ? loc.fields.parent_id : undefined;
     }
+    return chain;
+  };
+  type PlaceMatch = { id: string; path: string; names: string[][] };
+  const locByName = new Map<string, PlaceMatch[]>();
+  for (const loc of locations) {
+    const chain = ancestorsOf(loc.id);
+    const match = {
+      id: loc.id,
+      path: chain.map(place => String(place.fields?.name ?? place.title ?? "")).filter(Boolean).join(" > "),
+      names: chain.map(namesOf),
+    };
+    for (const key of new Set([...namesOf(loc), String(loc.title ?? "").trim().toLowerCase()].filter(Boolean))) locByName.set(key, [...(locByName.get(key) ?? []), match]);
   }
+  const matchesFor = (written: string): PlaceMatch[] => {
+    // A slash may belong to the place's own name rather than separate levels.
+    const exact = locByName.get(written);
+    if (exact) return exact;
+    for (const between of [/\s*>\s*/, /\s+\/\s+/, /\s*[>/]\s*/]) {
+      const parts = written.split(between);
+      const found = (locByName.get(parts.at(-1)!) ?? []).filter(match =>
+        match.names.length === parts.length && match.names.every((names, i) => names.includes(parts[i]!)),
+      );
+      if (found.length) return found;
+    }
+    return [];
+  };
   const instead = (fallback: string | null | undefined) => (fallback ? "the default you chose is used" : "it is left without one");
   return plan.rows.map((row) => {
     const category_id = row.category_name ? (catByName.get(row.category_name.toLowerCase()) ?? null) : null;
@@ -468,7 +502,7 @@ export async function resolveNames(req: Request, plan: ImportPlan, defaults: { c
     if (row.category_name && !category_id && !new_category) row.warnings.push(`No category is called "${row.category_name}", so ${instead(defaults.category)}`);
     // As written first: a place may be called "Nuts/bolts" itself.
     const written = row.location_name?.toLowerCase().trim();
-    const matches = written ? locByName.get(written) ?? locByName.get(written.split(/\s*[>/]\s*/).join(" > ")) ?? [] : [];
+    const matches = written ? matchesFor(written) : [];
     const ambiguous = matches.length > 1;
     const location_id = matches.length === 1 ? matches[0]!.id : null;
     if (ambiguous) row.warnings.push(`Place "${row.location_name}" matches ${matches.map((m) => m.path).join(", ")}; it is left without a place`);

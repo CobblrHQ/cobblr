@@ -284,6 +284,7 @@ export async function intakeRow(opts: IntakeOpts): Promise<IntakeResult> {
     .executeTakeFirstOrThrow()) as unknown as IntakeResult["row"];
 
   if (shape !== "import") {
+    // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
     void platform().events.emit("core-scan.scan.received", {
       orgId: opts.orgId,
       visitor_ip: opts.visitorIp ?? null,
@@ -529,6 +530,7 @@ function identifyCode(ctx: PassContext): Promise<void> {
 }
 
 function emitEnriched(ctx: PassContext): Promise<void> {
+  // event-loss-ok: The scan stays in the inbox and can be rerun; identification and photo-ranking hints may be missed without losing filed stock or purchases.
   return Promise.resolve(platform().events.emit("core-scan.scan.enriched", { orgId: ctx.orgId, itemId: ctx.row.id })).then(() => undefined);
 }
 

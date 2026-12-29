@@ -17,6 +17,7 @@ export const WORKSPACE_SETTINGS: Readonly<Record<string, { kind: Kind; json?: bo
   members_lend_asked: { kind: "boolean" },
   ai_disabled: { kind: "boolean" },
   tidy_enabled: { kind: "boolean" },
+  portal_published_fields: { kind: "object", json: true },
   portal_config: { kind: "object", json: true },
   dashboard_layout: { kind: "object", json: true },
   app_mode: { kind: "object", json: true },
@@ -40,5 +41,6 @@ export function pickWorkspaceSettings(raw: unknown): Record<string, unknown> {
     else if (spec.kind === "boolean" && typeof v === "boolean") out[col] = v;
     else if (spec.kind === "object" && typeof v === "object" && !Array.isArray(v)) out[col] = v;
   }
+  if ("portal_config" in out && !out.portal_published_fields) out.portal_published_fields = {};
   return out;
 }

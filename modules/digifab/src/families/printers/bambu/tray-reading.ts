@@ -60,7 +60,7 @@ export function readTrays(report: unknown): TrayReading[] {
       if (!Number.isInteger(index) || index < 0 || index > 3) continue;
       const type = text(t.tray_type);
       const slot = String(position * 4 + index + 1);
-      out.push({ slot, type, color: type ? hexColor(t.tray_color) : null, present: type ? true : (presence.get(slot) ?? null), source: `ams-${String(unit.id ?? position)}-${index}` });
+      out.push({ slot, type, color: type ? hexColor(t.tray_color) : null, present: presence.get(slot) ?? (type ? true : null), source: `ams-${String(unit.id ?? position)}-${index}` });
     }
   });
   const vt = p.vt_tray as Record<string, unknown> | undefined;

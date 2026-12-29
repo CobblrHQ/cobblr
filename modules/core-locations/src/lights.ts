@@ -81,6 +81,7 @@ export async function savePlaceLight(orgId: string, id: string, raw: unknown, us
     if (!row) throw new LightSetupError("That place is no longer here.");
     await log({ orgId, userId, action: "location_light_updated", ref: { module: "core-locations", entityType: "location", entityId: id }, diff: { light: mapping }, before: { light: before?.metadata.light ?? null } });
   });
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   await platform().events.emit("core-locations.location.updated", { orgId, locationId: id });
 }
 
@@ -101,6 +102,7 @@ export async function saveGridLights(orgId: string, parent: string, raw: unknown
     for (const [id, light] of mapped) await trx.updateTable("core_locations_locations").set({ metadata: platform().db.mergeJsonb("metadata", { light }) as never, updated_at: new Date() }).where("id", "=", id).execute();
     await log({ orgId, userId, action: "location_grid_lights_updated", ref: { module: "core-locations", entityType: "location", entityId: parent }, diff: { grid: config, bins: [...mapped.keys()] }, before: { lights: children.map(c => ({ id: c.id, light: c.metadata.light ?? null })) } });
   });
+  // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
   for (const id of mapped.keys()) await platform().events.emit("core-locations.location.updated", { orgId, locationId: id });
   return mapped.size;
 }
@@ -114,6 +116,7 @@ export async function requestLight(orgId: string, ref: { kind: string; id: strin
   const result: { indicated?: boolean; error?: string } = {};
   requests.set(`${orgId}:${requestId}`, result);
   try {
+    // event-loss-ok: Placement has its own retained event; this is an optional place-description or layout notice, not a movement of stock.
     await platform().events.emit(reason, { orgId, locationId: found.place.id, requestId });
     return { requested: result.indicated === true, place: found.place.id, path, note: result.error ?? (result.indicated ? `Lit ${found.place.name ?? "this place"}.` : "This light's wire is off. Enable it on Wires to use it.") };
   } finally { requests.delete(`${orgId}:${requestId}`); }
@@ -152,14 +155,17 @@ export function registerLights(): void {
     return { ok: true, result: { saved: true } };
   });
   platform().actions.registerHandler("core-locations.map-light-grid", async ctx => ({ ok: true, result: { mapped: await saveGridLights(ctx.orgId, requireActionEntity(ctx).id, (ctx.args as { grid?: unknown })?.grid, ctx.userId) } }));
+  // SAYS-WHY: The saved light wire runs through wires.ts and actions.ts; mapped commands and refusals carry that rule, and no mapping means no configured automatic command.
   platform().events.on("core-placement.placed", "core-locations", async raw => {
     const p = raw as { orgId: string; containerKind: string; containerId: string };
     if (p.orgId && p.containerKind && p.containerId) await requestLight(p.orgId, { kind: p.containerKind, id: p.containerId }, LIGHT_EVENTS[3]);
   });
+  // SAYS-WHY: The saved light wire runs through wires.ts and actions.ts; mapped commands and refusals carry that rule, and no mapping means no configured automatic command.
   platform().events.on("core-scan.label.scanned", "core-locations", async raw => {
     const p = raw as { orgId: string; entityKind: string; entityId: string };
     if (p.orgId && p.entityKind && p.entityId) await requestLight(p.orgId, { kind: p.entityKind, id: p.entityId }, LIGHT_EVENTS[4]);
   });
+  // SAYS-WHY: The saved light wire runs through wires.ts and actions.ts; mapped commands and refusals carry that rule, and no mapping means no configured automatic command.
   platform().events.on("core-scan.putaway.destination-selected", "core-locations", async raw => {
     const p = raw as { orgId: string; locationId: string };
     if (p.orgId && p.locationId) await requestLight(p.orgId, { kind: "core-locations:location", id: p.locationId }, LIGHT_EVENTS[3]);

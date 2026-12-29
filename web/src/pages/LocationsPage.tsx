@@ -1,3 +1,4 @@
+import { placeTitles } from "@cobblr/platform-contract/place-titles";
 import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
 import { useCan, useRoleAtLeast } from "../lib/can";
 import { SelectBox, fieldNeed, FieldPack, RecordFormModal, NewItemMenu, EntityThumb, BulkActionBar, BulkSetField, useTickedRows, useToast, useConfirm, usePageTitle, useAskCobbAboutSelection, RecordRow, useSelectionResolver, buildLocationForest, type LocationNode as SharedLocationNode, usePublishChatContext, SearchInput, CreateDraftNote, useCreateDraft, useListSearch } from "@cobblr/platform-web";
@@ -129,6 +130,7 @@ export function LocationsPage() {
     if (selected.size === 0) return;
     setPrinting(true);
     const all = list.data?.items ?? [];
+    const titles = placeTitles(all);
     const inputs = Array.from(selected)
       .map((id) => all.find((l) => l.id === id))
       .filter((l): l is NonNullable<typeof l> => !!l)
@@ -136,7 +138,7 @@ export function LocationsPage() {
         slug: activeSlug,
         entityKind: "core-locations:location",
         entityId: loc.id,
-        description: loc.short_name ?? loc.name,
+        description: titles.get(loc.id) ?? loc.name,
       }));
     const { ok, fail } = await queueLabelsBulk(inputs);
     setPrinting(false);

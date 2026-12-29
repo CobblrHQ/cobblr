@@ -59,7 +59,9 @@ certificatesRouter.get(
     if (!requireRole(req, res, "guest")) return;
     const row = await tenantDb(req).selectFrom("quality_certificates").selectAll().where("id", "=", req.params.id!).executeTakeFirst();
     if (!row) return void res.status(404).json(missing("certificate"));
-    res.type("application/pdf").attachment(`${certificateNumber(row.number)}.pdf`).send(Buffer.from(await certificatePdf(row)));
+    const about = [{ kind: "quality:certificate", id: row.id }, { kind: "sales:order", id: row.order_id }];
+    const pdf = await platform().recordAccess.pdfLeaves(tenantContext(req).org.id, about, await certificatePdf(row, tenantContext(req).org.id), { how: "Download", detail: certificateNumber(row.number) });
+    res.type("application/pdf").attachment(`${certificateNumber(row.number)}.pdf`).send(Buffer.from(pdf));
   }),
 );
 

@@ -9,6 +9,7 @@ import { assemblyPreflight } from "./assembly-preflight.js";
 import { assemblyOrder, assemblyOrderView } from "./assembly-orders.js";
 import { invoke, operator } from "./placement.js";
 import { tenantContext, sessionUser, type BuildsDB } from "../db.js";
+import { mayStartWork } from "./stops.js";
 import { asyncHandler } from "./util.js";
 export interface PasteReflowProfile { id: string; paste_kind: string; paste_id: string; fingerprint: string; profile: ReflowProfile }
 export interface AssemblyReflow {
@@ -97,6 +98,8 @@ export function registerReflowActions() {
     const run = await assemblyPreflight(db, p.order_id, async (row) => {
       const a = row.assembly, run = a.reflow;
       if (!row || !a || !run || a.state !== "placed" || (run.state !== "controller-prepared" || run.profile_pending)) throw new ActionRefusal("Send or confirm the selected profile at this station before Start. A started run cannot start again.");
+      // The oven's Start is a start: a stopped job, or an oven with an open problem, is refused here (stops.ts).
+      await mayStartWork(ctx.orgId, row.build_id, { resources: run.machine_id ? [{ kind: run.machine_kind, id: run.machine_id }] : [], what: "started the reflow oven", knowing: { despite_problem: ctx.args?.despite_problem === true, userId: ctx.userId ?? null } });
       const grant = await station(ctx, run, p.station_token);
       if (grant.id !== run.station_id) throw new ActionRefusal("Prepare and Start at the same authorized oven screen.");
       const next: AssemblyReflow = { ...run, state: "starting", operator_id: ctx.userId, started_at: new Date().toISOString() };

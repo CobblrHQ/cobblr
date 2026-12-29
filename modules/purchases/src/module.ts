@@ -9,7 +9,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "purchases",
-  version: "0.20.2",
+  version: "0.20.4",
   displayName: "Purchases",
   description:
     "Orders you placed and what they cost, with each line tied to the parts it bought and what they went into.",
@@ -31,6 +31,10 @@ export default defineModule({
     // Past arrivals whose stock may never have been added: stamped, and the
     // recent ones put to a person (heal-unreceived-arrivals.ts).
     onBoot: async () => {
+      const { registerReceivedFigure } = await import("./books-figure.js");
+      registerReceivedFigure();
+      const { registerPurchasesCutover } = await import("./cutover.js");
+      registerPurchasesCutover();
       // Links saved before link fields took only web addresses, counted on /healthz (#9709).
       const { registerPurchasesNonWebLinksCount } = await import("./count-non-web-links.js");
       registerPurchasesNonWebLinksCount();
@@ -145,7 +149,7 @@ export default defineModule({
     ],
   },
 
-  dependencies: [],
+  dependencies: ["core-activity-log"],
 
   exposes: {
     // What each event carries, for the wires that read it (receive.ts is

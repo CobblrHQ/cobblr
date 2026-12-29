@@ -79,6 +79,7 @@ export async function healPlacementKindsIn(orgId: string, db: Kysely<HealDB>, si
 /** Call from onBoot. A registered pass (platform-contract heal-pass.ts): the
  *  kernel's walk, budget and stagger, never a walk of its own at boot. */
 export function registerPlacementKindsHeal(): void {
+  // SAYS-WHY: Normalizes kind aliases of the same placement; no physical placement, stock or identity changes.
   registerHealPass({
     name: "core-placement.heal-instance-kinds",
     since: "2026-09-24T22:50:06Z",

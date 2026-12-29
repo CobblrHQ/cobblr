@@ -26,10 +26,11 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 
 interface HealDB {
   core_scan_inbox_items: {
+    id: string;
     status: string;
     target_location_id: string | null;
     suggested_location_id: string | null;
@@ -56,8 +57,9 @@ export async function healUnfoundedPlaceSuggestionsIn(orgId: string, db: Kysely<
     .set({ suggested_location_id: null, suggested_location_note: null, updated_at: new Date() })
     .where(UNFOUNDED)
     .where("created_at", "<", since)
-    .executeTakeFirst();
-  const n = Number(res.numUpdatedRows ?? 0);
+    .returning("id").execute();
+  for (const row of res) await explainRepair(orgId, "core-scan:item", row.id, "Nothing in the item supported this suggested place, so the suggestion was withdrawn.", null, { suggested_location_id: null });
+  const n = res.length;
   if (n) console.log(`[core-scan] org ${orgId}: withdrew ${n} suggested place(s) nothing about the item stood behind`);
   return n;
 }

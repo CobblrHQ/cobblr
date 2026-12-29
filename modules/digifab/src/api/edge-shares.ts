@@ -18,6 +18,7 @@ import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import { tenantDb, tenantContext, type DigifabDB } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
+import { redemptionVerdict } from "./edge-share-rules.js";
 import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
@@ -63,6 +64,9 @@ edgeSharesRouter.get(
   }),
 );
 
+/** A share link with no expiry named ends after this many days. */
+const DEFAULT_SHARE_DAYS = 30;
+
 const Create = z.object({
   label: z.string().min(1).max(120),
   scope: z.enum(["read", "write"]),
@@ -88,9 +92,7 @@ edgeSharesRouter.post(
       return void res.status(400).json({ error: { code: "no_machines", message: "Pick at least one of your bridge machines to share." } });
     }
     const token = randomBytes(24).toString("base64url");
-    const expires = parsed.data.expires_in_days
-      ? new Date(Date.now() + parsed.data.expires_in_days * 86_400_000)
-      : null;
+    const expires = new Date(Date.now() + (parsed.data.expires_in_days ?? DEFAULT_SHARE_DAYS) * 86_400_000);
     const db = tenantDb(req);
     const row = await db
       .insertInto("digifab_edge_shares")
@@ -141,17 +143,17 @@ edgeSharesRouter.post(
         .selectAll()
         .where("token_hash", "=", hashToken(parsed.data.token))
         .executeTakeFirst();
-      if (!share || share.revoked_at) {
+      if (!share) {
         return void res.status(410).json({ error: { code: "invalid", message: "This link is revoked or invalid." } });
       }
-      if (share.expires_at && new Date(share.expires_at).getTime() < Date.now()) {
-        return void res.status(410).json({ error: { code: "expired", message: "This link has expired." } });
-      }
-      // Idempotent per workspace: if this org already redeemed, don't duplicate.
+      const verdict = redemptionVerdict(share as never, granteeCtx.org.id);
+      if (verdict === "revoked") return void res.status(410).json({ error: { code: "invalid", message: "This link is revoked or invalid." } });
+      if (verdict === "expired") return void res.status(410).json({ error: { code: "expired", message: "This link has expired." } });
+      // One link, one workspace: the first to redeem it holds it; the owner mints another link for another workspace.
+      if (verdict === "taken") return void res.status(410).json({ error: { code: "invalid", message: "This link was already used by another workspace. Ask for a new one." } });
       const redeemers = (share.grantee_orgs as { org: string; label: string; at: string }[]) ?? [];
-      if (redeemers.some((g) => g.org === granteeCtx.org.id)) {
-        return void res.json({ scope: share.scope, machines: [], already: true });
-      }
+      // Idempotent per workspace: if this org already redeemed, don't duplicate.
+      if (verdict === "again") return void res.json({ scope: share.scope, machines: [], already: true });
       // Resolve the owner's shared machines → labels (for the grantee's pointers).
       const ownerConns = await edgeConnections(ownerOrg);
       const byId = new Map(ownerConns.map((c) => [c.id, c]));
@@ -169,8 +171,7 @@ edgeSharesRouter.post(
         });
         created.push({ id: row.id, label: row.label });
       }
-      // Record this workspace as a redeemer (the token stays valid → the person can
-      // add the machines to more of their workspaces; revoke cuts off all of them).
+      // Record this workspace as the redeemer; revoke cuts it off.
       const next = [...redeemers, { org: granteeCtx.org.id, label: granteeCtx.org.name, at: new Date().toISOString() }];
       await ownerDb
         .updateTable("digifab_edge_shares")

@@ -269,7 +269,7 @@ export async function restoreAtStation(db: Kysely<DigifabDB>, orgId: string, mac
 
 /** Back up each arm whose schedule is due. */
 export function registerArmBackups(): void {
-  platform().sweeps.register(narrowSweep({ name: "digifab.arm-backups", module: "digifab", everyMs: 15 * 60_000, firstAfterMs: 5 * 60_000,
+  platform().sweeps.register(narrowSweep({ name: "digifab.arm-backups", why: "The arm’s saved backup interval elapsed, so its current programs are backed up.", module: "digifab", everyMs: 15 * 60_000, firstAfterMs: 5 * 60_000,
     visit: async ({ orgId, db }) => {
       if (!(await platform().parts.isOn(orgId, "digifab", "arms"))) return;
       const tenant = db as Kysely<DigifabDB>;

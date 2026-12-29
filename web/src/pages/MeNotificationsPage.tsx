@@ -22,6 +22,7 @@ import { Code, useStillAsking, useConfirm, useToast, usePageTitle } from "@cobbl
 import { notificationKeys } from "../lib/notification-keys";
 import { PUSH_QUERY_KEY } from "../lib/usePushHere";
 import { repeatsMessage } from "../lib/notification-lines";
+import { Why } from "../features/core-activity-log/what-happened";
 import { errorSentence } from "@cobblr/platform-web";
 
 const PAGE = 50;
@@ -259,6 +260,7 @@ export function MeNotificationsPage() {
                       </div>
                     )}
                     <NotificationActionButtons n={n} />
+                    {n.chain_id && <Why slug={n.org_slug} chain={n.chain_id} />}
                     <div className="text-[11px] text-faint dark:text-slate-500 mt-0.5">
                       {n.label ?? <Code>{n.event_type}</Code>} · {new Date(n.created_at).toLocaleTimeString()}
                     </div>

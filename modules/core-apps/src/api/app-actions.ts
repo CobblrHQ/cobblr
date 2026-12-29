@@ -76,6 +76,7 @@ export function registerAppActions(): void {
     const db = await dbFor(ctx.orgId);
     const saved = await createApp(db, ctx.orgId, definitionFrom(args, "all"), await who(ctx), ctx.userId);
     if (!saved.ok) return refused(saved);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.created", { orgId: ctx.orgId, appSlug: saved.row.slug, name: saved.row.name, userId: ctx.userId });
     const held = saved.row.code_held && hasCustomCode(saved.row.pages);
     return {
@@ -93,6 +94,7 @@ export function registerAppActions(): void {
     const db = await dbFor(ctx.orgId);
     const saved = await updateApp(db, ctx.orgId, slug, definitionFrom(args, "given"), await who(ctx));
     if (!saved.ok) return saved.code === "not_found" ? { ok: false, error: `No app "${slug}".` } : refused(saved);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.updated", { orgId: ctx.orgId, appSlug: saved.row.slug, name: saved.row.name, userId: ctx.userId });
     const held = saved.row.code_held && hasCustomCode(saved.row.pages);
     return {
@@ -131,6 +133,7 @@ export function registerAppActions(): void {
     if (!slug) return { ok: false, error: "Say which app (its slug)." };
     const removed = await deleteApp(await dbFor(ctx.orgId), slug);
     if (!removed) return { ok: false, error: `No app "${slug}".` };
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit("core-apps.app.deleted", { orgId: ctx.orgId, appSlug: slug, userId: ctx.userId });
     return { ok: true, summary: `Removed the ${removed.name} app.`, data: { slug } };
   });
@@ -143,6 +146,7 @@ export function registerAppActions(): void {
     const snapshot = (args.snapshot ?? null) as AppSnapshot | null;
     const done = await restoreApp(await dbFor(ctx.orgId), slug, snapshot, text(args.expect_updated_at), await who(ctx));
     if (!done.ok) return { ok: false, error: done.message };
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     void platform().events.emit(done.row ? "core-apps.app.updated" : "core-apps.app.deleted", { orgId: ctx.orgId, appSlug: slug, name: done.row?.name ?? slug, userId: ctx.userId });
     return { ok: true, summary: done.row ? `Put the ${done.row.name} app back as it was.` : "Took the app away again.", data: { slug } };
   });

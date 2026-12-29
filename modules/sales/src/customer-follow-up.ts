@@ -15,6 +15,7 @@ export async function hasFollowUpWork({ db }: { db: unknown }): Promise<boolean>
 }
 
 export function registerFollowUpSweep(): void {
+  // SAYS-WHY: remindFollowUps in customer-relationship.ts sends the reminder, which names the customer and the note that fell due; it changes no customer record.
   platform().sweeps.register(narrowSweep({
     name: FOLLOW_UP_PASS,
     everyMs: HOUR_MS,

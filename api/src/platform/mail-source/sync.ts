@@ -45,6 +45,7 @@ export async function deliverMailMessage(msg: MailMessage, who: { userId: string
   const out = await ingestReceiptEmail({
     resolved: who,
     source: "gmail",
+    receivedAt: msg.received_at,
     ...(msg.from_email ? { from_email: msg.from_email } : {}),
     ...(msg.subject ? { subject: msg.subject } : {}),
     ...(msg.message_id ? { message_id: msg.message_id } : {}),

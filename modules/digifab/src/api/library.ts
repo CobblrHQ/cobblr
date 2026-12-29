@@ -4,6 +4,7 @@
 // and extracts the thumbnail; "send" creates a normal job that uploads those
 // bytes to the chosen printer/pool (the existing send+poll path).
 
+import { knowingOf } from "../machine-problem-gate.js";
 import { opensAsMachineFile } from "@cobblr/platform-contract/machine-file";
 import { isLayoutFile } from "../sheet-layout.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
@@ -189,6 +190,8 @@ const Send = z.object({
   connection_id: z.string().uuid().optional(),
   target_device: z.string().max(200).nullable().optional(),
   target_pool: z.string().uuid().nullable().optional(),
+  /** Send it knowing the machine has an open problem; the problem records who did. */
+  despite_problem: z.boolean().optional(),
 });
 // AI-REACH: exempt — queues a library file onto a printer or a pool, which the
 // worker may start on its own; the assistant queues through digifab:print-this
@@ -237,7 +240,7 @@ libraryRouter.post(
     }
     // Direct send to a connection/device — fire it now, then hand to the poller.
     const { sendAndWatch } = await import("./jobs.js");
-    const r = await sendAndWatch(db, orgId, job.id);
+    const r = await sendAndWatch(db, orgId, job.id, undefined, undefined, knowingOf(parsed.data, sessionUser(req)?.id ?? null));
     if (!r.ok) return void res.status(r.code === "send_failed" ? 502 : r.code === "not_found" ? 404 : 409).json({ error: { code: r.code, message: r.message }, job_id: job.id });
     res.status(201).json({ job_id: job.id, status: r.status });
   }),

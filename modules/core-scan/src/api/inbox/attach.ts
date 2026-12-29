@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // A scan of something already here: tracked matches, place, attach, unconfirm, and a bin's contents.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
 import { releaseBeforeAFailedAnswer } from "@cobblr/platform-contract/release-before-answer";
@@ -10,7 +11,7 @@ import { rowLots } from "../../services/row-lots.js";
 import { SCAN_COUNT_REASONS, scanCountLedgerReason, scanCountLeftLow } from "@cobblr/platform-contract/scan-count";
 import { candidatesWithUserFields } from "../../services/user-fields.js";
 import { isMachineReadCode } from "../../services/barcode-source.js";
-import { buildCadenceEvents } from "../../cadence-events.js";
+import { buildCadenceEvents, inboxSourceRef } from "../../cadence-events.js";
 import { moveQuantity, scanTargetOf, type QuantityMove } from "../../services/scan-target.js";
 import { RAN_OUT_KEY, ranOut, withdrawRanOut, type RanOutOutcome } from "../../services/ran-out.js";
 import { FiledQuantity, filedQuantityOf } from "../../services/filed-quantity.js";
@@ -25,9 +26,10 @@ import { bearer, sessionUser, tenantContext, tenantDb } from "../../db.js";
 import { asyncHandler, badBody, requireRole } from "../util.js";
 import { brokenMarkOf, markBroken, unmarkBroken } from "../../services/mark-broken.js";
 import { markArrivedDamaged } from "../../services/arrived-damaged.js";
-import { ARRIVED_DAMAGED_KEY, scanArrivedDamaged } from "@cobblr/platform-contract/scan-arrived-damaged";
+import { scanArrivedDamaged } from "@cobblr/platform-contract/scan-arrived-damaged";
 import { mergeMeta } from "../../services/metadata.js";
-import { FILED_SEEN_KEY, SENDING_BACK_EXPIRES_MS, SENDING_BACK_KEY, SENT_BACK_KEY, actOf, sentBackRefusal } from "../../services/who-did-it.js";
+import { FILED_SEEN_KEY, SENDING_BACK_EXPIRES_MS, SENDING_BACK_KEY, actOf, sentBackRefusal } from "../../services/who-did-it.js";
+import { reopenItem } from "../../services/reopen-item.js";
 import { FILED_BY_KEY, scanFilingRefusal } from "@cobblr/platform-contract/scan-recovery";
 import { newPlaceAt } from "../../services/tracked-stamp.js";
 import { heldInside, heldWords, isHeldInside } from "@cobblr/platform-contract/held-inside";
@@ -139,12 +141,8 @@ attachRouter.post(
   }),
 );
 
-/** The ledger's name for what one inbox item did, so an undo can ask the
- *  ledger to forget exactly that (core-cadence:remove-event by source_ref). */
-const inboxSourceRef = (itemId: string) => `core-scan:inbox:${itemId}`;
-
 /** Take an attach's quantity bump back off the record it attached to, through
- *  the record's own quantity door, and ask the ledger to forget the purchase.
+ *  the record's own quantity door.
  *
  *  The door matters. Inventory's quantity write carries the floor (a count
  *  cannot go below zero, and says so), the lots and the consumption ledger;
@@ -155,8 +153,8 @@ const inboxSourceRef = (itemId: string) => `core-scan:inbox:${itemId}`;
  *  what is reported here), else the module route the bump itself used.
  *  The cadence ledger learns intervals from purchases, and a -n adjust does
  *  not un-teach one, so the purchase the attach filed is removed by its
- *  source_ref instead; best-effort, a ledger the workspace does not keep is
- *  not an error.
+ *  source_ref by reopenItem's retained retraction. A workspace without that
+ *  ledger has no subscriber.
  *
  *  Returns what it took and the record's title, or null when there was
  *  nothing recorded to take (an attach from before the qty was written down,
@@ -194,28 +192,7 @@ async function reverseAttachedQty(
   const took = moved.ok ? Math.abs(moved.delta) : 0;
   const refused = moved.ok ? undefined : (moved.refused ?? "the record's quantity could not be changed");
 
-  await forgetLedgerPurchase(orgId, userId, itemId);
   return { qty: took, title: current.title, ...(refused ? { refused } : {}) };
-}
-
-/** The ledger's purchase, by the name the attach gave it. A workspace with
- *  no ledger, or one that predates source refs, simply has nothing to forget. */
-async function forgetLedgerPurchase(orgId: string, userId: string | null, itemId: string): Promise<void> {
-  await platform()
-    .actions.invoke("core-cadence:remove-event", {
-      orgId,
-      userId,
-      scope: "workspace",
-      event: {
-        name: "core-scan.inbox.unconfirm",
-        payload: {},
-        actor: { user_id: userId, display_name: null, auth_method: "session" },
-        timestamp: new Date().toISOString(),
-        trigger_type: "user-invoked",
-      },
-      args: { source_ref: inboxSourceRef(itemId) },
-    })
-    .catch((err: unknown) => console.warn("[core-scan] ledger purchase not removed:", (err as Error)?.message ?? err));
 }
 
 /** Put the record back the way the attach found it, through the steps the
@@ -230,7 +207,6 @@ async function forgetLedgerPurchase(orgId: string, userId: string | null, itemId
  *  null when the steps were not run. */
 async function restoreAttachedRecord(
   orgId: string,
-  itemId: string,
   attached: { kind?: string; id?: string; qty_field?: string; qty_after?: number; undo?: unknown },
   userId: string | null,
 ): Promise<{ title: string; refused?: string } | null> {
@@ -263,7 +239,6 @@ async function restoreAttachedRecord(
       break;
     }
   }
-  await forgetLedgerPurchase(orgId, userId, itemId);
   return { title: current.title, ...(refused ? { refused } : {}) };
 }
 
@@ -512,7 +487,7 @@ attachRouter.post(
         const who = sessionUser(req)?.id ?? null;
         const restored =
           attached.mode === "add-qty" || attached.mode === "replace" || attached.mode === "count"
-            ? await restoreAttachedRecord(ctx.org.id, id, attached, who).catch(() => null)
+            ? await restoreAttachedRecord(ctx.org.id, attached, who).catch(() => null)
             : null;
         if (restored) {
           note = restored.refused
@@ -629,30 +604,12 @@ attachRouter.post(
       // the item's whole SESSION header time + sort position forward to the undo
       // moment (the session reads max(created_at) across its items). Only
       // updated_at moves. suggested_* stays — the point is to FIX + redo.
-      const reopened = await db
-        .updateTable("core_scan_inbox_items")
-        .set({
-          status: "pending",
-          target_module: null,
-          target_kind: null,
-          target_entity_id: null,
-          resolved_at: null,
-          // Unconfirm clears the attach link + the receipt-order linkage (the order
-          // line is gone now) — DB-side delete of just those keys, leaving every
-          // other pass's keys intact (this used to full-replace).
-          // The receipt-order linkage STAYS: the order line is a fact about the
-          // receipt, born at parse, and filing this row again must claim that
-          // same line. Only the attach link is cleared.
-          suggested_metadata: mergeMeta({ [SENT_BACK_KEY]: act }, ["attached_to", FILED_INTO_KEY, RAN_OUT_KEY, SENDING_BACK_KEY, FILED_BY_KEY, ARRIVED_DAMAGED_KEY, "already_gone"]) as never,
-          updated_at: new Date(),
-        })
-        .where("id", "=", id)
-        .returningAll()
-        .executeTakeFirstOrThrow();
+      const reopened = await reopenItem(db, id, act, ctx.org.id);
       await appendScanHistory(db, id, {
         action: "unconfirm",
         note: entityDeleted ? "commit reverted; created entry removed" : (note ?? "commit reverted"),
       });
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.scan.unconfirmed", {
         orgId: ctx.org.id,
         itemId: id,
@@ -911,6 +868,7 @@ attachRouter.post(
         .returningAll()
         .executeTakeFirstOrThrow();
       await appendScanHistory(db, id ?? "", { action: "attached", note: `add-place → ${cardName ?? newPlace.card}` });
+      // event-loss-ok: Filing, placement and stock changes use their own saved writes and deliveries; this scan activity notice is optional.
       void platform().events.emit("core-scan.scan.attached", { orgId: ctx.org.id, itemId: id, targetKind: parsed.data.kind, entityId: held.id, mode: "add-place" });
       // The last part of a split pack filed: what the pack held goes to the
       // barcode network, once, when this instance is connected (pack-network.ts).
@@ -1232,16 +1190,16 @@ attachRouter.post(
     // The owning MODULE, from the module's kind: an instance kind's prefix is
     // the instance, not a module.
     const [module] = baseKind.split(":");
-    const resolvedRow = await db
-      .updateTable("core_scan_inbox_items")
-      .set({
-        status: "resolved",
-        // The row says what was filed: the door's count when it gave one.
-        ...(parsed.data.qty != null && (parsed.data.mode === "add-qty" || parsed.data.mode === "replace") ? { quantity: parsed.data.qty } : {}),
-        target_module: module ?? null,
-        target_kind: parsed.data.kind,
-        target_entity_id: parsed.data.entity_id,
-        suggested_metadata: mergeMeta({
+    const cadenceEvents = buildCadenceEvents({
+      mode: parsed.data.mode,
+      cadence: parsed.data.cadence && { context: parsed.data.cadence.context ?? undefined, resolution: parsed.data.cadence.resolution ?? undefined },
+      kind: baseKind,
+      entityId: parsed.data.entity_id,
+      added: counting ? counted : qtyAdded,
+      priorQty: priorQty,
+      ...(counting ? { correction, reason: ranOutDone ? "used_up" : (parsed.data.reason ?? null) } : {}),
+    });
+    const attachedMetadata = mergeMeta({
           // Where it went, as the commit records it (#3620).
           [FILED_INTO_KEY]: await filedIntoFor(req, module ?? baseKind, instance ?? null, parsed.data.kind, {
             // Filed INTO a record that already existed: its own name.
@@ -1265,45 +1223,26 @@ attachRouter.post(
           },
           // Ran out's list line, which Undo takes back off.
           ...(ranOutDone ? { [RAN_OUT_KEY]: ranOutDone.stamp } : {}),
-        }) as never,
+        }) as never;
+    const resolvedRow = await db.transaction().execute(async trx => {
+      const resolvedRow = await trx
+      .updateTable("core_scan_inbox_items")
+      .set({
+        status: "resolved",
+        // The row says what was filed: the door's count when it gave one.
+        ...(parsed.data.qty != null && (parsed.data.mode === "add-qty" || parsed.data.mode === "replace") ? { quantity: parsed.data.qty } : {}),
+        target_module: module ?? null,
+        target_kind: parsed.data.kind,
+        target_entity_id: parsed.data.entity_id,
+        suggested_metadata: attachedMetadata,
         resolved_at: new Date(),
         updated_at: new Date(),
       })
       .where("id", "=", id ?? "")
       .returningAll()
       .executeTakeFirstOrThrow();
-    await appendScanHistory(db, id ?? "", {
-      action: "attached",
-      note: `${parsed.data.mode} → ${entityName}`,
-    });
-    void platform().events.emit("core-scan.scan.attached", {
-      orgId: ctx.org.id,
-      itemId: id,
-      targetKind: parsed.data.kind,
-      entityId: parsed.data.entity_id,
-      mode: parsed.data.mode,
-    });
-    // The last part of a split pack filed: what the pack held goes to the
-    // barcode network, once, when this instance is connected (pack-network.ts).
-    // DETACHED: a store fact sent to the shared network; this filing is complete without it
-    void reportPackIfFiled(db, row.suggested_metadata, sessionUser(req)?.id ?? null).catch((e: Error) => console.warn("[core-scan] pack report:", e.message));
-
-    // File the purchase in the consumption ledger by ANNOUNCING it. core-scan
-    // does not know who keeps the ledger, or whether anyone does: the ledger
-    // is opt-in, and a workspace without one simply has no subscriber. A scan
-    // can never fail because a workspace does not track cadence - emit()
-    // never rejects, and the subscriber swallows its own failures.
-    const cadenceEvents = buildCadenceEvents({
-      mode: parsed.data.mode,
-      cadence: parsed.data.cadence && { context: parsed.data.cadence.context ?? undefined, resolution: parsed.data.cadence.resolution ?? undefined },
-      kind: baseKind,
-      entityId: parsed.data.entity_id,
-      added: counting ? counted : qtyAdded,
-      priorQty: priorQty,
-      ...(counting ? { correction, reason: ranOutDone ? "used_up" : (parsed.data.reason ?? null) } : {}),
-    });
     for (const ev of cadenceEvents) {
-      await platform().events.emit("core-scan.stock.observed", {
+      await keepEvent(trx, `core-scan:${id}`, "core-scan.stock.observed", {
         orgId: ctx.org.id,
         userId: sessionUser(req)?.id ?? null,
         // Named after the item, so an undo can ask the ledger to forget it.
@@ -1311,6 +1250,19 @@ attachRouter.post(
         ...ev,
       });
     }
+      await keepEvent(trx, `core-scan:${id}`, "core-scan.scan.attached", { orgId: ctx.org.id, itemId: id, targetKind: parsed.data.kind, entityId: parsed.data.entity_id, mode: parsed.data.mode });
+      return resolvedRow;
+    });
+    await deliverKeptEvents(ctx.org.id, db, [`core-scan:${id}`]);
+    await appendScanHistory(db, id ?? "", {
+      action: "attached",
+      note: `${parsed.data.mode} → ${entityName}`,
+    });
+
+    // The last part of a split pack filed: what the pack held goes to the
+    // barcode network, once, when this instance is connected (pack-network.ts).
+    // DETACHED: a store fact sent to the shared network; this filing is complete without it
+    void reportPackIfFiled(db, row.suggested_metadata, sessionUser(req)?.id ?? null).catch((e: Error) => console.warn("[core-scan] pack report:", e.message));
 
     res.json({
       item: resolvedRow,

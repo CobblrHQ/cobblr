@@ -30,17 +30,18 @@ export async function workspaceWriteFingerprints(orgIds: string[]): Promise<Fing
   return new Map(rows.flatMap(r => r.fingerprint === null ? [] : [[r.id, r.fingerprint] as const]));
 }
 
-/** Remember only an empty visit. Work that can finish later (a pending
- * delivery, a connected device, a future escalation) must return true even
- * when this round cannot advance it. Unknown workspaces get a discovery
+/** Remember an empty visit or a saved next-work deadline. Work with no known
+ * deadline (a connected device or a future escalation) must return true even
+ * when this round cannot advance it; dated work returns its next due time.
+ * A write invalidates either remembered result. Unknown workspaces get a discovery
  * visit under the scheduler's normal pool budget. The safety check, an hour
  * or six of the pass's rounds if longer, bounds a missed invalidation; a named run always gets its requested visit. */
 export function narrowSweep(
   pass: Omit<TenantSweepPass, "candidates" | "everyWorkspace">,
-  hasWork: (ctx: TenantSweepVisit) => Promise<boolean>,
+  hasWork: (ctx: TenantSweepVisit) => Promise<boolean | Date>,
   read: (orgIds: string[]) => Promise<Fingerprints> = workspaceWriteFingerprints,
 ): TenantSweepPass {
-  const empty = new Map<string, { fingerprint: string; at: number }>();
+  const empty = new Map<string, { fingerprint: string; at: number; due?: number }>();
   const recheckMs = emptyRecheckMs(pass.everyMs);
   let before = new Map<string, string>();
   return {
@@ -57,7 +58,7 @@ export function narrowSweep(
       const now = Date.now();
       return orgIds.filter(id => {
         const seen = empty.get(id);
-        return !seen || !before.has(id) || seen.fingerprint !== before.get(id) || now - seen.at >= recheckMs;
+        return !seen || !before.has(id) || seen.fingerprint !== before.get(id) || now >= Math.min(seen.due ?? Infinity, seen.at + recheckMs);
       });
     },
     visit: async ctx => {
@@ -66,7 +67,7 @@ export function narrowSweep(
       if (fingerprint === undefined) return pass.visit(ctx);
       const work = await hasWork(ctx);
       const result = await pass.visit(ctx);
-      if (!work) empty.set(ctx.orgId, { fingerprint, at: Date.now() });
+      if (!work || work instanceof Date && work.getTime() > Date.now()) empty.set(ctx.orgId, { fingerprint, at: Date.now(), ...(work instanceof Date ? { due: work.getTime() } : {}) });
       return result;
     },
   };

@@ -1,3 +1,4 @@
+import { publicFieldPublished, publishedRecordFields, publicationCustomId, publicationCustomIds, type PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 // Un-authenticated public read endpoint for core-public-surfaces.
 //
 // Mounted at /api/v1/public/:token. Looks up the token in
@@ -14,15 +15,14 @@
 // platform code; if a second module ever wants a similar
 // no-slug-no-auth URL pattern we generalize this into a primitive.
 
+import { verifyScanExportToken } from "../platform/scan-export-token.js";
 import { productName } from "../platform/product-name.js";
 import { Router } from "express";
 import type { Kysely } from "kysely";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { platform, viewQuery, type EntityListQuery, type EntityListResult } from "@cobblr/platform-contract";
 import { meta } from "../db/meta.js";
 import { FrameDocTooLarge, putFrameDoc } from "../platform/frame-docs.js";
 import { FrameDocBody } from "./frame-docs.js";
-import { env } from "../env.js";
 import { ttlCache } from "../lib/ttl-cache.js";
 import { statKey, statValue } from "@cobblr/platform-contract/stat-value";
 import { classifyField, fieldVisible, projectRecord, readVisibility } from "@cobblr/platform-contract/share-scope";
@@ -43,30 +43,8 @@ publicRouter.use((_req, res, next) => {
   next();
 });
 
-// Verify a scan-export photo token → { orgId, fileId } (or null). Byte-compatible
-// mirror of modules/core-scan/src/services/export-token.ts `verifyExportToken` —
-// keep the two in lockstep (same payload shape, same HMAC over JWT_SECRET).
-// A token carries `f` (the one file it authorises); a legacy token without `f`
-// grants org-wide image read so in-flight pre-per-file exports keep working.
-function verifyScanExportToken(token: string): { orgId: string; fileId: string | null } | null {
-  const dot = token.lastIndexOf(".");
-  if (dot < 1) return null;
-  const payload = token.slice(0, dot);
-  const expected = createHmac("sha256", env.JWT_SECRET).update(payload).digest("base64url");
-  const a = Buffer.from(token.slice(dot + 1));
-  const b = Buffer.from(expected);
-  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
-  try {
-    // b64-lenient-ok: the signature was checked over the payload string as given, so only its one spelling reaches here.
-    const { o, f, e } = JSON.parse(Buffer.from(payload, "base64url").toString()) as { o?: unknown; f?: unknown; e?: unknown };
-    if (typeof o !== "string" || typeof e !== "number" || Date.now() > e) return null;
-    return { orgId: o, fileId: typeof f === "string" ? f : null };
-  } catch {
-    return null;
-  }
-}
-
 interface SurfaceRow {
+  published_fields: PublishedFields | null;
   id: string;
   name: string;
   scope_type: "view" | "entity" | "collection" | "board" | "app" | "page";
@@ -79,6 +57,7 @@ interface SurfaceRow {
 }
 
 interface PageRow {
+  published_fields: PublishedFields | null;
   id: string;
   name: string;
   scope: unknown;
@@ -208,9 +187,9 @@ function curateItems(items: unknown, token: string): unknown {
  *  and sort, so a "Status is not Draft" view published its drafts (#7126).
  *  It fails closed: a list that failed, or that could not run one of the
  *  view's conditions, shows nothing rather than more than the owner chose. */
-export async function publicViewRows(orgId: string, view: { entity_kind: string; config: unknown }, limit: number): Promise<EntityListResult["items"]> {
+export async function publicViewRows(orgId: string, view: { entity_kind: string; config: unknown }, limit: number, published: PublishedFields | null = null): Promise<EntityListResult["items"]> {
   const today = await platform().accounts.dayFor(null);
-  return publicList(orgId, view.entity_kind, { ...viewQuery((view.config as Record<string, unknown> | null) ?? {}, today), today, limit });
+  return publicList(orgId, view.entity_kind, { ...viewQuery((view.config as Record<string, unknown> | null) ?? {}, today), today, limit }, published);
 }
 
 /** How a public page looks, the only part of a surface's configuration it
@@ -226,12 +205,12 @@ export function publicSurfaceConfig(config: unknown): Record<string, unknown> {
 
 /** The fields of a kind a signed-out reader may not read: what
  *  publicFieldsOnly takes out of a record, asked of a field's name. */
-async function publicHides(orgId: string, kind: string): Promise<(field: string) => boolean> {
+async function publicHides(orgId: string, kind: string, published: PublishedFields | null): Promise<(field: string) => boolean> {
   const [defs, gated] = await Promise.all([fieldsOf(orgId, kind), hiddenFieldsFor(orgId, kind, {})]);
   const byName = new Map(defs.map((d) => [d.name, d]));
   return (field) => {
     const name = field.replace(/^metadata\./, "");
-    return !fieldVisible(classifyField(byName.get(name) ?? { name }, gated), name, PUBLIC_SURFACE_VISIBILITY);
+    return !publicFieldPublished(published, kind, name, publicationCustomId(defs, name)) || !fieldVisible(classifyField(byName.get(name) ?? { name }, gated), name, PUBLIC_SURFACE_VISIBILITY);
   };
 }
 
@@ -252,12 +231,12 @@ function shownText(v: unknown, out: string[] = []): string[] {
  *  the records it found in what the visitor is shown. It fails closed: a
  *  list that failed, or could not run one of its conditions, shows nothing
  *  rather than more than the owner chose. */
-export async function publicList(orgId: string, kind: string, query: EntityListQuery): Promise<EntityListResult["items"]> {
-  const hides = await publicHides(orgId, kind);
+export async function publicList(orgId: string, kind: string, query: EntityListQuery, published: PublishedFields | null = null): Promise<EntityListResult["items"]> {
+  const hides = await publicHides(orgId, kind, published);
   if (fieldsNamedBy({ filter: query.filter, where: query.where }).some(hides)) return [];
   const asked = { ...query, sort: query.sort?.filter((f) => !hides(f.replace(/^-/, ""))), dropUnreadable: true };
-  const result = await platform().entities.list(orgId, kind, asked, { publicRead: true });
-  const shown = await publicFieldsOnly(orgId, kind, publicRows(result));
+  const result = await platform().entities.list(orgId, kind, asked, { publicRead: true, publishedFields: published });
+  const shown = await publicFieldsOnly(orgId, kind, publicRows(result), published);
   const needle = query.q?.trim().toLowerCase();
   if (!needle) return shown;
   return shown.filter((r) => shownText([(r as { title?: unknown }).title, r.fields]).some((t) => t.includes(needle)));
@@ -269,14 +248,14 @@ export async function publicList(orgId: string, kind: string, query: EntityListQ
  *  Hiding them in the page's drawing was not enough: the answer carried
  *  them. Places stay, as these surfaces always showed them. */
 const PUBLIC_SURFACE_VISIBILITY = { prices: false, private_notes: false, places: true, restricted: [] as string[] };
-export async function publicFieldsOnly<T extends { fields?: unknown }>(orgId: string, kind: string, items: T[]): Promise<T[]> {
+export async function publicFieldsOnly<T extends { fields?: unknown }>(orgId: string, kind: string, items: T[], published: PublishedFields | null = null): Promise<T[]> {
   if (!items.length) return items;
   const [defs, gated] = await Promise.all([fieldsOf(orgId, kind), hiddenFieldsFor(orgId, kind, {})]);
   return items.map((it) => {
     const fields = it?.fields;
     if (!fields || typeof fields !== "object") return it;
     const shown = projectRecord({ fields: fields as Record<string, unknown> }, defs, gated, PUBLIC_SURFACE_VISIBILITY);
-    return { ...it, fields: { ...shown.fields, metadata: shown.metadata } };
+    return { ...it, fields: publishedRecordFields({ ...shown.fields, metadata: shown.metadata }, published, kind, publicationCustomIds(defs)) };
   });
 }
 
@@ -426,7 +405,7 @@ publicRouter.get("/:token/records/:ref", (req, res, next) => {
       return;
     }
     const page = found;
-    const record = page ? await publicPageRecord(tok.orgId, surface.id, token, page.scope, pageLinkVisibility(page, surface), String(req.params.ref ?? ""), page.show_fields) : null;
+    const record = page ? await publicPageRecord(tok.orgId, surface.id, token, page.scope, pageLinkVisibility(page, surface), String(req.params.ref ?? ""), page.show_fields, page.published_fields) : null;
     if (!record) {
       res.status(404).json({ error: { code: "not_found", message: "no such record" } });
       return;
@@ -499,8 +478,8 @@ async function surfacePayload(token: string | undefined): Promise<
     const lastSep = surface.scope_id.lastIndexOf(":");
     const kind = surface.scope_id.slice(0, lastSep);
     const entityId = surface.scope_id.slice(lastSep + 1);
-    const entity = await platform().entities.lookup(tok.orgId, kind, entityId, { publicRead: true });
-    payload.entity = curateItem(entity ? (await publicFieldsOnly(tok.orgId, kind, [entity]))[0] : entity, token!);
+    const entity = await platform().entities.lookup(tok.orgId, kind, entityId, { publicRead: true, publishedFields: surface.published_fields });
+    payload.entity = curateItem(entity ? (await publicFieldsOnly(tok.orgId, kind, [entity], surface.published_fields))[0] : entity, token!);
   } else if (surface.scope_type === "view") {
     // scope_id is a core_views_views row id. Read the view, then
     // call platform.entities.list with its persisted config.
@@ -517,7 +496,7 @@ async function surfacePayload(token: string | undefined): Promise<
       entity_kind: view.entity_kind,
       view_type: view.view_type,
     };
-    payload.items = curateItems(await publicViewRows(tok.orgId, view, 50), token!);
+    payload.items = curateItems(await publicViewRows(tok.orgId, view, 50, surface.published_fields), token!);
     } else if (surface.scope_type === "collection") {
     // scope_id is the entity kind; surface.config.query holds the
     // EntityListQuery (filter / where / sort / limit). Lets a
@@ -533,7 +512,7 @@ async function surfacePayload(token: string | undefined): Promise<
       where: (query.where as never) ?? undefined,
       sort: (query.sort as string[] | undefined) ?? undefined,
       limit: Math.min(Number(query.limit) || 50, 200),
-    }), token!);
+    }, surface.published_fields), token!);
   } else if (surface.scope_type === "board") {
     // Multi-column TV board: config.sections = [{ title, view_id }].
     // Each column resolves a saved view (same path as scope_type
@@ -557,7 +536,7 @@ async function surfacePayload(token: string | undefined): Promise<
         title: typeof s.title === "string" && s.title ? s.title : view.name,
         entity_kind: view.entity_kind,
         view_type: view.view_type,
-        items: curateItems(await publicViewRows(tok.orgId, view, perColumn), token!),
+        items: curateItems(await publicViewRows(tok.orgId, view, perColumn, surface.published_fields), token!),
       });
     }
     payload.sections = resolved;
@@ -577,7 +556,7 @@ async function surfacePayload(token: string | undefined): Promise<
       return { ok: false, status: 410, body: { error: { code: "expired", message: "this surface has expired" } } };
     }
     payload.page = { ...(await pageFrame(tok.orgId, page)), layout: page.layout };
-    payload.items = await publicPageRecords(tok.orgId, surface.id, token!, page.scope, pageLinkVisibility(page, surface), page.show_fields);
+    payload.items = await publicPageRecords(tok.orgId, surface.id, token!, page.scope, pageLinkVisibility(page, surface), page.show_fields, page.published_fields);
   } else if (surface.scope_type === "app") {
     // scope_id is a core_apps_apps slug. Render the whole composed app
     // read-only + no-login: keep markdown / stat / view / custom blocks,
@@ -622,7 +601,7 @@ async function surfacePayload(token: string | undefined): Promise<
     for (const vid of wanted) {
       const view = viewById.get(vid);
       if (!view) continue;
-      viewsById[vid] = curateItems(await publicViewRows(tok.orgId, view, 200), token!) as unknown[];
+      viewsById[vid] = curateItems(await publicViewRows(tok.orgId, view, 200, surface.published_fields), token!) as unknown[];
     }
     // Precompute every stat block's number (count / sum of a field).
     for (const page of pages) {
@@ -668,6 +647,7 @@ publicRouter.get("/:token", (req, res, next) => {
     // Only an explicit page opening is a visit. Public screens also refresh
     // this data on timers and focus changes without another visitor arriving.
     if (req.get(/* PRODUCT-NAME: A wire protocol header shared by existing clients and servers. */ "X-Cobblr-Visit") === "1") {
+      // event-loss-ok: View telemetry is sampled; opening a public page promises no follow-up work.
       void platform().events.emit("core-public-surfaces.surface.viewed", {
         orgId: tok.orgId,
         surfaceId: surface.id,
@@ -761,9 +741,8 @@ publicRouter.get("/scan-export/:token/files/:id/raw", (req, res, next) => {
       res.status(404).json({ error: { code: "not_found", message: "no such file" } });
       return;
     }
-    // Per-file token: it only unlocks the ONE file it was minted for. (A legacy
-    // token has fileId=null and stays org-wide for backward compatibility.)
-    if (fileId && fileId !== id) {
+    // The token unlocks the ONE file it was minted for.
+    if (fileId !== id) {
       res.status(403).json({ error: { code: "scope", message: "token not valid for this file" } });
       return;
     }

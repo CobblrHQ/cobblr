@@ -16,7 +16,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-notifications",
-  version: "0.2.5",
+  version: "0.2.6",
   displayName: "Notifications",
   description:
     "Get told about what matters to you, in the app and through the channels you choose.",

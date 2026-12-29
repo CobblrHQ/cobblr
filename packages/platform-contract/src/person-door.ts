@@ -14,7 +14,7 @@
 import { platform } from "@cobblr/platform-contract";
 
 interface PersonRequest {
-  session?: { ai_door?: string | null } | null;
+  session?: { ai_door?: string | null; on_behalf?: boolean } | null;
 }
 interface PersonResponse {
   status(code: number): { json(body: unknown): unknown };
@@ -24,9 +24,9 @@ export const NEEDS_A_PERSON = "Only the person can answer this, in the app. An a
 
 /** Is this the person themself, in their own signed-in session? */
 export async function isAPersonsOwnAnswer(req: unknown): Promise<boolean> {
-  if ((req as PersonRequest).session?.ai_door) return false;
+  if ((req as PersonRequest).session?.ai_door || (req as PersonRequest).session?.on_behalf) return false;
   const source = await platform().auth.requestSource();
-  return !!source && source.auth_method === "session" && source.via === null && !source.assistant;
+  return !!source && source.auth_method === "session" && source.via === null && !source.assistant && !source.on_behalf;
 }
 
 /** Answers 403 needs_a_person and returns false unless the person is answering. */

@@ -13,6 +13,8 @@ async function data(orgId: string, orderId: string, userId: string | null): Prom
   const order = await conn.selectFrom("purchases_orders").selectAll().where("id", "=", orderId).executeTakeFirst();
   if (!order) return null;
   const items = await conn.selectFrom("purchases_order_items").selectAll().where("order_id", "=", order.id).orderBy("created_at").orderBy("id").execute();
+  const references = [order.vendor_id, ...items.flatMap((i) => [i.subject_id, i.part_id])].filter((id): id is string => !!id);
+  const hidden = userId ? await platform().recordAccess.hiddenFrom(orgId, userId, references) : new Set(references);
   const vendor = order.vendor_id ? await conn.selectFrom("purchases_vendors").selectAll().where("id", "=", order.vendor_id).executeTakeFirst() : null;
   const [figures] = await orderFigures(orgId, conn, [order]);
   const currency = figures!.currency;
@@ -24,7 +26,7 @@ async function data(orgId: string, orderId: string, userId: string | null): Prom
     number: order.order_number || "",
     blocks: {
       shop: [(await platform().orgs.get(orgId))?.name ?? ""],
-      vendor: [vendor?.name ?? order.vendor ?? "Not recorded", ...(vendor?.contact ? [vendor.contact] : []), ...(vendor?.account_number ? [`Our account: ${vendor.account_number}`] : [])],
+      vendor: order.vendor_id && hidden.has(order.vendor_id) ? ["Something you can't open"] : [vendor?.name ?? order.vendor ?? "Not recorded", ...(vendor?.contact ? [vendor.contact] : []), ...(vendor?.account_number ? [`Our account: ${vendor.account_number}`] : [])],
       details: [`Ordered: ${day}`, ...(order.expected_arrival ? [`Needed by: ${String(order.expected_arrival).slice(0, 10)}`] : [])],
       added: added.map((f) => `${f.label}: ${f.value}`),
       totals: [
@@ -38,7 +40,7 @@ async function data(orgId: string, orderId: string, userId: string | null): Prom
       const stated = i.line_amount === null ? null : Number(i.line_amount);
       const total = stated ?? (unit ? unit.amount * Number(i.qty) : null);
       return {
-        description: i.description || "Item",
+        description: [i.subject_id, i.part_id].some((id) => id && hidden.has(id)) ? "Something you can't open" : i.description || "Item",
         qty: String(Number(i.qty)),
         price: unit ? money(unit.amount, unit.currency) : "",
         total: total === null ? "" : money(total, unit?.currency ?? currency),
@@ -68,10 +70,12 @@ export const PURCHASE_ORDER_FORM: PrintFormDecl = {
     { id: "price", label: "Unit price", align: "right" },
     { id: "total", label: "Line total", align: "right" },
   ],
-  async records(orgId) {
+  async records(orgId, userId) {
     const conn = await db(orgId);
-    const rows = await conn.selectFrom("purchases_orders").select(["id", "order_number", "vendor"]).orderBy("created_at", "desc").limit(20).execute();
-    return rows.map((o) => ({ id: o.id, label: [o.order_number || "Order", o.vendor].filter(Boolean).join(" · ") }));
+    const rows = await conn.selectFrom("purchases_orders").select(["id", "order_number", "vendor", "vendor_id"]).orderBy("created_at", "desc").limit(20).execute();
+    const references = rows.flatMap((o) => o.vendor_id ? [o.vendor_id] : []);
+    const hidden = userId ? await platform().recordAccess.hiddenFrom(orgId, userId, references) : new Set(references);
+    return rows.map((o) => ({ id: o.id, label: [o.order_number || "Order", o.vendor_id && hidden.has(o.vendor_id) ? "Something you can't open" : o.vendor].filter(Boolean).join(" · ") }));
   },
   data,
 };

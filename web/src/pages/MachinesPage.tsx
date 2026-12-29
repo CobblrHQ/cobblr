@@ -26,6 +26,7 @@ import { fleetStatusChip, indexFleetByMachine } from "../lib/fleet-status";
 import { ContributedPageTab, ContributedDetailPanels, hasPageTab } from "../panels/registry";
 import { DirectManagerConnect } from "../components/DirectManagerConnect";
 import { MachineUnits } from "../components/MachineUnits";
+import { MachineProblemPanel } from "../components/MachineProblemPanel";
 import { MachineVersions, VersionProvenance } from "../components/MachineVersions";
 import { RecordPhoto } from "../components/RecordPhoto";
 import { pictureStateFor, suggestedSrcFor, usePhotoSuggestions } from "../lib/photoSuggestions";
@@ -1369,6 +1370,8 @@ export function MachineDetailModal({
           />
             )}
           </FacesOn>
+
+          <MachineProblemPanel slug={activeSlug} machine={m} instance={instance} />
 
           <VersionProvenance machine={m} />
 

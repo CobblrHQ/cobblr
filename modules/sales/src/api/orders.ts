@@ -1,8 +1,11 @@
+import { returnInvoiceChoices } from "../order-money.js";
+import { chooseReturnInvoiceLine } from "../return-invoice.js";
 import { startOrderWork, undoStartedOrderWork } from "../start-order-work.js";
 // /orders — sales orders + their nested /items, plus POST /:id/fulfill which
 // decrements the sold parts from inventory stock. customer_name is dual-written
 // from a linked customer's name so cross-module readers stay correct.
 
+import { tellOrderMoney } from "../order-money.js";
 import { handoverWhenClosing } from "../handover.js";
 import { creditWarningFor } from "../customer-relationship.js";
 import { isActionRefusal } from "@cobblr/platform-contract/action-refusal";
@@ -253,6 +256,7 @@ ordersRouter.get(
       res.status(409).json({ error: { code: "numbers_cannot_add_up", message: e.message } });
       return;
     }
+    await platform().recordAccess.logExport(tenantContext(req).org.id, rows.map((r) => ({ kind: "sales:order", id: r.id })), { how: "Spreadsheet", detail: "Sales for the accountant" });
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="sales-for-accountant-${f.data.month ?? arrivedEverywhere(new Date())}.csv"`);
     res.send(file);
@@ -289,7 +293,7 @@ ordersRouter.get(
     const parcelledItems = items.map((it) => ({ ...it, qty_in_parcels: inParcels.get(it.id) ?? 0 }));
     // Said on a quote before it is confirmed, not only after.
     const credit_notice = order.status === "draft" ? await creditWarningFor(db, order.customer_id, shop, order.id) : null;
-    res.json({ ...order, credit_notice, items: parcelledItems, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, work_orders, availability, returns, payments, money, parcels });
+    res.json({ ...order, return_invoice_choices: await returnInvoiceChoices(db, order.id), credit_notice, items: parcelledItems, total: sum.amount, other_currency_totals: sum.other, unpriced_lines: sum.unpriced, work_orders, availability, returns, payments, money, parcels });
   }),
 );
 
@@ -331,6 +335,7 @@ ordersRouter.post(
       });
       return row;
     });
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     await platform().events.emit("sales.order.created", { orgId: ctx.org.id, orderId: row.id });
     const credit_warning = row.status === "draft" ? null : await creditWarningFor(db, row.customer_id, await platform().money.currency(ctx.org.id));
     res.status(201).json({ ...row, credit_warning });
@@ -461,7 +466,7 @@ ordersRouter.patch(
         .returningAll()
         .executeTakeFirstOrThrow();
       if (parsed.data.status && parsed.data.status !== before.status) {
-        await orderHappened(trx, ctx.org.id, row.id, { kind: "status", from_status: before.status, to_status: parsed.data.status, by_user: sessionUser(req)?.id ?? null }, afterCommit, log);
+        await orderHappened(trx, ctx.org.id, row.id, { kind: "status", from_status: before.status, to_status: parsed.data.status, by_user: sessionUser(req)?.id ?? null }, afterCommit, log, db);
       }
       // The request as sent, on the record's history (#3625).
       await log({
@@ -488,7 +493,19 @@ ordersRouter.delete(
     if (!requireRole(req, res, "owner", "admin", "member")) return;
     const db = tenantDb(req);
     const ctx = tenantContext(req);
+    const paidOn = (q: Pick<typeof db, "selectFrom">) => q.selectFrom("sales_payments as p").innerJoin("sales_orders as o", "o.id", "p.order_id").select("p.id")
+      .where("o.id", "=", req.params.id!).where("o.instance", "=", instanceOf(req)).limit(1).executeTakeFirst();
+    const refusePaid = () => res.status(409).json({ error: { code: "money_received", message: "Money has been received on this order, so it can't be deleted. Cancel it to keep the record, or take the payment back first." } });
+    if (await paidOn(db)) {
+      refusePaid();
+      return;
+    }
+    // What has left the shelf is told while the order can still be read.
+    await tellOrderMoney(db, ctx.org.id, req.params.id!);
     const gone = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+      // Asked again with the order held: a payment recorded since would go with it.
+      await trx.selectFrom("sales_orders").select("id").where("id", "=", req.params.id!).where("instance", "=", instanceOf(req)).forUpdate().executeTakeFirst();
+      if (await paidOn(trx)) return "paid" as const;
       const gone = await trx
         .deleteFrom("sales_orders")
         .where("id", "=", req.params.id!)
@@ -505,11 +522,17 @@ ordersRouter.delete(
       });
       return gone;
     });
+    if (gone === "paid") {
+      refusePaid();
+      return;
+    }
     if (!gone) {
       res.status(404).json({ error: { code: "not_found", message: "order not found" } });
       return;
     }
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     await platform().events.emit("sales.order.deleted", { orgId: ctx.org.id, orderId: gone.id });
+    await tellOrderMoney(db, ctx.org.id, gone.id);
     res.status(204).end();
   }),
 );
@@ -563,6 +586,15 @@ ordersRouter.post(
     res.status(201).json(r);
   }),
 );
+// AI-REACH: action sales:choose-return-invoice
+ordersRouter.post("/:id/returns/:returnId/invoice-line", asyncHandler(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:choose-return-invoice"))) return;
+  const body = z.object({ invoice_line_index: z.number().int().nonnegative() }).strict().safeParse(req.body);
+  if (!body.success) return badBody(res, body.error);
+  if (!(await orderHere(req))) return void res.status(404).json({ error: { code: "not_found", message: "order not found" } });
+  await chooseReturnInvoiceLine(tenantDb(req), tenantContext(req).org.id, sessionUser(req)?.id ?? null, req.params.id!, req.params.returnId!, body.data.invoice_line_index);
+  res.json({ ok: true });
+}));
 // AI-REACH: action sales:undo-return
 ordersRouter.delete(
   "/:id/returns/:returnId",
@@ -936,6 +968,7 @@ ordersRouter.post(
       : null;
     const updated = await db.selectFrom("sales_orders").selectAll().where("id", "=", order.id).executeTakeFirstOrThrow();
     const decremented = result.shipped.map((s) => ({ part_id: s.part_id, qty: s.qty }));
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     await platform().events.emit("sales.order.fulfilled", {
       orgId: ctx.org.id,
       orderId: order.id,

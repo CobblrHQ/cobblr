@@ -2,6 +2,23 @@ import { walkPages } from "../list-pages";
 import { primaryBase, request } from "./client";
 import type { Edit } from "@cobblr/platform-web";
 
+/** A machine's problem, as the engine keeps it (modules/machines problems.ts). */
+export interface MachineProblem {
+  id: string;
+  machine_id: string;
+  words: string;
+  since: string;
+  open: boolean;
+  reported_by: { id: string | null; name: string | null };
+  cleared_at: string | null;
+  cleared_by: { id: string | null; name: string | null } | null;
+  what_was_done: string | null;
+  /** Until when Undo is offered; null while the problem is open. */
+  undo_until: string | null;
+  restored_at: string | null;
+  started_despite: Array<{ at: string; by: { id: string | null; name: string | null }; what: string }>;
+}
+
 export interface Machine {
   id: string;
   name: string;
@@ -34,6 +51,10 @@ export interface Machine {
   software_source?: "reported" | "typed" | null;
   software_seen_at?: string | null;
   controller?: string | null;
+  /** Its open problem, or null (list and detail). */
+  problem?: MachineProblem | null;
+  /** The problem just put back in use while its Undo is still open (list and detail), else null. */
+  last_problem?: MachineProblem | null;
 }
 
 /** One version as the versions view reads it: `fresh` is false when it is
@@ -129,6 +150,12 @@ export const machinesApi = {
     request<MachineUnitMove>("POST", `${primaryBase(slug, "machines/machines", instance)}/${id}/split-one`, {}),
   makeMachineUnitOf: (slug: string, id: string, parentId: string, instance?: string) =>
     request<MachineUnitMove>("POST", `${primaryBase(slug, "machines/machines", instance)}/${id}/unit-of`, { parent_id: parentId }),
+  reportMachineProblem: (slug: string, id: string, words: string, instance?: string) =>
+    request<MachineProblem>("POST", `${primaryBase(slug, "machines/machines", instance)}/${id}/problem`, { words }),
+  putMachineBackInUse: (slug: string, id: string, whatWasDone: string, instance?: string, problem_id?: string) =>
+    request<MachineProblem>("POST", `${primaryBase(slug, "machines/machines", instance)}/${id}/problem/clear`, { what_was_done: whatWasDone, problem_id }),
+  undoMachineBackInUse: (slug: string, id: string, instance?: string, problem_id?: string) =>
+    request<MachineProblem>("POST", `${primaryBase(slug, "machines/machines", instance)}/${id}/problem/restore`, { problem_id }),
   deleteMachine: (slug: string, id: string, instance?: string) =>
     request<void>("DELETE", `${primaryBase(slug, "machines/machines", instance)}/${id}`),
 };

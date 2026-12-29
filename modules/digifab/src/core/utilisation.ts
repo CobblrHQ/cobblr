@@ -95,6 +95,7 @@ export async function sampleUtilisation(db: Kysely<DigifabDB>, orgId: string, no
 }
 
 export function registerUtilisation(): void {
+  // SAYS-WHY: Hourly counters summarize telemetry only; alarms.ts raiseAlarm records and explains a new fault and its notifications.
   platform().sweeps.register(narrowSweep({ name: "digifab.utilisation", module: "digifab", everyMs: SAMPLE_MS, firstAfterMs: 20_000,
     visit: async ({ orgId, db }) => {
       try { await sampleUtilisation(db as Kysely<DigifabDB>, orgId); }

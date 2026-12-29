@@ -31,7 +31,8 @@
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { announceSignInsEnded, endSignIns } from "./sign-ins-ended.js";
-import { hardDeleteOrg } from "./delete-org.js";
+import { eraseRows, hardDeleteOrg } from "./delete-org.js";
+import { ROWS_ERASED_WITH_AN_ACCOUNT } from "./workspace-homes.js";
 import { fireAccountDelete } from "./hosted-seams.js";
 import { queuePhotoRetention } from "./photo-retention.js";
 
@@ -117,6 +118,9 @@ export async function hardDeleteUser(
   // Kept item photos stop pointing at this person (photo-retention.ts). Queued
   // before the row goes: afterwards nothing could recompute the actor id.
   await queuePhotoRetention("unlink", userId);
+
+  // Tables with no foreign key to users hold the person's rows all the same.
+  await eraseRows(meta as never, ROWS_ERASED_WITH_AN_ACCOUNT, userId);
 
   for (const ref of await cascadingReferences()) {
     await sql`delete from ${sql.table(ref.table)} where ${sql.ref(ref.column)} = ${userId}`.execute(meta);

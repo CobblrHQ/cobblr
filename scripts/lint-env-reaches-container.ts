@@ -42,6 +42,7 @@ const WITHHELD: Record<string, string> = {
   COBBLR_SERVER_BRIDGE_DIR: "private self-host enrollment mount, absent on cloud deployments",
   COBBLR_SERVER_BRIDGE_CACHE_DIR: "private self-host bridge service cache, absent on cloud deployments",
   COBBLR_SERVER_BRIDGE_ORIGIN: "self-host service origin; the cloud server bridge is always off",
+  COBBLR_STOP_ON_STDIN_CLOSE: "set by the Windows service wrapper; a container stops on SIGTERM",
   COBBLR_TEST_ORG_POOL:
     "test rig only — it registers a token-minting route, so it must be impossible to switch on from a prod .env",
   COBBLR_TEST_ORG_POOL_SIZE: "sizes the test-only pool above; meaningless without it",

@@ -1,4 +1,5 @@
 export {
+  CHAT_CODE_TOOLS,
   CODE_MODE_TOOLS,
   codeModeTool,
   describeTypes,
@@ -9,12 +10,14 @@ export {
   OUTPUT_MAX,
   RUN_PARAMS,
   TYPES_PARAMS,
+  APPLY_PARAMS,
   type CodeModeAnswer,
   type CodeModeContext,
   type CodeModeTool,
 } from "./tools.js";
 export { DEFAULT_LIMITS, runScript, headingsIn, type LimitName, type RunEvent, type RunLimits, type RunOutcome, type ToolHost } from "./sandbox.js";
 export { mcpAnswerOf, progressTeller, RUN_META, type McpAnswer, type ProgressParams } from "./mcp-answer.js";
+export { planKeeper, type KeptPlan } from "./plan-writer.js";
 export { RunLimiter, type RunLimiterOptions } from "./run-limiter.js";
 export { interfaceNameOf, kindDeclaration, toolsDeclaration } from "./declarations.js";
 

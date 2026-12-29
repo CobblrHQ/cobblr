@@ -12,7 +12,7 @@ import { receiveIfArrived, takeLineStockBack } from "../receive.js";
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { PurchasesDB } from "../db.js";
-import { claimLine } from "./line-subject.js";
+import { assertShopOwnedSubject, claimLine } from "./line-subject.js";
 import { vendorFound } from "../vendor-name.js";
 import { editOrderLine, type LineEdit } from "../line-edit.js";
 import { isLineQty, LINE_QTY_MAX } from "../line-qty.js";
@@ -32,6 +32,7 @@ export function registerLineHandlers(): void {
     const forKind = typeof args.for_kind === "string" && args.for_kind.trim() ? args.for_kind.trim() : null;
     const forId = typeof args.for_id === "string" && args.for_id.trim() ? args.for_id.trim() : null;
     const subject = forKind && forId ? { kind: forKind, id: forId } : partId ? { kind: "inventory:part", id: partId } : null;
+    await assertShopOwnedSubject(ctx.orgId, subject);
     if (!description && !subject) {
       return { ok: false, error: "say what the line is for: a description, or what it bought (part_id, or for_kind + for_id)" };
     }
@@ -159,6 +160,7 @@ function registerRecordPaperwork(): void {
     };
     const lines = Array.isArray(args.lines) ? args.lines.filter((l) => l && typeof l.description === "string") : [];
     if (lines.length === 0) return { ok: false, error: "the paper has no lines to record" };
+    if (args.claim) await assertShopOwnedSubject(ctx.orgId, args.claim);
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<PurchasesDB>;
     const vendor = typeof args.vendor === "string" && args.vendor.trim() ? args.vendor.trim() : null;
     // The vendor as a managed record, found or made, the way an order typed
@@ -204,6 +206,7 @@ function registerRecordPaperwork(): void {
     if (claim && claimed) {
       await claimLine({ db, orgId: ctx.orgId, userId: ctx.userId ?? null, orderId: order.id, itemId: claimed, subject: { kind: claim.kind, id: claim.id } });
     }
+    // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
     await platform().events.emit("purchases.order.created", { orgId: ctx.orgId, orderId: order.id });
     return { ok: true, summary: `Recorded the purchase${vendor ? ` from ${vendor}` : ""}, ${lines.length} line${lines.length === 1 ? "" : "s"}.`, order_id: order.id, line_ids: lineIds, claimed_line_id: claimed };
   });

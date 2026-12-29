@@ -54,7 +54,7 @@ export function DeletedWorkspaceBackups() {
       <ul className="divide-y divide-line dark:divide-slate-700">
         {items.map((x) => (
           <li key={x.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2 text-sm">
-            <span className="font-medium text-content dark:text-mortar-100 min-w-0 truncate">{x.workspace}</span>
+            <span className="font-medium text-content dark:text-mortar-100 min-w-0 break-words [overflow-wrap:anywhere]">{x.workspace}</span>
             <span className="text-xs text-faint">
               {size(x.size_bytes)} · kept until {untilDate(Date.parse(x.expires_at))}
             </span>
@@ -62,7 +62,7 @@ export function DeletedWorkspaceBackups() {
               type="button"
               onClick={() => download(x.id, x.filename)}
               disabled={busy !== null}
-              className="ml-auto inline-flex items-center gap-1.5 rounded-md border border-line dark:border-slate-600 px-2.5 py-1 text-xs font-medium hover:bg-subtle disabled:opacity-50"
+              className="min-h-11 ml-auto inline-flex items-center gap-1.5 rounded-md border border-line dark:border-slate-600 px-2.5 py-1 text-xs font-medium hover:bg-subtle disabled:opacity-50"
             >
               {busy === x.id ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
               Download

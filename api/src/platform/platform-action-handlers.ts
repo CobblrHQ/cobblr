@@ -1,3 +1,4 @@
+import { listWireReceipts, resolveWireReceipt } from "./wire-receipts.js";
 import { setViewerVisibility } from "./viewer-visibility.js";
 import { productName } from "./product-name.js";
 import { clearOfReservedKey } from "@cobblr/platform-contract/field-key";
@@ -105,6 +106,8 @@ import { connectionName, connectionOfToken } from "./assistant-start.js";
 import { approveHandoff, askForHandoff, collectHandoff, declineHandoff, pressedOnItsNotice } from "./secret-handoff.js";
 import { answerOnce } from "./request-replays.js";
 import { approveSettingPress, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
+import { PERSON_SETTING_ACTIONS } from "@cobblr/platform-contract/person-settings";
+import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { currentActor } from "../lib/request-context.js";
 import { confirmServiceJob, mayConfirm } from "./service-confirm.js";
 import { cancelRun } from "./service-supervisor.js";
@@ -389,6 +392,14 @@ async function resolvePanelArrangement(ctx: ActionInvokeContext) {
 }
 
 export function registerPlatformActionHandlers(): void {
+  for (const [id, spec] of Object.entries(PERSON_SETTING_ACTIONS)) {
+    registerHandler(id.replace(":", "."), async (ctx: ActionInvokeContext) => {
+      if (!ctx.userId || !(await isAPersonsOwnAnswer({}))) return { ok: false, error: "Only the person can answer this in the app." };
+      const asked = await raiseSettingRequests({ orgId: ctx.orgId, userId: ctx.userId, assistant: null, apiTokenId: null },
+        { settings: ["action-sequence"], words: spec.label, args: { steps: [{ action_id: id, action_args: ctx.args ?? {} }] } });
+      return asked.ok ? { ok: true, summary: asked.message } : { ok: false, error: asked.message };
+    });
+  }
   registerHandler("platform.set-viewer-visibility", ctx => setViewerVisibility(ctx.orgId, ctx.userId, ctx.args));
   registerPlanner("platform.arrange-record-panels", async (ctx) => {
     const resolved = await resolvePanelArrangement(ctx);
@@ -498,6 +509,8 @@ export function registerPlatformActionHandlers(): void {
     if (!r.ok) return { ok: false, error: r.message };
     return { ok: true, summary: `Changed ${r.person.name}'s details.`, data: { id: r.person.id } };
   });
+  registerHandler("platform.take-back-my-creation", async (ctx) => (await import("./take-back-action.js")).takeBackMine(ctx) as Promise<never>);
+  registerUndo("platform.take-back-my-creation", (result) => (result as { data?: { undo?: Array<{ action_id: string; args: Record<string, unknown> }> } })?.data?.undo ?? null);
   registerHandler("platform.restore-deleted-record", async (ctx) => {
     const parsed = z.object({ kind: z.string().min(1), entity_id: z.string().min(1) }).safeParse(ctx.args);
     if (!parsed.success) return { ok: false, error: "Choose a deleted record." };
@@ -3323,6 +3336,17 @@ export function registerPlatformActionHandlers(): void {
     return { action_id: "platform:set-field-preset", args: { preset: d.preset, on: !d.on } };
   });
 
+  registerHandler("platform.list-wire-deliveries", async (ctx) => {
+    const limit = ctx.args?.limit ?? 50;
+    if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > 50) return { ok: false, error: "Choose a whole number of deliveries from 1 to 50." };
+    const data = await listWireReceipts(ctx.orgId, limit);
+    return { ok: true, summary: data.length ? `${data.length} ${data.length === 1 ? "delivery needs" : "deliveries need"} a decision.` : "No automation delivery needs a decision.", data };
+  });
+  registerHandler("platform.resolve-wire-delivery", async (ctx) => {
+    const ask = z.object({ delivery_id: z.string().uuid(), decision: z.enum(["retry", "dismiss"]) }).parse(ctx.args);
+    return resolveWireReceipt(ctx.orgId, ask.delivery_id, ask.decision);
+  });
+
   registerHandler("platform.set-wire-enabled", async (ctx: ActionInvokeContext) => {
     const args = (ctx.args ?? {}) as Record<string, unknown>;
     const wireId = str(args.wire_id);
@@ -3403,7 +3427,7 @@ export function registerPlatformActionHandlers(): void {
     const actor = currentActor();
     const raised = await raiseSettingRequests(
       { orgId: ctx.orgId, userId: ctx.userId, assistant: actor?.assistant ?? (ctx.byAssistant ? "assistant" : null), apiTokenId: actor?.authMethod === "api_token" ? actor.apiTokenId : null },
-      { settings: a.settings, words: a.words, request_id: a.request_id, args: a.settings instanceof Array && a.settings.length === 1 && a.settings[0] === "registered-change" ? a.proposal : { kind: a.kind, channels: a.channels, recipient: a.recipient, public_key: a.public_key } },
+      { settings: a.steps !== undefined ? ["action-sequence"] : a.settings, words: a.words, request_id: a.request_id, args: a.steps !== undefined ? { steps: a.steps } : a.settings instanceof Array && a.settings.length === 1 && a.settings[0] === "registered-change" ? a.proposal : { kind: a.kind, channels: a.channels, recipient: a.recipient, public_key: a.public_key } },
     );
     return raised.ok ? { ok: true, summary: raised.message, data: { group_id: raised.group_id, requests: raised.items, plan: raised.plan } } : { ok: false, error: raised.message };
   });

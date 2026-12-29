@@ -13,6 +13,7 @@ export function registerLaunchOrderWorkAction(): void {
     const db = await platform().tenants.getDb(ctx.orgId) as Kysely<BuildsDB>;
     await releaseDue(db, ctx.orgId);
     const result = await launchOrderWork(db, args.source_kind, args.source_id, lines as LaunchLine[], typeof args.due_date === "string" ? args.due_date : null);
+    // event-loss-ok: The recipe, schedule and counts are stored and execution reads them directly; this optional planning notice does not move stock or record time.
     for (const item of result.items) if (item.planned_id && !item.reused) await platform().events.emit("builds.planned.created", { orgId: ctx.orgId, plannedId: item.planned_id, buildId: item.build_id, sourceKind: args.source_kind, sourceId: args.source_id });
     return result;
   });

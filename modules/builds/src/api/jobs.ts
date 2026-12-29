@@ -1,3 +1,6 @@
+import { unreadableFieldsOf } from "@cobblr/platform-contract";
+import { invokeCostAction } from "./costs.js";
+import { optionalText } from "@cobblr/platform-contract/optional-fields";
 // Jobs on the shop floor over HTTP. Each write gates on the action of the same
 // verb (job-actions.ts) and runs the same body in ../jobs.ts.
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
@@ -10,9 +13,11 @@ import { z } from "zod";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { changeOperation, closeShort, createJob, floorPolicy, floorQueue, jobHistory, keepsWorkers, listJobs, nameWorking, pauseOperation, readyToRelease, runningSteps, queueFor, readJob, readJobNow, releasePlan, reportOperation, saveFloorPolicy, splitJob, startOperation, stopWorkerTimers, takeBackReport, whoIs, withStops, type Who } from "../jobs.js";
 import { printTraveler } from "../print-traveler.js";
-import { travelerPdf } from "../traveler.js";
+import { travelerLeaves } from "../traveler.js";
 import { changeJob } from "./build-steps.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
+
+import { EstimateMarkup, saveEstimateMarkup } from "../estimate-settings.js";
 
 export const jobsRouter = Router({ mergeParams: true });
 
@@ -47,7 +52,7 @@ export const JobBody = ReleaseBody.extend({
   source_kind: Text(120),
   source_id: Text(200),
 });
-const Worker = z.object({ worker_id: z.string().uuid().nullable().optional() });
+const Worker = z.object({ worker_id: z.string().uuid().nullable().optional(), worker_session: optionalText(2048) });
 const Count = z.number().nonnegative().nullable().optional();
 export const ReportBody = Worker.extend({ good: Count, scrap: Count, rework: Count, reason: Text(2_000), request_key: Text(120) });
 export const SplitBody = Worker.extend({ operation: z.string().min(1).max(200), qty: z.number().positive(), reason: Text(2_000), back_to: Text(200), rework_step: Text(200) });
@@ -60,16 +65,16 @@ export const RulesBody = z.object({
 // HOST-OK: only when no public address is configured (a laptop, a rig): a printed QR outlives the request.
 const baseOf = (req: Request): string => publicBaseUrl() || `${req.protocol}://${req.headers.host ?? "localhost"}`;
 
-const actor = (req: Request, workerId?: string | null): Promise<Who> => whoIs(tenantContext(req).org.id, sessionUser(req)?.id ?? null, workerId);
+const actor = (req: Request, workerId?: string | null): Promise<Who> => whoIs(tenantContext(req).org.id, sessionUser(req)?.id ?? null, workerId, req.get("X-Worker-Session") ?? req.body?.worker_session);
 
 jobsRouter.get("/jobs", asyncHandler(async (req, res) => {
   const page = readListPage(req.query, 100);
   const s = String(req.query.status ?? "open");
   const text = (k: string) => (typeof req.query[k] === "string" && req.query[k] ? String(req.query[k]) : undefined);
-  const listed = await listJobs(tenantDb(req), { ...page, status: s === "closed" || s === "all" ? s : "open", q: text("q"), build_id: text("build_id"), source_kind: text("source_kind"), source_id: text("source_id") });
+  const listed = await listJobs(tenantDb(req), { ...page, unreadable: unreadableFieldsOf(req), status: s === "closed" || s === "all" ? s : "open", q: text("q"), build_id: text("build_id"), source_kind: text("source_kind"), source_id: text("source_id") });
   const db = tenantDb(req);
   const org = tenantContext(req).org.id;
-  const ready = s === "open" && page.offset === 0 && !text("build_id") && !text("source_id") ? await readyToRelease(db, text("q")) : [];
+  const ready = s === "open" && page.offset === 0 && !text("build_id") && !text("source_id") ? await readyToRelease(db, text("q"), unreadableFieldsOf(req)) : [];
   res.json({ ...listed, items: s === "open" ? await withStops(db, org, listed.items, (j) => j.id) : listed.items, ready_to_release: await withStops(db, org, ready, (r) => r.planned_id) });
 }));
 
@@ -88,6 +93,12 @@ jobsRouter.post("/planned/:pid/release", asyncHandler(async (req, res) => {
   const parsed = ReleaseBody.safeParse(req.body ?? {});
   if (!parsed.success) return badBody(res, parsed.error);
   res.status(201).json(await releasePlan(tenantDb(req), tenantContext(req).org.id, await actor(req), req.params.pid!, parsed.data));
+}));
+
+// AI-ACTION: builds:job-cost
+jobsRouter.get("/jobs/:id/cost", asyncHandler(async (req, res) => {
+  const answer = await invokeCostAction(req, "builds:job-cost", {}, { kind: "builds:job", id: req.params.id! });
+  res.json(answer);
 }));
 
 jobsRouter.get("/jobs/:id", asyncHandler(async (req, res) => {
@@ -188,7 +199,7 @@ jobsRouter.post("/jobs/:id/close-short", asyncHandler(async (req, res) => {
 jobsRouter.get("/jobs/:id/traveler.pdf", asyncHandler(async (req, res) => {
   const job = z.string().uuid().safeParse(req.params.id).success ? await readJob(tenantDb(req), req.params.id!) : null;
   if (!job) return void res.status(404).json({ error: { code: "not_found", message: "That job is not here." } });
-  const pdf = await travelerPdf(job, { base: baseOf(req), slug: tenantContext(req).org.slug });
+  const pdf = await travelerLeaves(tenantContext(req).org.id, job, { base: baseOf(req), slug: tenantContext(req).org.slug }, "Download");
   res.type("application/pdf").attachment(`traveler-${job.job_no}.pdf`).send(Buffer.from(pdf));
 }));
 
@@ -227,4 +238,13 @@ jobsRouter.patch("/floor/rules", asyncHandler(async (req, res) => {
   const parsed = RulesBody.safeParse(req.body);
   if (!parsed.success) return badBody(res, parsed.error);
   res.json(await saveFloorPolicy(tenantDb(req), parsed.data));
+}));
+
+// UI-SCREEN: /estimates/<id> saves this setting through builds:set-estimate-markup, using the same body.
+// AI-REACH: action builds:set-estimate-markup
+jobsRouter.patch("/floor/estimate-markup", asyncHandler(async (req, res) => {
+  if (!(await requireCapability(req, res, "builds:set-estimate-markup"))) return;
+  const parsed = EstimateMarkup.safeParse(req.body);
+  if (!parsed.success) return badBody(res, parsed.error);
+  res.json(await saveEstimateMarkup(tenantDb(req), parsed.data));
 }));

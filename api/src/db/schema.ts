@@ -1,3 +1,4 @@
+import type { PublishedFields, PublicFieldBootstrap } from "@cobblr/platform-contract/public-field-publication";
 // Kysely type definitions for cobblr_meta. Mirror the SQL in
 // migrations/platform/*.sql.
 //
@@ -60,6 +61,8 @@ export interface UsersTable {
    *  unverified. Existing users were grandfathered to created_at by the
    *  20260606-043 migration. Informational today (login is not gated on it). */
   email_verified_at: Date | null;
+  address_question_at: Date | null;
+  address_question_hash: string | null;
   created_at: Generated<Date>;
   last_login_at: Date | null;
   /** Session-revocation cutoff. A session/app JWT whose `iat` is before this
@@ -79,6 +82,8 @@ export interface UsersTable {
 }
 
 export interface OrgsTable {
+  portal_published_fields: Generated<PublishedFields | null>;
+  publication_bootstrap: Generated<PublicFieldBootstrap | null>;
   viewer_money: Generated<boolean>;
   viewer_personal: Generated<boolean>;
   time_zone: Generated<string | null>;
@@ -90,6 +95,10 @@ export interface OrgsTable {
   members_may_lend: Generated<boolean>;
   /** The owner has answered (or was born answering) whether members may lend. */
   members_lend_asked: Generated<boolean>;
+  /** Someone restricted or labelled a record here, so the row policies are on
+   *  (platform/record-access.ts). Never turned off again by the api. */
+  record_access_on: Generated<boolean>;
+  private_lists_on: Generated<boolean>;
   id: Generated<string>;
   /** "share": a share space, a small workspace holding what someone shares
    *  with its member, linked to the sharer's workspace (share_links). */
@@ -316,6 +325,13 @@ export interface OrgModulesTable {
   migration_count: number | null;
   /** Newest ledger name that breaks an older api; NULL = none (see modules/migration-currency.ts). */
   newest_breaking_migration: string | null;
+}
+
+/** A default module a person turned off; the boot reconcile leaves it off. */
+export interface OrgModulesTurnedOffTable {
+  org_id: string;
+  module_name: string;
+  turned_off_at: Generated<Date>;
 }
 
 /** Provenance/refcount for what each bundle (or the user) "owns" — so a bundle
@@ -1018,6 +1034,10 @@ export interface ActivityLogTable {
    *  a crash): unique, so it lands once. Null on every other line. */
   trace_id: string | null;
   occurred_at: Generated<Date>;
+  /** Why an automatic act happened (#10067). */
+  because: ColumnType<unknown, unknown, unknown>;
+  /** What followed one start shares it. */
+  chain_id: ColumnType<string | null, string | null | undefined, string | null>;
 }
 
 export type NotificationChannel =
@@ -1058,6 +1078,7 @@ export interface NotificationAction {
 }
 
 export interface NotificationsTable {
+  access_subjects: Generated<string[]>;
   dedupe_key: Generated<string | null>;
   id: Generated<string>;
   org_id: string;
@@ -1081,6 +1102,10 @@ export interface NotificationsTable {
   delivered_via: Generated<NotificationChannel[]>;
   read_at: Date | null;
   created_at: Generated<Date>;
+  chain_id: ColumnType<string | null, string | null | undefined, string | null>;
+  origins: ColumnType<import("../platform/notice-claims.js").NoticeOrigin[] | null, string | null | undefined, string | null>;
+  /** Per channel: "accepted", "refused" or "waiting". */
+  outcomes: ColumnType<Record<string, string> | null, string | null | undefined, string | null>;
 }
 
 /** A user's verified Discord identity (account-level, one per user). Populated
@@ -1167,7 +1192,7 @@ export interface WorkspaceNotificationDefaultsTable {
   updated_at: Generated<Date>;
 }
 
-/** What a person was already told today, by subject (#7464). */
+/** What a person was told: calendar subjects by day, or durable identities under day="event". */
 export interface NotificationSubjectClaimsTable {
   org_id: string;
   user_id: string;
@@ -1588,6 +1613,7 @@ export interface FieldOverrideBlob {
 /** One iCal feed token per workspace, in meta so the unauthenticated
  *  GET /api/v1/calendar/:token.ics resolves token → org in one query. */
 export interface CalendarFeedsTable {
+  published_fields: Generated<PublishedFields | null>;
   org_id: string;
   token: string;
   enabled: Generated<boolean>;
@@ -1612,6 +1638,7 @@ export interface PublicSurfaceTokensTable {
 /** A move of records between collections, written before its two commits and
  *  removed in the second (platform/move-records.ts, #9071). */
 export interface RecordMoveIntentsTable {
+  chain_id: Generated<string | null>;
   id: Generated<string>;
   org_id: string;
   module_name: string;
@@ -2300,6 +2327,7 @@ export interface MetaDB {
   org_owner_times: OrgOwnerTimesTable;
   migrations: MigrationsTable;
   org_modules: OrgModulesTable;
+  org_modules_turned_off: OrgModulesTurnedOffTable;
   org_module_parts: OrgModulePartsTable;
   bundle_resource_claims: BundleResourceClaimsTable;
   scan_url_resolvers: ScanUrlResolversTable;
@@ -2716,6 +2744,7 @@ export interface OidcLoginsTable {
   provider_id: string;
   purpose: "signin" | "link";
   user_id: string | null;
+  binding_hash: string | null;
   created_at: Generated<Date>;
   expires_at: Generated<Date>;
   consumed_at: Date | null;

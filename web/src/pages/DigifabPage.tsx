@@ -1,3 +1,5 @@
+import type { FilamentSource } from "@cobblr/platform-contract/filament-sources";
+import { JobFilamentSources, NewJobFilamentSources, FilamentSourceSummary } from "../features/digifab/FilamentSources";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { productName, useSentWords, editOf, QueryError, NumberInput, MutationError } from "@cobblr/platform-web";
 import { jobDisplayName } from "../features/digifab/jobDisplayName";
@@ -488,12 +490,12 @@ function ShareMachinesModal({ slug, edgeConns, onClose }: { slug: string; edgeCo
   const [label, setLabel] = useState("");
   const [scope, setScope] = useState<"read" | "write">("read");
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [expiry, setExpiry] = useState<"" | "7" | "30">("");
+  const [expiry, setExpiry] = useState<"7" | "30">("7");
   const [link, setLink] = useState<string | null>(null);
   const shares = useQuery({ queryKey: ["edge-shares", slug], queryFn: () => api.listEdgeShares(slug) });
   const create = useMutation({
     // GATED-BY: ShareMachinesModal: DigifabPage opens this only from its Setup buttons drawn when useRoleAtLeast(ADMIN_TIER) (setsUp)
-    mutationFn: () => api.createEdgeShare(slug, { label: label.trim(), scope, instance_ids: [...picked], ...(expiry ? { expires_in_days: Number(expiry) } : {}) }),
+    mutationFn: () => api.createEdgeShare(slug, { label: label.trim(), scope, instance_ids: [...picked], expires_in_days: Number(expiry) }),
     onSuccess: (r) => {
       setLink(`${window.location.origin}/join-machines/${r.owner_org}/${r.token}`);
       setLabel(""); setPicked(new Set());
@@ -551,8 +553,7 @@ function ShareMachinesModal({ slug, edgeConns, onClose }: { slug: string; edgeCo
         </div>
         <label className="block">
           <span className={lbl}>Link expires</span>
-          <select value={expiry} onChange={(e) => { setExpiry(e.target.value as "" | "7" | "30"); setLink(null); }} className={field + " !w-auto"}>
-            <option value="">Never</option>
+          <select value={expiry} onChange={(e) => { setExpiry(e.target.value as "7" | "30"); setLink(null); }} className={field + " !w-auto"}>
             <option value="7">In 7 days</option>
             <option value="30">In 30 days</option>
           </select>
@@ -1840,6 +1841,7 @@ export function PrintQueueSection({ connections }: { connections: DigifabConnect
                   <RefreshCw size={14} className={poll.isPending && poll.variables === jb.id ? "animate-spin" : ""} />
                 </button>
               )}
+              {(conn?.type === "bambu" || !!jb.filament_sources?.length) && <FilamentSourceSummary sources={jb.filament_sources} />}
               {may.send && canSend(jb) && (
                 <button
                   onClick={() => askSend(jb)}
@@ -1958,6 +1960,7 @@ function JobDetailModal({
   const refresh = () => { void q.refetch(); onChanged(); };
   const act = (fn: () => Promise<unknown>, ok: string) =>
     fn().then(() => { toast.success(ok); refresh(); }).catch((e) => toast.error(errorSentence(e)));
+  const [sourcesReady, setSourcesReady] = useState(false);
   const startReview = useJobStartReview(refresh);
   const may = { send: useCan("digifab:send"), operate: useCan("digifab:operate"), edit: useCan("digifab:prioritize-job") };
   const send = useMutation({ mutationFn: () => api.sendDigifabJob(activeSlug, jobId), onSuccess: () => { toast.success("Sent"); refresh(); }, onError: (e) => toast.error(errorSentence(e)) });
@@ -2028,6 +2031,7 @@ function JobDetailModal({
             {row("Updated", when(j.updated_at))}
             {row("Last polled", when(j.last_polled_at))}
           </div>
+          <JobFilamentSources slug={activeSlug} jobId={j.id} readOnly={!canSend(j)} onSaved={refresh} onReadyChange={setSourcesReady} />
           {/* The job's own fields, as a bundle or a person defines them. */}
           <CustomFieldsPanel entityKind="digifab:job" entityId={j.id} values={j.metadata ?? {}} readOnly={!may.edit} onCommit={(name, value) => setField.mutate({ [name]: value })} />
           <ContributedDetailPanels target="digifab:job" ctx={{ slug: activeSlug, entityId: j.id, entityTitle: jobDisplayName(j) }} />
@@ -2036,7 +2040,7 @@ function JobDetailModal({
             {may.send && canSend(j) && (
               <button onClick={() => void startReview.beforeStart(jobId, async () => {
                 if (await confirm({ title: "Start this job?", message: "This physically starts the machine. Check it is ready before continuing.", confirmLabel: "Start job", destructive: true })) send.mutate();
-              })} disabled={send.isPending || startReview.busy} className="inline-flex items-center gap-1.5 rounded bg-cobble-600 hover:bg-cobble-700 text-white px-3 py-1.5 text-sm disabled:opacity-50">
+              })} disabled={send.isPending || startReview.busy || !sourcesReady} className="inline-flex items-center gap-1.5 rounded bg-cobble-600 hover:bg-cobble-700 text-white px-3 py-1.5 text-sm disabled:opacity-50">
                 <Send size={13} /> Send
               </button>
             )}
@@ -2292,6 +2296,8 @@ function NewJobModal({
   const [materialPartId, setMaterialPartId] = useState("");
   const [materialGrams, setMaterialGrams] = useState("");
   const [materialType, setMaterialType] = useState("");
+  const [filamentSources, setFilamentSources] = useState<FilamentSource[] | undefined>();
+  useEffect(() => { setFilamentSources(undefined); }, [connectionId, printerId, fileId, routeBy, machineId]);
   const [slicerMeta, setSlicerMeta] = useState<{ material: string | null; filament_g: number | null; filament_g_by_tool?: number[] | null } | null>(null);
   const [buildId, setBuildId] = useState("");
   const [buildQty, setBuildQty] = useState("1");
@@ -2394,6 +2400,7 @@ function NewJobModal({
             ? slicerMeta.filament_g_by_tool
             : null,
         material_type: materialType || null,
+        filament_sources: filamentSources,
         linked_build_id: buildId || null,
         build_qty: buildId ? Math.max(1, Math.floor(Number(buildQty)) || 1) : undefined,
         file_id: fileId || null,
@@ -2598,6 +2605,7 @@ function NewJobModal({
             ),
           },
         ]} />
+        {routeBy === "printer" && <NewJobFilamentSources slug={activeSlug} connectionId={connectionId} deviceId={printerId} fileId={fileId} sources={filamentSources} onChange={setFilamentSources} />}
         {buildList.length === 0 && !builds.isLoading && builds.isSuccess && (
           <div className="text-[11px] text-faint italic">Tip: define a build (bill-of-materials) to have this job draw its parts from inventory automatically.</div>
         )}

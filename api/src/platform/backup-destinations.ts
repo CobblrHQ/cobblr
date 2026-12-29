@@ -1,3 +1,5 @@
+import { runSerialised } from "./exclusive.js";
+import { BackupAnswer, backupDriverAnswer } from "./backup-driver-answer.js";
 import { connectedServiceFetch } from "@cobblr/platform-contract/connected-service-fetch";
 // Backup destinations — Phase C of Blueprint/Backup/Export. Where a workspace's
 // backups GO: a pluggable driver (filesystem / Google Drive / …) + config +
@@ -25,6 +27,7 @@ import { AwsClient } from "aws4fetch";
 import type { Updateable } from "kysely";
 import type { BackupDestinationsTable } from "../db/schema.js";
 import { meta } from "../db/meta.js";
+import { WorkspaceDeletingError } from "../db/tenant.js";
 import { env } from "../env.js";
 import { guardedFetch } from "./egress.js";
 import { encryptCredentials, decryptCredentials } from "./integrations.js";
@@ -106,7 +109,7 @@ function fsDirFor(orgId: string, config: Record<string, unknown>): string {
   const dir = resolve(FS_ROOT, orgId, safeSub(config.subdir));
   // Defence in depth: never escape FS_ROOT.
   if (!resolve(dir).startsWith(resolve(FS_ROOT) + sep) && resolve(dir) !== resolve(FS_ROOT)) {
-    throw new Error("destination path escapes the backup root");
+    throw new BackupAnswer("destination path escapes the backup root");
   }
   return dir;
 }
@@ -126,7 +129,7 @@ registerBackupDriver({
   async remove({ orgId, config, ref }) {
     const dir = fsDirFor(orgId, config);
     const target = resolve(ref);
-    if (!target.startsWith(dir + sep)) throw new Error("backup is outside this destination's folder");
+    if (!target.startsWith(dir + sep)) throw new BackupAnswer("backup is outside this destination's folder");
     await unlink(target).catch((e: NodeJS.ErrnoException) => {
       if (e.code !== "ENOENT") throw e;
     });
@@ -187,9 +190,9 @@ async function googleAccessToken(refreshToken: string): Promise<string> {
     }),
     signal: AbortSignal.timeout(15000),
   });
-  if (!res.ok) throw new Error(`Google token exchange failed (${res.status})`);
+  if (!res.ok) throw new BackupAnswer(`Google token exchange failed (${res.status})`);
   const j = (await res.json()) as { access_token?: string };
-  if (!j.access_token) throw new Error("Google token exchange returned no access_token");
+  if (!j.access_token) throw new BackupAnswer("Google token exchange returned no access_token");
   return j.access_token;
 }
 registerBackupDriver({
@@ -199,7 +202,7 @@ registerBackupDriver({
   configFields: () => [{ key: "folder_id", label: "Drive folder ID", required: false, placeholder: `optional, defaults to ${withArticle(productName())} Backups folder` }],
   async put({ filename, bytes, config, credentials }) {
     const refresh = typeof credentials.refresh_token === "string" ? credentials.refresh_token : "";
-    if (!refresh) throw new Error("Google Drive not connected (no refresh token)");
+    if (!refresh) throw new BackupAnswer("Google Drive not connected (no refresh token)");
     const accessToken = await googleAccessToken(refresh);
     const metadata: Record<string, unknown> = { name: filename };
     if (typeof config.folder_id === "string" && config.folder_id) metadata.parents = [config.folder_id];
@@ -215,7 +218,7 @@ registerBackupDriver({
       body,
       signal: AbortSignal.timeout(120000),
     });
-    if (!res.ok) throw new Error(`Drive upload failed (${res.status}). Check the backup connection.`);
+    if (!res.ok) throw new BackupAnswer(`Drive upload failed (${res.status}). Check the backup connection.`);
     const j = (await res.json()) as { id?: string };
     return { ref: j.id ?? "uploaded" };
   },
@@ -230,7 +233,7 @@ registerBackupDriver({
     const q = [folder ? `'${folder}' in parents` : null, "trashed = false"].filter(Boolean).join(" and ");
     // EGRESS: vendor-fixed - Google Drive's list endpoint, written in the code
     const res = await connectedServiceFetch(`https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&orderBy=createdTime desc&pageSize=100&fields=${encodeURIComponent("files(id,name,size,createdTime)")}`, { headers: { authorization: `Bearer ${accessToken}` }, signal: AbortSignal.timeout(30000) });
-    if (!res.ok) throw new Error(`Drive list failed (${res.status})`);
+    if (!res.ok) throw new BackupAnswer(`Drive list failed (${res.status})`);
     const j = (await res.json()) as {
       files?: Array<{ id?: string; name?: string; size?: string; createdTime?: string }>;
     };
@@ -245,7 +248,7 @@ registerBackupDriver({
   },
   async remove({ credentials, ref }) {
     const refresh = typeof credentials.refresh_token === "string" ? credentials.refresh_token : "";
-    if (!refresh) throw new Error("Google Drive not connected (no refresh token)");
+    if (!refresh) throw new BackupAnswer("Google Drive not connected (no refresh token)");
     const accessToken = await googleAccessToken(refresh);
     // EGRESS: vendor-fixed - Google Drive's file endpoint, written in the code
     const res = await connectedServiceFetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(ref)}`, {
@@ -253,7 +256,7 @@ registerBackupDriver({
       headers: { authorization: `Bearer ${accessToken}` },
       signal: AbortSignal.timeout(30000),
     });
-    if (!res.ok && res.status !== 404) throw new Error(`Drive delete failed (${res.status})`);
+    if (!res.ok && res.status !== 404) throw new BackupAnswer(`Drive delete failed (${res.status})`);
   },
 });
 
@@ -289,7 +292,7 @@ async function s3Send(
 /** What a caller is told of a refused call: the status and a fixed sentence,
  *  never what the far end said. */
 function s3Refused(what: string, res: Response): Error {
-  return new Error(`${what} (${res.status}). Check the endpoint, bucket and keys.`);
+  return new BackupAnswer(`${what} (${res.status}). Check the endpoint, bucket and keys.`);
 }
 function s3Endpoint(config: Record<string, unknown>, region: string): string {
   const ep = typeof config.endpoint === "string" && config.endpoint ? config.endpoint : `https://s3.${region}.amazonaws.com`;
@@ -320,7 +323,7 @@ registerBackupDriver({
     };
     const region = String(config.region || "us-east-1");
     const bucket = String(config.bucket || "");
-    if (!bucket) throw new Error("S3 destination missing a bucket");
+    if (!bucket) throw new BackupAnswer("S3 destination missing a bucket");
     const key = s3Prefix(config) + filename;
     const res = await s3Send(orgId, creds, region, `${s3Endpoint(config, region)}/${bucket}/${encodeURI(key)}`, {
       method: "PUT",
@@ -337,7 +340,7 @@ registerBackupDriver({
     };
     const region = String(config.region || "us-east-1");
     const bucket = String(config.bucket || "");
-    if (!bucket || !ref.startsWith(`${bucket}/`)) throw new Error("backup is not in this destination's bucket");
+    if (!bucket || !ref.startsWith(`${bucket}/`)) throw new BackupAnswer("backup is not in this destination's bucket");
     const key = ref.slice(bucket.length + 1);
     const res = await s3Send(orgId, creds, region, `${s3Endpoint(config, region)}/${bucket}/${encodeURI(key)}`, { method: "DELETE" });
     if (!res.ok && res.status !== 404) throw s3Refused("S3 delete failed", res);
@@ -403,7 +406,7 @@ export async function pruneOwnedBackups(destId: string, retention: number): Prom
   let removed = 0;
   for (const o of old) {
     try {
-      await driver.remove({ orgId: dest.org_id, config: dest.config, credentials, ref: o.ref });
+      await backupDriverAnswer(() => driver.remove!({ orgId: dest.org_id, config: dest.config, credentials, ref: o.ref }));
       await meta.deleteFrom("backup_runs").where("id", "=", o.id).execute();
       removed++;
     } catch (e) {
@@ -425,7 +428,7 @@ export async function deleteOlderBackup(destId: string, orgId: string, ref: stri
   const driver = getBackupDriver(dest.driver);
   if (!driver?.remove) throw new Error("This destination cannot delete backups.");
   const credentials = dest.credentials_enc ? await decryptCredentials(dest.org_id, dest.credentials_enc) : {};
-  await driver.remove({ orgId: dest.org_id, config: dest.config, credentials, ref });
+  await backupDriverAnswer(() => driver.remove!({ orgId: dest.org_id, config: dest.config, credentials, ref }));
 }
 
 // ── list the backups that actually exist in a destination ────────────
@@ -442,7 +445,7 @@ export async function listDestinationBackups(destId: string, orgId: string): Pro
   const org = await meta.selectFrom("orgs").select("slug").where("id", "=", dest.org_id).executeTakeFirstOrThrow();
   const credentials = dest.credentials_enc ? await decryptCredentials(dest.org_id, dest.credentials_enc) : {};
   // Only this workspace's own: a shared folder or bucket holds other people's.
-  const listed = await driver.list({ orgId: dest.org_id, config: dest.config, credentials, namePrefix: backupNamePrefix(org.slug) });
+  const listed = await backupDriverAnswer(() => driver.list!({ orgId: dest.org_id, config: dest.config, credentials, namePrefix: backupNamePrefix(org.slug) }));
   const owned = new Set(
     (await meta.selectFrom("backup_runs").select("ref").where("destination_id", "=", destId).execute()).map((r) => r.ref),
   );
@@ -497,8 +500,22 @@ export function runOutcomeFields(
 export async function runDestination(destId: string, now: Date): Promise<DestinationRun> {
   const dest = await meta.selectFrom("backup_destinations").selectAll().where("id", "=", destId).executeTakeFirst();
   if (!dest) return { ok: false, error: "destination not found" };
-  const org = await meta.selectFrom("orgs").select(["id", "slug"]).where("id", "=", dest.org_id).executeTakeFirst();
-  if (!org) return { ok: false, error: "org not found" };
+  return runSerialised(`workspace-backup:${dest.org_id}`, () => runDestinationLocked(destId, now));
+}
+
+export async function changeBackupDestination<T>(orgId: string, work: () => Promise<T>): Promise<T> {
+  return runSerialised(`workspace-backup:${orgId}`, async () => {
+    const org = await meta.selectFrom("orgs").select("id").where("id", "=", orgId).where("dropping_at", "is", null).executeTakeFirst();
+    if (!org) throw new WorkspaceDeletingError(orgId);
+    return work();
+  });
+}
+
+async function runDestinationLocked(destId: string, now: Date): Promise<DestinationRun> {
+  const dest = await meta.selectFrom("backup_destinations").selectAll().where("id", "=", destId).executeTakeFirst();
+  if (!dest) return { ok: false, error: "destination not found" };
+  const org = await meta.selectFrom("orgs").select(["id", "slug"]).where("id", "=", dest.org_id).where("dropping_at", "is", null).executeTakeFirst();
+  if (!org) return { ok: false, error: "workspace unavailable" };
   const driver = getBackupDriver(dest.driver);
   if (!driver || !driver.available()) {
     return { ok: false, error: driver?.unavailableReason?.() ?? `driver '${dest.driver}' unavailable` };
@@ -506,7 +523,7 @@ export async function runDestination(destId: string, now: Date): Promise<Destina
   try {
     const credentials = dest.credentials_enc ? await decryptCredentials(dest.org_id, dest.credentials_enc) : {};
     const { buffer, filename, missing } = await buildBackupZip(org.id, org.slug);
-    const { ref } = await driver.put({ orgId: org.id, filename, bytes: buffer, config: dest.config, credentials });
+    const { ref } = await backupDriverAnswer(() => driver.put({ orgId: org.id, filename, bytes: buffer, config: dest.config, credentials }));
     await meta
       .insertInto("backup_runs")
       .values({ destination_id: destId, org_id: org.id, ref, name: filename, size_bytes: buffer.length })

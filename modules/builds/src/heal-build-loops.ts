@@ -46,6 +46,7 @@ export async function buildsInALoop(db: Kysely<BuildsDB>, since: Date): Promise<
 }
 
 export function registerBuildLoopsCount(): void {
+  // SAYS-WHY: Only counts invalid older data for health diagnostics; does not repair, move, command or notify.
   registerHealPass({
     name: "builds.count-build-loops",
     since: "2026-11-20T00:00:00Z",

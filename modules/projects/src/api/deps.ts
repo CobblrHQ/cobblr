@@ -110,6 +110,7 @@ export async function announceUnblocked(
   for (const task of freed) {
     const person = assigneeOf(task.metadata);
     const turn = person ? await tellTurn(orgId, task, person, blocker, byUserId) : "nobody";
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit("projects.task.unblocked", { orgId, taskId: task.id, via, ...(turn === "told" || turn === "own" ? { assigneeTold: true } : {}) });
   }
   return freed.map((r) => r.id);

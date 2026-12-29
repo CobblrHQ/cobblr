@@ -1,3 +1,4 @@
+import { PublicFieldPublication } from "../components/PublicFieldPublication";
 // /calendar — the workspace calendar. A month grid of every dated thing
 // across modules (scheduled maintenance, task due dates, food expiry),
 // aggregated by the platform calendar registry. Plus a subscribe bar that
@@ -339,6 +340,7 @@ function SubscribeBar({ slug }: { slug: string }) {
           </>
         )}
       </div>
+      {canManage && enabled && <PublicFieldPublication slug={slug} id="calendar" target="calendar" />}
       {!canManage && <p className="text-xs text-faint">An owner or admin can turn the feed on or off and change its link. {enabled ? "You can copy it." : ""}</p>}
     </section>
   );

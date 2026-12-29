@@ -400,6 +400,7 @@ function ChoiceSheet({ label, value, options, onCommit, detail, placeholder, cla
       close();
     }
   };
+  const done = () => (draft.trim() ? take(draft) : step === "detail" ? take(null) : close());
   return (
     <>
       <button
@@ -434,14 +435,14 @@ function ChoiceSheet({ label, value, options, onCommit, detail, placeholder, cla
                   placeholder={step === "detail" ? `${detail?.label} (optional)` : `Search or type ${label.toLowerCase()}`}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter") take(draft || null);
+                    if (e.key === "Enter") { e.preventDefault(); done(); }
                     if (e.key === "Escape") close();
                   }}
                   className="input w-full pr-12 text-base"
                 />
                 {isNew && <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[10px] uppercase tracking-widest text-accent">new</span>}
               </div>
-              <button type="button" onClick={() => (draft.trim() ? take(draft) : step === "detail" ? take(null) : close())} className="px-3 py-2 text-sm text-accent">
+              <button type="button" onClick={done} className="px-3 py-2 text-sm text-accent">
                 {draft.trim() ? "Done" : step === "detail" ? "Skip" : "Cancel"}
               </button>
             </div>

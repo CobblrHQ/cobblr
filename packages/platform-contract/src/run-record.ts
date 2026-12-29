@@ -1,7 +1,8 @@
 // What a script did, as every door shows it: its steps, and under each the
 // calls that really ran. Made by the server from the calls it answered, never
 // from what the script says about itself. A step is a heading and nothing
-// more, so it carries no state: only a call is done or failed.
+// more, so it carries no state: only a call is done, failed, or (a change the
+// script asked for) planned: written down, with nothing changed.
 
 /** One call, or several alike said once with how many. */
 export interface RunCall {
@@ -11,7 +12,7 @@ export interface RunCall {
   kind?: string;
   /** What it did, in words (tool-words.ts). */
   text: string;
-  state: "done" | "failed";
+  state: "done" | "failed" | "planned";
   /** Why it failed. */
   why?: string;
   /** How many calls this line stands for; absent for one. */
@@ -94,7 +95,7 @@ export function runRecordText(record: RunRecord): string {
   };
   for (const step of record.steps) {
     if (step.heading !== null) add(step.calls.length ? `${step.heading}:` : `${step.heading}: no calls ran under this`);
-    for (const c of step.calls) add(`- ${callWords(c)}: ${c.state === "done" ? "done" : `failed${c.why ? `, ${c.why}` : ""}`}`);
+    for (const c of step.calls) add(`- ${callWords(c)}: ${c.state === "done" ? "done" : c.state === "planned" ? "planned, not done" : `failed${c.why ? `, ${c.why}` : ""}`}`);
   }
   if (left) lines.push(`and ${left} more line${left === 1 ? "" : "s"}`);
   return `What ran (${record.calls} call${record.calls === 1 ? "" : "s"}):\n${lines.join("\n")}`;

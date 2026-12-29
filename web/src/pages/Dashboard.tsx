@@ -35,7 +35,6 @@ import { choosePinnedViews, navNamesWithViewCards } from "../lib/dashboard-pinne
 import { useBundleUpdates, type BundleUpdate } from "../lib/useBundleUpdates";
 import { classifyBundleUpdate, tierAutoApplies, updateMayTeardownCatalogs } from "../lib/bundleUpdateTier";
 import { useDetailRoute } from "../lib/useDetailRoute";
-import { TidySuggestionCard } from "../components/TidySuggestionCard";
 import { MembersBorrowCard } from "../components/MembersBorrowCard";
 import { StartRequestCard } from "../components/StartRequestCard";
 import { ReadFirstCard } from "../components/ReadFirstCard";
@@ -62,9 +61,11 @@ import { foldedNames, useInstanceFamilies } from "../lib/instance-families";
 import { expandInstanceWidgets } from "../dashboard/expandInstanceWidgets";
 import { DashboardSnapshotGate, startPageCode } from "../dashboard/snapshot";
 import { loadModuleTiles } from "../dashboard/moduleTiles";
-import { lazyWithPreload } from "../lib/lazy-preload";
+import { deferredPiece, lazyWithPreload } from "../lib/lazy-preload";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
+// A tidy suggestion shows only when there is one, so its card loads with the page and not before it.
+const TidySuggestionCard = deferredPiece(() => import("../components/TidySuggestionCard").then((m) => ({ default: m.TidySuggestionCard })));
 // Recent activity carries the activity-words table and the sentence builder (about
 // 8 KB of the dashboard's 350 KB first load, #5822). It is below the first screen
 // and loads with the page's own code (dashboardCode), so it is not on the way to
@@ -162,7 +163,7 @@ export function QuickLinks({ slug }: { slug: string }) {
 /** The page's code that loads beside it, started with the page's own chunk
  *  and in before the page is shown, so nothing arrives after it (#6563). */
 const dashboardCode = startPageCode(() =>
-  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), RecentActivity.preload(), loadModuleTiles()]),
+  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), RecentActivity.preload(), TidySuggestionCard.preload(), loadModuleTiles()]),
 );
 
 export function Dashboard() {

@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Confirm: filing a scan into a table, or onto a bin.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
 import { moveCustomValuesOffColumns } from "../../services/custom-beside-column.js";
@@ -16,7 +17,7 @@ import { rowLots } from "../../services/row-lots.js";
 import { rememberPickedImage } from "../../services/picked-images.js";
 import { TITLE_VARIANTS_KEY, titleVariantsOf } from "@cobblr/platform-contract/display-identity";
 import { candidatesWithUserFields } from "../../services/user-fields.js";
-import { buildCadenceEvents } from "../../cadence-events.js";
+import { buildCadenceEvents, inboxSourceRef } from "../../cadence-events.js";
 import { resolveRequirement, storageRequirementFor } from "../../services/storage-requirement.js";
 import { FILING_OWED_KEY, filingOwedOf, owedAfterRefusal, resumesOn } from "../../services/filing-owed.js";
 import { FILED_SEEN_KEY } from "../../services/who-did-it.js";
@@ -1411,7 +1412,8 @@ confirmRouter.post(
       // under their types), so the result names the place the person chose.
       shownAs: matchedCandidate && (matchedCandidate.instance ?? null) === (instance ?? null) ? (matchedCandidate as { label?: unknown }).label : undefined,
     });
-    const resolvedRow = await db
+    const resolvedRow = await db.transaction().execute(async trx => {
+      const resolvedRow = await trx
       .updateTable("core_scan_inbox_items")
       .set({
         status: "resolved",
@@ -1425,6 +1427,38 @@ confirmRouter.post(
       .where("id", "=", id)
       .returningAll()
       .executeTakeFirstOrThrow();
+    if (created?.id && !ranOutAsked && !(measure.isMeasure && measure.qty == null)) {
+      const firstBuy = buildCadenceEvents({
+        mode: "add-qty",
+        kind: effectiveKindId,
+        entityId: created.id,
+        // The same quantity the entity was created with: the request's if it
+        // sent one, else the scan row's. `body` is the raw request and does not
+        // carry it, which quietly filed every first purchase as a single unit.
+        // `qty` is the exact number the entity was created with, already
+        // resolved from the request or the scan row (and deliberately undefined
+        // for a unique target, which is one thing). Deriving it a second time
+        // let the ledger and the record disagree, which is how the fall-back
+        // path filed 1 for a scan of 5.
+        added: measure.isMeasure ? (measure.qty as number) : Math.max(1, Number(qty ?? 1)),
+        priorQty: 0,
+      });
+      // Announced, not called. Whoever keeps a consumption ledger listens;
+      // this module retains the observation for whichever ledger listens.
+      for (const ev of firstBuy) {
+        await keepEvent(trx, `core-scan:${id}`, "core-scan.stock.observed", {
+          orgId: ctx.org.id,
+          userId: sessionUser(req)?.id ?? null,
+          source_ref: inboxSourceRef(id),
+          ...ev,
+        });
+      }
+    }
+
+      await keepEvent(trx, `core-scan:${id}`, "core-scan.scan.confirmed", { orgId: ctx.org.id, itemId: id, targetModule: target.module, targetKind: target.kind, entityId: created.id });
+      return resolvedRow;
+    });
+    await deliverKeptEvents(ctx.org.id, db, [`core-scan:${id}`]);
 
     // The picture the user settled on, kept at the moment they commit to the
     // item. The pick route already remembers a choice made THERE, but a choice
@@ -1478,13 +1512,7 @@ confirmRouter.post(
     }
 
     if (meta.send) await finishOwnSend(ctx.org.id, id, {kind: effectiveKindId, id: created.id});
-    void platform().events.emit("core-scan.scan.confirmed", {
-      orgId: ctx.org.id,
-      itemId: id,
-      targetModule: target.module,
-      targetKind: target.kind,
-      entityId: created.id,
-    });
+
 
     // P2 eval-harness capture (platform-admin only, best-effort): the admin's
     // corrected commit IS the ground-truth answer. Record the perceived input +
@@ -1663,32 +1691,6 @@ confirmRouter.post(
     // Cadence has nobody listening and is unaffected.
     // A thing you ran out of was not bought today: the ledger hears the use
     // (the take above), never a purchase.
-    if (created?.id && !ranOutAsked && !(measure.isMeasure && measure.qty == null)) {
-      const firstBuy = buildCadenceEvents({
-        mode: "add-qty",
-        kind: effectiveKindId,
-        entityId: created.id,
-        // The same quantity the entity was created with: the request's if it
-        // sent one, else the scan row's. `body` is the raw request and does not
-        // carry it, which quietly filed every first purchase as a single unit.
-        // `qty` is the exact number the entity was created with, already
-        // resolved from the request or the scan row (and deliberately undefined
-        // for a unique target, which is one thing). Deriving it a second time
-        // let the ledger and the record disagree, which is how the fall-back
-        // path filed 1 for a scan of 5.
-        added: measure.isMeasure ? (measure.qty as number) : Math.max(1, Number(qty ?? 1)),
-        priorQty: 0,
-      });
-      // Announced, not called. Whoever keeps a consumption ledger listens;
-      // this module does not know or care who that is. emit() never rejects.
-      for (const ev of firstBuy) {
-        await platform().events.emit("core-scan.stock.observed", {
-          orgId: ctx.org.id,
-          userId: sessionUser(req)?.id ?? null,
-          ...ev,
-        });
-      }
-    }
 
     // The catalog entry picked at confirm (#6888). Checked before anything
     // was made (below the body parse), bound now the record has an id.
@@ -1862,7 +1864,8 @@ confirmRouter.post(
     await writer.update(ctx.org.id, locId, fields);
 
     const [locModule, locKind] = locationKind.split(":") as [string, string];
-    const resolvedRow = await db
+    const resolvedRow = await db.transaction().execute(async trx => {
+      const resolvedRow = await trx
       .updateTable("core_scan_inbox_items")
       .set({
         status: "resolved",
@@ -1886,6 +1889,15 @@ confirmRouter.post(
       .where("status", "=", "pending")
       .returningAll()
       .executeTakeFirst();
+    if (resolvedRow) await keepEvent(trx, `core-scan:${id}`, "core-scan.scan.confirmed", {
+      orgId: ctx.org.id,
+      itemId: id,
+      targetModule: locModule,
+      targetKind: locKind,
+      entityId: locId,
+    });
+      return resolvedRow;
+    });
     if (!resolvedRow && made && writer?.delete) await writer.delete(ctx.org.id, made.id).catch(() => null);
     if (!resolvedRow) {
       res.status(409).json({
@@ -1894,13 +1906,7 @@ confirmRouter.post(
       return;
     }
 
-    void platform().events.emit("core-scan.scan.confirmed", {
-      orgId: ctx.org.id,
-      itemId: id,
-      targetModule: locModule,
-      targetKind: locKind,
-      entityId: locId,
-    });
+    await deliverKeptEvents(ctx.org.id, db, [`core-scan:${id}`]);
 
     res.json({ item: await served(req, resolvedRow), location_id: locId, location_name: made?.name ?? String(loc.name ?? "") });
   }),

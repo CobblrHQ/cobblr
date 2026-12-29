@@ -5,6 +5,7 @@ import { connectedServiceFetch } from "@cobblr/platform-contract/connected-servi
 // re-running is a no-op and the two paths never conflict. Parent hierarchy
 // resolves through the same map (parent external id → mirrored Cobblr id).
 
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import {
   platform,
   type EntityWriter,
@@ -29,7 +30,6 @@ import {
   type MatchCandidate,
   type MergeBase,
 } from "@cobblr/platform-contract/sync-merge";
-import { createHash } from "node:crypto";
 import { type Kysely } from "kysely";
 import type { CoreIntegrationsDB } from "../db.js";
 import { edgeRelayFetch } from "./edge-fetch.js";
@@ -219,9 +219,7 @@ function hashRecord(
   tags?: SyncRecord["tags"],
   holdings?: SyncRecord["holdings"],
 ): string {
-  return createHash("sha1")
-    .update(
-      JSON.stringify({
+  return identifierSha1(JSON.stringify({
         targetKind,
         parentCobblrId,
         fields,
@@ -230,9 +228,7 @@ function hashRecord(
         images: images ?? null,
         tags: tags ?? null,
         ...(holdings ? { holdings } : {}),
-      }),
-    )
-    .digest("hex");
+      }));
 }
 
 /** Resolve a record's cross-section references to mirrored Cobblr ids (null if

@@ -1,3 +1,5 @@
+import { sendDeviceNotice } from "../../../device-notice.js";
+import { noticeTiming } from "../../../notice-timing.js";
 // One request for every printer whose camera needs its owner (#10032).
 //
 // A Bambu printer's camera is found only once its LAN address and access code are stored, and a code is
@@ -76,7 +78,7 @@ export async function raiseAccessAsk(db: Kysely<DigifabDB>, orgId: string): Prom
     const people = await platform().notifications.audienceFor(orgId, CAMERA_ACCESS_EVENT).catch(() => [] as string[]);
     await Promise.all(people.map((userId) =>
       // dispatch-per-row-ok: one message per person, naming every printer waiting
-      platform().notifications.dispatch({ orgId, userId, eventType: CAMERA_ACCESS_EVENT, message: sentence, link_url: CAMERA_ACCESS_LINK, module: "digifab", card: { heading: "Printers that can't be watched yet", body: sentence } }).catch(() => {}),
+      sendDeviceNotice({ timing: noticeTiming(true, null, new Date()), urgency: "ordinary", orgId, userId, eventType: CAMERA_ACCESS_EVENT, message: sentence, link_url: CAMERA_ACCESS_LINK, module: "digifab", card: { heading: "Printers that can't be watched yet", body: sentence } }).catch(() => {}),
     ));
   });
 }

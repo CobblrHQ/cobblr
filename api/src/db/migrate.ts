@@ -205,6 +205,45 @@ export function describeUnknownMigrations(
   };
 }
 
+/** Applied files whose content on disk is not what was applied: a shipped file
+ *  edited in a hotfix leaves existing workspaces on the old schema and new ones
+ *  on the edited one, with no line saying so (DATA-27). Pure. */
+export function driftedFiles(files: readonly string[], applied: ReadonlyMap<string, string | null>, onDisk: (file: string) => string): string[] {
+  return files.filter((f) => {
+    const was = applied.get(f);
+    return typeof was === "string" && was !== onDisk(f);
+  });
+}
+
+/** Each drifted file with how many scopes (a workspace's module is one) hold it
+ *  as applied, in this process. Read by /healthz; a boot never refuses over it. */
+const drift = new Map<string, { file: string; scopes: Set<string> }>();
+const diskChecksums = new Map<string, string>();
+
+export function migrationDrift(): Array<{ file: string; scopes: number }> {
+  return [...drift.values()].map((d) => ({ file: d.file, scopes: d.scopes.size }));
+}
+
+/** Compare each applied file's recorded checksum with the file on disk. Each file is read once per process. */
+async function noteDrift(directory: string, scope: string, files: string[], appliedRows: Map<string, string | null>): Promise<void> {
+  for (const f of files) {
+    const was = appliedRows.get(f);
+    if (typeof was !== "string") continue;
+    const key = join(directory, f);
+    if (!diskChecksums.has(key)) diskChecksums.set(key, checksumOf(await readFile(key, "utf8")));
+  }
+  for (const f of driftedFiles(files, appliedRows, (file) => diskChecksums.get(join(directory, file)) ?? "")) {
+    const key = join(directory, f);
+    let d = drift.get(key);
+    if (!d) {
+      d = { file: key, scopes: new Set() };
+      drift.set(key, d);
+      console.error(`[migrate:${scope}] ${f} was changed after it was applied: workspaces that ran it hold the old schema, new ones get this one. Fix forward with a new migration; the file is not re-run.`);
+    }
+    d.scopes.add(scope);
+  }
+}
+
 export async function runMigrations(opts: MigrationRunOptions): Promise<MigrationResult> {
   const { pool, directory, scope, sharedDbPeer } = opts;
 
@@ -227,6 +266,7 @@ export async function runMigrations(opts: MigrationRunOptions): Promise<Migratio
       const applied = new Set(appliedRows.keys());
       const files = await listMigrationFiles(directory);
       const pending = files.filter((f) => !applied.has(f));
+      await noteDrift(directory, scope, files.filter((f) => applied.has(f)), appliedRows);
 
       // The DB has applied migrations this build has never heard of. Warn,
       // don't crash: crashing would turn every emergency image rollback into

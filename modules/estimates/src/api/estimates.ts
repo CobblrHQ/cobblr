@@ -12,6 +12,8 @@ import { createJob } from "../jobs.js";
 import { AcceptBody, EstimateCreate, EstimateUpdate, QuoteBody } from "../schema.js";
 import { ESTIMATE_SEARCH } from "../search-columns.js";
 import { jobView } from "./jobs.js";
+import { ratesFrom } from "../pricing.js";
+import { workCentres } from "../work-centres.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
 export const estimatesRouter = Router({ mergeParams: true });
@@ -21,7 +23,7 @@ export const whoOf = (req: Request): Who => ({ orgId: tenantContext(req).org.id,
 export async function estimateView(req: Request, row: EstimateRow) {
   const db = tenantDb(req);
   const [{ prices, missing }, versions, job, last] = await Promise.all([
-    priced(db, row),
+    priced(db, row, whoOf(req)),
     db.selectFrom("estimates_estimates").select(["id", "version", "status"]).where("family_id", "=", row.family_id).orderBy("version").execute(),
     db.selectFrom("estimates_jobs").select(["id", "number", "status"]).where("estimate_id", "=", row.id).where("status", "!=", "cancelled").executeTakeFirst(),
     lastJobOf(db, row),
@@ -43,9 +45,11 @@ estimatesRouter.get("/", asyncHandler(async (req, res) => {
   if (status) q = q.where("status", "=", status);
   if (term) q = q.where((eb) => textSearchWhere(eb, term, { ...ESTIMATE_SEARCH, unreadable: unreadableFieldsOf(req) })!);
   const answer = pagedAnswer(await q.orderBy("created_at", "desc").orderBy("id").limit(page.limit).offset(page.offset).execute(), page);
+  // One look at the rates for the whole page of estimates.
+  const rates = ratesFrom(await workCentres(db, { who: whoOf(req) }));
   const items = await Promise.all(answer.items.map(async (r) => {
     const row = r as unknown as EstimateRow;
-    const { prices, missing } = await priced(db, row);
+    const { prices, missing } = await priced(db, row, whoOf(req), rates);
     return { id: row.id, number: row.number, version: row.version, status: row.status, customer_name: row.customer_name, part_name: row.part_name, part_number: row.part_number, currency: row.currency, valid_until: row.valid_until, created_at: row.created_at, prices: prices.map((p) => ({ qty: p.qty, unit_price: p.unit_price, total: p.total })), missing: missing.length };
   }));
   res.json({ ...answer, items: await labelled(req, items) });

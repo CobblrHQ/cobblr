@@ -23,7 +23,7 @@
 // left alone: the upload route asks before keeping one, so it was a choice.
 
 import type { Kysely } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { CoreFilesDB } from "./db.js";
 
 export interface FileRowForFold {
@@ -99,6 +99,7 @@ export async function healSameBytesIn(orgId: string, db: Kysely<CoreFilesDB>, si
         }
         await tx.updateTable("core_files_files").set({ same_as: keep }).where("id", "=", copy).execute();
       });
+      await explainRepair(orgId, "core-files:file", copy, "This saved file repeated the same bytes, so its attachments now use the kept copy.", { file: copy }, { file: keep });
       folded++;
     }
   }
@@ -109,6 +110,7 @@ export async function healSameBytesIn(orgId: string, db: Kysely<CoreFilesDB>, si
 /** Call from onBoot. A registered pass: the kernel's walk, budget and
  *  stagger, never a walk of its own at boot. */
 export function registerSameBytesHeal(): void {
+  // SAYS-WHY: healSameBytesIn calls explainRepair after committing the attachment fold; the transaction must not open a second history connection.
   registerHealPass({
     name: "core-files.heal-same-bytes",
     since: "2026-09-28T21:28:34Z",

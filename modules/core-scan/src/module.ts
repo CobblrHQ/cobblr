@@ -30,7 +30,7 @@ const actions: ModuleActionInput[] = await Promise.all(
 
 export default defineModule({
   name: "core-scan",
-  version: "0.80.4",
+  version: "0.80.5",
   displayName: "Scan",
   description:
     "Scan a barcode or snap a photo, and get the thing named and ready to file in one tap.",
@@ -47,6 +47,8 @@ export default defineModule({
       // What it shows on the dashboard, read in its one request (#6563).
       const { registerScanDashboardReads } = await import("./dashboard-reads.js");
       registerScanDashboardReads();
+      const { registerDeletedIntake } = await import("./deletion-participant.js");
+      registerDeletedIntake();
       const { registerScanTidyFinders } = await import("./services/tidy-finders.js");
       registerScanTidyFinders();
       const { registerRetryLookupWorker } = await import("./services/retry-worker.js");
@@ -228,6 +230,7 @@ export default defineModule({
       // whoever keeps a consumption ledger can listen; core-scan does not
       // know who that is.
       "core-scan.stock.observed",
+      "core-scan.stock.retracted",
       // A shipping notification said where an order's parcel is: shipped,
       // out for delivery, delivered. Announced so the module that owns the
       // order can ask its own question now rather than at its next walk.

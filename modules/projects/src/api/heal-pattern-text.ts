@@ -74,6 +74,7 @@ export function patternReader(orgId: string): ReadPattern {
 
 /** Call from onBoot. The kernel's walk and budget, never a walk of its own. */
 export function registerPatternTextHeal(): void {
+  // SAYS-WHY: Rebuilds a search index from the same saved document; never changes the pattern or sends a message.
   registerHealPass({
     name: "projects.heal-pattern-text",
     since: "2026-09-29T18:24:50Z",

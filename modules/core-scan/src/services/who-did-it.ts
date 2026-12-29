@@ -13,6 +13,9 @@ export interface ActOnRow {
   by: string | null;
   by_name: string;
   at: string;
+  /** The API token or connection it was done through, when not a person's own
+   *  sign-in: what an assistant may take back is judged on it (#10085). */
+  token?: string;
 }
 
 /** The row is being sent back by this person right now. */
@@ -31,7 +34,8 @@ const SENT_BACK_REMEMBERED_MS = 30 * 60_000;
 
 export function actOf(req: Request, now = new Date()): ActOnRow {
   const s = sessionUser(req);
-  return { by: s.id ?? null, by_name: s.display_name?.trim() || "Someone", at: now.toISOString() };
+  const token = (req as { session?: { api_token_id?: string | null } }).session?.api_token_id;
+  return { by: s.id ?? null, by_name: s.display_name?.trim() || "Someone", at: now.toISOString(), ...(token ? { token } : {}) };
 }
 
 function actIn(meta: Record<string, unknown> | null | undefined, key: string): ActOnRow | null {

@@ -60,6 +60,7 @@ export async function hasAssemblyDeliveryWork({ db }: { db: unknown }): Promise<
   || !!await tenant.selectFrom("builds_builds").select("id").where(pendingBoard).limit(1).executeTakeFirst();
 }
 export function registerAssemblyRecovery(): void {
+ // SAYS-WHY: finishes a board order or revision a person already started, from what they saved; it orders nothing on its own.
  platform().sweeps.register(narrowSweep({ name: "builds.assembly-delivery", module: "builds", everyMs: 30_000,
   visit: async ({ db, orgId }) => { await recoverAssemblyDeliveries(db as Kysely<BuildsDB>, orgId); },
  }, hasAssemblyDeliveryWork));

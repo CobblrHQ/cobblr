@@ -29,6 +29,7 @@ import { env } from "../env.js";
 import { emailableUrl } from "./link-origin.js";
 import { readReplyToken, replyToken, type ReplyClaim } from "./external-message-tokens.js";
 import { outboundEmailStatus, sendFromWorkspace } from "./outbound-email.js";
+import { heldInsideWords } from "./record-access.js";
 import { readPictureForSend, storedPictureId } from "./notification-picture.js";
 import { outboundSmsStatus, sendTextFromWorkspace } from "./outbound-sms.js";
 
@@ -223,6 +224,11 @@ export async function sendExternalMessage(m: ExternalMessage): Promise<ExternalR
   if (refusal) {
     await record(m, to, "refused", refusal);
     return { ok: false, status: "refused", reason: refusal };
+  }
+  const kept = m.record ? await heldInsideWords(m.orgId, [m.record.id]) : null;
+  if (kept) {
+    await record(m, to, "refused", kept);
+    return { ok: false, status: "refused", reason: kept };
   }
   const stopped = await meta
     .selectFrom("external_message_stops")

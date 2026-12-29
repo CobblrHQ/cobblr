@@ -54,34 +54,54 @@ export function documentFormData(d: SalesDocument, payment: DocumentPayment, add
   };
 }
 
-async function orderOf(orgId: string, orderId: string) {
+async function orderOf(orgId: string, orderId: string, userId: string | null) {
   const conn = await db(orgId);
   const order = await conn.selectFrom("sales_orders").selectAll().where("id", "=", orderId).executeTakeFirst();
   if (!order) return null;
-  const items = await conn.selectFrom("sales_order_items").selectAll().where("order_id", "=", order.id).orderBy("created_at").orderBy("id").execute();
-  const customer = order.customer_id ? await conn.selectFrom("sales_customers").selectAll().where("id", "=", order.customer_id).executeTakeFirst() : null;
-  return { conn, order, items, customer };
+  const rawItems = await conn.selectFrom("sales_order_items").selectAll().where("order_id", "=", order.id).orderBy("created_at").orderBy("id").execute();
+  const references = [order.customer_id, ...rawItems.map((i) => i.part_id)].filter((id): id is string => !!id);
+  const hidden = userId ? await platform().recordAccess.hiddenFrom(orgId, userId, references) : new Set(references);
+  const customerHidden = !!order.customer_id && hidden.has(order.customer_id);
+  const items = rawItems.map((i) => i.part_id && hidden.has(i.part_id) ? { ...i, description: "Something you can't open" } : i);
+  if (customerHidden) {
+    order.customer_name = "Something you can't open";
+    order.shipping_address = null;
+  }
+  const customer = !customerHidden && order.customer_id ? await conn.selectFrom("sales_customers").selectAll().where("id", "=", order.customer_id).executeTakeFirst() : null;
+  return { conn, order, items, customer, customerHidden, hidden };
 }
 
 export const addedLines = async (orgId: string, instance: string, metadata: Record<string, unknown>, viewer?: { userId: string; role: string }) =>
   (await platform().fields.labelled({ orgId, kind: instance === "sales" ? "sales:order" : `${instance}:item`, values: metadata, viewer })).map((f) => `${f.label}: ${f.value}`);
 
-async function records(orgId: string) {
+async function records(orgId: string, userId: string | null) {
   const conn = await db(orgId);
-  const rows = await conn.selectFrom("sales_orders").select(["id", "order_number", "customer_name"]).orderBy("created_at", "desc").limit(20).execute();
-  return rows.map((o) => ({ id: o.id, label: [o.order_number || "Order", o.customer_name].filter(Boolean).join(" · ") }));
+  const rows = await conn.selectFrom("sales_orders").select(["id", "order_number", "customer_name", "customer_id"]).orderBy("created_at", "desc").limit(20).execute();
+  const references = rows.flatMap((o) => o.customer_id ? [o.customer_id] : []);
+  const hidden = userId ? await platform().recordAccess.hiddenFrom(orgId, userId, references) : new Set(references);
+  return rows.map((o) => ({ id: o.id, label: [o.order_number || "Order", o.customer_id && hidden.has(o.customer_id) ? "Something you can't open" : o.customer_name].filter(Boolean).join(" · ") }));
 }
 
 /** A quote or invoice that was prepared keeps its figures; before that, the
  *  order as it stands, unnumbered, so a layout can be tried. */
 async function documentData(kind: "quote" | "invoice", orgId: string, orderId: string, userId: string | null): Promise<PrintFormData | null> {
-  const found = await orderOf(orgId, orderId);
+  const found = await orderOf(orgId, orderId, userId);
   if (!found) return null;
   const { conn, order, items, customer } = found;
   const payment: DocumentPayment = { paid: order.paid, paid_on: order.paid && order.paid_at ? await platform().accounts.dayFor(userId, { now: order.paid_at }) : null };
   const added = await addedLines(orgId, order.instance, order.metadata);
   const saved = await conn.selectFrom("sales_order_documents").select("snapshot").where("order_id", "=", order.id).where("kind", "=", kind).executeTakeFirst();
-  if (saved) return documentFormData(saved.snapshot, payment, added);
+  if (saved) {
+    const snapshot = { ...saved.snapshot };
+    if (found.customerHidden) {
+      snapshot.customer = "Something you can't open";
+      snapshot.customer_address = null;
+    }
+    // Saved lines have no subject ids. Keep their figures, but withhold their
+    // wording when a linked part cannot be opened.
+    if (items.some((i) => i.part_id && found.hidden.has(i.part_id))) snapshot.lines = snapshot.lines.map((line) => ({ ...line, description: "Something you can't open" }));
+    return documentFormData(snapshot, payment, added);
+  }
   const priced = items.filter((i) => i.unit_price !== null);
   if (!priced.length) return { title: kind === "quote" ? "Quote" : "Invoice", number: "(not prepared)", blocks: { added, customer: [order.customer_name || "Not recorded"] }, rows: items.map((i) => ({ description: i.description || "Item", qty: String(Number(i.qty)) })) };
   const draft = salesDocument({ ...order, items: priced }, await platform().money.currency(orgId), {
@@ -97,7 +117,7 @@ async function documentData(kind: "quote" | "invoice", orgId: string, orderId: s
 }
 
 async function shipmentData(form: "slip" | "certificate", orgId: string, orderId: string, userId: string | null): Promise<PrintFormData | null> {
-  const found = await orderOf(orgId, orderId);
+  const found = await orderOf(orgId, orderId, userId);
   if (!found) return null;
   const { order, items, customer } = found;
   const address = order.shipping_address || customer?.address || "";

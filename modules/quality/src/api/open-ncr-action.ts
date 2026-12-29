@@ -22,8 +22,8 @@ export function registerOpenNcrAction(): void {
       const h = hold ? await placeHoldIn(trx as typeof db, log, ctx.orgId, ctx.userId, s, { reason: title, ncr_id: n.id, ...(isStock(s) ? { lot, qty } : {}) }) : null;
       return { n, h };
     });
-    await ncrOpened(ctx.orgId, out.n);
-    if (out.h) await holdPlaced(ctx.orgId, out.h);
+    await ncrOpened(ctx.orgId, out.n, db);
+    if (out.h) await holdPlaced(ctx.orgId, out.h, db);
     return { ok: true, summary: `${ncrNumber(out.n.number)} opened on ${s.title}.${out.h ? ` It is on hold (${holdNumber(out.h.number)}).` : ""}`, data: { ncr: out.n.id, hold: out.h?.id ?? null } };
   });
 }

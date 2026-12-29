@@ -1,9 +1,9 @@
 // What a script did, step by step: a heading, and under it the calls that
 // really ran. One picture for Cobb's chat and for what an outside assistant
 // did (Activity). A heading is only words, so it never carries a mark; the
-// done or failed is on the call.
+// done, failed or planned is on the call.
 
-import { Check, ChevronRight, X } from "lucide-react";
+import { Check, ChevronRight, ClipboardList, X } from "lucide-react";
 import { callWords } from "@cobblr/platform-contract/run-record";
 import type { ShownRunStep } from "../lib/chat-progress";
 
@@ -27,12 +27,17 @@ export function RunSteps({ steps }: { steps: ShownRunStep[] }) {
                       <X size={12} className="text-red-600 dark:text-red-400" aria-label="failed" />
                     ) : c.state === "done" ? (
                       <Check size={12} className="text-emerald-600 dark:text-emerald-400" aria-label="done" />
+                    ) : c.state === "planned" ? (
+                      <ClipboardList size={12} className="text-amber-700 dark:text-amber-400" aria-label="planned, not done" />
                     ) : (
                       <ChevronRight size={12} className="text-faint" aria-label="running" />
                     )}
                   </span>
                   <div className="min-w-0">
-                    <div className={`break-words ${c.state === "failed" ? "text-red-800 dark:text-red-300" : "text-muted dark:text-slate-400"}`}>{callWords(c)}</div>
+                    <div className={`break-words ${c.state === "failed" ? "text-red-800 dark:text-red-300" : "text-muted dark:text-slate-400"}`}>
+                      {callWords(c)}
+                      {c.state === "planned" && " (planned, not done)"}
+                    </div>
                     {c.state === "failed" && c.why && <div className="break-words text-muted dark:text-slate-400">{c.why}</div>}
                   </div>
                 </li>

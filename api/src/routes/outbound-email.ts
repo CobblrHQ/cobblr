@@ -18,6 +18,7 @@ import {
 } from "../platform/outbound-email.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { externalMessagesSettings, saveExternalMessagesSettings } from "../platform/external-messages.js";
+import { startConsent } from "../platform/consent-binding.js";
 import { beginGoogleConsent, googleOAuthConfigured } from "../platform/mail-source/google-oauth.js";
 import { deleteOutboundSms, outboundSmsStatus, saveOutboundSms, sendTextFromWorkspace } from "../platform/outbound-sms.js";
 
@@ -82,7 +83,7 @@ outboundEmailRouter.post("/gmail/start", requireAuth, withTenant, async (req, re
   try {
     if (!assertAdmin(req, res)) return;
     if (!googleOAuthConfigured()) return void res.status(503).json({ error: { code: "not_configured", message: "Gmail isn't set up on this server yet." } });
-    const { url } = await beginGoogleConsent(req.session!.id, req.tenant!.org.id, "send");
+    const { url } = await beginGoogleConsent(req.session!.id, req.tenant!.org.id, startConsent(req, res, "gmail"), "send");
     res.json({ url });
   } catch (err) {
     next(err);

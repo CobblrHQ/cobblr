@@ -51,7 +51,9 @@ export async function healFamiliesIn(orgId: string, db: Kysely<InventoryDB>): Pr
 }
 
 export function registerFamiliesHeal(): void {
+  // SAYS-WHY: api/families.ts explains family repairs through explainRepair; native record creates keep their existing history line.
   registerHealPass({
+    why: "A scan-created physical item needs its own record, type pairing and the collection’s unit; supported name facts fill missing keys.",
     name: "inventory.heal-families",
     shim: "modules/inventory/src/heal-families.ts",
     module: "inventory",

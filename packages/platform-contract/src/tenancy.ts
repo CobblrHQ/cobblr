@@ -11,7 +11,7 @@ export interface PlatformOrgInfo {
   time_zone?: string | null;
   id: string;
   slug: string;
-  /** What the workspace is called, as a printed form heads itself. */
+  /** What the workspace is called: the sender on a document it makes, and what a printed form heads itself with. */
   name?: string;
   accent?: string | null;
   /** The managed app this workspace is locked into, or null for a platform
@@ -20,6 +20,9 @@ export interface PlatformOrgInfo {
 }
 export interface PlatformOrgs {
   get(orgId: string): Promise<PlatformOrgInfo | null>;
+  /** The workspace at this address now, or null. For a stored address: an id
+   *  kept in a workspace's own tables can be anything a restore wrote there. */
+  idOfSlug(slug: string): Promise<string | null>;
 }
 
 export interface PlatformTenants {

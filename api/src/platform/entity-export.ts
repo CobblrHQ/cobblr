@@ -1,3 +1,4 @@
+import { hiddenFieldsFor as hiddenResponseFields, withoutHiddenFields } from "./field-scope-projection.js";
 import { normalizeGrouping } from "@cobblr/platform-contract/grouped-list";
 // Any collection as a spreadsheet: one export every kind offers.
 //
@@ -22,6 +23,7 @@ import { currentVia } from "../lib/request-context.js";
 import { dayForPerson } from "./person-day.js";
 import { rowsInTheirDays } from "./instants-as-days.js";
 import { SecretFieldError, secretValuesForExport } from "./secret-fields.js";
+import { logExport } from "./record-access.js";
 import { meta } from "../db/meta.js";
 import { hiddenFieldsFor, list, listAll, listKindsForOrg } from "./entities.js";
 import { ListReadError } from "./entity-list-walk.js";
@@ -173,7 +175,8 @@ export async function exportRecords(orgId: string, kind: string, viewer: { userI
   const got = await listAll(orgId, kind, { include_retired: true }, { ...viewer, export: true }, { cap: RECORDS_CAP });
   if (got.failed) throw new ListReadError("Some of the records already here could not be read, so the file could not be compared with them. Nothing was changed. Try again in a moment.");
   // As the file has them: the same days, the same cells.
-  const items = await rowsInTheirDays(got.items, dateFieldsOf(record), (at) => dayForPerson(viewer.userId, { now: at }));
+  const hiddenNested = viewer.userId ? await hiddenResponseFields(orgId, viewer.userId, viewer.role ?? "member") : await hiddenFieldsFor(orgId, kind, viewer);
+  const items = await rowsInTheirDays(withoutHiddenFields(got.items, hiddenNested) as ResolvedEntity[], dateFieldsOf(record), (at) => dayForPerson(viewer.userId, { now: at }));
   const labelled = columns.filter((c) => items.some((r) => (r.fields as Record<string, unknown>)[`${c.field}_label`] != null));
   return {
     noun: nounOf(record, kind),
@@ -219,7 +222,11 @@ export async function exportEntitiesCsv(
   const readViewer = includeSecrets ? SYSTEM_VIEWER : { ...viewer, export: true };
   // A day fact stored as a moment (a sale's paid_at) is written as the person's day, as their page reads it (#8789).
   const dateFields = dateFieldsOf(record);
+  const written: string[] = [];
+  const hiddenNested = viewer.userId ? await hiddenResponseFields(orgId, viewer.userId, viewer.role ?? "member") : await hiddenFieldsFor(orgId, kind, viewer);
   const values = async (all: ResolvedEntity[]) => {
+    for (const row of all) written.push(row.id);
+    all = withoutHiddenFields(all, hiddenNested) as ResolvedEntity[];
     const items = await rowsInTheirDays(all, dateFields, (at) => dayForPerson(viewer.userId, { now: at }));
     if (!includeSecrets) return items;
     for (const row of items) exported.add(row.id);
@@ -290,6 +297,7 @@ export async function exportEntitiesCsv(
     rows.push(...(await values(got.items)).map((row) => columns.map((c) => c.cell(row))));
     complete = got.complete;
   }
+  await logExport(orgId, written.map((id) => ({ kind, id })), { how: "Spreadsheet", detail: record.display_name_plural || record.display_name || undefined });
   if (includeSecrets) {
     const { log } = await import("./activity.js");
     const defs = await resolveFieldDefsForKind(orgId, kind);

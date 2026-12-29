@@ -1134,7 +1134,7 @@ function historyLine(h: HistoryRow): string {
   }
   if (h.kind === "payment") return d.undone ? "A payment was taken back" : `Payment of ${String(d.amount ?? "")} (${String(d.method ?? "other")}) recorded`;
   if (h.kind === "return") return d.undone ? "A return or refund was taken back" : "A return or refund was recorded";
-  if (h.kind === "hold") return d.released ? `Hold released: ${String(d.why ?? "")}` : `Stock held${d.until ? ` until ${String(d.until)}` : ""}`;
+  if (h.kind === "hold") return d.released ? `Stock released: ${String(d.why ?? "")}` : `Stock kept${d.until ? ` until ${String(d.until)}` : ""}`;
   if (h.kind === "work_order") return `Put in to make: ${String(d.qty ?? "")} with ${String(d.build_name ?? "a build")}`;
   if (h.kind === "shipped") return `Shipped${d.carrier ? ` with ${String(d.carrier)}` : ""}${d.tracking_number ? `, tracking ${String(d.tracking_number)}` : ""}`;
   if (h.kind === "email") {

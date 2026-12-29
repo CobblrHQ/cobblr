@@ -43,6 +43,7 @@ export function registerPlannedOrderAction() {
     });
     if (p.source_file_id) await platform().files.attach(ctx.orgId, { fileId: p.source_file_id, source_module: "purchases", source_type: "order", source_id: saved.order_id, role: "source" });
     if (!saved.already_recorded) {
+      // event-loss-ok: Orders, shipments and return receipts have their own saved state and stock delivery; this is an optional record-change notice.
       await platform().events.emit("purchases.order.created", { orgId: ctx.orgId, orderId: saved.order_id });
     }
     return { ok: true, changed: !saved.already_recorded, data: saved };

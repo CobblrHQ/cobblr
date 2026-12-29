@@ -60,6 +60,12 @@ export interface InventoryPartsTable {
   warranty_details: string | null;
   insured: Generated<boolean>;
   archived: Generated<boolean>;
+  /** Whose it is, when it is not ours (migration 0035): a customer's parts,
+   *  here to be worked on. owner_name set = theirs, and it holds no cost. */
+  owner_kind: Generated<string | null>;
+  owner_id: Generated<string | null>;
+  owner_name: Generated<string | null>;
+  owner_ref: Generated<string | null>;
   // Measured values read off the record (migration 0013, measure-readings.ts):
   // null until first read. measures_key is generated and not listed.
   measures: Generated<Array<{ field: string; value: number; unit: string | null }> | null>;
@@ -110,6 +116,10 @@ export const PART_FILTER_COLS = new Set([
   "warranty_details",
   "insured",
   "archived",
+  "owner_kind",
+  "owner_id",
+  "owner_name",
+  "owner_ref",
   "created_at",
   "updated_at",
 ]);

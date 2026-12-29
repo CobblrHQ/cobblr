@@ -112,6 +112,7 @@ customersRouter.post(
       });
       return row;
     });
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     await platform().events.emit("sales.customer.created", { orgId: ctx.org.id, customerId: row.id, userId: session?.id ?? null });
 
     res.status(201).json(row);

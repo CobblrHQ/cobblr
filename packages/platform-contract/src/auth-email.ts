@@ -13,7 +13,9 @@ export interface FilesDriver {
   localPath(orgId: string, fileId: string, relPath: string): string | null;
   /** Remove whatever is left under a workspace once each of its files has
    *  been removed (an empty folder, a stray a crash left). Optional: a driver
-   *  keyed purely by file needs nothing more. */
+   *  keyed purely by file needs nothing more while its database's file list is
+   *  available. Cleanup after that database is gone requires this method;
+   *  already-removed objects must be accepted on a retry. */
   removeWorkspace?(orgId: string): Promise<void>;
 }
 

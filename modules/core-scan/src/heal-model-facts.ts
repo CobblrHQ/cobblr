@@ -55,7 +55,7 @@ export async function healModelFactsIn(orgId: string, db: Kysely<HealDB>, since:
   for (const { kind, key } of learnedFor.values()) {
     try {
       const known = await readModelFacts(db as never, kind, key);
-      filled += await spreadModelFacts(db as never, { kind, key, defs: defsByKind.get(kind)!, known });
+      filled += await spreadModelFacts(db as never, { orgId, kind, key, defs: defsByKind.get(kind)!, known });
     } catch (err) {
       platform().health.notePassFailure("core-scan.heal-model-facts", orgId, err);
       console.error(`[core-scan] org ${orgId}: could not fill what is known about ${key}:`, (err as Error).message);
@@ -68,6 +68,7 @@ export async function healModelFactsIn(orgId: string, db: Kysely<HealDB>, since:
 /** Call from onBoot. A registered pass (heal-pass.ts): the kernel's walk,
  *  budget and stagger. */
 export function registerModelFactsHeal(): void {
+  // SAYS-WHY: spreadModelFacts records each actual scan-item repair through explainRepair in services/model-facts.ts.
   registerHealPass({
     name: "core-scan.heal-model-facts",
     since: "2026-10-12T17:55:09Z",

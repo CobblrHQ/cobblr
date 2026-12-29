@@ -169,6 +169,49 @@ importers:
         specifier: ^1.0.39
         version: 1.0.39
 
+  modules/accounting:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@cobblr/platform-web':
+        specifier: workspace:*
+        version: link:../../packages/platform-web
+      '@tanstack/react-query':
+        specifier: ^5.62.7
+        version: 5.100.10(react@19.2.6)
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      '@types/react':
+        specifier: ^19.0.2
+        version: 19.2.14
+      lucide-react:
+        specifier: ^0.469.0
+        version: 0.469.0(react@19.2.6)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.6
+      react-router-dom:
+        specifier: ^7.1.1
+        version: 7.15.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   modules/assets:
     dependencies:
       '@cobblr/platform-contract':
@@ -818,6 +861,31 @@ importers:
         specifier: ^5.7.2
         version: 5.9.3
 
+  modules/core-record-access:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
   modules/core-recurrence:
     dependencies:
       '@cobblr/platform-contract':
@@ -1006,6 +1074,49 @@ importers:
       '@types/express':
         specifier: ^4.17.21
         version: 4.17.25
+      typescript:
+        specifier: ^5.7.2
+        version: 5.9.3
+
+  modules/customer-material:
+    dependencies:
+      '@cobblr/platform-contract':
+        specifier: workspace:*
+        version: link:../../packages/platform-contract
+      express:
+        specifier: ^4.21.2
+        version: 4.22.2
+      kysely:
+        specifier: ^0.27.5
+        version: 0.27.6
+      pdf-lib:
+        specifier: ^1.17.1
+        version: 1.17.1
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      '@cobblr/platform-web':
+        specifier: workspace:*
+        version: link:../../packages/platform-web
+      '@tanstack/react-query':
+        specifier: ^5.62.7
+        version: 5.100.10(react@19.2.6)
+      '@types/express':
+        specifier: ^4.17.21
+        version: 4.17.25
+      '@types/react':
+        specifier: ^19.0.2
+        version: 19.2.14
+      lucide-react:
+        specifier: ^0.469.0
+        version: 0.469.0(react@19.2.6)
+      react:
+        specifier: ^19.0.0
+        version: 19.2.6
+      react-router-dom:
+        specifier: ^7.1.1
+        version: 7.15.1(react-dom@19.2.6(react@19.2.6))(react@19.2.6)
       typescript:
         specifier: ^5.7.2
         version: 5.9.3
@@ -1888,12 +1999,18 @@ importers:
 
   web:
     dependencies:
+      '@cobblr/accounting':
+        specifier: workspace:*
+        version: link:../modules/accounting
       '@cobblr/builds':
         specifier: workspace:*
         version: link:../modules/builds
       '@cobblr/core-file-preview':
         specifier: workspace:*
         version: link:../modules/core-file-preview
+      '@cobblr/customer-material':
+        specifier: workspace:*
+        version: link:../modules/customer-material
       '@cobblr/estimates':
         specifier: workspace:*
         version: link:../modules/estimates

@@ -45,6 +45,7 @@
 // sweeper, so every workspace heals on its own.
 
 import { sql, type Kysely } from "kysely";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { platform } from "@cobblr/platform-contract";
 import type { TenantSweepPass } from "@cobblr/platform-contract";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
@@ -68,7 +69,7 @@ import { selfOrigin } from "@cobblr/platform-contract/self-api";
  *  and sets `since` to when it merges; every waiting row planned before it is
  *  then asked again. Earlier versions: "category-outranks-word" (#3004),
  *  "an-uncounted-roll-is-the-thing" (#9380). */
-export const REROUTE_RULE = { version: "a-may-contain-list-is-not-evidence", since: "2026-11-12T14:50:00Z" } as const;
+export const REROUTE_RULE = { version: "a-choice-named-whole-is-the-thing", since: "2026-12-28T18:00:00Z" } as const;
 const SHIM = "modules/core-scan/src/services/reroute-keyword-rows.ts";
 
 /** Rows per workspace per tick. The plan is pure; the query is the cost. */
@@ -81,6 +82,7 @@ export const REROUTE_PASS = "core-scan.reroute-keyword-rows";
 /** The walk is the kernel's (platform().sweeps, #3036): this registers the
  *  per-workspace visit and its cadence. */
 export function startRerouteSweeper(): void {
+  // SAYS-WHY: rerouteWorkspace explains a changed suggested route after its guarded update; unchanged rule markers only prevent repeating the same check.
   platform().sweeps.register(reroutePass());
   console.log(`[core-scan] keyword re-route sweeper registered — every ${TICK_MS / 60_000} min, a page a minute while there is a backlog`);
 }
@@ -418,7 +420,10 @@ export async function rerouteWorkspace(orgId: string, limit = REROUTE_PER_TICK):
             `;
       await tdb.executeQuery(q.compile(tdb));
     });
-    if (v.action === "reroute") items.push({ id: row.id, from: v.from!, to: v.to! });
+    if (v.action === "reroute") {
+      await explainRepair(orgId, "core-scan:item", row.id, "The saved deterministic routing rule changed. Supported category evidence outranks a keyword; a person’s selected destination is preserved.", { suggested_route: v.from }, { suggested_route: v.to });
+      items.push({ id: row.id, from: v.from!, to: v.to! });
+    }
   }
   return { visited: rows.length, rerouted: items.length, items };
 }

@@ -44,6 +44,7 @@ export async function setAudience(db: Kysely<CoreViewsDB>, orgId: string, viewId
   if (expected) update = update.where(sql<boolean>`date_trunc('milliseconds', updated_at) = ${new Date(expected)}`);
   const row = await update.returningAll().executeTakeFirst();
   if (!row) throw new ReportChanged("This view changed since that action. Open it before changing who it is for.");
+  // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
   await platform().events.emit("core-views.view.updated", { orgId, viewId });
   return row as Selectable<ViewsTable>;
 }

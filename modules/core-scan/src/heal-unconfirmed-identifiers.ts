@@ -22,7 +22,7 @@
 // ISBN as a suggestion, not a fact (#3647).
 
 import { Kysely, sql } from "kysely";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import { FIELD_PROVENANCE_KEY } from "@cobblr/platform-contract/acquisition-source";
 import { IDENTIFIER_FIELD_NAMES, unconfirmedIdentifierStamps } from "@cobblr/platform-contract/scan-evidence";
 
@@ -44,7 +44,7 @@ interface HealDB {
 const IDENT_KEY_SQL = `"(${IDENTIFIER_FIELD_NAMES.source.replace(/^\^\(|\)\$$/g, "")})"\\s*:`;
 
 /** Heal one workspace; answers how many drafts needed it. */
-export async function healUnconfirmedIdentifiersIn(db: Kysely<HealDB>, since: Date): Promise<number> {
+export async function healUnconfirmedIdentifiersIn(db: Kysely<HealDB>, since: Date, orgId?: string): Promise<number> {
   const rows = await db
     .selectFrom("core_scan_inbox_items")
     .select(["id", "status", "barcode_text", "image_file_id", "suggested_name", "suggested_candidates", "suggested_metadata"])
@@ -65,6 +65,9 @@ export async function healUnconfirmedIdentifiersIn(db: Kysely<HealDB>, since: Da
       .where("id", "=", r.id)
       .where("status", "=", "pending")
       .execute();
+    await explainRepair(orgId, "core-scan:item", r.id, "An identifier without supporting evidence must remain unconfirmed.", r, {
+        suggested_metadata: sql`jsonb_set(coalesce(suggested_metadata, '{}'::jsonb), ${`{${FIELD_PROVENANCE_KEY}}`}::text[], coalesce(suggested_metadata->${FIELD_PROVENANCE_KEY}, '{}'::jsonb) || ${JSON.stringify(stamps)}::jsonb)` as never,
+      });
     n++;
   }
   return n;
@@ -79,7 +82,7 @@ export function registerUnconfirmedIdentifiersHeal(): void {
     shim: "modules/core-scan/src/heal-unconfirmed-identifiers.ts",
     module: "core-scan",
     visit: async ({ orgId, db, since }) => {
-      const n = await healUnconfirmedIdentifiersIn(db as Kysely<HealDB>, since);
+      const n = await healUnconfirmedIdentifiersIn(db as Kysely<HealDB>, since, orgId);
       if (n > 0) console.log(`[core-scan] org ${orgId}: marked unsupported identifiers unconfirmed on ${n} draft(s)`);
       return n;
     },

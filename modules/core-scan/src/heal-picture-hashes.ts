@@ -56,6 +56,7 @@ export async function healPictureHashesIn(orgId: string, db: Kysely<HealDB>, sin
 
 /** Call from onBoot. A registered pass (heal-pass.ts). */
 export function registerPictureHashHeal(): void {
+  // SAYS-WHY: Rebuilds internal picture fingerprints from unchanged bytes; no picture choice changes.
   registerHealPass({
     name: "core-scan.heal-picture-hashes",
     since: "2026-09-28T20:21:07Z",

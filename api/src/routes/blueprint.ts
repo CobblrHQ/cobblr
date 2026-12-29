@@ -1,3 +1,6 @@
+import { optionalField } from "@cobblr/platform-contract/optional-fields";
+import { swapIds } from "../platform/backup-platform-rows.js";
+import type { PublishedFields } from "@cobblr/platform-contract/public-field-publication";
 // Blueprint — a whole workspace's *configuration snapshot*: the modules
 // it has enabled, the bundles installed on top, the user-authored field
 // defs + wires + saved views + public surfaces + module instances. NOT
@@ -56,6 +59,7 @@ interface BlueprintSurfacesRow {
   scope_type: string;
   scope_id: string;
   config: unknown;
+  published_fields: PublishedFields | null;
   enabled: boolean;
   expires_at: Date | null;
   revoked_at: Date | null;
@@ -110,6 +114,7 @@ export const BlueprintManifest = z.object({
   field_defs: z
     .array(
       z.object({
+        id: optionalField(z.string().uuid()),
         entity_kind: z.string(),
         name: z.string(),
         display_label: z.string(),
@@ -135,6 +140,7 @@ export const BlueprintManifest = z.object({
   saved_views: z
     .array(
       z.object({
+        id: optionalField(z.string().uuid()),
         entity_kind: z.string(),
         name: z.string(),
         view_type: z.string(),
@@ -153,6 +159,7 @@ export const BlueprintManifest = z.object({
         // We ship the underlying view NAME, never the local id (ids are
         // workspace-local). Re-resolved to a fresh view id on install.
         scope_view_name: z.string(),
+        published_fields: optionalField(z.record(z.array(z.string()))),
         config: z.record(z.unknown()).default({}),
       }),
     )
@@ -231,6 +238,7 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
   const fieldDefs = await meta
     .selectFrom("module_field_defs")
     .select([
+      "id",
       "entity_kind",
       "name",
       "display_label",
@@ -275,6 +283,7 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
     const carried = await carriedSettings(tdb as unknown as Kysely<unknown>, views);
     savedViews = views.map((v) => ({
       ...carried.get(v.id),
+      id: v.id,
       entity_kind: v.entity_kind,
       name: v.name,
       view_type: v.view_type,
@@ -286,7 +295,7 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
 
     const surfaces = await tdb
       .selectFrom("core_public_surfaces_surfaces")
-      .select(["name", "scope_type", "scope_id", "config"])
+      .select(["name", "scope_type", "scope_id", "config", "published_fields"])
       .where("enabled", "=", true)
       .where("revoked_at", "is", null)
       .execute();
@@ -299,6 +308,7 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
         name: s.name,
         scope_type: s.scope_type,
         scope_view_name: viewNameById.get(s.scope_id)!,
+        published_fields: s.published_fields ?? {},
         config: (s.config ?? {}) as Record<string, unknown>,
       }));
   } catch (err) {
@@ -339,6 +349,7 @@ export async function captureBlueprint(orgId: string): Promise<BlueprintManifest
           : undefined,
     })),
     field_defs: fieldDefs.map((f) => ({
+      id: f.id,
       entity_kind: f.entity_kind,
       name: f.name,
       display_label: f.display_label,
@@ -408,6 +419,7 @@ export interface BlueprintApplyResult {
   /** Views that arrived for owners and admins only. */
   closed_views: string[];
   created_public_surfaces: number;
+  publication_review: string[];
 }
 
 export async function applyBlueprint(
@@ -425,6 +437,7 @@ export async function applyBlueprint(
     created_saved_views: 0,
     closed_views: [],
     created_public_surfaces: 0,
+    publication_review: [],
   };
 
   // 1. Enable modules (dependency expansion handled inside enableModuleForOrg;
@@ -612,7 +625,14 @@ export async function applyBlueprint(
       }
       // 7. Public surfaces — resolve the view by name, mint a FRESH token
       //    (public slugs must never be shared across workspaces).
+      const publicationIds = new Map<string, string>();
+      const targetFields = await meta.selectFrom("module_field_defs").select(["id", "entity_kind", "name"]).where("org_id", "=", orgId).execute();
+      for (const field of m.field_defs) {
+        const target = targetFields.find((candidate) => candidate.entity_kind === field.entity_kind && candidate.name === field.name);
+        if (field.id && target) publicationIds.set(field.id, target.id);
+      }
       for (const s of m.public_surfaces) {
+        if (!s.published_fields) result.publication_review.push(s.name);
         // The surface's view name is unique within an entity kind, but the
         // manifest doesn't carry the kind — match by name across kinds.
         let scopeId: string | undefined;
@@ -626,6 +646,7 @@ export async function applyBlueprint(
         await tdb
           .insertInto("core_public_surfaces_surfaces")
           .values({
+            published_fields: sql`${JSON.stringify(swapIds(s.published_fields ?? {}, publicationIds))}::jsonb`,
             name: s.name,
             token: randomBytes(18).toString("base64url"),
             scope_type: s.scope_type,

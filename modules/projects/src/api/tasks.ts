@@ -291,6 +291,7 @@ tasksRouter.post(
       return inserted;
     }));
 
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit("projects.task.created", {
       orgId: ctx.org.id,
       taskId: inserted.id,
@@ -370,6 +371,7 @@ tasksRouter.patch(
       return;
     }
 
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit(completed ? "projects.task.completed" : "projects.task.updated", {
       orgId: ctx.org.id,
       taskId: updated.id,

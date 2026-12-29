@@ -1,4 +1,5 @@
 import type { Kysely, Transaction } from "kysely";
+import type { Because, ExplainedLine, StorySource } from "./story.js";
 import type { Disposition } from "@cobblr/platform-contract/disposition";
 import type { EntityRef } from "@cobblr/platform-contract/placement";
 
@@ -34,6 +35,8 @@ export interface ActivityLogParams {
    *  context: a sync names itself ("automation", "<connection> sync"), so a
    *  record it creates is not a row with no actor (#3836). */
   via?: { kind: ActivityViaKind; label?: string | null } | null;
+  /** Why an automatic act happened; `explain` is the way to say it. */
+  because?: Because;
 }
 
 /** HOW a write was made, beside who made it. The one list: the api's request
@@ -59,12 +62,22 @@ export interface DeletionParticipant {
   snapshot(orgId: string, ref: EntityRef, snapshot?: DeletionSnapshot): Promise<unknown>;
   restore(orgId: string, ref: EntityRef, image: unknown, after?: unknown): Promise<void>;
   purge?(orgId: string, ref: EntityRef, image: unknown): Promise<void>;
+  /** The rows Cobblr made on its own with the record (by `intake.until`,
+   *  for the token asking), by table,
+   *  and the pictures it was made with. They go along when an assistant takes
+   *  the record back; a row left out counts as somebody using the record. A row
+   *  with no id of its own is named by the record id it is keyed on. */
+    broughtWith?(orgId: string, ref: EntityRef, intake: { until: Date; tokenId: string | null }): Promise<{ rows: Array<{ table: string; ids: string[] }>; files: string[] }>;
+  /** Take those away too, once the record itself has been taken back. */
+  takeBack?(orgId: string, ref: EntityRef): Promise<void>;
 }
 
 export interface DeletedRecordImage {
   id: string;
   image: Record<string, unknown>;
   details: unknown;
+  /** What the delete took with the record, as the copy kept it. */
+  related?: unknown;
   deletedBy: string | null;
   deletedAt: Date;
 }
@@ -118,6 +131,18 @@ export interface HistoryWriter {
 export interface PlatformActivity {
   registerHistoryWriter(kind: string, writer: HistoryWriter): void;
   log(p: ActivityLogParams): Promise<void>;
+  /** An automatic act, or a decision not to act, on a record's History with
+   *  why (#10067). The same decision about the same subject is counted on its
+   *  line, never written again. Resolves after queue admission without
+   *  waiting for storage; failed writes are logged. */
+  explain(p: ExplainedLine, persist?: (line: ExplainedLine) => Promise<void>): Promise<void>;
+  /** Run fn as one chain: its lines and messages open together. */
+  chain<T>(fn: () => T, chainId?: string): T;
+  /** Carries this rule to existing record history writes in the same chain. */
+  decision<T>(rule: string, fn: () => T, orgId?: string): T;
+  context(): { orgId: string | null; chainId: string | null; reason: Because | null };
+  /** What a module knows about a record that is not in the log (#10067). */
+  registerStorySource(source: StorySource): void;
   /** A change and its History line, committed together (#9035): `work`
    *  writes with `trx` and logs with `log`. The line is kept in the
    *  workspace's database inside the same transaction and reaches History
@@ -150,13 +175,29 @@ export interface PlatformActivity {
   newestChangeOn(orgId: string, ids: readonly string[]): Promise<number | null>;
 }
 
-export type EventHandler = (payload: unknown) => void | Promise<void>;
+export type EventHandler = (payload: unknown, delivery?: EventDelivery) => void | Promise<void>;
+
+/** A subscriber's prerequisite for automations is not ready. Independent
+ * subscribers still run; the producer queue bounds and reports the hold. */
+export class EventPrerequisitePending extends Error {}
 
 export interface EventDelivery {
+  /** The actor saved before a producer returns, retained on recovery. */
+  actor?: import("./module-actions.js").ActionInvokeActor;
+  /** The automations running when the event was saved, for the platform's loop guard. */
+  automation?: unknown;
+  /** Platform receipt admitted by the producer transaction. */
+  receiptId?: string | null;
+  /** When the producer committed this event, before any replay. */
+  occurredAt?: string;
   /** Stable operation identity; consumers that move stock deduplicate it. */
   id: string;
   completed: readonly string[];
   acknowledge(key: string): Promise<void>;
+  /** Producer queues isolate subscriber failures and preserve each receiver's order. */
+  blocked?: readonly string[];
+  deferred?(key: string): void;
+  failed?(key: string, message: string, receiver?: string): Promise<void>;
   /** A recipient refused for good: its action answered `final: true`, so the
    *  same call cannot succeed until a person acts (the record it names is
    *  gone). Set, the delivery is told here and goes on to the next recipient,
@@ -172,7 +213,24 @@ export interface EventDelivery {
 }
 
 export interface PlatformEvents {
-  /** Emit an event. Returns a Promise that resolves once every direct
+  /** Save a producer event on its business transaction, in record order. */
+  keep(transaction: unknown, record: string, name: string, payload: Record<string, unknown>): Promise<void>;
+  /** Deliver the supplied records after commit; omitting records is sweep discovery. */
+  flush(orgId: string, connection: unknown, records?: readonly string[]): Promise<void>;
+  /** Admit an event on the same transaction as its business write. The platform
+   *  snapshots enabled automations; no matching automation writes nothing.
+   *  Pass the returned delivery to emit AFTER commit for inline delivery. A
+   *  restart after commit is recovered even if emit was never reached.
+   *  Optional only for older embedders and test doubles. */
+  stage?(transaction: unknown, eventName: string, payload: unknown, delivery?: EventDelivery): Promise<EventDelivery | undefined>;
+  /** Emit an event. Enabled automations are recorded before dispatch; admission
+   *  failures reject only for callers with an upstream delivery. Ordinary emits
+   *  log admission failures and still run subscribers and automations. A workspace sweep
+   *  finishes interrupted deliveries; ambiguous unkeyed actions need a person's
+   *  Retry or Dismiss. No receipt is written without enabled automations, or for
+   *  live sensor samples. Producers still commit their own outbox alongside a
+   *  business write when they need to survive a stop before calling emit.
+   *  By default, returns a Promise that resolves once every direct
    *  subscriber registered via on() has run, in order, and then any
    *  wires (user-configured entity_action_bindings) for the event have
    *  finished firing. A caller can:
@@ -182,10 +240,16 @@ export interface PlatformEvents {
    *      ledger row an undo will void, a count a page will refetch.
    *    • `emit(...)` (no await) — fire-and-forget; both still run, the
    *      caller just doesn't wait. For notifications only.
-   *  Normally failures are logged. With a durable delivery, failures reject,
+   *  Normally failures are logged, and so are those of a delivery from
+   *  stage() that names no required action: the platform retries it. With a
+   *  caller's own durable delivery without a failed callback, failures reject,
    *  completed recipients are skipped and successes are acknowledged. The
    *  caller persists the delivery with its business change and retries it;
-   *  recipients must tolerate replay after a commit before acknowledgement. */
+   *  recipients must tolerate replay after a commit before acknowledgement.
+   *  A producer delivery with failed instead awaits one attempt: failed and
+   *  deferred receivers remain due without refusing the saved business write.
+   *  EventPrerequisitePending holds dependent automations while other subscribers
+   *  continue; exhaustion is reported without running the held automation. */
   emit(eventName: string, payload: unknown, delivery?: EventDelivery): Promise<void>;
   /** Subscribe a handler to an event. The module name is captured
    *  for diagnostics — failures get logged with which module's
@@ -193,5 +257,5 @@ export interface PlatformEvents {
    *  an awaiting emitter sees their effect; a handler whose work is slow
    *  (a network call, a render) schedules that work itself with
    *  setImmediate and returns, so the emitter is not made to wait. */
-  on(eventName: string, module: string, handler: EventHandler): void;
+  on(eventName: string, module: string, handler: EventHandler, why?: string): void;
 }

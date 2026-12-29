@@ -36,7 +36,7 @@ export function parseBambuLan(creds: Record<string, unknown>): Record<string, Ba
 export function buildBambuLanDriver(orgId: string, serial: string, lan: BambuLan, bridge?: string | null): MachineDriver {
   const baseUrl = `cobblr-edge://bambu-${serial}`;
   const relay = buildEdgeRelay(orgId, baseUrl, { driver: "bambu", transport: "lan", host: lan.host, serial, accessCode: lan.access_code, ...(bridge ? { bridge } : {}) } as Record<string, unknown>, null);
-  return new EdgeAdapterDriver({ baseUrl, apiKey: null, username: null, password: null, extra: {} }, relay);
+  return new EdgeAdapterDriver({ baseUrl, apiKey: null, username: null, password: null, extra: { creds: { edge: { driver: "bambu" } } } }, relay);
 }
 
 /** If this connection is Bambu AND `deviceId` has LAN config, return the LAN

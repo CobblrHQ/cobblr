@@ -29,7 +29,7 @@ export async function mayCorrectRecord(orgId: string, userId: string, tokenId: s
     .where("org_id", "=", orgId).where(eb => eb.or([
       eb.and([eb("module_name", "=", kind.slice(0, colon)), eb("entity_type", "=", kind.slice(colon + 1))]),
       eb.and([eb("module_name", "=", baseModule ?? ""), eb("entity_type", "=", baseType ?? "")]),
-    ])).where("entity_id", "=", ids[0]!).orderBy("id").execute();
+    ])).where("entity_id", "=", ids[0]!).where("action", "<>", "explained").orderBy("id").execute();
   if (!correctionIsRecent(lines, userId)) return false;
   for (const token of new Set(lines.map(line => line.api_token_id))) {
     const creator = await connectionOfToken(token);

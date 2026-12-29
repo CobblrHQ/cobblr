@@ -8,6 +8,7 @@ import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
 import { z } from "zod";
 import { devModeRefusal } from "./platform/dev-mode.js";
 import { weakSecretReasons } from "./env-secret-guard.js";
+import { parsePreviousKeys } from "./db/sealing.js";
 
 const Schema = z.object({
   NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
@@ -28,6 +29,12 @@ const Schema = z.object({
   // See docs/design-decisions/canary-channel.md.
   COBBLR_SHARED_DB_PEER: z.string().optional(),
   API_PORT: z.coerce.number().int().positive().default(4000),
+
+  // Set by the Windows service wrapper (deploy/windows), never by hand: Windows has no SIGTERM a
+  // service can send, so closing the api's stdin is how it asks for the same graceful stop.
+  COBBLR_STOP_ON_STDIN_CLOSE: z
+    .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
+    .transform((v) => v === "true"),
 
   // Postgres connections. SUPERUSER is only used for tenant
   // provisioning (CREATE DATABASE / CREATE USER) — keep it separate
@@ -75,6 +82,27 @@ const Schema = z.object({
   JWT_SECRET: z.string().min(16),
   SESSION_TTL_DAYS: z.coerce.number().int().positive().default(30),
   TENANT_CREDS_ENCRYPTION_KEY: z.string().min(16),
+  // Keys that only open: the ones TENANT_CREDS_ENCRYPTION_KEY replaced, until
+  // nothing is sealed with them (node dist/tools/rotate-tenant-creds-key.js
+  // --status). Comma separated, or a JSON list.
+  TENANT_CREDS_PREVIOUS_KEYS: z.string().optional().transform((v, ctx) => {
+    try {
+      return parsePreviousKeys(v);
+    } catch (err) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: (err as Error).message });
+      return z.NEVER;
+    }
+  }),
+
+  // FIPS mode (docs/operations/FIPS.md). PREPARE writes the approved formats
+  // while the older ones still work; MODE turns OpenSSL's FIPS provider on and
+  // refuses to boot without it.
+  COBBLR_FIPS_PREPARE: z
+    .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
+    .transform((v) => v === "true"),
+  COBBLR_FIPS_MODE: z
+    .preprocess((v) => (v === "" ? undefined : v), z.enum(["true", "false"]).default("false"))
+    .transform((v) => v === "true"),
 
   // Web Push (#5267). Unset (the default, a self-hosted box): the instance
   // makes its own VAPID key pair on first boot and keeps it, so push works
@@ -96,8 +124,8 @@ const Schema = z.object({
 
   // Audit-log retention window in days. UNSET (default) = keep every row
   // forever (the original behaviour, right for a personal box). Set on a
-  // public host to bound the table; a probabilistic sweep on write prunes
-  // rows past the window (platform/activity.ts).
+  // public host to bound the table; the daily retention sweep prunes
+  // rows past the window (platform/retention.ts).
   ACTIVITY_LOG_RETENTION_DAYS: z.coerce.number().int().positive().optional(),
   GOOGLE_OAUTH_CLIENT_ID: z.string().optional(),
   GOOGLE_OAUTH_CLIENT_SECRET: z.string().optional(),
@@ -112,6 +140,10 @@ const Schema = z.object({
   //  • BACKUP_BROKER_SHARED_SECRET — set on the BROKER to gate who it brokers
   //    for, and on each CLIENT to authenticate to that broker (must match).
   BACKUP_OAUTH_BROKER_URL: z.string().optional(),
+  // Addresses on this server itself (host or host:port, comma-separated) that
+  // a webhook or connector address typed by an admin may reach on a self-host.
+  // Empty: loopback is refused like the cloud metadata address.
+  EGRESS_ALLOW_LOCAL: z.string().optional(),
   BACKUP_BROKER_SHARED_SECRET: z.string().optional(),
 
   // Comma-separated allowlist of CORS origins, e.g.

@@ -8,7 +8,11 @@
 // anything in them", which is an index hit, and a box where nobody has set a
 // window does no work at all.
 
-import { Kysely } from "kysely";
+import { withheldDeferredNoticeIds } from "./record-access-response.js";
+import { heldInside, hiddenFrom } from "./record-access.js";
+import { sql, type Kysely } from "kysely";
+import type { MetaDB } from "../db/schema.js";
+import { explain } from "./explain.js";
 import { meta } from "../db/meta.js";
 import { runExclusive } from "./exclusive.js";
 import { pushSettingsFor } from "./push-delivery.js";
@@ -43,6 +47,20 @@ const CLAIM_STALE_MS = 10 * 60 * 1000;
 
 
 let handle: ReturnType<typeof setInterval> | null = null;
+let startupHandle: ReturnType<typeof setTimeout> | null = null;
+let stopped = false;
+let tickFinished: Promise<void> | undefined;
+/** A held message the channel has now taken, on its notification. */
+function noteOutcome(db: unknown, ids: string[], channel: string, outcome: string): void {
+  if (!ids.length) return;
+  const rules: Record<string, string> = { accepted: "The channel acknowledged the held message.", refused: "The phone did not accept the held message, so another selected channel was tried.", "aged-out": "The held push waited more than seven days without delivery; the bell keeps the original message.", "turned-off": "The recipient turned this channel off after the message was held.", "no-adapter": "This channel no longer has a delivery adapter; the bell keeps the original message." };
+  void explain({ orgId: "", ref: { module: null, entityType: "notification", entityId: ids[0]! }, said: rules[outcome] ?? "The message remains queued for a later attempt.", because: { rule: rules[outcome] ?? "A delivery attempt failed, so the existing queue row is retained for retry." } }, async () => {
+    await (db as Kysely<MetaDB>).updateTable("notifications")
+      .set({ outcomes: sql<string>`coalesce(outcomes, '{}'::jsonb) || jsonb_build_object(${channel}::text, case when outcomes->>${channel}::text = 'accepted' then 'accepted' else ${outcome}::text end)` })
+      .where("id", "in", ids).execute();
+  });
+}
+
 /** In-process reentry guard: a slow tick (many recipients, 8s DM timeouts) can
  *  outrun the 5-minute interval, and two overlapping ticks in ONE process would
  *  race on the same buckets before either deletes them. */
@@ -50,14 +68,27 @@ let running = false;
 
 export function startDeliverySweeper(): void {
   if (handle) clearInterval(handle);
+  if (startupHandle) clearTimeout(startupHandle);
+  stopped = false;
   handle = setInterval(safeTick, TICK_MS);
-  setTimeout(safeTick, 50_000); // after boot settles
+  startupHandle = setTimeout(safeTick, 50_000); // after boot settles
   console.log(`[notify] delivery sweeper started — every ${TICK_MS / 60_000} min`);
 }
 
+export async function stopDeliverySweeper(): Promise<void> {
+  stopped = true;
+  if (handle) clearInterval(handle);
+  if (startupHandle) clearTimeout(startupHandle);
+  handle = null;
+  startupHandle = null;
+  await tickFinished;
+}
+
 async function safeTick(): Promise<void> {
-  if (running) return; // never overlap a still-running tick in this process
+  if (running || stopped) return; // never overlap a still-running tick in this process
   running = true;
+  let finish!: () => void;
+  tickFinished = new Promise<void>((resolve) => { finish = resolve; });
   try {
     // Cross-process guard: only one api process flushes at a time. Two share
     // one cobblr_meta during a rolling deploy and on the canary channel;
@@ -73,6 +104,8 @@ async function safeTick(): Promise<void> {
     console.error("[notify] delivery sweep failed:", (err as Error).message);
   } finally {
     running = false;
+    finish();
+    tickFinished = undefined;
   }
 }
 
@@ -102,7 +135,7 @@ interface SweepDB {
     queued_at: Date;
     claimed_at: Date | null;
   };
-  orgs: { id: string; name: string; slug: string };
+  orgs: { id: string; name: string; slug: string; record_access_on: boolean };
   notification_subscriptions: { user_id: string; org_id: string; channel: string; event_type: string; enabled: boolean; config: unknown };
 }
 
@@ -142,10 +175,13 @@ export async function deliveryTick(
   if (!onlyUserId) {
     const cutoff = new Date(now.getTime() - MAX_DEFER_AGE_MS);
     const gc = await db
-      .deleteFrom("notification_deferred")
-      .where("queued_at", "<", cutoff)
-      .executeTakeFirst();
-    const dropped = Number(gc?.numDeletedRows ?? 0n);
+      .selectFrom("notification_deferred").select(["id", "notification_id", "channel"])
+      .where("queued_at", "<", cutoff).execute();
+    const byChannel = new Map<string, string[]>();
+    for (const row of gc) byChannel.set(row.channel, [...(byChannel.get(row.channel) ?? []), row.notification_id]);
+    for (const [channel, ids] of byChannel) noteOutcome(db, ids, channel, "aged-out");
+    if (gc.length) await db.deleteFrom("notification_deferred").where("id", "in", gc.map((row) => row.id)).execute();
+    const dropped = gc.length;
     if (dropped > 0) console.log(`[notify] aged out ${dropped} stale deferred notification(s)`);
   }
 
@@ -238,7 +274,7 @@ export async function deliveryTick(
         // Claim what this flush sends, in one statement (#7075). Every entry
         // point (the timer, a person's "send now") comes through here, so two
         // that overlap split the rows instead of both sending them.
-        const rows = (
+        let rows = (
           await db
             .updateTable("notification_deferred")
             .set({ claimed_at: now })
@@ -247,6 +283,8 @@ export async function deliveryTick(
             .where("triggered_by", "in", group.triggeredBys)
             .where((eb) => eb.or([eb("claimed_at", "is", null), eb("claimed_at", "<", new Date(now.getTime() - CLAIM_STALE_MS))]))
             .returning(["id", "org_id", "event_type", "message", "link_url", "priority", "notification_id", "queued_at"])
+            .returning(sql<string | null>`(select entity_id from notifications where notifications.id = notification_deferred.notification_id)`.as("entity_id"))
+            .returning(sql<string[]>`(select access_subjects from notifications where notifications.id = notification_deferred.notification_id)`.as("access_subjects"))
             .execute()
         ).sort((a, b) => a.queued_at.getTime() - b.queued_at.getTime());
         claimed = rows.map((r) => r.id);
@@ -257,6 +295,7 @@ export async function deliveryTick(
           // No adapter (channel removed, or stubbed): drop the bucket rather than
           // letting it grow without bound. The notifications themselves are still
           // in history — only the push copy is discarded.
+          noteOutcome(db, rows.map((r) => r.notification_id), channel, "no-adapter");
           await db.deleteFrom("notification_deferred").where("id", "in", claimed).execute();
           continue;
         }
@@ -277,12 +316,28 @@ export async function deliveryTick(
               .where("event_type", "in", [...new Set(rows.map((r) => r.event_type)), "*"])
               .execute()
           : [];
+        const orgs = new Map(
+          (orgIds.length ? await db.selectFrom("orgs").select(["id", "name", "slug", "record_access_on"]).where("id", "in", orgIds).execute() : []).map((o) => [o.id, o]),
+        );
+        const withheld = new Set<string>();
+        for (const org of orgs.values()) {
+          if (!org.record_access_on) continue;
+          const notices = rows.filter((row) => row.org_id === org.id);
+          const refs = notices.flatMap((row) => [row.notification_id, ...(row.entity_id ? [row.entity_id] : []), ...(row.access_subjects ?? [])]);
+          const denied = await hiddenFrom(org.id, user_id, refs);
+          const inside = await heldInside(org.id, refs);
+          for (const id of withheldDeferredNoticeIds(notices, denied, inside)) withheld.add(id);
+        }
+        if (withheld.size) {
+          await db.deleteFrom("notification_deferred").where("id", "in", [...withheld]).execute();
+          rows = rows.filter((row) => !withheld.has(row.id));
+        }
         const { batches, dropped } = destinationBatches(rows, subs, scope);
         // Turned off since they were held: the person said stop.
-        if (dropped.length) await db.deleteFrom("notification_deferred").where("id", "in", dropped.map((r) => r.id)).execute();
-        const orgs = new Map(
-          (orgIds.length ? await db.selectFrom("orgs").select(["id", "name", "slug"]).where("id", "in", orgIds).execute() : []).map((o) => [o.id, o]),
-        );
+        if (dropped.length) {
+          noteOutcome(db, dropped.map((r) => r.notification_id), channel, "turned-off");
+          await db.deleteFrom("notification_deferred").where("id", "in", dropped.map((r) => r.id)).execute();
+        }
         let allSent = true;
         for (const { rows: batch, config } of batches) {
           const items: DeferredItem[] = batch.map((r) => ({
@@ -316,15 +371,20 @@ export async function deliveryTick(
           // tick retries rather than silently eating the day's mail.
           if (!ok && !viaDiscord) {
             allSent = false;
+            noteOutcome(db, batch.map((r) => r.notification_id), channel, "waiting");
             await db.updateTable("notification_deferred").set({ claimed_at: null }).where("id", "in", batch.map((r) => r.id)).execute();
             continue;
           }
+          const ids = batch.map((r) => r.notification_id);
+          noteOutcome(db, ids, channel, viaDiscord ? "refused" : "accepted");
+          if (viaDiscord) noteOutcome(db, ids, "discord_dm", "accepted");
           await db
             .deleteFrom("notification_deferred")
             .where("id", "in", batch.map((r) => r.id))
             .execute();
           flushed++;
           messages += batch.length;
+
         }
         // A batch that did not go stays queued and the window unstamped, so the
         // next tick sends it rather than waiting a day.

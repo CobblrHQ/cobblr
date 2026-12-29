@@ -1,3 +1,5 @@
+import { eventTransaction, keepEvent } from "@cobblr/platform-contract/event-outbox";
+import { assertTargetOwner } from "../custody.js";
 // /allocations — create (reserve) + state transitions
 // (consume / release). Cross-module knock-on goes through events:
 // when a stock change happens, the inventory module emits
@@ -16,7 +18,7 @@ import { assertStorageReady } from "./storage.js";
 import { Router } from "express";
 import { z } from "zod";
 import { sql } from "kysely";
-import { ActionRefusal, platform } from "@cobblr/platform-contract";
+import { ActionRefusal } from "@cobblr/platform-contract";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody } from "./util.js";
 import { consumeOldest, roundQty } from "../batches.js";
@@ -96,15 +98,16 @@ export async function reserveAllocation(
   userId: string,
   d: ReserveRequest,
 ): Promise<{ ok: true; row: Record<string, unknown> } | { ok: false; code: "part_not_found" }> {
-  const inserted = await platform().activity.transaction(orgId, db, async (trx, log) => {
+  const inserted = await eventTransaction(orgId, db, async (trx, log) => {
     // The part has to exist before we hand out a reservation on it.
     // FK would error eventually but we want a clean 404 not a 5xx.
     const part = await trx
       .selectFrom("inventory_parts")
-      .select(["id", "name", "qty", "metadata"])
+      .select(["id", "name", "qty", "metadata", "owner_kind", "owner_id", "owner_name"])
       .where("id", "=", d.part_id)
       .forUpdate().executeTakeFirst();
     if (!part) return null;
+    await assertTargetOwner(trx, part, d);
     await assertStorageReady(trx, orgId, d.part_id);
 
     const inserted = await trx
@@ -137,16 +140,11 @@ export async function reserveAllocation(
         target: `${d.target_module}/${d.target_entity_type}/${d.target_entity_id}`,
       },
     });
+    await keepEvent(trx, `inventory:${d.part_id}`, "inventory.allocation.reserved", { orgId, allocationId: inserted.id, partId: d.part_id, qty: d.qty });
     return inserted;
   });
   if (!inserted) return { ok: false, code: "part_not_found" };
 
-  platform().events.emit("inventory.allocation.reserved", {
-    orgId,
-    allocationId: inserted.id,
-    partId: d.part_id,
-    qty: d.qty,
-  });
   return { ok: true, row: inserted as unknown as Record<string, unknown> };
 }
 
@@ -198,7 +196,7 @@ export async function settleAllocation(
   // can't happen.
   const pre = status === "consumed" ? await db.selectFrom("inventory_allocations").select("part_id").where("id", "=", id).executeTakeFirst() : undefined;
   const prep = pre ? await prepareBatches(orgId, pre.part_id, { userId }) : null;
-  const result = await platform().activity.transaction(orgId, db, async (trx, log) => {
+  const result = await eventTransaction(orgId, db, async (trx, log) => {
     const current = await trx
       .selectFrom("inventory_allocations")
       .select([
@@ -267,6 +265,7 @@ export async function settleAllocation(
       ref: { module: "inventory", entityType: "allocation", entityId: next.id },
       diff: { subject: { kind: "inventory:part", id: current.part_id }, part_id: current.part_id, qty: status === "consumed" ? String(drawn) : current.qty },
     });
+    await keepEvent(trx, `inventory:${current.part_id}`, status === "consumed" ? "inventory.allocation.consumed" : "inventory.allocation.released", { orgId, allocationId: next.id, partId: current.part_id, qty: status === "consumed" ? drawn : Number(current.qty) });
     return { ok: true as const, next, partId: current.part_id, qty: status === "consumed" ? String(drawn) : current.qty, drew };
   });
 
@@ -275,12 +274,6 @@ export async function settleAllocation(
     return { ok: false, code: "wrong_state", status: result.current?.status ?? "unknown" };
   }
 
-  platform().events.emit(status === "consumed" ? "inventory.allocation.consumed" : "inventory.allocation.released", {
-    orgId,
-    allocationId: result.next.id,
-    partId: result.partId,
-    qty: Number(result.qty),
-  });
   if (status === "consumed" && result.drew) {
     // The statement line was written inside the transaction above; the rest
     // of what follows a count change (stock.changed, low stock) is the one

@@ -17,37 +17,27 @@
 //   - {rel,dir?,kind?} → walk entity_pairings from the source,
 //                invoke the action once per discovered target.
 
-import { AsyncLocalStorage } from "node:async_hooks";
-import { sourceIdKey, type ActionInvokeActor, type WireEffect, type EventDelivery } from "@cobblr/platform-contract";
+import type { TriggerType } from "../db/schema.js";
+import { durableAction, recordWireEvent, deliverWireEvent } from "./wire-receipts.js";
+import { sourceIdKey, type ActionInvokeContext, type ActionInvokeActor, type WireEffect, type EventDelivery } from "@cobblr/platform-contract";
 import { actionActed } from "@cobblr/platform-contract/action-result";
 import { meta } from "../db/meta.js";
 import { actionLabelOf, invoke } from "./actions.js";
 import { baseKindOf, lookup, resolveKind, walkPairings } from "./entities.js";
 import { lifecycleOf } from "./wire-lifecycle.js";
 import { render } from "./templates.js";
-import { eventForAuthor, fieldsHiddenFromAuthor } from "./wire-event-author.js";
+import { withoutFields } from "./wire-event-scope.js";
+import { eventForAuthor, fieldsHiddenFromAuthor, requireAuthorRecords } from "./wire-event-author.js";
 import { templateDataOf } from "@cobblr/platform-contract/entity-metadata";
 import { namePeopleForTemplate } from "./member-fields.js";
+import { explain } from "./explain.js";
 import { log as logActivity } from "./activity.js";
 import { sandboxAwaitingVisitor } from "./sandbox-awaiting.js";
 import { parseWireFilter, passesWireFilter } from "./wire-filter.js";
 import { inWireRecords } from "./wire-records.js";
 import { FiringLedger, firingKey } from "./wire-firing-key.js";
-import { runVia, currentActor } from "../lib/request-context.js";
-
-// Cycle guard. A wire's action may emit() further events — that's how
-// multi-step wires compose — but nothing stops a user-authored cycle
-// (e.g. a wire on inventory.stock.changed whose action is
-// inventory:adjust-stock on self: the action re-emits the trigger and
-// the chain never ends). Firing depth rides an AsyncLocalStorage so it
-// survives the async hops between fireEvent → invoke → emit → fireEvent
-// without threading a parameter through module code. Past
-// MAX_WIRE_DEPTH the engine refuses to fire, writes one
-// wire_depth_exceeded activity row (visible on /activity and the
-// /wires firings panel), and lets the chain settle. 8 is far above any
-// legitimate chain — the deepest shipped bundle composes 2.
-const wireDepth = new AsyncLocalStorage<number>();
-const MAX_WIRE_DEPTH = 8;
+import { runBecause, runVia, currentActor } from "../lib/request-context.js";
+import { WireChainRefusal, checkWireFanOut, runWireAction, runWireChain } from "./wire-chain.js";
 
 type WireTargetDecl =
   | "self"
@@ -63,7 +53,7 @@ interface ResolvedTarget {
  *  + token name lazily. Out-of-request callers (boot-time backfill,
  *  the recurrence-fired path, etc.) get a `system` actor with null
  *  identifiers. */
-async function resolveActor(): Promise<ActionInvokeActor> {
+export async function resolveActor(): Promise<ActionInvokeActor> {
   const actor = currentActor();
   if (!actor) {
     return {
@@ -102,7 +92,7 @@ async function resolveActor(): Promise<ActionInvokeActor> {
  *  (or null/missing — back-compat) the source is the target. For an
  *  object target, walk entity_pairings via the kernel's resolver
  *  primitive (entities.walkPairings) to find the discovered targets. */
-async function resolveTargets(
+export async function resolveTargets(
   orgId: string,
   sourceKind: string,
   sourceId: string,
@@ -140,85 +130,72 @@ export async function fireEvent(
   orgId: string,
   payload: Record<string, unknown>,
   delivery?: EventDelivery,
+  unrecorded = false,
 ): Promise<void> {
-  // Pull the bindings whose trigger matches this event. Most of the
-  // time it's zero — keep the query cheap.
-  const bindings = await meta
-    .selectFrom("entity_action_bindings")
-    .selectAll()
-    .where("org_id", "=", orgId)
-    .where("trigger_type", "=", "event")
-    .where("trigger_event", "=", eventName)
-    .where("enabled", "=", true)
-    .execute();
-  // A kind's own "created / updated / deleted" event also runs the wires on
-  // "a record is created / updated / deleted" of that kind (wire-lifecycle.ts).
-  bindings.push(...(await lifecycleBindings(eventName, orgId, payload)));
+  const bindings = await matchingWireBindings(eventName, orgId, payload, delivery);
   if (bindings.length === 0) return;
+  const receipt = unrecorded ? null : await recordWireEvent(orgId, eventName, payload, bindings, delivery);
+  if (receipt) {
+    await deliverWireEvent(orgId, receipt, delivery);
+    return;
+  }
   if (await sandboxAwaitingVisitor(orgId)) {
     if (delivery) throw new Error("Workspace automations are paused");
     return;
   }
 
-  const depth = wireDepth.getStore() ?? 0;
-  if (depth >= MAX_WIRE_DEPTH) {
-    console.error(
-      `[wires] firing depth ${depth} reached on ${eventName} — ` +
-        `likely a wire cycle; refusing to fire ${bindings.length} binding(s)`,
-    );
-    try {
-      await logActivity({
-        orgId,
-        userId: null,
-        action: "wire_depth_exceeded",
-        ref: { module: null, entityType: "binding", entityId: bindings[0]!.id },
-        diff: {
-          event: eventName,
-          depth,
-          skipped_bindings: bindings.map((b) => ({ id: b.id, action: b.action_id })),
-        },
-      });
-    } catch {
-      /* swallow — guard logging is best-effort */
-    }
-    if (delivery) throw new Error("Automation depth exceeded");
-    return;
+  try {
+    await runWireChain(() => fireBindings(eventName, orgId, payload, bindings, delivery));
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    // An automation's own failure is on its row already; only a refusal before any of them started is said here.
+    if (!(error as { wireLogged?: boolean } | null)?.wireLogged) await logWireFailure(orgId, bindings[0]!.id, bindings[0]!.action_id, eventName, message);
+    if (delivery) throw error;
   }
-  await wireDepth.run(depth + 1, () => fireBindings(eventName, orgId, payload, bindings, delivery));
 }
 
-/** The on-create / on-update / on-delete wires this event runs: those on its
- *  kind, and those on a collection (instance) of its kind that the record is
- *  in. A record in another collection of the same kind runs none of them. */
-async function lifecycleBindings(eventName: string, orgId: string, payload: Record<string, unknown>) {
+type WireBindingRows = Awaited<ReturnType<typeof loadWireBindings>>;
+const transactionBindings = new WeakMap<object, Map<string, Promise<WireBindingRows>>>();
+
+async function loadWireBindings(orgId: string, trigger: TriggerType, eventName?: string) {
+  let query = meta.selectFrom("entity_action_bindings").selectAll()
+    .where("org_id", "=", orgId).where("trigger_type", "=", trigger).where("enabled", "=", true);
+  if (eventName) query = query.where("trigger_event", "=", eventName);
+  return query.execute();
+}
+
+export async function matchingWireBindings(eventName: string, orgId: string, _payload: Record<string, unknown>, delivery?: EventDelivery, transaction?: object) {
+  const at = delivery?.occurredAt ? new Date(delivery.occurredAt) : new Date();
+  let cache = transaction && transactionBindings.get(transaction);
+  if (transaction && !cache) {
+    cache = new Map();
+    transactionBindings.set(transaction, cache);
+  }
+  const load = (trigger: TriggerType, event?: string) => {
+    const key = JSON.stringify([orgId, trigger, event]);
+    let pending = cache?.get(key);
+    if (!pending) {
+      pending = loadWireBindings(orgId, trigger, event);
+      cache?.set(key, pending);
+    }
+    return pending;
+  };
+  const bindings = [...await load("event", eventName)];
   const life = lifecycleOf(eventName);
-  if (!life) return [];
-  const rows = await meta
-    .selectFrom("entity_action_bindings")
-    .selectAll()
-    .where("org_id", "=", orgId)
-    .where("trigger_type", "=", life.trigger)
-    .where("enabled", "=", true)
-    .execute();
-  const out: typeof rows = [];
-  const idKey = sourceIdKey(await baseKindOf(orgId, life.baseKind));
-  const sourceId = typeof payload[idKey] === "string" ? (payload[idKey] as string) : "";
-  for (const b of rows) {
-    const { base, instance } = await resolveKind(orgId, b.source_kind);
-    if (base !== life.baseKind) continue;
-    if (instance) {
-      if (life.trigger === "on-delete") {
-        if (payload.instance !== instance) continue;
-      } else if (!sourceId || !(await lookup(orgId, b.source_kind, sourceId))) {
-        continue;
-      }
+  if (life) {
+    for (const b of await load(life.trigger)) {
+      const { base } = await resolveKind(orgId, b.source_kind);
+      if (base === life.baseKind) bindings.push(b);
     }
-    out.push(b);
   }
-  return out;
+  const eligible = bindings.filter(b =>
+    (!b.created_at || new Date(b.created_at).getTime() <= at.getTime()) &&
+    (!delivery?.occurredAt || !b.updated_at || new Date(b.updated_at).getTime() <= at.getTime() || delivery.required?.includes(b.action_id)),
+  );
+  return eligible;
 }
 
-async function fireBindings(
+export async function fireBindings(
   eventName: string,
   orgId: string,
   payload: Record<string, unknown>,
@@ -230,15 +207,21 @@ async function fireBindings(
     filter: unknown;
     args: unknown;
     target: unknown;
+    receiptTargets?: ResolvedTarget[];
+    preparationError?: string;
+    preparationRefused?: boolean;
+    trigger_type?: string;
     /** Who made the automation: what its event data may carry is what they may read. */
     created_by?: string | null;
   }>,
   delivery?: EventDelivery,
+  savedActor?: ActionInvokeActor,
+  savedAt?: string,
 ): Promise<void> {
   // Resolve the request actor once per fire — every target of the
   // same firing shares the originating user/token (same audit identity).
-  const actor = await resolveActor();
-  const firedAt = new Date().toISOString();
+  const actor = savedActor ?? await resolveActor();
+  const firedAt = savedAt ?? new Date().toISOString();
   // One firing, one action per record: two bindings that resolve the same
   // entity with the same action and args (a bundle's top-level twin of its
   // instance wire, or two bundles that both restock on check-off) run it
@@ -251,8 +234,16 @@ async function fireBindings(
 
   // Look up the source entity once if the payload carries an id.
   // Most events do: { orgId, partId, ... } / { orgId, taskId, ... }.
+  let firstFailure: unknown;
   for (const b of bindings) {
+    if (delivery?.completed.includes(`guard:${b.id}`)) continue;
+    if (delivery?.blocked?.includes(`guard:${b.id}`)) {
+      delivery.deferred?.(`guard:${b.id}`);
+      firstFailure ??= Object.assign(new Error("An earlier change is still waiting for this automation."), { wireLogged: true });
+      continue;
+    }
     try {
+      if (b.preparationError) throw b.preparationRefused ? new WireChainRefusal(b.preparationError) : new Error(b.preparationError);
       // Identify the SOURCE entity ID from the event payload. By
       // convention, emitters put it under <camelCaseKindSuffix>Id
       // (partId, taskId, orderItemId, etc.) — the shared sourceIdKey()
@@ -269,8 +260,15 @@ async function fireBindings(
       const idKey = sourceIdKey(baseKind);
       const sourceId =
         typeof payload[idKey] === "string" ? (payload[idKey] as string) : "";
+      if (b.trigger_type && b.trigger_type !== "event") {
+        const { instance } = await resolveKind(orgId, b.source_kind);
+        if (instance && (b.trigger_type === "on-delete"
+          ? payload.instance !== instance
+          : !sourceId || !(await lookup(orgId, b.source_kind, sourceId)))) continue;
+      }
       // What this automation is told: the event minus the fields its author may
       // not read (wire-event-scope.ts). The ids above are read from the whole event.
+      await requireAuthorRecords(orgId, b.created_by ?? null, [sourceId]);
       const eventData = await eventForAuthor(orgId, b.source_kind, b.created_by ?? null, payload);
 
       // The records the wire is about (#6070, wire-records.ts): judged on the
@@ -282,31 +280,40 @@ async function fireBindings(
       // stays quiet and says why on the wires page.
       if (unreadable) {
         console.warn(`[wires] binding ${b.id} carries a condition that cannot be read; not firing: ${unreadable}`);
-        await logWireFailure(orgId, b.id, b.action_id, eventName, "Its condition cannot be read, so it did not run. Open the automation and set the condition again.");
-        continue;
+        throw new Error("Its condition cannot be read, so it did not run. Open the automation and set the condition again.");
       }
       if (narrowing?.in) {
         const source = sourceId ? await lookup(orgId, b.source_kind, sourceId) : null;
         const isIn = await inWireRecords(orgId, narrowing.in, { kind: b.source_kind, id: sourceId, fields: source?.fields ?? {} }).catch((err: unknown) => {
+          if (delivery) throw err;
           console.warn(`[wires] binding ${b.id}: could not tell whether ${sourceId} is one of its records: ${(err as Error).message}`);
           return false;
         });
-        if (!isIn) continue;
+        if (!isIn) {
+          await explain({ orgId, ref: { module: null, entityType: "binding", entityId: b.id }, said: "The automation did not run.", because: { rule: "The source record was outside this automation's chosen records, or could not be checked.", leftAlone: true, subject: "records-filter" } });
+          continue;
+        }
       }
 
       // Resolve the target set for this binding. "self" → just the source.
       // Object target → walk pairings.
-      const targets = await resolveTargets(
+      const targets = b.receiptTargets ?? await resolveTargets(
         orgId,
         b.source_kind,
         sourceId,
         b.target,
       );
 
+      try { checkWireFanOut(targets.length); } catch (error) {
+        throw new WireChainRefusal(`${b.action_id} (${b.id}): ${error instanceof Error ? error.message : String(error)}`);
+      }
+
       // Fire the action once per discovered target. Each invocation is
       // independent; one failing doesn't skip the others.
       let failure: Error | null = null;
       for (const t of targets) {
+        const guardKey = `guard:${b.id}:${t.kind}:${t.id}`;
+        if (delivery?.completed.includes(guardKey)) continue;
         try {
           let rendered: string | undefined;
           // Template variables come from the TARGET entity, not the
@@ -315,8 +322,10 @@ async function fireBindings(
           // ({{event.delta}}, {{event.reason}}, {{event.actor.display_name}}).
           // target "none" fires with an empty id — never probe a resolver
           // with "" (uuid columns throw 22P02 on it).
+          await requireAuthorRecords(orgId, b.created_by ?? null, [sourceId, t.id]);
           const ent = t.id ? await lookup(orgId, t.kind, t.id) : null;
-          const entityFields = ent?.fields ?? {};
+          const hiddenFields = await fieldsHiddenFromAuthor(orgId, t.kind, b.created_by ?? null);
+          const entityFields = withoutFields(ent?.fields ?? {}, hiddenFields);
           // Build the template-data view. Payload fields flatten onto
           // `event.*` so the spec's `{{event.delta}}` example works
           // directly; the system-added keys (name, actor, timestamp,
@@ -339,7 +348,10 @@ async function fireBindings(
           // doing its job isn't a failure). A condition that cannot be read
           // never gets this far (see above).
           const { filter } = parseWireFilter(b.filter);
-          if (!passesWireFilter(filter, templateData)) continue;
+          if (!passesWireFilter(filter, templateData)) {
+            await explain({ orgId, ref: { module: null, entityType: "binding", entityId: b.id }, said: "The automation did not run.", because: { rule: "The event did not meet the saved condition.", leftAlone: true, subject: `condition:${t.id}` } });
+            continue;
+          }
           if (b.template) {
             rendered = render(b.template, templateData);
           }
@@ -369,8 +381,7 @@ async function fireBindings(
           // a record it creates reads "via automation <label>" rather than as a
           // hand edit, or as "someone" when a background event fired it (#3833).
           const viaLabel = await actionLabelOf(b.action_id).catch(() => null);
-          const hiddenFields = await fieldsHiddenFromAuthor(orgId, t.kind, b.created_by ?? null).catch(() => ["image_path"]);
-          const result = await runVia({ kind: "automation", label: viaLabel }, () => invoke(b.action_id, {
+          const context: ActionInvokeContext = {
             orgId,
             userId: actor.user_id,
             entity: { kind: t.kind, id: t.id, fields: entityFields },
@@ -384,6 +395,18 @@ async function fireBindings(
             },
             rendered,
             args: renderedArgs,
+          };
+          const result = await runWireAction(`${orgId}:${firingKey(firing)}`, () => durableAction(delivery, b.id, t, b.action_id === "inventory:adjust-stock" && !renderedArgs?.draws ? b.action_id : "unkeyed", async (operationId, saved) => runBecause({ rule: "The event matched this automation's saved condition, so its chosen action was requested." }, () => runVia({ kind: "automation", label: viaLabel }, () => {
+            const ask = saved ?? context;
+            return invoke(b.action_id, { ...ask, operationId, event: { ...ask.event, payload: { ...ask.event.payload, ...(operationId ? { operationId } : {}) } } });
+          })), context, async saved => {
+            await requireAuthorRecords(orgId, b.created_by ?? null, [sourceId, saved.entity?.id ?? ""]);
+            const currentEvent = await eventForAuthor(orgId, b.source_kind, b.created_by ?? null, saved.event.payload);
+            if (JSON.stringify(currentEvent) !== JSON.stringify(saved.event.payload)
+              || JSON.stringify(withoutFields(saved.entity?.fields, hiddenFields)) !== JSON.stringify(saved.entity?.fields)
+              || hiddenFields.some(field => !saved.wire?.hiddenFields?.includes(field))) {
+              throw new Error("Delivery held because the author's read permissions changed. Retry to render it with current permissions.");
+            }
           }));
           if (delivery) {
             const outcome = result as { ok?: boolean; skipped?: boolean; deliverySatisfied?: boolean; error?: unknown; final?: boolean } | null;
@@ -418,6 +441,7 @@ async function fireBindings(
               orgId,
               userId: null,
               action: "wire_fired",
+              because: { rule: acted ? "The event met the saved condition and the chosen action ran." : "The event met the condition, but the action found nothing to change.", leftAlone: !acted },
               ref: { module: null, entityType: "binding", entityId: b.id },
               diff: {
                 event: eventName,
@@ -436,10 +460,14 @@ async function fireBindings(
             /* swallow — happy-path logging is best-effort */
           }
         } catch (err) {
-          failure ??= err as Error;
           const message = (err as Error).message;
           console.error(`[wires] binding ${b.id} failed on ${t.kind} ${t.id}:`, message);
           await logWireFailure(orgId, b.id, b.action_id, eventName, message, t);
+          if (err instanceof WireChainRefusal) {
+            await delivery?.acknowledge(guardKey);
+            continue;
+          }
+          failure ??= new Error(`${b.action_id} on ${t.kind} ${t.id || "workspace"}: ${message}`);
         }
       }
       if (failure) {
@@ -455,15 +483,22 @@ async function fireBindings(
         // events stay best-effort. The activity log surfaces it so the user
         // can see what went wrong.
         await logWireFailure(orgId, b.id, b.action_id, eventName, message);
+        if (err instanceof Error) (err as { wireLogged?: boolean }).wireLogged = true;
       }
-      if (delivery) throw err;
+      if (err instanceof WireChainRefusal) {
+        await delivery?.acknowledge(`guard:${b.id}`);
+        continue;
+      }
+      if (delivery?.failed) await delivery.failed(`guard:${b.id}`, message);
+      firstFailure ??= err;
     }
   }
+  if (delivery && firstFailure) throw firstFailure;
 }
 
 /** One wire_failed row: the automation, why, and the record it was acting on.
  *  Best-effort: it is already the error path. */
-async function logWireFailure(
+export async function logWireFailure(
   orgId: string,
   bindingId: string,
   actionId: string,
@@ -477,6 +512,7 @@ async function logWireFailure(
       orgId,
       userId: null,
       action: "wire_failed",
+      because: { rule: "The saved wire’s chosen action did not complete. Its authorized owner can inspect the failure on the wire.", ledTo: ["Read the recorded changes before retrying; an interrupted action may have made some of them."] },
       ref: { module: null, entityType: "binding", entityId: bindingId },
       diff: {
         event: eventName,

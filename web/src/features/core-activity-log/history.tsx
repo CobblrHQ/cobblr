@@ -20,6 +20,7 @@ import { groupHistory, GROUP_SHOWN, type HistoryLine } from "../../lib/history-g
 import { ActorVia, ACTIVITY_ROW, ACTOR_CELL } from "../../components/ActorVia";
 import { useActiveOrg } from "../../auth/ActiveOrgContext";
 import { FEED_SCROLL } from "../../lib/feed";
+import { WhatHappened, Why } from "./what-happened";
 import type { EntityDetailPanelCtx } from "../../panels/types";
 
 const FIRST = 10;
@@ -170,14 +171,16 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
   const [restoring, setRestoring] = useState<ActivityEntry | null>(null);
   const mayRestore = useCan("platform:restore-record-version");
   const restore = useMutation({
-    mutationFn: (entry: ActivityEntry) => api.restoreHistoryVersion(activeSlug, entry.id, { kind: ctx.kind ?? "", entity_id: ctx.entityId, expected_latest_id: Number(q.data?.items[0]?.id ?? entry.id) }),
+    mutationFn: (entry: ActivityEntry) => api.restoreHistoryVersion(activeSlug, entry.id, { kind: ctx.kind ?? "", entity_id: ctx.entityId, expected_latest_id: Number(q.data?.items.find((e) => e.action !== "explained")?.id ?? entry.id) }),
     onSuccess: async () => { setRestoring(null); await client.invalidateQueries(); },
   });
   const [limit, setLimit] = useState(FIRST);
+  // The same panel, read as a story: changes, decisions, prints and messages.
+  const [story, setStory] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const q = useQuery({
     queryKey: ["record-history", activeSlug, ctx.kind, ctx.entityId, limit],
-    queryFn: () => api.listActivity(activeSlug, { entity: { kind: ctx.kind ?? "", id: ctx.entityId }, limit: limit + 1 }),
+    queryFn: () => api.listActivity(activeSlug, { entity: { kind: ctx.kind ?? "", id: ctx.entityId }, reasons: true, limit: limit + 1 }),
     enabled: !!activeSlug && !!ctx.kind && !!ctx.entityId,
   });
   // What this kind calls the things inside it ("Parts"): a part installed or
@@ -210,6 +213,11 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
     <div data-testid="record-history" className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-3">
       <div className="flex items-center gap-1.5 text-[10px] uppercase tracking-widest text-accent">
         <History size={12} aria-hidden /> {"history"}
+        {ctx.kind && (
+          <button type="button" aria-pressed={story} onClick={() => setStory((s) => !s)} className="ml-auto py-1 text-xs normal-case tracking-normal text-accent hover:underline">
+            {story ? "Show changes" : "What happened here"}
+          </button>
+        )}
       </div>
       {restoring && (
         <div className="rounded-lg border border-line dark:border-slate-700 p-3 space-y-2 text-sm">
@@ -221,7 +229,9 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
         </div>
       )}
       {restore.isError && <p role="alert" className="text-sm text-ember-600 dark:text-ember-400">{(restore.error as Error).message}</p>}
-      {q.isLoading ? (
+      {story && ctx.kind ? (
+        <WhatHappened slug={activeSlug} kind={ctx.kind} id={ctx.entityId} />
+      ) : q.isLoading ? (
         <Loader2 size={14} className="animate-spin text-faint" />
       ) : q.isError ? (
         <p className="text-sm text-ember-600 dark:text-ember-400">Could not read this record's history: {(q.error as Error).message}</p>
@@ -232,6 +242,18 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
           {items.map((it) => {
             if (it.kind === "event") {
               const e = it.entry;
+              // What Cobblr did, or did not: its own sentence.
+              if (e.action === "explained") {
+                return (
+                  <li key={it.key} data-testid="history-entry" className="text-sm">
+                    <div className="flex items-baseline gap-2">
+                      <span className="min-w-0 flex-1 break-words text-content dark:text-mortar-200">{e.summary}</span>
+                      {time(e.occurred_at)}
+                    </div>
+                    {e.chain_id && <Why slug={activeSlug} chain={e.chain_id} />}
+                  </li>
+                );
+              }
               const part = partWords(e.action, e.diff, word.data?.word ?? null);
               const fields = part ? part.what : e.action.endsWith("updated") ? updatedFieldsWords(e.said) : documentWords(e);
               return (
@@ -250,6 +272,7 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
                   </div>
                   {(e.action === "record_lent" || e.action === "record_returned") && <SaidList entry={{ ...e, said: e.said?.filter((c) => ["holder", "reason", "since", "due_back", "note", "repaired", "work"].includes(c.field) && c.to.text !== null) }} name={name(e)} />}
                   {versions([e])}
+                  {e.chain_id && <Why slug={activeSlug} chain={e.chain_id} />}
                 </li>
               );
             }
@@ -305,7 +328,7 @@ export function HistoryPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
           })}
         </ul>
       )}
-      {more ? (
+      {more && !story ? (
         <button type="button" onClick={() => setLimit((n) => n + 20)} className="text-xs text-accent hover:underline">
           Show earlier
         </button>

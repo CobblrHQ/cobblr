@@ -95,9 +95,11 @@ export async function logMeasurement(opts: {
     });
     return row;
   });
+  // event-loss-ok: The measurement and goal are read from saved metrics; this is an optional progress notice.
   void platform().events.emit("tracking.measurement.logged", { orgId, metricId: metric.id, value });
 
   if (goal != null && crossed) {
+    // event-loss-ok: The measurement and goal are read from saved metrics; this is an optional progress notice.
     void platform().events.emit("tracking.goal.reached", { orgId, metricId: metric.id, value, goal });
     try {
       const memberIds = await platform().notifications.orgMemberIds(orgId);

@@ -49,6 +49,7 @@ export const INTERNAL: Record<string, string> = {
   COBBLR_SERVER_BRIDGE_DIR: "set by the image or the compose file itself, not by the .env",
   COBBLR_SERVER_BRIDGE_CACHE_DIR: "set by the image or the compose file itself, not by the .env",
   COBBLR_SERVER_BRIDGE_ORIGIN: "set by the image or the compose file itself, not by the .env",
+  COBBLR_STOP_ON_STDIN_CLOSE: "set by the Windows service wrapper; a container stops on SIGTERM",
   COBBLR_ENV: "the deploy label (staging, canary) the hosted boxes show on healthz",
   COBBLR_SHARED_DB_PEER: "only for a stack pinned behind a canary that shares its database (canary-channel.md)",
   COBBLR_TEST_ORG_POOL: "tests and the CI harness only",

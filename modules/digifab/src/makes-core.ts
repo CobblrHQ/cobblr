@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Makes (services.md §13): one fabrication run from the request to the
 // outcome, every step kept with what produced it and the files it made.
 //
@@ -225,21 +226,6 @@ export const REL_PRINTED_AS = "printed-as";
 /** A Make made for something: an order line, a work order. */
 export const REL_MADE_FOR = "made-for";
 
-/** A Make's outcome is known: "pass" or "fail", with what it was made for,
- *  so the order or work order that asked for it can count it made. */
-export async function emitMakeCompleted(
-  orgId: string,
-  make: { id: string; source_kind?: string | null; source_id?: string | null },
-  outcome: "pass" | "fail",
-): Promise<void> {
-  await platform().events.emit("digifab.make.completed", {
-    orgId,
-    makeId: make.id,
-    outcome,
-    ...(make.source_kind && make.source_id ? { source: { kind: make.source_kind, id: make.source_id } } : {}),
-  });
-}
-
 async function linkOnce(orgId: string, makeId: string, targetKind: string, targetId: string, rel: string, userId: string | null): Promise<void> {
   const have = await platform().pairings.findBySources({ orgId, sourceKind: MAKE_KIND, sourceIds: [makeId], targetKind, relationshipKind: rel });
   if (have.some((p) => p.targetId === targetId)) return;
@@ -306,7 +292,8 @@ export async function recordVerdictOnMake(db: Kysely<DigifabDB>, orgId: string, 
   const step = await db.selectFrom("digifab_make_steps").select(["make_id"]).where("job_id", "=", jobId).where("step", "=", "print").executeTakeFirst();
   if (!step) return;
   const outcome = verdict === "good" ? "pass" : "fail";
-  const inserted = await db
+  await db.transaction().execute(async trx => {
+  const inserted = await trx
     .insertInto("digifab_make_steps")
     .values({
       make_id: step.make_id,
@@ -319,14 +306,25 @@ export async function recordVerdictOnMake(db: Kysely<DigifabDB>, orgId: string, 
     .returning("id")
     .executeTakeFirst();
   if (inserted) {
-    const make = await db
+    const make = await trx
       .updateTable("digifab_makes")
       .set({ outcome, updated_at: new Date() })
       .where("id", "=", step.make_id)
       .returning(["id", "source_kind", "source_id"])
       .executeTakeFirst();
-    if (make) await emitMakeCompleted(orgId, make, outcome);
+    if (make) await keepMakeCompleted(trx, orgId, make, outcome);
   }
+  });
+  await deliverKeptEvents(orgId, db, [`digifab:make:${step.make_id}`]);
+}
+
+async function keepMakeCompleted(trx: unknown, orgId: string, make: { id: string; source_kind?: string | null; source_id?: string | null }, outcome: "pass" | "fail"): Promise<void> {
+  await keepEvent(trx, `digifab:make:${make.id}`, "digifab.make.completed", {
+    orgId,
+    makeId: make.id,
+    outcome,
+    ...(make.source_kind && make.source_id ? { source: { kind: make.source_kind, id: make.source_id } } : {}),
+  });
 }
 
 // ── Files: one folder per Make, attached to the step and the Make ─────────
@@ -388,6 +386,13 @@ export async function recordMakeStep(
   body: StepWrite,
   afterCommit?: { db: Kysely<DigifabDB>; effects: Array<() => Promise<void>> },
 ): Promise<string> {
+  if (step === "outcome" && db.isTransaction && body.files?.length && !afterCommit) throw new Error("Attach step files after the business transaction commits.");
+  if (step === "outcome" && !db.isTransaction && !body.files?.length) {
+    const deferred = afterCommit ?? { db, effects: [] as Array<() => Promise<void>> };
+    const id = await db.transaction().execute(trx => recordMakeStep(trx, orgId, userId, make, step, body, deferred));
+    if (!afterCommit) for (const effect of deferred.effects) await effect();
+    return id;
+  }
   const values = {
     status: body.status ?? "done",
     data: JSON.stringify(body.data ?? {}),
@@ -423,7 +428,20 @@ export async function recordMakeStep(
   if (!row) throw new BatchPrintStepOwnedError();
   const attach = async (target: Kysely<DigifabDB>) => {
     for (const f of files) await attachToStep(target, orgId, make, row.id, f.file_id, f.role);
-    if (holding) await target.updateTable("digifab_make_steps").set({ status: finalStatus, updated_at: new Date() }).where("id", "=", row.id).execute();
+    if (holding) {
+      // A settled design attaches its files inside the change that ends it.
+      const finish = async (trx: Kysely<DigifabDB>) => {
+        await trx.updateTable("digifab_make_steps").set({ status: finalStatus, updated_at: new Date() }).where("id", "=", row.id).execute();
+        const outcome = body.data?.outcome;
+        if (step === "outcome" && (outcome === "pass" || outcome === "fail")) {
+          await trx.updateTable("digifab_makes").set({ outcome, updated_at: new Date() }).where("id", "=", make.id).execute();
+          await keepMakeCompleted(trx, orgId, make, outcome);
+        }
+      };
+      if (target.isTransaction) await finish(target);
+      else await target.transaction().execute(finish);
+      if (step === "outcome") await deliverKeptEvents(orgId, target, [`digifab:make:${make.id}`]);
+    }
   };
   if (afterCommit) afterCommit.effects.push(() => attach(afterCommit.db));
   else await attach(db);
@@ -439,12 +457,17 @@ export async function recordMakeStep(
     if (afterCommit) afterCommit.effects.push(() => linkPrint(afterCommit.db, orgId, make.id, body.job_id!, userId));
     else await linkPrint(db, orgId, make.id, body.job_id, userId);
   }
-  if (step === "outcome") {
+  if (step === "outcome" && !holding) {
     const outcome = body.data?.outcome;
     if (outcome === "pass" || outcome === "fail") {
-      await db.updateTable("digifab_makes").set({ outcome }).where("id", "=", make.id).execute();
-      if (afterCommit) afterCommit.effects.push(() => emitMakeCompleted(orgId, make, outcome));
-      else await emitMakeCompleted(orgId, make, outcome);
+      const writeOutcome = async (trx: Kysely<DigifabDB>) => {
+        await trx.updateTable("digifab_makes").set({ outcome }).where("id", "=", make.id).execute();
+        await keepMakeCompleted(trx, orgId, make, outcome);
+      };
+      if (db.isTransaction) await writeOutcome(db);
+      else await db.transaction().execute(writeOutcome);
+      if (afterCommit) afterCommit.effects.push(() => deliverKeptEvents(orgId, afterCommit.db, [`digifab:make:${make.id}`]));
+      else if (!db.isTransaction) await deliverKeptEvents(orgId, db, [`digifab:make:${make.id}`]);
     }
   }
   if (step === "slice") {

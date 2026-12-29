@@ -44,6 +44,11 @@ create table quality_ncrs (
   step               text,
   lot                text,
   qty                numeric(18, 6) check (qty is null or qty > 0),
+  -- What the report covered when it was decided (null: nobody said), while qty
+  -- becomes what was decided. The difference goes on a report of its own.
+  covered_qty        numeric(18, 6),
+  -- The first report this one was split from, when only some of its parts were decided.
+  split_from         uuid,
   status             text not null default 'open' check (status in ('open', 'dispositioned', 'closed')),
   disposition        text check (disposition in ('use_as_is', 'rework', 'return_to_vendor', 'scrap')),
   disposition_note   text,

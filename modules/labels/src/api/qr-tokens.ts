@@ -119,6 +119,7 @@ qrTokensRouter.post(
       const { row, reused } = await permanentNavToken(ctx.org.id, entityKind, parsed.data.entity_id, () =>
         insertQrToken({ orgId: ctx.org.id, entityKind, entityId: parsed.data.entity_id, mode: "navigate", actionId: null, auth: "session", config: parsed.data.config ?? {}, expiresAt: null, descriptive: true }),
       );
+      // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
       if (!reused) void platform().events.emit("labels.qr.token.created", { orgId: ctx.org.id, tokenId: row.id, entityKind: row.entity_kind, entityId: row.entity_id });
       res.status(reused ? 200 : 201).json({ ...row, scan_url: qrScanUrl(base, row.token) });
       return;
@@ -137,6 +138,7 @@ qrTokensRouter.post(
       expiresAt,
       descriptive: isDescriptive,
     });
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     void platform().events.emit("labels.qr.token.created", {
       orgId: ctx.org.id,
       tokenId: row.id,
@@ -212,6 +214,7 @@ qrTokensRouter.post(
       res.status(404).json({ error: { code: "not_found", message: "token not found" } });
       return;
     }
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     void platform().events.emit("labels.qr.token.revoked", {
       orgId: ctx.org.id,
       tokenId: id,

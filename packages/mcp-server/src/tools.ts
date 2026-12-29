@@ -222,11 +222,12 @@ export function registerTools(server: McpServer, client: CobblrClient, grant: To
   // chat routes the same writes through its user-confirm gate instead.)
   // ──────────────────────────────────────────────────────────────────────
 
-  // Code mode: cobblr_run and cobblr_types, from the one package the hosted
-  // endpoint registers them from. A script reads only, so a token that can
-  // only look is offered them too; each request a script makes carries the
-  // door mark that tells the api it is a script's.
+  // Code mode, from the one package the hosted endpoint registers it from. A
+  // script changes nothing itself, so a token that can only look is offered it
+  // too, with no write tool inside and no plan to apply; each request a script
+  // makes carries the door mark that tells the api it is a script's.
   for (const codeTool of CODE_MODE_TOOLS) {
+    if (codeTool.changes && grant.access === "look") continue;
     const spec = stdioToolOf(codeTool, workspaceArg);
     server.registerTool(
       spec.name,

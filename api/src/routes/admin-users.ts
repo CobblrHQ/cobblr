@@ -1,3 +1,4 @@
+import { ensurePortalPublication } from "../platform/portal-field-publication.js";
 // Admin-creates-user — the no-email onboarding flow.
 //
 // The flow:
@@ -156,6 +157,7 @@ adminUsersRouter.post(
         return;
       }
 
+      if (parsed.data.role === "guest") await ensurePortalPublication(req.tenant!.org.id);
       const tempPassword = generateTempPassword();
       const passwordHash = await hashPassword(tempPassword);
 

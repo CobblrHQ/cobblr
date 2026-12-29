@@ -32,6 +32,7 @@ export const SPLIT_SERIES_PASS = "core-scan.split-series-heal";
 /** The walk is the kernel's (platform().sweeps, #3036): this registers the
  *  per-workspace visit and its cadence. */
 export function startSplitSeriesHealer(): void {
+  // SAYS-WHY: The inherited series is removed only when unsupported, then activity.explain records that actual repair; settled rows only keep the version marker.
   platform().sweeps.register(splitSeriesPass());
   console.log(`[core-scan] split-series healer registered — every ${TICK_MS / 60_000} min, a page a minute while there is a backlog`);
 }
@@ -179,7 +180,11 @@ export async function healSplitSeriesWorkspace(orgId: string, limit = SPLIT_SERI
           `;
       await tdb.executeQuery(q.compile(tdb));
     });
-    if (v.drop) healed.push(row.id);
+    if (v.drop) {
+      await platform().activity.explain({ orgId, ref: { module: "core-scan", entityType: "item", entityId: row.id }, said: "An unsupported inherited series was set aside.",
+        because: { rule: "The split child inherited the whole photo's series, but neither its name nor its own evidence supported that series.", subject: "split-series", about: ["series"] } });
+      healed.push(row.id);
+    }
   }
   return { visited: rows.length, healed: healed.length, items: healed };
 }

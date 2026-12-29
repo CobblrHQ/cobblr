@@ -11,7 +11,7 @@
 // reading.
 
 import { canBeAName } from "@cobblr/platform-contract/readable-text";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { Kysely } from "kysely";
 import type { TrackingDB } from "./db.js";
 
@@ -28,13 +28,14 @@ export function repairedMetric(row: MetricRow): Partial<MetricRow> | null {
   return Object.keys(patch).length > 0 ? patch : null;
 }
 
-export async function healUnreadableMetrics(db: Kysely<TrackingDB>, since: Date): Promise<number> {
+export async function healUnreadableMetrics(db: Kysely<TrackingDB>, since: Date, orgId?: string): Promise<number> {
   let healed = 0;
   const rows = await db.selectFrom("tracking_metrics").select(["id", "name", "unit", "goal_value"]).where("created_at", "<", since).execute();
   for (const row of rows) {
     const patch = repairedMetric(row);
     if (!patch) continue;
-    await db.updateTable("tracking_metrics").set(patch).where("id", "=", row.id).execute();
+    const repairWrite1 = await db.updateTable("tracking_metrics").set(patch).where("id", "=", row.id).execute();
+    await explainRepair(orgId, "tracking:metric", row.id, "The saved metric had an unreadable name or invalid measure; repaired only those invalid fields.", row, patch, repairWrite1);
     healed++;
   }
   return healed;
@@ -46,6 +47,6 @@ export function registerUnreadableMetricsHeal(): void {
     since: "2026-11-06T13:00:00Z",
     shim: "modules/tracking/src/heal-unreadable-metrics.ts",
     module: "tracking",
-    visit: ({ db, since }) => healUnreadableMetrics(db as Kysely<TrackingDB>, since),
+    visit: ({ db, orgId, since }) => healUnreadableMetrics(db as Kysely<TrackingDB>, since, orgId),
   });
 }

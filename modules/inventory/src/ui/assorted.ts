@@ -19,8 +19,10 @@ export function isAssorted(p: AssortedLike | null | undefined): boolean {
 }
 
 /** What a qty cell reads for an assortment. Never a bare number: the tilde is
- *  the whole point, and a `0` with no mark is the lie this feature fixes. */
-export function assortedQty(p: AssortedLike): string {
+ *  the whole point, and a `0` with no mark is the lie this feature fixes. An
+ *  estimate of nothing is no estimate (a blank count in an imported file): it
+ *  says so, never "~0". `unit` follows a figure only. */
+export function assortedQty(p: AssortedLike, unit?: string): string {
   const n = Number(p.approximate_qty ?? 0);
-  return `~${Number.isFinite(n) ? n : 0}`;
+  return Number.isFinite(n) && n > 0 ? [`~${n}`, unit].filter(Boolean).join(" ") : "not counted";
 }

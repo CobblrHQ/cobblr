@@ -325,7 +325,7 @@ export async function placePaths(orgId: string, viewer?: EntityViewer): Promise<
     while (at && byId.has(at) && !seen.has(at)) {
       seen.add(at);
       const here: ResolvedEntity = byId.get(at)!;
-      names.unshift(here.title);
+      names.unshift(typeof here.fields.name === "string" ? here.fields.name : here.title);
       at = typeof here.fields.parent_id === "string" ? here.fields.parent_id : undefined;
     }
     return [place.id, names.join(" / ")];

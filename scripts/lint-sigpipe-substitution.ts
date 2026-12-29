@@ -88,10 +88,12 @@ const EARLY_EXIT = /(?<!\|)\|(?!\|)\s*(head\b|grep\s+-[a-zA-Z]*q|grep\s+-[a-zA-Z
  *  141 before printing a word (2026-10-01). Its program is single-quoted, so
  *  the blanking below would hide the `exit`; it is marked first, on the raw
  *  text, as the consumer `awk_exits`. (Limit in the producer, or let awk read
- *  everything: `awk '/^worktree /&&!n{print $2;n=1}'`.) */
+ *  everything: `awk '/^worktree /&&!n{print $2;n=1}'`.) Options may be quoted
+ *  before the program: `awk -F'\t' -v b="$1" '$1==b{print $2; exit}'` hid the
+ *  reaper's own 141 from this rule (2026-12-28). */
 export function markAwkExit(src: string): string {
   // An `exit` in the END block runs after awk has read everything: no early close.
-  return src.replace(/(\|\s*)awk\b([^'|\n]*)'([^']*)'/g, (m, pipe, opts, prog) =>
+  return src.replace(/(\|\s*)awk\b((?:-F\s*'[^']*'|=\s*'[^']*'|[^'|\n])*)'([^']*)'/g, (m, pipe, opts, prog) =>
     /\bexit\b/.test(prog.replace(/\bEND\s*\{[^}]*\}/g, "")) ? `${pipe}awk_exits${opts}'${prog}'` : m,
   );
 }

@@ -13,6 +13,7 @@
 // digifab on, since a restart forgets which had work; after that only the
 // ones this process has seen work in.
 
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "./db.js";
@@ -71,6 +72,7 @@ export async function healFarm(db: Kysely<DigifabDB>, orgId: string, now = new D
         .executeTakeFirst();
       if (Number(r.numUpdatedRows ?? 0n) > 0) {
         out.resumed++;
+        await explainRepair(orgId, "digifab:job", j.id, "The interrupted send has a printer receipt, so polling resumes without sending the file again.", { status: "assigning" }, { status: "sent" });
         await enqueuePoll(orgId, j.id);
       }
       continue;
@@ -91,7 +93,10 @@ export async function healFarm(db: Kysely<DigifabDB>, orgId: string, now = new D
       .where("id", "=", j.id)
       .where("status", "=", "assigning")
       .executeTakeFirst();
-    if (Number(r.numUpdatedRows ?? 0n) > 0) out.requeued++;
+    if (Number(r.numUpdatedRows ?? 0n) > 0) {
+      out.requeued++;
+      await explainRepair(orgId, "digifab:job", j.id, "The send stopped before a printer receipt was saved. The job returns to the queue and can be assigned only to an idle printer.", { status: "assigning" }, { status: "queued" });
+    }
   }
 
   // A job sent to one printer (not through a pool) whose send stopped part way
@@ -111,8 +116,9 @@ export async function healFarm(db: Kysely<DigifabDB>, orgId: string, now = new D
     .where("remote_job_id", "is", null)
     .where("status", "!=", "assigning")
     .where("status", "not in", ["completed", "failed", "cancelled"])
-    .executeTakeFirst();
-  out.released = Number(held.numUpdatedRows ?? 0n);
+    .returning("id").execute();
+  out.released = held.length;
+  for (const job of held) await explainRepair(orgId, "digifab:job", job.id, "A direct send stopped without a receipt. A person must check the printer before sending again to avoid a duplicate print.", { send_claimed: true }, { send_claimed: false, resend: false });
 
   // A chain is alive when its next run is QUEUED. A "running" row can belong
   // to a process that was killed mid-run and will never finish it; an extra

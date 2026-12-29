@@ -21,6 +21,7 @@ import { inviteTokenFrom, notificationAction } from "../lib/notification-action"
 import { NOTIFICATION_SETTINGS_PATH } from "../lib/notification-settings-path";
 import { deferredPiece } from "../lib/lazy-preload";
 // Drawn only in the open bell (#4945).
+const Why = deferredPiece(() => import("../features/core-activity-log/what-happened").then((m) => ({ default: m.Why })));
 const NotificationActionButtons = deferredPiece(() => import("./NotificationActionButtons").then((m) => ({ default: m.NotificationActionButtons })));
 const BellPushRow = deferredPiece(() => import("./BellPushRow").then((m) => ({ default: m.BellPushRow })));
 import { MarkdownText } from "@cobblr/platform-web";
@@ -400,6 +401,7 @@ function PersonalNotificationsBell({ panelOnly = false, asRow = false }: { panel
                   {/* Whatever this notification says it can do — shared with
                       the full inbox page so the two cannot drift. */}
                   <NotificationActionButtons n={n} />
+                  {n.chain_id && <Why slug={n.org_slug} chain={n.chain_id} />}
                   {/* A no-navigate notification still has somewhere to go for
                       anyone who wants it — just not by hijacking the click. */}
                   {NO_NAVIGATE.has(n.event_type) && n.link_url && (

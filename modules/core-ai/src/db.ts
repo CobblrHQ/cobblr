@@ -106,6 +106,7 @@ export interface CoreAiDB {
   core_ai_chat_turns: CoreAiChatTurnsTable;
   core_ai_chat_turn_events: CoreAiChatTurnEventsTable;
   core_ai_offers: CoreAiOffersTable;
+  core_ai_plan_lines: CoreAiPlanLinesTable;
   core_ai_conversations: CoreAiConversationsTable;
   core_ai_model_state: CoreAiModelStateTable;
 }
@@ -160,6 +161,10 @@ export interface CoreAiChatPrefsTable {
 // The AI change ledger: every write Cobb executes (confirmed or auto-applied),
 // with a before-image so undo is mechanical. An undo is its own row (undo_of).
 export interface CoreAiChatWritesTable {
+  plan_offer_id: Generated<string | null>;
+  plan_line: Generated<number | null>;
+  plan_part: Generated<number>;
+  plan_undo_state: Generated<string | null>;
   id: Generated<string>;
   user_id: string;
   tool: "create" | "update" | "delete" | "action";
@@ -296,4 +301,13 @@ export interface CoreAiCommandRunsTable {
   created_at: Generated<Date>;
   finished_at: Date | null;
   delivered_at: Date | null;
+}
+
+export interface CoreAiPlanLinesTable {
+  offer_id: string;
+  line: number;
+  user_id: string;
+  seen: unknown;
+  outcome: unknown | null;
+  started_at: Generated<Date>;
 }

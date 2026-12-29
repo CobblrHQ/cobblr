@@ -23,6 +23,8 @@ export interface QueueItem {
    *  so a machine filed under a named instance reads as its instance, not the raw
    *  `machines/machine`. Null falls the row back to `module_name/entity_type`. */
   kind_label?: string | null;
+  /** The sensitivity labels on the record, printed ahead of the caption. */
+  sensitivity?: string | null;
 }
 
 /** Queue rows as they were SENT to a printer: confirming the print records

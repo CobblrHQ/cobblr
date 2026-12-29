@@ -18,7 +18,7 @@
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { adapterProviderId } from "@cobblr/platform-contract/services";
-import { registerHealPass } from "@cobblr/platform-contract/heal-pass";
+import { explainRepair, registerHealPass } from "@cobblr/platform-contract/heal-pass";
 import type { DigifabDB } from "../../db.js";
 import { detectorAdapterId } from "./detectors/adapters.js";
 import { resolveDetector } from "./detectors/registry.js";
@@ -80,11 +80,12 @@ export async function moveDetectorToConnection(orgId: string, db: Db, rowId: str
   });
   // The connection holds the address and key now: the row keeps no copy of
   // either (the secret especially), only what is per printer.
-  await db
+  const repairWrite1 = await db
     .updateTable("digifab_detectors")
     .set({ service_connection_id: credentialId, credentials_enc: null, base_url: "", updated_at: new Date() } as never)
     .where("id", "=", row.id)
     .execute();
+  await explainRepair(orgId, "digifab:detector", row.id, "Detector settings now use the shared connection registry. Its address and secret were moved, with no copy left on the detector.", { connection_ready: false }, { connection_ready: true }, repairWrite1);
   return "moved";
 }
 

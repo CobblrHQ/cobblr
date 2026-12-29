@@ -181,6 +181,7 @@ projectsRouter.post(
 
     if (reused) { res.status(200).json(inserted); return; }
 
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit("projects.project.created", {
       orgId: ctx.org.id,
       projectId: inserted.id,
@@ -273,6 +274,7 @@ projectsRouter.patch(
       return;
     }
 
+    // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
     platform().events.emit("projects.project.updated", {
       orgId: ctx.org.id,
       projectId: updated.id,
@@ -498,6 +500,7 @@ async function ensureProject(req: Parameters<typeof tenantDb>[0], id: string) {
 /** A hand edit to a pattern's needs is a change to the pattern: a share
  *  carries the needs with it (#6252), and hears of a change by the event. */
 function needsChanged(req: Parameters<typeof tenantContext>[0], projectId: string): void {
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   platform().events.emit("projects.project.updated", { orgId: tenantContext(req).org.id, projectId });
 }
 

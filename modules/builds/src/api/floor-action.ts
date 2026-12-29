@@ -30,7 +30,7 @@ export function on(key: string, run: (ctx: ActionInvokeContext, a: Args, db: Db,
     try {
       const a = (ctx.args ?? {}) as Args;
       const db = (await platform().tenants.getDb(ctx.orgId)) as Db;
-      return await run(ctx, a, db, await whoIs(ctx.orgId, ctx.userId, str(a.worker_id) || null));
+      return await run(ctx, a, db, await whoIs(ctx.orgId, ctx.userId, str(a.worker_id) || null, a.worker_session));
     } catch (e) {
       if (isActionRefusal(e)) return { ok: false, error: e.message };
       throw e;

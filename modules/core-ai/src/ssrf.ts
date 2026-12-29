@@ -3,7 +3,7 @@
 // point base_url at http://169.254.169.254/ (cloud metadata),
 // loopback, or an internal LAN host and make the server fetch it —
 // and ollama surfaces response bodies to the caller, so it's a READ
-// SSRF, not blind. See docs/operations/security-audit.md §10.
+// SSRF, not blind. See docs/history/2026-05-25-security-audit.md §10.
 //
 // Two policies, picked by deployment via platform().ai.getEndpointPolicy():
 //   - "lan"    (default, self-hosted): the Ollama endpoint is

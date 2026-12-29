@@ -79,6 +79,7 @@ categoriesRouter.post(
       });
       return made;
     });
+    // event-loss-ok: Category creation only refreshes catalogue grouping; it moves no stock and makes no customer promise.
     platform().events.emit("inventory.category.created", {
       orgId: ctx.org.id,
       categoryId: inserted.id,

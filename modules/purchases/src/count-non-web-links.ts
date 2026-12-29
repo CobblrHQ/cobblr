@@ -23,6 +23,7 @@ import type { Kysely } from "kysely";
 const LINKS: ReadonlyArray<readonly [table: string, column: string]> = [["purchases_orders", "url"], ["purchases_vendors", "website"]];
 
 export function registerPurchasesNonWebLinksCount(): void {
+  // SAYS-WHY: Only counts invalid older data for health diagnostics; does not repair, move, command or notify.
   registerHealPass({
     name: "purchases.count-non-web-links",
     since: "2026-11-21T00:00:00Z",

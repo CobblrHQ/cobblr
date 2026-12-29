@@ -108,6 +108,7 @@ integrationsInboundRouter.post(
           inboundRowId: row.id,
           config: row.config ?? {},
           emit: async (eventName, payload) => {
+            // event-loss-ok: This is an incoming live signal, not a local business commit; replaying a stale external command is intentionally not promised.
             await events.emit(eventName, { ...payload, orgId: lookup.org_id });
           },
         },

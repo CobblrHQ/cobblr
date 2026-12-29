@@ -32,7 +32,9 @@ export async function moveStock(m: {
       event: { name: m.event, at: m.at },
       args: { partId: m.partId, delta: m.delta, reason: m.reason },
       key: m.key,
-    })) as { ok?: boolean; error?: string; final?: boolean; ref?: string } | null;
+    })) as { ok?: boolean; deliverySatisfied?: boolean; error?: string; final?: boolean; ref?: string } | null;
+    // A keyed move that already went in is done: the second of two askers is told so, never that it failed.
+    if (answer?.deliverySatisfied) return { ok: true };
     if (answer?.ok === false) return { ok: false, error: answer.error || "Inventory refused the change.", ...(answer.ref ? { transient: true } : {}), ...(answer.final ? { final: true } : {}) };
     return { ok: true };
   } catch (e) {

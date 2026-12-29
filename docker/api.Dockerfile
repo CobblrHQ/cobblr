@@ -53,6 +53,7 @@ COPY modules/core-notifications/package.json ./modules/core-notifications/
 COPY modules/core-healthcheck/package.json ./modules/core-healthcheck/
 COPY modules/core-tags/package.json ./modules/core-tags/
 COPY modules/core-discussion/package.json ./modules/core-discussion/
+COPY modules/core-record-access/package.json ./modules/core-record-access/
 COPY modules/core-views/package.json ./modules/core-views/
 COPY modules/core-files/package.json ./modules/core-files/
 COPY modules/core-search/package.json ./modules/core-search/
@@ -75,8 +76,10 @@ COPY modules/core-apps/package.json ./modules/core-apps/
 COPY modules/core-authoring/package.json ./modules/core-authoring/
 COPY modules/lists/package.json ./modules/lists/
 COPY modules/builds/package.json ./modules/builds/
+COPY modules/customer-material/package.json ./modules/customer-material/
 COPY modules/sales/package.json ./modules/sales/
 COPY modules/estimates/package.json ./modules/estimates/
+COPY modules/accounting/package.json ./modules/accounting/
 COPY modules/tracking/package.json ./modules/tracking/
 COPY modules/workforce/package.json ./modules/workforce/
 COPY modules/digifab/package.json ./modules/digifab/

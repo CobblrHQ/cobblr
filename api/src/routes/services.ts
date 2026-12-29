@@ -3,6 +3,7 @@
 // started here is stamped `person` with the session's user; the confirm lives
 // with the consent rule (its own route).
 
+import { jobFor } from "../platform/service-job-view.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { platform } from "@cobblr/platform-contract";
@@ -163,7 +164,7 @@ servicesRouter.get("/:slug/services/jobs/:id", requireAuth, withTenant, async (r
       res.status(404).json({ error: { code: "not_found", message: "no such job" } });
       return;
     }
-    res.json(job);
+    res.json(jobFor({ role: req.tenant!.role, userId: userOf(req) }, job));
   } catch (err) {
     fail(res, next, err);
   }

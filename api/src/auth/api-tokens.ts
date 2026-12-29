@@ -8,6 +8,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { meta } from "../db/meta.js";
 import { isTokenAccess, type TokenAccess } from "./token-access.js";
+import { requestedTokenStillLive } from "../platform/requested-token-lifetime.js";
 
 const PREFIX = "cbt_";
 const RANDOM_BYTES = 36; // 36 bytes → 48 base64url chars
@@ -33,6 +34,7 @@ export function hashToken(token: string): string {
  *  not found, revoked, or expired. Updates last_used_at on hit. */
 export async function resolveApiToken(
   plaintext: string,
+  now: Date = new Date(),
 ): Promise<{
   userId: string;
   tokenId: string;
@@ -61,14 +63,15 @@ export async function resolveApiToken(
     .executeTakeFirst();
   if (!row) return null;
   if (row.revoked_at) return null;
-  if (row.expires_at && new Date(row.expires_at) < new Date()) return null;
+  if (!(await requestedTokenStillLive(row, now))) return null;
+  if (row.expires_at && new Date(row.expires_at) <= now) return null;
   // A token made with another token lives only while every token above it
   // does (auth/token-lineage.ts): the revoke cascades, and this is the
   // backstop for one that expired rather than being revoked.
   let parentId = row.parent_token_id;
   for (let depth = 0; parentId && depth < 8; depth++) {
     const p = await meta.selectFrom("api_tokens").select(["parent_token_id", "revoked_at", "expires_at"]).where("id", "=", parentId).executeTakeFirst();
-    if (!p || p.revoked_at || (p.expires_at && new Date(p.expires_at) < new Date())) return null;
+    if (!p || p.revoked_at || (p.expires_at && new Date(p.expires_at) <= now)) return null;
     parentId = p.parent_token_id;
   }
 
@@ -99,12 +102,12 @@ export async function resolveApiToken(
 }
 
 /** Is this key still good now: not revoked, not expired, its person still active. For work that was let in a while ago. */
-export async function apiKeyStillLive(tokenId: string): Promise<boolean> {
+export async function apiKeyStillLive(tokenId: string, now: Date = new Date()): Promise<boolean> {
   const row = await meta
     .selectFrom("api_tokens as t")
     .innerJoin("users as u", "u.id", "t.user_id")
-    .select(["t.revoked_at as revoked_at", "t.expires_at as expires_at", "u.active as active"])
+    .select(["t.id as id", "t.org_id as org_id", "t.source as source", "t.meta as meta", "t.revoked_at as revoked_at", "t.expires_at as expires_at", "u.active as active"])
     .where("t.id", "=", tokenId)
     .executeTakeFirst();
-  return !!row && row.active && !row.revoked_at && (!row.expires_at || new Date(row.expires_at) >= new Date());
+  return !!row && row.active && !row.revoked_at && await requestedTokenStillLive(row, now) && (!row.expires_at || new Date(row.expires_at) > now);
 }

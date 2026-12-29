@@ -90,12 +90,12 @@ export function costOfMinutes(rates: Rates, m: { setup: number; labour: number; 
 }
 
 /** An operation's rates: those it was quoted at, else its work centre's as they are now. */
-export function ratesFrom(centres: ReadonlyArray<Rates & { id: string }>): (o: Operation) => Rates | null {
+export function ratesFrom(centres: ReadonlyArray<Rates & { id: string; rate_missing?: boolean }>): (o: Operation) => Rates | null {
   const by = new Map(centres.map((c) => [c.id, c]));
   return (o) => {
     if (o.rates) return o.rates;
     const c = o.work_centre_id ? by.get(o.work_centre_id) : undefined;
-    return c ? { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate } : null;
+    return c && !c.rate_missing ? { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate } : null;
   };
 }
 
@@ -136,7 +136,7 @@ export function whatIsMissing(e: Pick<Priceable, "operations" | "materials" | "s
   if (!e.quantities.length) out.push("Add at least one quantity to price.");
   if (!e.operations.length && !e.materials.length && !e.services.length) out.push("Add the operations, materials or outside services this takes.");
   for (const o of e.operations) {
-    if (!ratesOf(o)) out.push(o.work_centre_id ? `The work centre for ${o.name} is gone. Choose another.` : `Choose a work centre for ${o.name}, so its time has a rate.`);
+    if (!ratesOf(o)) out.push(o.work_centre_id ? `The work centre for ${o.name} has no effective rate. Set a dated rate or choose another.` : `Choose a work centre for ${o.name}, so its time has a rate.`);
     else if (o.setup_minutes === 0 && o.run_minutes === 0) out.push(`${o.name} has no setup or run time.`);
   }
   for (const m of e.materials) {

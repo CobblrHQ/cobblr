@@ -1,3 +1,4 @@
+import { deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // Ship an order: the carrier and tracking number it went out with, the order
 // marked shipped, its history, and the notice for the customer.
 //
@@ -259,7 +260,7 @@ export async function shipOrder(
         .execute();
       await orderHappened(db, orgId, order.id, { kind: "shipped", detail: { carrier, tracking_number: tracking }, by_user: args.userId });
       await orderHappened(db, orgId, order.id, { kind: "status", from_status: "fulfilled", to_status: "shipped", by_user: args.userId });
-      void platform().events.emit("sales.order.shipped", { orgId, orderId: order.id, carrier, trackingNumber: tracking });
+      await deliverKeptEvents(orgId, db, [`sales:${order.id}`]);
       shipped = true;
       status = "shipped";
     } else {

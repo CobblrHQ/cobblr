@@ -95,6 +95,7 @@ export function registerViewsHandlers(): void {
       .returningAll()
       .executeTakeFirstOrThrow();
 
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.created", {
       orgId: ctx.orgId,
       viewId: row.id,
@@ -122,6 +123,7 @@ function registerUndos(): void {
     const view = await findVisibleView(db, ctx.orgId, ctx.userId, named);
     if ("error" in view) return args.view_id ? { ok: true, skipped: true, reason: "already gone" } : { ok: false, error: view.error };
     await removeView(db, view.id);
+    // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
     await platform().events.emit("core-views.view.deleted", { orgId: ctx.orgId, viewId: view.id });
     return { ok: true, summary: `Removed the ${view.name} view.`, removed: view.id, data: { view } };
   });

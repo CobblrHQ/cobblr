@@ -29,6 +29,7 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
   const parsed = CreateOrder.safeParse(raw);
   if (!parsed.success) return { ok: false as const, error: `Cannot create order: ${parsed.error.issues.map((e) => `${e.path.join(".")}: ${e.message}`).join("; ")}` };
   const a = parsed.data;
+  const orderDay = a.order_date ?? await platform().accounts.dayFor(userId);
   const afterCommit: Array<() => Promise<void>> = [];
   const result = await platform().activity.transaction(orgId, db, async (trx, log) => {
     // Serialize creates in an instance, including customer reuse and generated numbers.
@@ -58,6 +59,7 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
       customerId = c.id; customerName = c.name;
       await log({ orgId, userId, action: "customer_created", ref: { module: "sales", entityType: "customer", entityId: c.id }, diff: { name: c.name } });
       afterCommit.push(async () => {
+        // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
         await platform().events.emit("sales.customer.created", { orgId, customerId: c.id, userId });
       });
     }
@@ -66,7 +68,7 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
     if (a.order_number && !a.source) await refuseTakenOrderNumber(trx, a.instance, a.order_number);
     const order = await trx.insertInto("sales_orders").values({
       instance: a.instance, customer_id: customerId, customer_name: customerName,
-      order_number: a.order_number || await nextOrderNumber(trx, a.instance), status: a.status, order_date: a.order_date ?? await platform().accounts.dayFor(userId), due_date: a.due_date ?? null,
+      order_number: a.order_number || await nextOrderNumber(trx, a.instance), status: a.status, order_date: orderDay, due_date: a.due_date ?? null,
       shipping_address: a.shipping_address ?? null, notes: a.notes ?? null, metadata: a.metadata ?? {},
       source_name: a.source?.name ?? null, source_ref: a.source?.ref ?? null, source_url: a.source?.url ?? null,
     } as never).returningAll().executeTakeFirstOrThrow();
@@ -75,6 +77,7 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
     for (const line of a.items) lineIds.push((await addLine(trx, orgId, userId, order.id, line, afterCommit, log)).id);
     await log({ orgId, userId, action: "order_created", ref: { module: "sales", entityType: "order", entityId: order.id }, diff: { name: customerName ?? order.order_number, source: a.source ?? null } });
     afterCommit.push(async () => {
+      // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
       await platform().events.emit("sales.order.created", { orgId, orderId: order.id });
     });
     return { ok: true as const, orderId: order.id, orderNumber: order.order_number, customerId, lineIds, duplicate: false };

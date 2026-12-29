@@ -15,7 +15,9 @@
 
 import type { Kysely } from "kysely";
 import { sql } from "kysely";
-import { platform } from "@cobblr/platform-contract";
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
+import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
+import { platform, type TenantSweepPass } from "@cobblr/platform-contract";
 
 /** The instant a confirm claimed the row, in suggested_metadata. */
 export const FILING_CLAIMED_KEY = "filing_claimed_at";
@@ -55,18 +57,25 @@ export async function healStrandedFilingsIn(orgId: string, db: Kysely<HealDB>, n
     .where(sql<boolean>`(suggested_metadata->>${FILING_CLAIMED_KEY})::timestamptz < ${claimedBefore}::timestamptz`)
     .returning(["id"])
     .execute();
+  for (const row of back) await explainRepair(orgId, "core-scan:item", row.id, "The filing claim expired without a completed record link, so the scan returned to the inbox with its saved recovery information.", { status: "resolved" }, { status: "pending" });
   if (back.length) console.log(`[core-scan] org ${orgId}: ${back.length} scan(s) whose filing never finished are back in the inbox`);
   return back.length;
 }
 
 /** Registered on the recurring workspace sweep at boot. */
-export function registerStrandedFilingsHeal(): void {
-  platform().sweeps.register({
+export function strandedFilingsPass(read?: Parameters<typeof narrowSweep>[2]): TenantSweepPass {
+  return narrowSweep({
     name: "core-scan.heal-stranded-filings",
     everyMs: FILING_CLAIM_GRACE_MS,
     firstAfterMs: 2 * 60_000,
-    everyWorkspace: "New filings can be stranded after any visit.",
     module: "core-scan",
     visit: async ({ orgId, db, now }) => { await healStrandedFilingsIn(orgId, db as Kysely<HealDB>, now); },
-  });
+  }, async ({ db }) => !!await (db as Kysely<HealDB>).selectFrom("core_scan_inbox_items").select("id")
+    .where("status", "=", "resolved").where("target_entity_id", "is", null).where("resolved_at", "is", null)
+    .where(sql<boolean>`suggested_metadata ? ${FILING_CLAIMED_KEY}`).limit(1).executeTakeFirst(), read);
+}
+
+export function registerStrandedFilingsHeal(): void {
+  // SAYS-WHY: healStrandedFilingsIn explains only claims it returned to pending, after the update finished.
+  platform().sweeps.register(strandedFilingsPass());
 }

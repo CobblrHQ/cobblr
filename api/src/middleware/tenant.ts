@@ -23,11 +23,13 @@ import { getTenantDb, notePersonServed, tenantOpenWait } from "../db/tenant.js";
 import { readyOrAnsweredUpdating } from "./workspace-updating.js";
 import { answerTenantTeardown } from "./tenant-errors.js";
 import { verifyImpersonation } from "../auth/jwt.js";
-import { currentActor, permissionsAre, perRequest } from "../lib/request-context.js";
+import { currentActor, currentBecause, permissionsAre, perRequest, runBecause } from "../lib/request-context.js";
 import { noteActiveDay } from "../platform/product-events.js";
 import type { OrgRole } from "../db/schema.js";
 import { servedShapeVersion, WORKSPACE_SHAPE_HEADER } from "../platform/workspace-shape.js";
 import type { TenantDB } from "../db/tenant-schema.js";
+import { noteNamedRecords, noteReader } from "../platform/record-access.js";
+import { withholdHiddenRecords } from "../platform/record-access-response.js";
 
 export interface RequestTenant {
   org: {
@@ -155,6 +157,7 @@ export async function withTenant(
       "o.viewer_money",
       "o.viewer_personal",
       "o.dropping_at",
+      "o.record_access_on", "o.private_lists_on",
       "m.role",
     ])
     .where("m.user_id", "=", sessionId)
@@ -224,6 +227,7 @@ export async function withTenant(
     return;
   }
 
+  noteReader(row.org_id, row.record_access_on, { userId: sessionId, role: row.role, outside: !!req.session.share_view, privateLists: row.private_lists_on });
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
     if (row.role === "viewer" && !guardViewer(req, res, row)) return;
@@ -238,6 +242,10 @@ export async function withTenant(
     };
     const { protectSecretResponses } = await import("../platform/secret-field-responses.js");
     await protectSecretResponses(req, res, next);
+    if (row.record_access_on) {
+      noteNamedRecords(req.originalUrl, req.body);
+      if (await withholdHiddenRecords(req, res)) return;
+    }
     // A person touching their workspace today is the retention fact the
     // activation funnel is built on. Sessions only: an API token is an
     // integration or an edge device polling, not someone coming back.
@@ -272,7 +280,9 @@ export async function withTenant(
       runInGateProbe(probe, next);
       return;
     }
-    next();
+    const cause = currentBecause();
+    if (cause) runBecause(cause, next, row.org_id);
+    else next();
   } catch (err) {
     if (await answerTenantTeardown(err, row.org_id, res)) return;
     res.status(500).json({
@@ -377,7 +387,7 @@ async function resolveImpersonatedTenant(
   const row = await meta
     .selectFrom("org_memberships as m")
     .innerJoin("orgs as o", "o.id", "m.org_id")
-    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.portal_config", "o.shape_version", "o.viewer_money", "o.viewer_personal", "m.role"])
+    .select(["o.id as org_id", "o.name as org_name", "o.slug as org_slug", "o.db_credentials_encrypted", "o.plan", "o.portal_config", "o.shape_version", "o.viewer_money", "o.viewer_personal", "o.record_access_on", "o.private_lists_on", "m.role"])
     .where("m.user_id", "=", claims.act)
     .where("o.slug", "=", slug)
     .executeTakeFirst();
@@ -412,6 +422,7 @@ async function resolveImpersonatedTenant(
     .where("id", "=", sess.id)
     .execute()
     .catch(() => {});
+  noteReader(row.org_id, row.record_access_on, { userId: claims.act, role: row.role, privateLists: row.private_lists_on });
   if (!(await readyOrAnsweredUpdating(tenantOpenWait(row.org_id), res))) return;
   try {
     if (row.role === "viewer" && !guardViewer(req, res, row)) return;
@@ -423,7 +434,13 @@ async function resolveImpersonatedTenant(
     req.impersonation = { operatorId: claims.sub, targetId: claims.act, orgId: claims.org, sessionId: sess.id, mode: sess.mode };
     const { protectSecretResponses } = await import("../platform/secret-field-responses.js");
     await protectSecretResponses(req, res, next);
-    next();
+    if (row.record_access_on) {
+      noteNamedRecords(req.originalUrl, req.body);
+      if (await withholdHiddenRecords(req, res)) return;
+    }
+    const cause = currentBecause();
+    if (cause) runBecause(cause, next, row.org_id);
+    else next();
   } catch (err) {
     if (await answerTenantTeardown(err, row.org_id, res)) return;
     res.status(500).json({ error: { code: "tenant_unavailable", message: (err as Error).message } });

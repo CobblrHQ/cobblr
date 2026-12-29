@@ -21,6 +21,7 @@ import { meta } from "../db/meta.js";
 import { checkEmailConfig, sendEmailVia, type EmailConfig, type EmailProvider } from "./email-send.js";
 import { decryptCredentials, encryptCredentials } from "./integrations.js";
 import { productName } from "./product-name.js";
+import { heldInsideWords } from "./record-access.js";
 
 /** Config keys that are secrets: accepted on write, never returned. */
 const SECRET_KEYS = ["smtp_pass", "mailgun_api_key", "resend_api_key", "postmark_token", "gmail_refresh_token"] as const;
@@ -161,7 +162,7 @@ export interface OutboundSend {
 
 export type OutboundSendResult =
   | { ok: true; logId: string; messageId: string | null; status: "sent" | "skipped" }
-  | { ok: false; logId: string | null; reason: "not_configured" | "no_sender" | "bad_address" | "failed" | "rate_limited"; message: string };
+  | { ok: false; logId: string | null; reason: "not_configured" | "no_sender" | "bad_address" | "failed" | "rate_limited" | "kept_inside"; message: string };
 
 const ADDRESS = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -188,6 +189,8 @@ async function log(orgId: string, m: OutboundSend, status: "sent" | "failed" | "
 export async function sendFromWorkspace(orgId: string, m: OutboundSend): Promise<OutboundSendResult> {
   if (!m.sentBy) return { ok: false, logId: null, reason: "no_sender", message: "A person has to send this." };
   if (!ADDRESS.test(m.to.trim())) return { ok: false, logId: null, reason: "bad_address", message: `${m.to} is not an email address.` };
+  const held = await heldInsideWords(orgId, m.source ? [m.source.id] : []);
+  if (held) return { ok: false, logId: null, reason: "kept_inside", message: held };
   const cfg = await readConfig(orgId);
   if (!cfg) return { ok: false, logId: null, reason: "not_configured", message: "This workspace has no outbound email set up." };
   const check = checkEmailConfig({ ...cfg, to: m.to.trim() }, true);

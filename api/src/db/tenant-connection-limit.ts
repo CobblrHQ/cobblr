@@ -97,6 +97,8 @@ export interface ConnectionLimitOptions {
   /** How far past the limit a caller that has waited out `waitMs` may open. */
   overdraft?: () => number;
   onOverrun?: (open: number, limit: number) => void;
+  /** Runs on every connection before its caller gets it; one it refuses is closed. */
+  onCheckout?: (key: string, client: PoolClient) => Promise<void>;
 }
 
 export function createConnectionLimit(opts: ConnectionLimitOptions) {
@@ -180,7 +182,17 @@ export function createConnectionLimit(opts: ConnectionLimitOptions) {
           reject(err);
         };
         waiting.add(refuse);
-        connect(key, pool, raw).then(
+        const prepared = async () => {
+          const client = await raw();
+          try {
+            await opts.onCheckout?.(key, client);
+          } catch (err) {
+            client.release(err as Error);
+            throw err;
+          }
+          return client;
+        };
+        connect(key, pool, prepared).then(
           (client) => {
             waiting.delete(refuse);
             // Refused already: the caller went to the live pool, so this one goes back.

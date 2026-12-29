@@ -138,6 +138,7 @@ export async function createMachineConnection(
     creds: { ...credsFrom(input), ...(isEdge && input.config ? { edge: input.config } : {}) },
     config: isEdge ? (input.config ? publicBridgeConfig(input.config) : undefined) : input.config,
   });
+  // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
   void platform().events.emit("digifab.connection.created", { orgId, rowId: row.id });
   // A printer that joins has its camera found now, not at the next round.
   familyConnectionCreated(orgId);
@@ -151,6 +152,7 @@ export async function saveConnectionEdge(orgId: string, id: string, patch: { lab
     ...(patch.label !== undefined ? { label: patch.label } : {}),
     ...(patch.edge ? { creds: { edge: patch.edge }, config: publicBridgeConfig(patch.edge) } : {}),
   });
+  // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
   if (row) void platform().events.emit("digifab.connection.updated", { orgId, rowId: row.id });
 }
 
@@ -248,6 +250,7 @@ connectionsRouter.patch(
       creds: Object.keys(creds).length ? (creds as Record<string, string | null>) : undefined,
     });
     if (!row) return void res.status(404).json({ error: { code: "not_found", message: "no such connection" } });
+    // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
     void platform().events.emit("digifab.connection.updated", { orgId: ctx.org.id, rowId: row.id });
     res.json(row);
   }),
@@ -289,6 +292,7 @@ export async function deleteMachineConnection(
   await db.deleteFrom("digifab_device_settings").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_device_snapshots").where("connection_id", "=", id).execute();
   await store().remove(orgId, id);
+  // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
   void platform().events.emit("digifab.connection.deleted", { orgId, rowId: id });
   return { ok: true };
 }
@@ -323,6 +327,7 @@ export async function testMachineConnection(
   const result = await driver.testConnection();
   if (opts.record) {
     await store().setProbe(orgId, row.id, result.capabilities as unknown as Record<string, unknown>, result.ok ? "ok" : `error: ${result.detail ?? "unknown"}`);
+    // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
     void platform().events.emit("digifab.connection.tested", { orgId, rowId: row.id, ok: result.ok });
   }
   return { found: true, id: row.id, result };

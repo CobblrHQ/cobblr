@@ -225,6 +225,7 @@ export {
 } from "./panels";
 export { groupBySection, type SectionLike } from "./field-sections";
 export { Modal } from "./Modal";
+export { LabelBanner, RecordBanner, inkOn, type BannerLabel } from "./RecordBanner";
 export { RecordFormModal } from "./RecordFormModal";
 export { SHORTCUTS, isShortcut, keyCap, typingIn, OPEN_SHORTCUTS_EVENT, type Shortcut, type KeyLike } from "./shortcuts";
 export { lockPageScroll, useLockPageScroll } from "./scrollLock";

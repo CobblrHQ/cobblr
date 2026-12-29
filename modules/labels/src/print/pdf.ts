@@ -1,3 +1,4 @@
+import { platform } from "@cobblr/platform-contract";
 // Server-side label sheet rendering. Produces a PDF Buffer that
 // matches the browser preview closely enough to be sent directly to
 // CUPS without going through window.print() in the user's browser.
@@ -463,6 +464,7 @@ export interface RenderResult {
 }
 
 export async function renderLabelsPdf(input: RenderInput): Promise<RenderResult> {
+  await platform().recordAccess.assertPaperReadable(input);
   // A workspace-defined size (custom:<id>) resolves ahead of the built-in
   // registry; everything downstream treats it as any other LabelSheet.
   const resolveSize = (key: string): LabelSheet | undefined =>

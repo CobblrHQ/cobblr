@@ -230,9 +230,13 @@ export async function dispatchBatch(db: Kysely<LabelsDB>, orgId: string, batchId
       },
     });
     await db.updateTable("labels_batches").set({ dispatch_state: "scheduled", dispatch_job_id: jobId, dispatch_document: null, dispatch_error: null } as never).where("id", "=", batchId).where("dispatch_state", "=", "pending").execute();
+    await platform().activity.explain({ orgId, ref: { module: "labels", entityType: "batch", entityId: batchId }, said: "The automatic label batch was queued for printing.",
+      because: { rule: "The batch met the saved automatic flush policy and was handed to the durable print queue once.", subject: `label-batch:${batchId}` } });
     return jobId;
   } catch (e) {
     await db.updateTable("labels_batches").set({ dispatch_error: e instanceof Error ? e.message.slice(0, 300) : "The print could not be scheduled." } as never).where("id", "=", batchId).execute();
+    await platform().activity.explain({ orgId, ref: { module: "labels", entityType: "batch", entityId: batchId }, said: "The automatic label batch is still waiting.",
+      because: { rule: "Scheduling the printer failed; the saved batch remains pending for a retry instead of being discarded.", leftAlone: true, subject: `label-batch:${batchId}` } });
     throw e;
   }
 }
@@ -240,6 +244,7 @@ export async function dispatchBatch(db: Kysely<LabelsDB>, orgId: string, batchId
 /** Sends every auto-printed batch still waiting for its print job: one a
  *  failure or a restart left between taking the labels and scheduling them. */
 export function registerAutoflushDispatchSweep(): void {
+  // SAYS-WHY: dispatchBatch explains whether a pending label batch was durably queued or remains waiting; snapshot and debounce markers are not another print.
   platform().sweeps.register(narrowSweep({
     name: "labels.autoflush-dispatch", module: "labels", everyMs: 5 * 60_000, firstAfterMs: 60_000,
     visit: async ({ orgId, db }) => {

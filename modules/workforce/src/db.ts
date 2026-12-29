@@ -64,6 +64,7 @@ export interface SkillsTable {
 }
 
 export interface ClockEntriesTable {
+  unpaid_break_minutes: Generated<number>;
   id: Generated<string>;
   worker_id: string;
   clocked_in_at: Generated<Date>;

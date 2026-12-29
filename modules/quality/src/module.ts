@@ -19,7 +19,7 @@ const SUBJECTS = ["inventory:part", "builds:build", "sales:order"];
 
 export default defineModule({
   name: "quality",
-  version: "0.1.0",
+  version: "0.1.4",
   maturity: "beta",
   displayName: "Quality",
   description:
@@ -216,10 +216,12 @@ export default defineModule({
       "quality.ncr.opened",
       "quality.ncr.dispositioned",
       "quality.ncr.closed",
+      "quality.stock.cost_changed",
       "quality.certificate.issued",
       "quality.certificate.voided",
     ],
     eventPayloads: {
+      "quality.stock.cost_changed": ["ncrId", "rev", "costs"],
       "quality.inspection.passed": ["inspectionId", "number", "planName", "subjectKind", "subjectId", "subjectTitle"],
       "quality.inspection.failed": ["inspectionId", "number", "planName", "subjectKind", "subjectId", "subjectTitle"],
       "quality.hold.placed": ["holdId", "number", "subjectKind", "subjectId", "subjectTitle", "reason"],
@@ -319,7 +321,7 @@ export default defineModule({
         examples: ["rework NCR-0003", "scrap the 4 bad ones on this report", "use them as is"],
         label: "Decide what happens to it",
         description:
-          "Decide a nonconformance report: use as is (releases its hold), rework (adds a rework step to the job, never to a released recipe; the hold stays until an inspection passes), return to vendor or scrap (takes the count off the shelf, or counts scrap at the job's step).",
+          "Decide a nonconformance report: use as is (releases its hold), rework (adds a rework step to the job; the hold stays until an inspection passes), return to vendor or scrap (takes the count off the shelf, or counts scrap at the job's step). Scrap or return fewer than it covers and the rest stay on hold, on a report of their own.",
         icon: "gavel",
         appliesTo: { kinds: ["quality:ncr"] },
         invokeHandler: "quality.dispose-ncr",
@@ -327,7 +329,6 @@ export default defineModule({
           disposition: { label: "use as is, rework, return to vendor or scrap", type: "text", required: true },
           qty: { label: "How many (for scrap or return)", type: "number" },
           step: { label: "The step the scrap is counted at, or what to redo", type: "text" },
-          job: { label: "Which job the rework is for, when several are open", type: "text" },
           note: { label: "Note (optional)", type: "text" },
         },
       },

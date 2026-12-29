@@ -1,3 +1,5 @@
+import { sendDeviceNotice } from "../device-notice.js";
+import { noticeTiming } from "../notice-timing.js";
 // Alarm history with escalation, for every machine (core spec #6883 §7). An
 // alarm is what a machine raised, in its own code and words, with the program
 // and step when known and a camera frame from beside it when there is one.
@@ -5,6 +7,7 @@
 // to the supervisors and then the integrators until someone acknowledges it.
 // An alarm is a record and a reason to tell people; nothing here commands a
 // machine.
+import { explainRepair } from "@cobblr/platform-contract/heal-pass";
 import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { sql, type Kysely, type Selectable } from "kysely";
 import { z } from "zod";
@@ -42,20 +45,18 @@ async function cameraFrame(db: Kysely<DigifabDB>, orgId: string, machineId: stri
   return file?.fileId ?? null;
 }
 
-async function machineName(orgId: string, machineId: string) {
-  return (await platform().entities.lookup(orgId, MACHINE_KIND, machineId).catch(() => null))?.title ?? "A machine";
-}
-
 /** Tell one level about the alarms it is due, one message per person. */
 async function tell(orgId: string, level: number, people: string[], alarms: Alarm[]) {
   if (!people.length || !alarms.length) return;
-  const lines = await Promise.all(alarms.map(async (a) => `${await machineName(orgId, a.machine_id)}: ${a.code} ${a.text}`));
+  const zone = (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC";
+  const names = new Map((await platform().entities.lookupMany(orgId, [...new Set(alarms.map((a) => a.machine_id))].map((id) => ({ kind: MACHINE_KIND, id }))).catch(() => [])).map((machine) => [machine.id, machine.title]));
+  const lines = alarms.map((a) => `${names.get(a.machine_id) ?? "A machine"}: ${a.code} ${a.text} (recorded at ${new Date(a.occurred_at).toLocaleString("en-GB", { timeZone: zone })}; any camera image is a cached view)`);
   const message = (alarms.length === 1 ? `Alarm on ${lines[0]}` : `${alarms.length} alarms: ${lines.join("; ")}`).slice(0, 500);
   const link = await platform().entities.recordAddressForEntity(orgId, MACHINE_KIND, alarms[0]!.machine_id).catch(() => undefined);
   const heading = level === 0 ? "A machine raised an alarm" : `Not acknowledged after ${level === 1 ? "the operators were told" : "the supervisors were told"}`;
   await Promise.all(people.map((userId) =>
     // dispatch-per-row-ok: one message per person at this level, every alarm due to them in it
-    platform().notifications.dispatch({ orgId, userId, eventType: "digifab.alarm", message, ...(link ? { link_url: link } : { no_link_reason: "the machine has no page here" }), module: "digifab", entityType: MACHINE_KIND, entityId: alarms[0]!.machine_id, card: { heading, body: lines.join("\n") } }).catch(() => {}),
+    sendDeviceNotice({ timing: noticeTiming(true, null, new Date()), urgency: "safety", orgId, userId, eventType: "digifab.alarm", message, ...(link ? { link_url: link } : { no_link_reason: "the machine has no page here" }), module: "digifab", entityType: MACHINE_KIND, entityId: alarms[0]!.machine_id, card: { heading, body: lines.join("\n") } }).catch(() => {}),
   ));
 }
 
@@ -111,12 +112,18 @@ export async function setEscalation(db: Kysely<DigifabDB>, orgId: string, userId
 /** Each unacknowledged error alarm whose wait is up goes to the next level. */
 export async function escalateDue(db: Kysely<DigifabDB>, orgId: string, now = new Date()) {
   const policy = await escalationOf(db);
-  const due = await db.selectFrom("digifab_alarms").selectAll().where("acknowledged_at", "is", null).where("next_escalation_at", "<=", now).where("escalation_level", "<", 2).orderBy("occurred_at").limit(200).execute();
+  const due = await db.updateTable("digifab_alarms")
+    .set({ escalation_level: sql`escalation_level + 1`, next_escalation_at: sql`case when escalation_level = 0 then occurred_at + ${policy.integrator_after_minutes} * interval '1 minute' else null end` })
+    .where("id", "in", db.selectFrom("digifab_alarms").select("id").where("acknowledged_at", "is", null)
+      .where("next_escalation_at", "<=", now).where("escalation_level", "<", 2).orderBy("occurred_at").limit(200))
+    .where("acknowledged_at", "is", null).where("next_escalation_at", "<=", now).where("escalation_level", "<", 2)
+    .returningAll().execute();
   const byLevel = new Map<number, Alarm[]>();
-  for (const a of due) {
-    const level = a.escalation_level + 1;
-    const moved = await db.updateTable("digifab_alarms").set({ escalation_level: level, next_escalation_at: nextEscalationAt(level, a.occurred_at, policy) }).where("id", "=", a.id).where("escalation_level", "=", a.escalation_level).where("acknowledged_at", "is", null).returningAll().executeTakeFirst();
-    if (moved) byLevel.set(level, [...(byLevel.get(level) ?? []), moved]);
+  for (const alarm of due) {
+    const group = byLevel.get(alarm.escalation_level) ?? [];
+    group.push(alarm);
+    byLevel.set(alarm.escalation_level, group);
+    await explainRepair(orgId, "machines:machine", alarm.machine_id, "The error alarm remains unacknowledged after its saved wait, so it advances to the next notification level.", { escalation_level: alarm.escalation_level - 1 }, { escalation_level: alarm.escalation_level });
   }
   await tell(orgId, 1, policy.supervisors, byLevel.get(1) ?? []);
   await tell(orgId, 2, policy.integrators, byLevel.get(2) ?? []);
@@ -124,6 +131,7 @@ export async function escalateDue(db: Kysely<DigifabDB>, orgId: string, now = ne
 }
 
 export function registerAlarmEscalation(): void {
+  // SAYS-WHY: escalateDue explains the newly claimed escalation level; notifications.dispatch records each private delivery outcome. Unchanged watch times add no line.
   platform().sweeps.register(narrowSweep({ name: "digifab.alarm-escalation", module: "digifab", everyMs: 60_000, firstAfterMs: 30_000,
     visit: async ({ orgId, db }) => {
       try { await escalateDue(db as Kysely<DigifabDB>, orgId); }

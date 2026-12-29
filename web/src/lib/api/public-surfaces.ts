@@ -5,6 +5,7 @@ import { request } from "./client";
 /** Something someone you share with added to the shared workspace. */
 /** A public page and its links. */
 export interface PublicPageItem {
+  published_fields?: Record<string, string[]> | null;
   id: string;
   name: string;
   layout: "gallery" | "table";
@@ -50,6 +51,7 @@ export interface PortalConfig {
 }
 
 export interface SurfaceRecord {
+  published_fields?: Record<string, string[]> | null;
   id: string;
   name: string;
   token: string;
@@ -152,7 +154,11 @@ export const publicSurfacesApi = {
     request<{ id: string }>("PATCH", `/orgs/${slug}/modules/core-public-surfaces/pages/${id}`, body),
   recordPublicPages: (slug: string, id: string) =>
     request<{ pages: Array<{ name: string; public_until: string | null; label_door: boolean; links: number }> }>("GET", `/orgs/${slug}/public-status/${encodeURIComponent(id)}`),
-  publicPageFields: (slug: string, id: string) => request<{ fields: Array<{ name: string; label: string }> }>("GET", `/orgs/${slug}/public-page-fields/${id}`),
+  publicPageFields: (slug: string, id: string) => request<{ fields: Array<{ kind: string; name: string; label: string; published: boolean }> }>("GET", `/orgs/${slug}/public-page-fields/${id}`),
+  publicationFields: (slug: string, target: "portal" | "calendar") => request<{ exists: boolean; fields: Array<{ kind: string; name: string; label: string; published: boolean }> }>("GET", `/orgs/${slug}/modules/core-public-surfaces/publication/${target}/fields`),
+  surfaceFields: (slug: string, id: string) => request<{ fields: Array<{ kind: string; name: string; label: string; published: boolean }> }>("GET", `/orgs/${slug}/modules/core-public-surfaces/surfaces/${id}/fields`),
+  publishPublicFields: (slug: string, target: "pages" | "surfaces" | "portal" | "calendar", id: string, kind: string, fields: string[]) =>
+    request<{ ok: boolean }>("POST", `/orgs/${slug}/modules/core-public-surfaces/${target}/${id}/publish-fields`, { kind, fields }),
   deletePublicPage: (slug: string, id: string) => request<void>("DELETE", `/orgs/${slug}/modules/core-public-surfaces/pages/${id}`),
   createPublicLink: (slug: string, pageId: string, body: { label: string; visibility?: VisibilityDef; expires_at?: string | null }) =>
     request<{ id: string; url: string }>("POST", `/orgs/${slug}/modules/core-public-surfaces/pages/${pageId}/links`, body),

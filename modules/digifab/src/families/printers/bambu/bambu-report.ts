@@ -58,7 +58,7 @@ export function lockRefused(print: Block | undefined): boolean {
 }
 
 export const LOCK_REFUSAL =
-  "The printer refused this: its firmware only takes commands from Bambu's own apps unless Developer Mode (LAN only mode) is on. Nothing was done.";
+  "The printer refused this: its firmware only accepts this command from Bambu's supported apps. Nothing was done.";
 
 /** Whether a report's subtask names this file, with or without the folder and
  *  the .gcode/.3mf ending. */

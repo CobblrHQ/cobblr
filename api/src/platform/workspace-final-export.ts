@@ -17,6 +17,7 @@
 import { open, mkdir, rename, rm, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 
 import { countOf } from "@cobblr/platform-contract/plural";
@@ -38,6 +39,12 @@ export function finalExportPath(id: string): string {
 /** Take and keep the final backup of a workspace. Throws unless the whole of
  *  it landed; the caller must not drop the workspace then. */
 export async function takeFinalExport(orgId: string): Promise<{ id: string; size: number }> {
+  const { rows } = await sql<{ id: string; size_bytes: number }>`
+    select e.id, e.size_bytes from workspace_final_exports e join orgs o on o.id = e.org_id
+    where o.id = ${orgId} and o.dropping_at is not null
+      and o.deletion_requested_at is not null and e.created_at >= o.deletion_requested_at
+    order by e.created_at desc limit 1`.execute(meta);
+  if (rows[0]) return { id: rows[0].id, size: Number(rows[0].size_bytes) };
   const org = await meta.selectFrom("orgs").select("slug").where("id", "=", orgId).executeTakeFirstOrThrow();
   // Lazily: the backup route pulls in most of the api, which nothing that only
   // keeps or lists these backups needs.
@@ -113,7 +120,7 @@ export async function finalExportsFor(userId: string) {
 
 /** Remove the backups whose time is up: the file, then the row. */
 export async function expireFinalExports(now: Date = new Date()): Promise<number> {
-  const due = await meta.selectFrom("workspace_final_exports").select("id").where("expires_at", "<=", now).execute();
+  const due = await meta.selectFrom("workspace_final_exports").select("id").where("expires_at", "<=", now).where(sql<boolean>`not exists (select 1 from orgs o where o.id = workspace_final_exports.org_id and o.dropping_at is not null)`).execute();
   for (const { id } of due) {
     await rm(finalExportPath(id), { force: true });
     await meta.deleteFrom("workspace_final_exports").where("id", "=", id).execute();

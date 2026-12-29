@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // The cadence sweeper — what turns a stored ledger into something that speaks up.
 //
 // Every tick it re-derives each tracked item's state and emits the two signals
@@ -31,6 +32,7 @@ export function startCadenceSweeper(): void {
   // The walk is the kernel's (platform().sweeps, #3036): this registers the
   // per-workspace visit and its cadence and owns no timer, so the pass shares
   // one walk and one connection budget with every other pass.
+  // SAYS-WHY: visitWorkspace explains each reorder or buy-less decision on its record before saving the signal.
   platform().sweeps.register(narrowSweep({
     name: CADENCE_PASS,
     everyMs: TICK_MS,
@@ -166,20 +168,7 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
               .executeTakeFirst();
             if (prev && now - new Date(prev.last_emitted).getTime() < REPEAT_AFTER_MS) continue;
 
-            await tdb
-              .insertInto("core_cadence_signals")
-              .values({
-                entity_kind: t.entity_kind,
-                entity_id: t.entity_id,
-                signal,
-                last_emitted: new Date(),
-              })
-              .onConflict((oc) =>
-                oc
-                  .columns(["entity_kind", "entity_id", "signal"])
-                  .doUpdateSet({ last_emitted: new Date() }),
-              )
-              .execute();
+
 
             // The wire engine resolves a source entity from `<kindSuffix>Id`,
             // NOT from entityId — for inventory:part that key is `partId`. Emit
@@ -195,9 +184,29 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
               console.warn(`[core-cadence] no base kind for ${t.entity_kind}, skipping signal`);
               continue;
             }
+            const [module, entityType] = baseKind.split(":") as [string, string];
+            await platform().activity.explain({ orgId: org.id, ref: { module, entityType, entityId: t.entity_id },
+              said: signal === "reorder_due" ? "The usage history suggested reordering." : "The usage history suggested buying less.",
+              because: { rule: signal === "reorder_due" ? "The saved usage model predicts that stock will run out before its replacement arrives." : "The saved usage history shows repeated waste, so a smaller purchase was suggested.",
+                subject: `cadence:${signal}`, about: ["qty", "min_qty"] } });
             const idKey = sourceIdKey(baseKind);
 
-            void platform().events.emit(
+            await tdb.transaction().execute(async trx => {
+            await trx
+              .insertInto("core_cadence_signals")
+              .values({
+                entity_kind: t.entity_kind,
+                entity_id: t.entity_id,
+                signal,
+                last_emitted: new Date(),
+              })
+              .onConflict((oc) =>
+                oc
+                  .columns(["entity_kind", "entity_id", "signal"])
+                  .doUpdateSet({ last_emitted: new Date() }),
+              )
+              .execute();
+            await keepEvent(trx, `${t.entity_kind}:${t.entity_id}`,
               signal === "reorder_due"
                 ? "core-cadence.reorder.due"
                 : "core-cadence.buy-less.suggested",
@@ -212,6 +221,8 @@ async function visitWorkspace(orgId: string, raw: unknown): Promise<{ scanned: n
                 confidence: state.confidence,
               },
             );
+            });
+            await deliverKeptEvents(org.id, tdb, [`${t.entity_kind}:${t.entity_id}`]);
 
             // An event with no consumer is an insight nobody receives. A wire
             // can turn reorder.due into a shopping-list line, but "most of this

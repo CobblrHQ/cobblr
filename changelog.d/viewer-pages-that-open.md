@@ -3,6 +3,7 @@ type: feature
 scope: permissions
 date: 2026-12-26
 docs_target: docs/user-guide/people.md#Shop viewers
+docs_published: 2026-12-29
 ---
 Viewers now see shop pages they can open, with no editing controls or refused background reads.
 

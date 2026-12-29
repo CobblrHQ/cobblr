@@ -2,6 +2,7 @@
 // renderer needs (qr_payload + pre-rendered description) so we don't
 // have to re-query the source module to print.
 
+import { withSensitivity } from "../sensitive-caption.js";
 import { refuseIfLent, requireCapability } from "@cobblr/platform-contract/action-gate";
 import { Router } from "express";
 import { z } from "zod";
@@ -105,7 +106,7 @@ queueRouter.get(
         return { ...r, qr_payload: liveQrUrl(r.qr_payload, base), stock_title, kind_label };
       }),
     );
-    res.json({ items });
+    res.json({ items: withSensitivity(items, await platform().recordAccess.labelsOf(ctx.org.id, items.map((i) => i.entity_id))) });
   }),
 );
 
@@ -140,6 +141,7 @@ queueRouter.post(
       .returningAll()
       .executeTakeFirstOrThrow();
 
+    // event-loss-ok: Printing or token state is handled by its own command and saved rows; this is an optional status notice, not a print request.
     platform().events.emit("labels.print.queued", {
       orgId: ctx.org.id,
       queueId: inserted.id,

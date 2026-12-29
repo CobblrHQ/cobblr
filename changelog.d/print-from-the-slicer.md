@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-23
 docs_target: docs/user-guide/digifab.md#3.19 Digital Fabrication (`digifab`, stock)
+docs_published: 2026-12-29
 ---
 Print straight from your slicer: add Cobblr as an OctoPrint server in OrcaSlicer, PrusaSlicer or Cura, then Upload, or Upload and print.
 

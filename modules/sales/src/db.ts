@@ -138,6 +138,7 @@ export interface SalesOrderItemsTable {
 
 /** A customer's return and/or the refund for it (#8790). */
 export interface SalesReturnsTable {
+  invoice_line_index: Generated<number | null>;
   id: Generated<string>;
   order_id: string;
   line_id: string | null;
@@ -222,6 +223,9 @@ export interface SalesOrderDocumentsTable {
 
 /** A stock move asked for and not yet written on the line: saved before inventory is asked (stock-draw.ts). */
 export interface SalesStockDrawsTable {
+  moved_qty: Generated<string | null>;
+  unit_cost: ColumnType<string | null, string | null | undefined, string | null>;
+  created_at: ColumnType<Date, never, never>;
   id: string;
   order_id: string;
   line_id: string;
@@ -236,7 +240,19 @@ export interface SalesStockDrawsTable {
   ask: Generated<Record<string, unknown>>;
 }
 
+/** An order whose money changed and has not been told yet (0039). */
+export interface SalesMoneyOutboxTable {
+  order_id: string;
+  seq: Generated<string>;
+  told_seq: Generated<string>;
+  completed: ColumnType<string[], never, unknown>;
+  attempts: Generated<number>;
+  last_error: string | null;
+  next_attempt_at: Generated<Date>;
+}
+
 export interface SalesDB {
+  sales_money_outbox: SalesMoneyOutboxTable;
   sales_follow_up_deliveries: { id: Generated<string>; note_id: string; customer_id: string; user_id: string; batch: string; reminder_day: string; message: string; delivered: Generated<boolean> };
   sales_stock_draws: SalesStockDrawsTable;
   sales_order_documents: SalesOrderDocumentsTable;

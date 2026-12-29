@@ -143,6 +143,9 @@ export function WorkspacePlatformWeb({ orgSlug, role, appMode, children }: { org
             api
               .orgModules(slug)
               .then((r) => [...KERNEL_PANELS, ...r.items.filter((m) => m.enabled).flatMap((m) => m.panels ?? [])]),
+          recordLabelsUsed: (slug) => api.recordLabelsUsed(slug),
+          recordLabels: async (slug, kind, id) => (await api.recordAccess(slug, kind, id)).labels,
+          recordPrinted: (slug, kind, id) => api.recordPrinted(slug, kind, id),
           panelPresence: (slug, kind, id, collection) => api.panelPresence(slug, kind, id, collection),
           recordPanelLayout: (slug, kind) => api.recordPanelLayout(slug, kind),
           fieldValues: (slug, kind, field, opts) => api.fieldValues(slug, kind, field, opts),

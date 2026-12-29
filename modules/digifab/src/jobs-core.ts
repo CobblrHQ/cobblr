@@ -1,5 +1,8 @@
+import { eventTransaction, keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
+import { noticeTiming, ObservationWatch } from "./notice-timing.js";
 import { lentPrinterRefusal } from "./lent-machines.js";
-import { bedFoundFull, bedReports, claimBedForStart, clearedSinceLastEnd, recordPrintEnded, withdrawStart } from "./bed-state.js";
+import { machineProblemRefusal, type StartKnowing } from "./machine-problem-gate.js";
+import { bedReports, claimBedForStart, recordPrintEnded, withdrawStart, bedFoundFull, clearedSinceLastEnd } from "./bed-state.js";
 import { CHECK_PRINTER_NOTE, refusalOf, refusedStart } from "./start-outcome.js";
 import { autoClearWhereEnabled } from "./bed-clear-procedure.js";
 import {verifyLargePrint} from "./large-format/service.js";
@@ -15,6 +18,8 @@ import { interpretReport, plainDriverError, unreachablePlan, POLL_MS, BedNotClea
 import { persistResinStart } from "./resin-start.js";
 import { enqueuePoll } from "./poll-worker.js";
 import { extractPlateMetadata } from "./library/extract-metadata.js";
+import { readJobFilamentSources } from "./read-job-filament-sources.js";
+import { requireFilamentSourceSupport, sourceKey, sourceAcknowledgement } from "./job-filament-sources.js";
 import { machineOfJob } from "./core/printing.js";
 import { priceCompletedJob } from "./print-cost.js";
 import { creditPendingOutput } from "./output-credit.js";
@@ -149,6 +154,9 @@ export async function markJobTerminal(
   prev: { id: string; status: string; connection_id: string | null; target_device: string | null },
   status: "completed" | "failed" | "cancelled",
   extra: Record<string, unknown> = {},
+  notice?: Parameters<typeof notifyPrint>[1],
+  noticeEntryId: string = randomUUID(),
+  event?: { orgId: string; name: string; payload: Record<string, unknown> },
 ): Promise<boolean> {
   const bedClear = needsBedClear(prev);
   let claimed = false;
@@ -167,6 +175,8 @@ export async function markJobTerminal(
       .executeTakeFirst();
     claimed = Number(r.numUpdatedRows ?? 0) > 0;
     if (!claimed) return;
+    if (event) await keepEvent(trx, `digifab:${prev.id}`, event.name, event.payload);
+    if (notice) await trx.insertInto("digifab_job_notice_outbox").values({ id: noticeEntryId, job_id: prev.id, notice: JSON.stringify({ ...notice, attempt: notice.attempt ?? noticeEntryId }) as never }).execute();
     // The Make this job prints says so in the same commit: a reader who sees
     // the job done never sees its Make's Print step still running (main went
     // red on exactly that read, 2026-10-14). settleMakeForJob still links the
@@ -190,7 +200,10 @@ export async function markJobTerminal(
   // nested one on a second connection would sit behind the outer transaction's
   // own locks on these rows.
   if ((db as unknown as { isTransaction?: boolean }).isTransaction) await write(db);
-  else await db.transaction().execute(write);
+  else {
+    await db.transaction().execute(write);
+    if (event) await deliverKeptEvents(event.orgId, db, [`digifab:${prev.id}`]);
+  }
   return claimed;
 }
 
@@ -545,12 +558,18 @@ export interface JobVerdict {
   saidByPerson?: boolean;
 }
 
+const jobObservations = new ObservationWatch();
+
 /** Write what was learnt about a job, and when that ends it do everything an end owes: the bed, the material, the price, the Make,
  *  the build, the messages. A poll, a print found gone, and a person's answer to "how did it end" all come here. */
 export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectable<DigifabDB["digifab_jobs"]>, driver: MachineDriver, v: JobVerdict): Promise<{ status: string; terminal: boolean; intervalMs: number }> {
   const { status, progress, etaSec, elapsedSec, error, intervalMs, otherFile } = v;
   const jobId = job.id;
   const terminal = TERMINAL.has(status);
+  const observedAt = new Date();
+  const lastHeard = job.unreachable_since ? job.sent_at ?? job.created_at ?? null : job.last_polled_at ?? job.sent_at ?? null;
+  const observed = jobObservations.observe(`${orgId}:${job.id}`, lastHeard, observedAt, 120_000, !terminal);
+  const timing = v.saidByPerson ? noticeTiming(true, lastHeard, observedAt) : job.unreachable_since ? noticeTiming(false, lastHeard, observedAt) : observed;
   const linkedMachineId = status === "completed" ? await machineOfJob(db, job) : job.linked_machine_id;
   // A print that stops reports no progress on its last poll; it keeps how far it
   // got, which is the share of a recipe it used up (#8758).
@@ -561,12 +580,20 @@ export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectab
   const materialPlan = !cutterJob && driver.printProcess !== "resin"
     ? (status === "completed" ? await planJobMaterial(db, orgId, job) : terminal ? await planStoppedJobMaterial(db, orgId, job).catch(() => null) : null)
     : null;
+  const noticeEntryId = randomUUID();
+  const terminalNotice: Parameters<typeof notifyPrint>[1] = {
+    kind: status === "completed" ? "completed" : "failed", stopped: status === "cancelled", timing,
+    jobId, fileRef: job.file_ref, device: job.target_device, progress, elapsedSec, connectionId: job.connection_id,
+    attempt: noticeEntryId,
+    gramsUsed: job.material_grams != null ? Number(job.material_grams) : null,
+    error: status === "cancelled" ? error ?? "cancelled at the printer" : error,
+  };
   if (terminal) {
     // Status flip + bed-clear row, one transaction — see markJobTerminal. A
     // concurrent poll that already ended the job wins; this one emits nothing,
     // so a finish is announced, and a spool charged, exactly once.
     // With another print on the bed, the bed is that print's: this job ends as one that holds none, and the bed follows the printer.
-    const claimed = await markJobTerminal(db, (otherFile ? { ...job, status: "queued" } : job) as never, status as "completed" | "failed" | "cancelled", { ...fields, ...(materialPlan ? { material_plan: JSON.stringify(materialPlan), material_pending: materialPlan.draws.length > 0, material_drawn: JSON.stringify([]) } : {}) });
+    const claimed = await markJobTerminal(db, (otherFile ? { ...job, status: "queued" } : job) as never, status as "completed" | "failed" | "cancelled", { ...fields, ...(materialPlan ? { material_plan: JSON.stringify(materialPlan), material_pending: materialPlan.draws.length > 0, material_drawn: JSON.stringify([]) } : {}) }, terminalNotice, noticeEntryId, status === "cancelled" ? undefined : { orgId, name: status === "completed" ? "digifab.print.completed" : "digifab.print.failed", payload: { orgId, jobId, connectionId: job.connection_id, linkedMachineId, linkedTaskId: job.linked_task_id, ...(status === "completed" ? { hours: completedRunHours(elapsedSec, job.sent_at) } : {}) } });
     if (!claimed) {
       const now = await db.selectFrom("digifab_jobs").select("status").where("id", "=", jobId).executeTakeFirst();
       return { status: now?.status ?? status, terminal: true, intervalMs };
@@ -597,7 +624,7 @@ export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectab
     const newB = progressBucket(progress);
     if (newB > progressBucket(job.progress != null ? Number(job.progress) : null) && newB >= 1 && newB <= 3) {
       const cam = await cameraFor(db, job.connection_id, job.target_device);
-      void notifyPrint(orgId, { kind: "progress", jobId, fileRef: job.file_ref, device: job.target_device, cameraUrl: cam, progress, etaSec, elapsedSec, gramsUsed });
+      void notifyPrint(orgId, { kind: "progress", timing, jobId, fileRef: job.file_ref, device: job.target_device, cameraUrl: cam, progress, etaSec, elapsedSec, gramsUsed });
     }
   }
 
@@ -625,19 +652,6 @@ export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectab
     // failure — firing print.failed for it ran failure wires + posted "❌ Print
     // failed" for a deliberate stop. Cancelled emits nothing; completed/failed
     // emit their events as before.
-    if (status !== "cancelled") {
-      void platform().events.emit(
-        status === "completed" ? "digifab.print.completed" : "digifab.print.failed",
-        {
-          orgId,
-          jobId,
-          connectionId: job.connection_id,
-          linkedMachineId,
-          ...(status === "completed" ? { hours: completedRunHours(elapsedSec, job.sent_at) } : {}),
-          linkedTaskId: job.linked_task_id,
-        },
-      );
-    }
     // The Make this job printed catches up: its Print step's state and the
     // spools it drew from.
     await settleMakeForJob(db, orgId, jobId, status as "completed" | "failed" | "cancelled");
@@ -653,9 +667,10 @@ export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectab
       await recordJobOutcome(db, orgId, jobId, "good", "auto");
     }
     // Discord/in-app update on the terminal outcome.
-    const cam = await cameraFor(db, job.connection_id, job.target_device);
-    void notifyPrint(orgId, {
+    const cam = status === "completed" ? await cameraFor(db, job.connection_id, job.target_device) : null;
+    await notifyPrint(orgId, {
       kind: status === "completed" ? "completed" : "failed",
+      timing, stopped: status === "cancelled", attempt: terminalNotice.attempt, connectionId: job.connection_id,
       jobId,
       fileRef: job.file_ref,
       device: job.target_device,
@@ -664,6 +679,10 @@ export async function endJob(db: Kysely<DigifabDB>, orgId: string, job: Selectab
       elapsedSec,
       gramsUsed,
       error: status === "cancelled" ? (error ?? "cancelled at the printer") : error,
+    }).then(async () => {
+      await db.updateTable("digifab_job_notice_outbox").set({ delivered_at: new Date() }).where("id", "=", noticeEntryId).execute();
+    }).catch((error: unknown) => {
+      platform().health.notePassFailure("digifab.pending-job-notices", orgId, error);
     });
     // A freed printer should immediately pull the next queued pool job, rather
     // than wait for the worker's next re-tick. Dynamic import avoids a static
@@ -701,35 +720,27 @@ async function commitBuildIfLinked(
       .execute();
     return;
   }
-  const res = await db
+  const measuredParts = await measuredSpools(db, orgId, jobId);
+  await eventTransaction(orgId, db, async trx => {
+    const res = await trx
     .updateTable("digifab_jobs")
     .set({ build_consumed_at: new Date(), build_output_deferred: true })
     .where("id", "=", jobId)
     .where("build_consumed_at", "is", null)
     .executeTakeFirst();
-  // Only the writer that flipped null→now emits, so concurrent sends can't
-  // double-consume even if they raced past the in-memory guard above.
-  if (Number(res.numUpdatedRows ?? 0n) === 0) return;
-  // AWAITED, not fire-and-forget. The wire that moves the stock is the commit;
-  // a cancel that follows the send reverses it, and the two ran concurrently
-  // when this was `void`: under a contended runner the reversal's output
-  // decrement landed before the commit's output credit, on a record still at
-  // 0, where the stock floor refuses it, and the credit then stood with
-  // nothing left to reverse it (#2826, phantom output on cancel). emit never
-  // rejects, so a failing wire still never blocks the send; the send just
-  // returns after the stock has moved, which is the platform's own rule for
-  // read-after-write (events.ts).
-  await platform().events.emit("digifab.job.build_committed", {
+    if (Number(res.numUpdatedRows ?? 0n) === 0) return;
+  await keepEvent(trx, `digifab:${jobId}`, "digifab.job.build_committed", {
     orgId,
     jobId,
     buildId: job.linked_build_id,
     qty: job.build_qty != null ? Number(job.build_qty) : 1,
     // A spool the print measures is charged by the print, once, at completion;
     // the recipe's line for the same spool is satisfied by it (#8757).
-    measuredParts: await measuredSpools(db, orgId, jobId),
+    measuredParts: measuredParts,
     // builds:build-one consumes the components and leaves the output for
     // digifab.job.build_output, fired by the good verdict.
     outputOnGood: true,
+  });
   });
 }
 
@@ -740,7 +751,7 @@ async function commitBuildIfLinked(
 async function measuredSpools(db: Kysely<DigifabDB>, orgId: string, jobId: string): Promise<string[]> {
   const job = await db
     .selectFrom("digifab_jobs")
-    .select(["id", "file_ref", "material_part_id", "material_grams", "material_grams_by_tool", "linked_machine_id", "connection_id", "target_device"])
+    .select(["id", "file_ref", "material_part_id", "material_grams", "material_grams_by_tool", "filament_source_spools", "linked_machine_id", "connection_id", "target_device"])
     .where("id", "=", jobId)
     .executeTakeFirst();
   if (!job) return [];
@@ -768,17 +779,18 @@ export async function reverseBuildIfCommitted(
     .where("id", "=", jobId)
     .executeTakeFirst();
   if (!job?.linked_build_id || !job.build_consumed_at || job.build_reversed_at) return false;
-  const res = await db
+  return eventTransaction(orgId, db, trx => keepBuildReversal(trx, orgId, jobId, reason, job));
+}
+
+async function keepBuildReversal(trx: Kysely<DigifabDB>, orgId: string, jobId: string, reason: string, job: Pick<Selectable<DigifabDB["digifab_jobs"]>, "linked_build_id" | "build_qty" | "build_consumed_at" | "build_reversed_at" | "build_output_deferred" | "build_output_at" | "status" | "progress">): Promise<boolean> {
+    const res = await trx
     .updateTable("digifab_jobs")
     .set({ build_reversed_at: new Date() })
     .where("id", "=", jobId)
     .where("build_reversed_at", "is", null)
     .executeTakeFirst();
-  if (Number(res.numUpdatedRows ?? 0n) === 0) return false;
-  // Awaited for the same reason as the commit: a reversal is not done until
-  // the stock is back, and whoever asked (the cancel route, the verdict) may
-  // be re-read the moment it answers.
-  await platform().events.emit("digifab.job.build_reversed", {
+    if (Number(res.numUpdatedRows ?? 0n) === 0) return false;
+    await keepEvent(trx, `digifab:${jobId}`, "digifab.job.build_reversed", {
     orgId,
     jobId,
     buildId: job.linked_build_id,
@@ -794,7 +806,7 @@ export async function reverseBuildIfCommitted(
     // melted filament never returns to a spool (#8758).
     unprintedShare: job.status === "completed" ? 0 : 1 - Math.min(1, Math.max(0, Number(job.progress ?? 0) || 0)),
   });
-  return true;
+    return true;
 }
 
 export type JobOutcome = "good" | "scrap";
@@ -824,7 +836,7 @@ export async function recordJobOutcome(
 ): Promise<JobOutcomeRecorded> {
   const job = await db
     .selectFrom("digifab_jobs")
-    .select(["id", "run_id", "linked_build_id", "build_qty", "build_consumed_at", "build_reversed_at", "build_output_deferred", "outcome_at", "resin_print", "embroidery_run"])
+    .select(["id", "run_id", "linked_build_id", "build_qty", "build_consumed_at", "build_reversed_at", "build_output_deferred", "outcome_at", "resin_print", "embroidery_run", "linked_task_id", "linked_machine_id", "build_output_at", "status", "progress"])
     .where("id", "=", jobId)
     .executeTakeFirst();
   if (!job) return { recorded: false };
@@ -841,7 +853,8 @@ export async function recordJobOutcome(
   // failed wire, a restart); ask again, which builds applies once per job.
   if (job.outcome_at) { await creditPendingOutput(db, orgId, jobId); return { recorded: false }; }
 
-  const claim = await db
+  const claimed = await platform().activity.transaction(orgId, db, async trx => {
+    const claim = await trx
     .updateTable("digifab_jobs")
     .set({
       outcome: settled,
@@ -854,16 +867,11 @@ export async function recordJobOutcome(
     .where("id", "=", jobId)
     .where("outcome_at", "is", null)
     .executeTakeFirst();
-  if (Number(claim.numUpdatedRows ?? 0n) === 0) return { recorded: false };
-
-  const committed = !!job.linked_build_id && !!job.build_consumed_at && !job.build_reversed_at;
-  // The output is stamped credited only when builds confirms it (output-credit.ts).
-  if (committed && job.build_output_deferred && good > 0) await creditPendingOutput(db, orgId, jobId);
-  if (committed && good === 0) {
-    await reverseBuildIfCommitted(db, orgId, jobId, source === "print-failed" ? "print failed" : "print scrapped");
-  }
-
-  await platform().events.emit("digifab.job.outcome", {
+    if (Number(claim.numUpdatedRows ?? 0n) === 0) return false;
+    if (good === 0 && job.linked_build_id && job.build_consumed_at && !job.build_reversed_at) {
+      await keepBuildReversal(trx, orgId, jobId, source === "print-failed" ? "print failed" : "print scrapped", job);
+    }
+  await keepEvent(trx, `digifab:${jobId}`, "digifab.job.outcome", {
     orgId,
     jobId,
     runId: job.run_id,
@@ -873,18 +881,33 @@ export async function recordJobOutcome(
     scrapQty: scrap,
     source,
   });
+    if (source === "bed-clear") {
+      await keepEvent(trx, `digifab:${jobId}`, settled === "good" ? "digifab.print.confirmed" : "digifab.print.reversed", {
+        orgId, jobId, linkedMachineId: job.linked_machine_id,
+        ...(settled === "good" ? { linkedTaskId: job.linked_task_id } : { prints: -1 }),
+      });
+    }
+    return true;
+  });
+  if (!claimed) return { recorded: false };
+
+  const committed = !!job.linked_build_id && !!job.build_consumed_at && !job.build_reversed_at;
+  // The output is stamped credited only when builds confirms it (output-credit.ts).
+  if (committed && job.build_output_deferred && good > 0) await creditPendingOutput(db, orgId, jobId);
+  await deliverKeptEvents(orgId, db, [`digifab:${jobId}`]);
+
   return { recorded: true, outcome: settled, goodQty: good, scrapQty: scrap };
 }
 
 export type SendJobResult =
-  | { ok: true; status: string; remoteJobId: string | null; placement: SubmitResult; uploadedBytes: number; shouldPoll: boolean }
+  | { ok: true; status: string; remoteJobId: string | null; placement: SubmitResult; uploadedBytes: number; shouldPoll: boolean; filament_sources?: import("@cobblr/platform-contract/filament-sources").FilamentSource[]; filament_source_note?: string; filament_source_warnings?: string[] }
   | { ok: false; code: "not_found" | "already_sent" | "already_sending" | "already_terminal" | "no_connection" | "unknown_device" | "file_missing" | "review_required" | "batch_approval_required" }
   /** The manager refused or could not be reached: the job is failed with this
    *  sentence on it, and the sentence is what the person sees. */
   | { ok: false; code: "send_failed" | "material_not_ready" | "start_unknown"; message: string; shouldPoll?: boolean }
   /** The printer is lent out (record-loans.md): nothing was sent, the job is
    *  untouched, and the sentence says to whom. */
-  | { ok: false; code: "printer_lent" | "machine_held"; message: string }
+  | { ok: false; code: "printer_lent" | "machine_held" | "machine_problem"; message: string }
   /** The printer's bed is not Clear (bed-state.ts): nothing was sent and the job is untouched. */
   | { ok: false; code: "bed_not_clear"; message: string };
 
@@ -936,6 +959,7 @@ export async function sendJob(
   jobId: string,
   approval?: JobApproval,
   batchPermit?: BatchStartPermit,
+  knowing?: StartKnowing,
   beforeSubmit?: () => Promise<void>,
 ): Promise<SendJobResult> {
   const job = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
@@ -955,18 +979,18 @@ export async function sendJob(
   // A machine a cell's job holds takes no other work (core/holds.ts).
   const held = await machineHoldRefusal(db, job.connection_id, job.target_device);
   if (held) return { ok: false, code: "machine_held", message: held };
-
   // From here on this send owns the job, or it stops: nothing below this line
   // runs twice for one job at the same time.
   const token = await claimSend(db, jobId, SENDABLE);
   if (!token) return { ok: false, code: "already_sending" };
   let r: SendJobResult = { ok: false, code: "already_sending" };
   try {
+    Object.assign(job, await db.selectFrom("digifab_jobs").select(["filament_sources", "filament_sources_acknowledged", "filament_sources_acknowledged_for"]).where("id", "=", jobId).executeTakeFirst());
     const driver = await buildDriverById(db, orgId, job.connection_id);
     if (await driver?.jobReviewRequired?.()) {
-      const run = await platform().exclusive.run(`laser-start:${orgId}:${job.connection_id}:${job.target_device}`, async () => { r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit); });
+      const run = await platform().exclusive.run(`laser-start:${orgId}:${job.connection_id}:${job.target_device}`, async () => { r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit, { ...knowing }); });
       if (!run.ran) r = { ok: false, code: "already_sending" };
-    } else r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit);
+    } else r = await sendClaimed(db, orgId, jobId, job, token, approval, beforeSubmit, { ...knowing });
     return r;
   } catch (error) {
     const message = plainDriverError(error, await managerName(orgId, job.connection_id), "preparing the job").slice(0, 300);
@@ -985,6 +1009,7 @@ async function sendClaimed(
   token: string,
   approval?: JobApproval,
   beforeSubmit?: () => Promise<void>,
+  knowing: StartKnowing = {},
 ): Promise<SendJobResult> {
   const connectionId = job.connection_id!;
   const driver = await buildDriverById(db, orgId, connectionId);
@@ -1040,6 +1065,16 @@ async function sendClaimed(
     }
   }
 
+  const chosenTarget = { ...job, target_device: deviceId };
+  const initialProblem = await machineProblemRefusal(db, orgId, chosenTarget, "prepared this job", knowing);
+  if (initialProblem) return { ok: false, code: "machine_problem", message: initialProblem };
+  const recheckProblem = async () => {
+    const current = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
+    if (!current) throw new ReviewRequired("This job is no longer available to start.");
+    const refusal = await machineProblemRefusal(db, orgId, { ...chosenTarget, linked_build_id: current.linked_build_id }, "started this job", knowing);
+    if (refusal) throw new ReviewRequired(refusal);
+  };
+
   // Real bytes when the job references a stored file (via the platform seam —
   // no core-files import); else the placeholder path where file_ref is a routing
   // string. uploadName drives the farm-side filename (+ the mock's routing).
@@ -1062,7 +1097,7 @@ async function sendClaimed(
     uploadName = f.filename;
   }
 
-  if (!job.resin_print && driver.printProcess !== "resin" && !driver.laserBackend && !job.laser_layout) {
+  if (driver.filamentSourceKind !== "bambu" && !job.resin_print && driver.printProcess !== "resin" && !driver.laserBackend && !job.laser_layout) {
     const refusal = await checkJobMaterial(db, orgId, job, deviceId, uploadName, fileBytes);
     if (refusal) return { ok: false, code: "material_not_ready", message: refusal };
   }
@@ -1075,6 +1110,20 @@ async function sendClaimed(
   if (deviceId) {
     const lan = await familyPreferredDriver(orgId, connectionId, deviceId);
     if (lan) sendDriver = lan;
+  }
+
+  const sourceView = await readJobFilamentSources(db, orgId, { ...job, target_device: deviceId }, driver, uploadName, fileBytes);
+  const sourceFingerprint = sourceView ? sourceAcknowledgement(sourceView) : null;
+  if (sourceView?.problem) return { ok: false, code: "material_not_ready", message: sourceView.problem };
+  if (sourceView) {
+    try { await requireFilamentSourceSupport(sendDriver, sourceView.sources); }
+    catch (error) { return { ok: false, code: "material_not_ready", message: error instanceof Error ? error.message : "This bridge cannot choose AMS trays." }; }
+    const spools = sourceView.sources.map(source => {
+      const option = sourceView.options.find(option => sourceKey(option.choice) === sourceKey(source));
+      return { filament: source.filament, slot: option?.slot ?? null, part_id: option?.spool?.id ?? null };
+    });
+    const metadata = extractPlateMetadata(uploadName, Buffer.from(fileBytes.buffer, fileBytes.byteOffset, fileBytes.byteLength));
+    await db.updateTable("digifab_jobs").set({ filament_sources: JSON.stringify(sourceView.sources), filament_source_spools: JSON.stringify(spools), ...(metadata.filament_g != null ? { material_grams: String(metadata.filament_g) } : {}), ...(metadata.filament_g_by_tool ? { material_grams_by_tool: JSON.stringify(metadata.filament_g_by_tool) } : {}), updated_at: new Date() }).where("id", "=", jobId).execute();
   }
 
   // A family may set something in the file before it goes (a Bambu printer's purge); what it set is kept on the job.
@@ -1123,13 +1172,15 @@ async function sendClaimed(
       try { const review = await sendDriver.getJobReview(approval.fileId); verifyLaserOutput(layout.expected, review); if (review.contentHash !== layout.content_hash) throw new Error("The queued layout file changed. Make a new plan."); } catch (e) { throw new ReviewRequired(e instanceof Error ? e.message : "The generated settings changed."); }
     }
     let cutterMayHaveStarted = false;
-    const checkStartAllowed = reviewRequired || sendDriver.laserBackend || cnc || cutter || ["resin", "large-format"].includes(sendDriver.printProcess ?? "") ? async () => {
+    const checkStartAllowed = async () => {
       if (sendDriver.printProcess === "resin" && resinChecks++ > 0) {
         resinAccepted = true;
         await requireFamilyProcess("resin").started(db, jobId);
       }
-      const current = await db.selectFrom("digifab_jobs").select(["cancel_requested_at", "status"]).where("id", "=", jobId).executeTakeFirst();
-      if (!current || current.cancel_requested_at || TERMINAL.has(current.status)) throw new ReviewRequired("Stop was requested. Review this job again before Start.");
+      await recheckProblem();
+      const current = await db.selectFrom("digifab_jobs").select(["cancel_requested_at", "status", "send_claimed_at"]).where("id", "=", jobId).executeTakeFirst();
+      const cancelledNow = !!current?.cancel_requested_at && (!current.send_claimed_at || current.cancel_requested_at >= current.send_claimed_at);
+      if (!current || cancelledNow || TERMINAL.has(current.status)) throw new ReviewRequired("Stop was requested. Review this job again before Start.");
       if (familyStart && approval && printReview) {
         const station = await db.selectFrom("digifab_stations").select("id").where("token_hash", "=", stationTokenHash(approval.stationToken ?? "")).where("connection_id", "=", connectionId).where("remote_device_id", "=", deviceId!).where("revoked_at", "is", null).executeTakeFirst();
         if (!station) throw new ReviewRequired("This screen's Start permission was revoked. Stop and authorize the machine station again.");
@@ -1161,7 +1212,7 @@ async function sendClaimed(
       if (reviewRequired && !cnc && !cutter && !["resin", "large-format"].includes(sendDriver.printProcess ?? "")) {
         await authorizeLaserStart(db, orgId, { ...job, target_device: deviceId }, approval, printReview);
       }
-    } : undefined;
+    };
     // THE START GATE (bed-state.ts): Clear goes to Printing in the same transaction that claims this start, so two
     // starts racing for one bed cannot both pass. Every door that starts a print lands here, or in assignJob.
     if (deviceId && usesBedGate(sendDriver, { reviewRequired: !!reviewRequired, cnc, cutter })) {
@@ -1174,12 +1225,19 @@ async function sendClaimed(
     // earlier attempt's: Retry leaves its mark on the row, and it must not stop the print a person has just asked for again.
     const stillMine = async () => {
       await beforeSubmit?.();
+      await recheckProblem();
       const cur = await db.selectFrom("digifab_jobs").select(["cancel_requested_at", "status", "send_token", "send_claimed_at"]).where("id", "=", jobId).executeTakeFirst();
       const cancelledNow = !!cur?.cancel_requested_at && (!cur.send_claimed_at || cur.cancel_requested_at >= cur.send_claimed_at);
       if (!cur || cur.send_token !== token || cancelledNow || TERMINAL.has(cur.status)) throw new ReviewRequired("This job was cancelled while its file was being sent, so it was not started.");
+      if (sourceView) {
+        const current = await readJobFilamentSources(db, orgId, { ...job, target_device: deviceId }, driver, uploadName, fileBytes);
+        if (!current || current.problem || sourceAcknowledgement(current) !== sourceFingerprint) throw new ReviewRequired(current?.problem || "The loaded filament changed while this file was being sent. Review the sources and Send again.");
+      }
     };
     const bedClear = !!deviceId && await clearedSinceLastEnd(db, { connectionId, deviceId });
-    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed, bedClear }, stationPermit, stillMine));
+    ({ up, sub } = await submitReviewedJob(sendDriver, fileBytes, uploadName, { deviceId, tag: job.target_tag, idempotencyKey: token, approval, checkStartAllowed, bedClear, ...(sourceView ? { filament_sources: sourceView.sources } : {}) }, stationPermit, stillMine, async (fileId) => {
+      await db.updateTable("digifab_jobs").set({ remote_file_id: fileId, updated_at: new Date() }).where("id", "=", jobId).where("send_token", "=", token).execute();
+    }));
   } catch (e) {
     if(e instanceof InterruptedStart){
       await db.updateTable("digifab_jobs").set({remote_file_id:approval?.fileId??null,remote_job_id:e.remoteJobId,status:"sent",sent_at:new Date(),cancel_requested_at:new Date(),send_token:null,send_claimed_at:null,error:e.message,updated_at:new Date()}).where("id","=",jobId).execute();
@@ -1194,6 +1252,7 @@ async function sendClaimed(
       } else await familyProcess?.release(db, jobId);
     }
     if (e instanceof ReviewRequired && !largeMayHaveStarted) {
+      await db.updateTable("digifab_jobs").set({ error: e.message, updated_at: new Date() }).where("id", "=", jobId).execute();
       if (gatedDevice) await withdrawStart(db, { connectionId, deviceId: gatedDevice }, jobId, refusedStart(e.message));
       return { ok: false, code: "send_failed", message: e.message };
     }
@@ -1268,12 +1327,13 @@ async function sendClaimed(
     }
   }
   if (cutter) await db.updateTable("digifab_cutter_plans").set({ started_at: new Date() }).where("job_id", "=", jobId).execute();
+  // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
   void platform().events.emit("digifab.job.sent", { orgId, jobId, status });
   await commitBuildIfLinked(db, orgId, jobId, job, status);
   if (sub.queued) {
     const placed = sub.deviceId ?? deviceId;
     const cam = await cameraFor(db, job.connection_id, placed);
-    void notifyPrint(orgId, { kind: "started", jobId, fileRef: job.file_ref, device: placed, cameraUrl: cam, gramsUsed: job.material_grams != null ? Number(job.material_grams) : null });
+    void notifyPrint(orgId, { kind: "started", timing: noticeTiming(true, null, new Date()), jobId, fileRef: job.file_ref, device: placed, cameraUrl: cam, gramsUsed: job.material_grams != null ? Number(job.material_grams) : null });
   }
   return {
     ok: true,
@@ -1281,6 +1341,7 @@ async function sendClaimed(
     remoteJobId,
     placement: sub,
     uploadedBytes: fileBytes.byteLength,
+    ...(sourceView ? { filament_sources: sourceView.sources, filament_source_warnings: sourceView.warnings, filament_source_note: sourceView.default_external ? "This print will use the external holder." : sourceView.sources.map(source => `Filament ${source.filament + 1}: ${source.source === "external" ? "external holder" : `AMS ${source.unit + 1}, tray ${source.tray + 1}`}`).join("; ") } : {}),
     shouldPoll: !!(sub.queued && (remoteJobId || followed)),
   };
 }
@@ -1316,7 +1377,7 @@ async function checkJobMaterial(
 export type AssignJobResult =
   | { ok: true; status: string; remoteJobId: string | null; placement: SubmitResult; shouldPoll: boolean }
   | { ok: false; code: "not_found" | "batch_approval_required" | "not_awaiting" | "no_connection" | "no_file" | "unknown_device" | "already_sending" }
-  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held" | "bed_not_clear" | "start_unknown"; message: string };
+  | { ok: false; code: "material_not_ready" | "printer_lent" | "machine_held" | "machine_problem" | "bed_not_clear" | "start_unknown"; message: string };
 
 /** F-14 — re-pick a printer for a job stuck in `awaiting-assignment` (its target
  *  matched 0 or many printers). The file is ALREADY on the farm (remote_file_id),
@@ -1328,6 +1389,7 @@ export async function assignJob(
   orgId: string,
   jobId: string,
   deviceId: string,
+  knowing?: StartKnowing,
 ): Promise<AssignJobResult> {
   const job = await db.selectFrom("digifab_jobs").selectAll().where("id", "=", jobId).executeTakeFirst();
   if (!job) return { ok: false, code: "not_found" };
@@ -1340,6 +1402,8 @@ export async function assignJob(
   if (lent) return { ok: false, code: "printer_lent", message: lent };
   const held = await machineHoldRefusal(db, job.connection_id, deviceId);
   if (held) return { ok: false, code: "machine_held", message: held };
+  const problem = await machineProblemRefusal(db, orgId, { connection_id: job.connection_id, target_device: deviceId, linked_build_id: job.linked_build_id }, `placed a job on it (${job.id})`, knowing);
+  if (problem) return { ok: false, code: "machine_problem", message: problem };
 
   const driver = await buildDriverById(db, orgId, job.connection_id);
   if (!driver) return { ok: false, code: "no_connection" };
@@ -1362,8 +1426,20 @@ export async function assignJob(
   let gated = false;
   let sub: SubmitResult;
   try {
-    if (driver.printProcess !== "resin" && !driver.laserBackend && !job.resin_print && !job.laser_layout) {
-      const file = job.file_id ? await platform().files.read(orgId, job.file_id) : null;
+    Object.assign(job, await db.selectFrom("digifab_jobs").select(["filament_sources", "filament_sources_acknowledged", "filament_sources_acknowledged_for"]).where("id", "=", jobId).executeTakeFirst());
+    const file = job.file_id ? await platform().files.read(orgId, job.file_id) : null;
+    const view = await readJobFilamentSources(db, orgId, { ...job, target_device: deviceId }, driver, file?.filename ?? job.file_ref, file?.bytes ?? new Uint8Array());
+    const assignDriver = await familyPreferredDriver(orgId, job.connection_id, deviceId) ?? driver;
+    if (view) {
+      if (view.problem) { await releaseSend(db, jobId, token); return { ok: false, code: "material_not_ready", message: view.problem }; }
+      try { await requireFilamentSourceSupport(assignDriver, view.sources); }
+      catch (error) { await releaseSend(db, jobId, token); return { ok: false, code: "material_not_ready", message: error instanceof Error ? error.message : "This bridge cannot choose AMS trays." }; }
+      await db.updateTable("digifab_jobs").set({ filament_sources: JSON.stringify(view.sources), filament_source_spools: JSON.stringify(view.sources.map(source => {
+        const option = view.options.find(option => sourceKey(option.choice) === sourceKey(source));
+        return { filament: source.filament, slot: option?.slot ?? null, part_id: option?.spool?.id ?? null };
+      })) }).where("id", "=", jobId).execute();
+    }
+    if (!view && driver.printProcess !== "resin" && !driver.laserBackend && !job.resin_print && !job.laser_layout) {
       const refusal = await checkJobMaterial(db, orgId, job, deviceId, file?.filename ?? job.file_ref, file?.bytes);
       if (refusal) {
         await releaseSend(db, jobId, token);
@@ -1380,7 +1456,12 @@ export async function assignJob(
       gated = true;
     }
     const bedClear = await clearedSinceLastEnd(db, { connectionId: job.connection_id, deviceId });
-    sub = await driver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token, bedClear });
+    const checkStartAllowed = async () => {
+      const refusal = await machineProblemRefusal(db, orgId, { ...job, target_device: deviceId }, "started the assigned job", knowing);
+      if (refusal) throw new ReviewRequired(refusal);
+    };
+    await checkStartAllowed();
+    sub = await assignDriver.submitJob({ fileId: job.remote_file_id, deviceId, idempotencyKey: token, bedClear, checkStartAllowed, ...(view ? { filament_sources: view.sources } : {}) });
   } catch (e) {
     const refused = refusalOf(e);
     if (gated && !refused) {
@@ -1417,12 +1498,13 @@ export async function assignJob(
     })
     .where("id", "=", jobId)
     .execute();
+  // event-loss-ok: The saved job, Make or run drives execution and outcome delivery separately; this is an optional lifecycle notice.
   void platform().events.emit("digifab.job.sent", { orgId, jobId, status });
   await commitBuildIfLinked(db, orgId, jobId, job, status);
   if (sub.queued) {
     const placed = sub.deviceId ?? deviceId;
     const cam = await cameraFor(db, job.connection_id, placed);
-    void notifyPrint(orgId, { kind: "started", jobId, fileRef: job.file_ref, device: placed, cameraUrl: cam, gramsUsed: job.material_grams != null ? Number(job.material_grams) : null });
+    void notifyPrint(orgId, { kind: "started", timing: noticeTiming(true, null, new Date()), jobId, fileRef: job.file_ref, device: placed, cameraUrl: cam, gramsUsed: job.material_grams != null ? Number(job.material_grams) : null });
   }
   return { ok: true, status, remoteJobId, placement: sub, shouldPoll: !!(sub.queued && (remoteJobId || gated)) };
 }

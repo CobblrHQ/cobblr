@@ -1,11 +1,12 @@
 // /api/v1/me — current session profile + org memberships. Mirrors
 // the shape /auth/login returns so the web can reuse the same hook.
 
+import { finishConsent, startConsent } from "../platform/consent-binding.js";
 import { checkCurrentPassword, isProofCode } from "../auth/own-proof.js";
 import { isUndeliverableAddress, normalizeUsername, usernameProblem } from "../platform/usernames.js";
 import { productName } from "../platform/product-name.js";
 import { childTerms } from "../auth/token-lineage.js";
-import { OPERATOR_ONLY_ACTIONS, IMPORT_ROW } from "../platform/activity.js";
+import { OPERATOR_ONLY_ACTIONS, IMPORT_ROW, activityAudience } from "../platform/activity.js";
 import { activityPresentation } from "@cobblr/platform-contract/activity-summary";
 import { readableNameField } from "@cobblr/platform-contract/readable-text";
 import { apiTokensStillWorkingAfterChange } from "../platform/api-tokens-after-password.js";
@@ -27,13 +28,14 @@ import { PhotoConsentRefused, photoConsentOf, setPhotoConsent } from "../platfor
 import { deliveryTick } from "../platform/delivery-sweeper.js";
 import { requireAuth } from "../auth/middleware.js";
 import { mintTokenString } from "../auth/api-tokens.js";
+import { requestedTokenProvenance, REQUESTED_TOKEN_SOURCE } from "@cobblr/platform-contract/person-settings";
 import { TOKEN_ACCESS, isTokenAccess, type TokenAccess } from "../auth/token-access.js";
 import { listScopeChoices, sanitizeScopes, scopesHeldToWorkspace, slicerKeyRefusal } from "../auth/scopes.js";
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
 import { hashPassword } from "../auth/password.js";
 import { pendingEmailChange, requestEmailChange } from "../platform/email-change.js";
 import { linkOrigin } from "../platform/link-origin.js";
-import { signSignInSession } from "../auth/jwt.js";
+import { sessionAddressNonce, signSignInSession } from "../auth/jwt.js";
 import * as notifications from "../platform/notifications.js";
 import { notificationKindsFor, notificationLabel } from "../platform/notification-kinds.js";
 import { onNotificationChange } from "../platform/notification-stream.js";
@@ -415,7 +417,9 @@ meRouter.post("/me/password", requireAuth, async (req, res, next) => {
     const changedAt = new Date();
     await endSignIns(meta, req.session!.id, changedAt, { password_hash: newHash, must_reset_password: false });
     announceSignInsEnded(req.session!.id);
-    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null);
+    // The same sign-in: it keeps its time, and its right to answer the address question.
+    const aq = await sessionAddressNonce(req.headers.authorization);
+    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null, aq ? { aq } : {});
     // Activity-log to whichever workspace the user is a member of
     // (security-relevant action — was missing per 2026-05-25 audit).
     // Picking the first owned org is best-effort; a per-user audit
@@ -511,7 +515,9 @@ meRouter.post("/me/sign-out-everywhere", requireAuth, async (req, res, next) => 
     let gone = meta.deleteFrom("push_subscriptions").where("user_id", "=", req.session!.id);
     if (keep) gone = gone.where("endpoint", "!=", keep);
     await gone.execute();
-    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null);
+    // The same sign-in: it keeps its time, and its right to answer the address question.
+    const aq = await sessionAddressNonce(req.headers.authorization);
+    const freshToken = await signSignInSession(req.session!.id, req.session!.signed_in_at ?? null, aq ? { aq } : {});
     const firstOrg = await meta
       .selectFrom("org_memberships")
       .select("org_id")
@@ -725,7 +731,7 @@ meRouter.get("/me/activity", requireAuth, async (req, res, next) => {
     const cursorId = c?.id && /^\d+$/.test(c.id) ? Number(c.id) : null;
     // What the CALLER did, in the workspaces they still belong to. Reading
     // through the membership alone listed every member's work here as theirs.
-    const mine = meta
+    let mine = meta
       .selectFrom("activity_log as a")
       .innerJoin("orgs as o", "o.id", "a.org_id")
       .innerJoin("org_memberships as m", (j) => j.onRef("m.org_id", "=", "a.org_id").on("m.user_id", "=", userId))
@@ -737,6 +743,10 @@ meRouter.get("/me/activity", requireAuth, async (req, res, next) => {
       // write's one summary line (#5963).
       .where(sql<boolean>`coalesce(a.diff->>${IMPORT_ROW}, '') <> 'true'`)
       .$if(!!orgFilter, (q) => q.where("o.slug", "=", orgFilter!));
+    const protectedRefs = await mine.where("o.record_access_on", "=", true)
+      .select(["a.org_id", "a.entity_id"]).distinct().execute();
+    const audience = await activityAudience(protectedRefs, { userId, orgColumn: "a.org_id", recordColumn: "a.entity_id" });
+    mine = mine.where(audience.condition);
     let q = mine
       .select([
         "a.id as id",
@@ -1730,13 +1740,15 @@ meRouter.get("/me/api-tokens", requireAuth, async (req, res, next) => {
       .where("api_tokens.user_id", "=", req.session!.id)
       .orderBy("api_tokens.created_at", "desc")
       .execute();
-    res.json({ items: rows });
+    res.json({ items: rows.map((row) => ({ ...row, request: requestedTokenProvenance(row.meta) })) });
   } catch (err) {
     next(err);
   }
 });
 
 // REPLAY: its answer is the token's one-time secret, which a kept answer would store; a second token shows in the list and can be revoked
+// AI-ACTION: platform:make-api-token
+// GATE: an assistant only asks; the person runs this with their own sign-in and the existing ownership checks. (workspace-bound proposal, private answer)
 meRouter.post("/me/api-tokens", requireAuth, async (req, res, next) => {
   try {
     const parsed = TokenCreate.safeParse(req.body);
@@ -2486,6 +2498,8 @@ meRouter.post("/me/signup-invites/:id/revoke", requireAuth, async (req, res, nex
 });
 
 // Revoke (soft delete — keeps history for the activity log / audit).
+// AI-ACTION: platform:revoke-api-token
+// GATE: an assistant only asks; the person runs this with their own sign-in and the existing ownership checks.
 meRouter.delete("/me/api-tokens/:id", requireAuth, async (req, res, next) => {
   try {
     const id = req.params.id;
@@ -2499,12 +2513,14 @@ meRouter.delete("/me/api-tokens/:id", requireAuth, async (req, res, next) => {
       .where("id", "=", id)
       .where("user_id", "=", req.session!.id)
       .where("revoked_at", "is", null)
-      .returning(["id", "name", "org_id"])
+      .returning(["id", "name", "org_id", "source", "meta"])
       .executeTakeFirst();
     if (!updated) {
       res.status(404).json({ error: { code: "not_found", message: "Token not found or already revoked" } });
       return;
     }
+    const delivery = updated.source === REQUESTED_TOKEN_SOURCE ? requestedTokenProvenance(updated.meta) : null;
+    if (delivery?.handoff_id && updated.org_id) await meta.updateTable("secret_handoffs").set({ status: "declined", sealed: null }).where("org_id", "=", updated.org_id).where("id", "=", delivery.handoff_id).where("asked_by", "=", req.session!.id).where("status", "=", "approved").execute();
     // Every token it made, and theirs, goes with it.
     await sql`
       with recursive kids(id) as (
@@ -2628,7 +2644,7 @@ meRouter.post("/me/discord/oauth-start", requireAuth, async (req, res, next) => 
         .execute();
       forgetTimeZone(req.session!.id);
     }
-    const state = await signOAuthState(req.session!.id);
+    const state = await signOAuthState(req.session!.id, startConsent(req, res, "discord"));
     res.json({ url: discordAuthorizeUrl(state) });
   } catch (err) {
     next(err);
@@ -2644,7 +2660,8 @@ meRouter.get("/me/discord/oauth-callback", async (req, res, next) => {
   try {
     const code = typeof req.query.code === "string" ? req.query.code : "";
     const state = typeof req.query.state === "string" ? req.query.state : "";
-    const userId = state ? await verifyOAuthState(state) : null;
+    const claims = state ? await verifyOAuthState(state) : null;
+    const userId = claims && finishConsent(req, res, "discord", claims.binding) ? claims.userId : null;
     if (!code || !userId) {
       res.redirect(`${settings}?discord=error`);
       return;

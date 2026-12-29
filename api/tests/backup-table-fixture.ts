@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { expect } from "vitest";
+import { BACKUP_TABLES } from "../src/platform/workspace-shared-tables.js";
 
 type Row = Record<string, unknown>;
 type Database = Kysely<unknown>;
@@ -52,15 +53,25 @@ async function owedAndPaid(db: Database, seeded: Map<string, Row[]>): Promise<Ro
   return { owed_id: ids[0], settles_id: ids[1] };
 }
 const HINTS: Record<string, Hint> = {
+  // A delivery still owed comes back held for a person, so the fixture holds one already in that state.
+  wire_event_receipts: { why: "a restore holds every unfinished delivery for a person's decision", values: { status: "may_have_run", next_attempt_at: null, bindings: [], error: "Restored delivery: check what happened, then Retry or Dismiss." }, later: { root_id: "wire_event_receipts" } },
   activity_log: { why: "a token never travels, so the line about what it did arrives without one", values: { api_token_id: null } },
   digifab_production_runs: { why: "a run and its laser plan name each other, so the run's plan is set once both are there", values: { laser_plan_id: null }, later: { laser_plan_id: "digifab_laser_plans" } },
   digifab_arm_runs: { why: "one approval starts one run, so there is one row, and only an ended run has an outcome", values: { status: "ended", outcome: "completed" } },
-  digifab_device_links: { why: "a link to a machine is polled every minute and each poll writes a reading, so a sample links to none", values: { machine_id: null } },
   module_field_defs: { why: "bundle installation ids belong to the source; a custom field has no source module", values: { bundle_id: null, source_module: null } },
   native_field_overrides: { why: "bundle installation ids belong to the source", values: { bundle_id: null } },
   inventory_stock: { why: "shape is generated from config; a roll exercises its measured unit", values: { config: { shape: "roll", unit: "m", low_threshold: 7 } } },
+  builds_work_centre_rates: { why: "dated hourly money and its history must survive a restore", values: { work_centre: "booth", effective_on: "2024-01-01", labour_rate: 60, machine_rate: 30, setup_rate: 45 } },
+  builds_operations: { why: "a job's released rate stays its rate after restore", values: { cost_rate: { id: "44444444-4444-4444-8444-444444444444", work_centre: "booth", effective_on: "2024-01-01", labour_rate: 60, machine_rate: 30, setup_rate: 45 } } },
+  builds_planned: { why: "the costing day and outside work are saved money on the floor job", values: { cost_on: "2024-01-01", outside_cost: 15 } },
   builds_item_revisions: { why: "a recipe's part is the part its revision is of, and only a draft's recipe takes lines", values: { part_id: PART, status: "draft" } },
   builds_builds: { why: "a recipe makes the part its revision is of", values: { output_part_id: PART } },
+  accounting_event_inbox: {
+    why: "a refused posting must still retry after restore",
+    values: { event: "purchases.order_item.unreceived", payload: { orgId: "fixture", orderItemId: "33333333-3333-4333-8333-333333333333" }, last_error: "The period is closed." },
+  },
+  accounting_receipts: { why: "an unposted arrival explains why its bill decides the cost", values: { posting_note: "The period is closed. The bill will decide the cost." } },
+  sales_returns: { why: "the original invoice line chosen by a person survives restore", values: { invoice_line_index: 0 } },
   builds_runs: { why: "a run already finished is nothing a timer still has to finish, so it holds still while two snapshots are compared", values: { status: "done" } },
   accounting_entries: {
     why: "an entry is taken only with the lines that balance it, on a day no closed period covers",
@@ -84,10 +95,17 @@ const HINTS: Record<string, Hint> = {
   core_files_files: { why: "the upload door owns bytes and derived columns", values: { deleted_at: null, same_as: null } },
 };
 
+/** Rows of a table that names its workspace only through its event. */
+export const EVENT_CHILDREN = BACKUP_TABLES.filter(([, policy]) => "eventChild" in policy && policy.eventChild).map(([table]) => table);
+export const rowsInWorkspace = (table: string, workspace: string) => EVENT_CHILDREN.includes(table)
+  ? sql`where event_id in (select id from wire_event_receipts where org_id = ${workspace})`
+  : sql`where org_id = ${workspace}`;
+
 export async function snapshot(db: Database, tables: string[], workspace?: string): Promise<Map<string, Row[]>> {
   const out = new Map<string, Row[]>();
   for (const table of tables) {
-    out.set(table, (await sql<Row>`select * from ${sql.table(table)} ${workspace ? sql`where org_id = ${workspace}` : sql``}`.execute(db)).rows);
+    // In one fixed order: without it the database may answer the same rows in another order the second time.
+    out.set(table, (await sql<Row>`select * from ${sql.table(table)} ${workspace ? rowsInWorkspace(table, workspace) : sql``} order by ${sql.table(table)}::text`.execute(db)).rows);
   }
   return out;
 }
@@ -155,7 +173,7 @@ export async function fill(db: Database, workspace: string, userId: string, witn
           progress = true;
           continue;
         }
-        const existing = (await sql<Row>`select * from ${sql.table(table)} ${tables ? sql`where org_id = ${workspace}` : sql``} limit 1`.execute(db)).rows[0];
+        const existing = (await sql<Row>`select * from ${sql.table(table)} ${tables ? rowsInWorkspace(table, workspace) : sql``} limit 1`.execute(db)).rows[0];
         const row: Row = {};
         const choices = new Map<string, unknown[]>();
         for (const c of cols) {
@@ -274,7 +292,7 @@ export async function fill(db: Database, workspace: string, userId: string, witn
   }
   for (const [table, { later }] of Object.entries(HINTS)) {
     if (!later || !seeded.has(table)) continue;
-    for (const [column, parent] of Object.entries(later)) await sql`update ${sql.table(table)} set ${sql.ref(column)} = ${seeded.get(parent)![0]!.id}`.execute(db);
+    for (const [column, parent] of Object.entries(later)) await sql`update ${sql.table(table)} set ${sql.ref(column)} = ${seeded.get(parent)![0]!.id} ${tables ? rowsInWorkspace(table, workspace) : sql``}`.execute(db);
     seeded.set(table, (await snapshot(db, [table], tables ? workspace : undefined)).get(table)!);
   }
   witnessChecks.push(async (): Promise<void> => {
@@ -285,7 +303,7 @@ export async function fill(db: Database, workspace: string, userId: string, witn
         const baseline = c.column_default ? sql.raw(c.column_default) : sql`null`;
         return sql`bool_or(${sql.ref(c.column_name)} is distinct from ${baseline}) as ${sql.ref(c.column_name)}`;
       });
-      const coverage = (await sql<Record<string, boolean>>`select ${sql.join(witnesses)} from ${sql.table(table)} ${tables ? sql`where org_id = ${workspace}` : sql``}`.execute(db)).rows[0]!;
+      const coverage = (await sql<Record<string, boolean>>`select ${sql.join(witnesses)} from ${sql.table(table)} ${tables ? rowsInWorkspace(table, workspace) : sql``}`.execute(db)).rows[0]!;
       for (const c of cols) {
         const hinted = HINTS[table]?.values;
         if (hinted && c.column_name in hinted && c.column_name !== "parent_id" && !HINTS[table]?.later?.[c.column_name]) continue;

@@ -90,6 +90,7 @@ export async function updatePartFields(ctx: EntityUpdateContext): Promise<Entity
   if (holdings) await spreadIdentity(holdings, ctx.id, native);
 
   const beforeMeta = coerceMetadata((before as { metadata?: unknown }).metadata);
+  // event-loss-ok: The shared entity writer owns separate native and metadata writes; this caller has no owning transaction. The saved fields remain readable.
   await platform().events.emit("inventory.part.updated", {
     orgId: ctx.orgId,
     partId: ctx.id,

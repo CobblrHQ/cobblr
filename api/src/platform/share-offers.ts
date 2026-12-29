@@ -769,6 +769,7 @@ async function stillHeld(src: { org_id: string; kind: string; id: string }): Pro
 }
 
 export function registerShareOfferOps(): void {
+  // SAYS-WHY: finishes the answer a person gave to an offer (decision_intent) when a restart cut it off; it never answers one itself.
   platform().sweeps.register({ name: "platform.offer-answers", everyMs: 30_000,
     candidates: async orgIds => {
       if (!orgIds.length) return [];

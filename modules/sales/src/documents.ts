@@ -5,6 +5,7 @@ import { salesDocument, type SalesDocument, type DocumentPayment } from "./invoi
 import type { SalesDB } from "./db.js";
 import { documentPdf } from "./document-pdf.js";
 import { orderAvailability } from "./availability.js";
+import { tellOrderMoney } from "./order-money.js";
 
 const day = z.string().date();
 export const PrepareDocument = z.object({
@@ -55,6 +56,7 @@ export async function prepareDocument(db: Kysely<SalesDB>, orgId: string, userId
     await log({ orgId, userId, action: "order_document_prepared", ref: { module: "sales", entityType: "order", entityId: orderId }, diff: { kind: input.kind, number: document.number } });
     return { document, reused: false };
   });
+  if (input.kind === "invoice" && !result.reused) await tellOrderMoney(db, orgId, orderId);
   return result;
 }
 

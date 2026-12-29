@@ -93,6 +93,7 @@ function announce(req: Request, res: Response, resolve: (path: string) => Promis
           created: hit.created,
           userId: req.session?.id ?? null,
         };
+        // event-loss-ok: Saved records remain authoritative; this only offers photo and document suggestions, with no stock, money or machine work.
         await emit(ENTITY_SAVED_EVENT, event);
       })().catch((err) => console.error("[entity-saved] announcing a save failed:", (err as Error).message));
     }
@@ -138,6 +139,7 @@ export function announceWrites(orgId: string, kind: string, writer: EntityWriter
     void (async () => {
       const facts = savedFacts(await getKind(kind).catch(() => null), fields);
       const event: EntitySavedEvent = { orgId, kind, id, title: facts.title, hasImage: facts.hasImage, created, userId: null };
+      // event-loss-ok: Saved records remain authoritative; this only offers photo and document suggestions, with no stock, money or machine work.
       await emit(ENTITY_SAVED_EVENT, event);
     })().catch((err) => console.error("[entity-saved] announcing a write failed:", (err as Error).message));
   };

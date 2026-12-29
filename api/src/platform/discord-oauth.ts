@@ -55,9 +55,9 @@ export function discordAppId(): string {
 }
 
 /** Sign a short-lived state token binding the OAuth round-trip to one user. */
-export async function signOAuthState(userId: string): Promise<string> {
+export async function signOAuthState(userId: string, binding: string): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
-  return new SignJWT({})
+  return new SignJWT({ cb: binding })
     .setProtectedHeader({ alg: STATE_ALG })
     .setIssuer("cobblr")
     .setAudience(STATE_AUD)
@@ -67,15 +67,16 @@ export async function signOAuthState(userId: string): Promise<string> {
     .sign(new TextEncoder().encode(env.JWT_SECRET));
 }
 
-/** Verify a state token; returns the bound user id or null. */
-export async function verifyOAuthState(state: string): Promise<string | null> {
+/** Verify a state token; returns the bound user id and the hash of the
+ *  browser cookie that must come back with it, or null. */
+export async function verifyOAuthState(state: string): Promise<{ userId: string; binding: string | null } | null> {
   try {
     const { payload } = await jwtVerify(state, new TextEncoder().encode(env.JWT_SECRET), {
       issuer: "cobblr",
       audience: STATE_AUD,
       algorithms: [STATE_ALG],
     });
-    return typeof payload.sub === "string" ? payload.sub : null;
+    return typeof payload.sub === "string" ? { userId: payload.sub, binding: typeof payload.cb === "string" ? payload.cb : null } : null;
   } catch {
     return null;
   }

@@ -241,7 +241,7 @@ async function print(db: Kysely<DigifabDB>, orgId: string, userId: string, row: 
       // Asked again now: a slow upload, or a wait for another large send, can be minutes after the door let this in.
       refusal = await noLongerAllowed(orgId, userId, up.keyId);
       if (refusal) return;
-      const r = await sendAndWatch(db, orgId, jobId!, undefined, undefined, async () => {
+      const r = await sendAndWatch(db, orgId, jobId!, undefined, undefined, undefined, async () => {
         const denied = await noLongerAllowed(orgId, userId, up.keyId);
         if (denied) throw new ReviewRequired(denied);
       });
@@ -346,6 +346,7 @@ async function printLink(orgId: string, libraryId: string): Promise<string | nul
 }
 
 async function tell(orgId: string, userId: string, what: "waiting" | "unknown", message: string, o: { entityType: "job" | "print-file"; entityId: string; link: string | null }): Promise<void> {
+  // capability-except digifab:device-notices-declare-observation: it is about a file a slicer just sent, not something read off a device.
   await platform()
     .notifications.dispatch({
       orgId,

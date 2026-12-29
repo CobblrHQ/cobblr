@@ -1,3 +1,4 @@
+import { keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 // The device CONNECTION store — core-devices owns core_devices_connections and
 // implements the platform().devices.connections() seam. Connection-managing
 // consumers (digifab's CRUD routes) call this instead of touching a table they
@@ -60,9 +61,10 @@ async function db(orgId: string): Promise<Kysely<CoreDevicesDB>> {
 /** A connection was created, changed or removed in this workspace. A consumer
  *  that watches connections (digifab's pump) keeps the set of workspaces
  *  worth watching from this, instead of reading every workspace's table on
- *  a timer (#3034). Fire-and-forget: the write does not wait on watchers. */
-function changed(orgId: string, id: string, type: string, change: "created" | "updated" | "removed"): void {
-  void platform().events.emit("core-devices.connection.changed", { orgId, connectionId: id, type, change });
+ *  a timer (#3034). Kept with the connection so a stopped writer cannot
+ *  strand its watchers; dispatch happens after commit. */
+async function changed(trx: unknown, orgId: string, id: string, type: string, change: "created" | "updated" | "removed"): Promise<void> {
+  await keepEvent(trx, `core-devices:${id}`, "core-devices.connection.changed", { orgId, connectionId: id, type, change });
 }
 
 export const connectionStore: DeviceConnectionStore = {
@@ -124,7 +126,9 @@ export const connectionStore: DeviceConnectionStore = {
     const enc = Object.keys(creds).length
       ? await platform().integrations.encryptCredentials(orgId, creds)
       : "";
-    const row = await (await db(orgId))
+    const d = await db(orgId);
+    const row = await d.transaction().execute(async trx => {
+    const row = await trx
       .insertInto("core_devices_connections")
       .values({
         type: input.type,
@@ -135,7 +139,10 @@ export const connectionStore: DeviceConnectionStore = {
       })
       .returning(PUBLIC_COLS)
       .executeTakeFirstOrThrow();
-    changed(orgId, String(row.id), String(row.type), "created");
+    await changed(trx, orgId, String(row.id), String(row.type), "created");
+      return row;
+    });
+    await deliverKeptEvents(orgId, d, [`core-devices:${row.id}`]);
     return toPublic(row as unknown as Record<string, unknown>);
   },
 
@@ -165,24 +172,33 @@ export const connectionStore: DeviceConnectionStore = {
         ? await platform().integrations.encryptCredentials(orgId, merged)
         : "";
     }
-    const row = await d
+    const row = await d.transaction().execute(async trx => {
+    const row = await trx
       .updateTable("core_devices_connections")
       .set(set as never)
       .where("id", "=", id)
       .returning(PUBLIC_COLS)
       .executeTakeFirst();
-    if (row) changed(orgId, String(row.id), String(row.type), "updated");
+    if (row) await changed(trx, orgId, String(row.id), String(row.type), "updated");
+      return row;
+    });
+    await deliverKeptEvents(orgId, d, [`core-devices:${id}`]);
     return row ? toPublic(row as unknown as Record<string, unknown>) : null;
   },
 
   async remove(orgId, id) {
-    const r = await (await db(orgId))
+    const d = await db(orgId);
+    const r = await d.transaction().execute(async trx => {
+    const r = await trx
       .deleteFrom("core_devices_connections")
       .where("id", "=", id)
       .returning(["id", "type", "base_url", "credentials_enc"])
       .executeTakeFirst();
+      if (r) await changed(trx, orgId, String(r.id), String(r.type), "removed");
+      return r;
+    });
+    await deliverKeptEvents(orgId, d, [`core-devices:${id}`]);
     if (r) {
-      changed(orgId, String(r.id), String(r.type), "removed");
       await releaseRemovedConnection(orgId, r);
     }
     return !!r;

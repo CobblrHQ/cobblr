@@ -60,7 +60,7 @@ export function PlanBesideRevision({ plan }: { plan: OwnPlan | null }) {
   return (
     <div role="status" data-testid="plan-differs" className="space-y-2 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-900/30 dark:text-amber-100">
       <p>The estimate planned other steps than revision {plan.rev}. The job is made to revision {plan.rev}.</p>
-      <div className="grid gap-3 sm:grid-cols-2">{list("The estimate", plan.planned)}{list(`Revision ${plan.rev}`, plan.recipe)}</div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{list("The estimate", plan.planned)}{list(`Revision ${plan.rev}`, plan.recipe)}</div>
     </div>
   );
 }

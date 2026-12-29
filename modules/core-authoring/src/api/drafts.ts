@@ -40,6 +40,7 @@ import { optionalField } from "@cobblr/platform-contract/optional-fields";
 /** Tell the workspace a design draft was made or applied, for the wires
  *  that listen (manifest `exposes.events`). */
 function draftEvent(req: Parameters<typeof tenantContext>[0], name: "core-authoring.draft.created" | "core-authoring.draft.applied", draftId: string): void {
+  // event-loss-ok: The saved configuration or record is authoritative; this optional change notice may be missed without losing the write.
   void platform().events.emit(name, { orgId: tenantContext(req).org.id, draftId, userId: sessionUser(req)?.id ?? null });
 }
 

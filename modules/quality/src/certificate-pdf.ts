@@ -1,3 +1,4 @@
+import { platform } from "@cobblr/platform-contract";
 // A certificate as a page to print, attach or email.
 
 import { PDFDocument, rgb, StandardFonts, type PDFFont } from "pdf-lib";
@@ -39,7 +40,8 @@ export function certificateWords(c: Certificate): { size: number; bold?: boolean
   return out;
 }
 
-export async function certificatePdf(c: Certificate): Promise<Uint8Array> {
+export async function certificatePdf(c: Certificate, orgId?: string): Promise<Uint8Array> {
+  await platform().recordAccess.assertPaperReadable(c, orgId);
   const pdf = await PDFDocument.create();
   pdf.setTitle(`${c.title} ${certificateNumber(c.number)}`);
   // The same bytes for the same certificate, whenever it is drawn.

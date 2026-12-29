@@ -22,7 +22,7 @@
 
 import { createHash } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
-import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool, mcpAnswerOf, progressTeller, type CodeModeAnswer, type RunEvent } from "@cobblr/code-mode";
+import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool, mcpAnswerOf, planKeeper, progressTeller, type CodeModeAnswer, type RunEvent } from "@cobblr/code-mode";
 import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, hostedToolList, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { describeTool } from "@cobblr/platform-contract/tool-words";
 import type { PublicWebhookResponse } from "./hosted-seams.js";
@@ -42,7 +42,7 @@ type Json = Record<string, unknown>;
 
 // ── tool specs (MCP inputSchema = JSON Schema) ──────────────────────────────
 /** The tool surface, built by the one function the lint that counts what every
- *  turn sends also calls (hostedToolList), with code mode's two tools beside
+ *  turn sends also calls (hostedToolList), with code mode's tools beside
  *  the registry's. */
 export const HOSTED_MCP_TOOLS = hostedToolList(CODE_MODE_TOOLS);
 
@@ -274,12 +274,16 @@ export { READ_TOOLS_THAT_POST };
  *  test can assert advertise-equals-execute without going over HTTP. */
 export function toolsForWriteMode(mode: WriteMode, scripts = false): typeof HOSTED_MCP_TOOLS {
   return HOSTED_MCP_TOOLS.filter((t) => {
-    // Code mode goes to the chat only where the chat itself is given it.
-    if (codeModeTool(t.name)) return scripts;
+    // Code mode goes to the chat only where the chat itself is given it, and
+    // never the tool that applies a plan: there the person answers a card.
+    const code = codeModeTool(t.name);
+    if (code) return scripts && !code.changes;
     // A grant is pinned to the one workspace it was made in; the list of
     // workspaces is refused to it, and there is nothing to choose between.
     if (t.name === "cobblr_list_workspaces") return false;
     const reg = toolFromMcpName(t.name);
+    // A plan exists only where the chat is given scripts.
+    if (reg?.sentWhen === "scripts" && !scripts) return false;
     // A service job's consent is the server's gate, not the Changes setting:
     // work that changes nothing runs even on Ask, and a physical job is
     // refused there with what to do instead.
@@ -294,7 +298,7 @@ export function toolsForWriteMode(mode: WriteMode, scripts = false): typeof HOST
 export function toolsForLookOnly(): typeof HOSTED_MCP_TOOLS {
   return HOSTED_MCP_TOOLS.filter((t) => {
     const reg = toolFromMcpName(t.name);
-    return !reg || (reg.mode !== "write" && !READ_TOOLS_THAT_POST.has(reg.name));
+    return reg ? reg.mode !== "write" && !READ_TOOLS_THAT_POST.has(reg.name) : !codeModeTool(t.name)?.changes;
   });
 }
 
@@ -333,6 +337,8 @@ export const LEDGERED_TOOLS = new Set([
   "update_record",
   "delete_record",
   "invoke_action",
+  // Always offered to the person on that door, never applied by it.
+  "undo_script_plan",
 ]);
 
 function narrate(token: string, slug: string, step: Record<string, unknown>): void {
@@ -352,7 +358,7 @@ function narrateRun(token: string, slug: string): (step: Record<string, unknown>
 function stepOfRun(ev: RunEvent): Record<string, unknown> {
   if (ev.t === "step") return { kind: "step", name: "cobblr_run", heading: ev.heading };
   if (ev.t === "call") return { kind: "tool", name: ev.tool || "unknown", call: ev.id, text: ev.text };
-  return { kind: "tool-result", name: ev.tool || "unknown", call: ev.id, text: ev.text, ok: ev.ok, summary: ev.why ?? "" };
+  return { kind: "tool-result", name: ev.tool || "unknown", call: ev.id, text: ev.text, ok: ev.ok, summary: ev.why ?? "", ...(ev.planned ? { planned: true } : {}) };
 }
 
 /** A call's arguments without its request_id, which says how to send it and
@@ -380,8 +386,9 @@ async function callTool(name: string, args: Json, token: string, defaultSlug: st
   if (!codeTool && !tool) throw new Error(`Unknown tool: ${name}`);
   const caller = await callerOf(token);
   if (codeTool) {
-    // Reads only, so a token that can only look runs a script too. The
-    // script's own requests are this caller's, with its door marked "code".
+    // A script changes nothing itself, so a token that can only look runs one
+    // too, with no write tool in it. The script's own requests are this
+    // caller's, with its door marked "code".
     const slug =
       caller.kind === "grant"
         ? caller.slug
@@ -389,9 +396,15 @@ async function callTool(name: string, args: Json, token: string, defaultSlug: st
           ? heldSlug(caller.slug, args)
           : slugOf(args, defaultSlug);
     const relayed = caller.kind === "grant";
-    if (relayed && !(await chatConsentFor(token, slug)).scripts) {
+    const consent = relayed ? await chatConsentFor(token, slug) : null;
+    if (consent && !consent.scripts) {
       throw new Error("Scripts are not available in this chat. Call the read tools one at a time.");
     }
+    if (relayed && codeTool.changes) throw new Error("The person agrees to the plan on its card in this chat. It cannot be applied for them.");
+    // A bridged chat's plan is written with the chat's own write grant, minted
+    // for that one call; what comes of it is a card.
+    const keepPlan =
+      caller.kind === "grant" ? async (calls: Parameters<ReturnType<typeof planKeeper>>[0]) => planKeeper(workspaceApiFor(await signMcpWriteGrant(caller.userId, slug), slug, codeDoorHeaders()))(calls) : undefined;
     const api = workspaceApiFor(token, slug, codeDoorHeaders());
     const say = relayed ? narrateRun(token, slug) : null;
     say?.({ kind: "tool", name: codeTool.name, args: withoutRetryId(args), text: describeTool(codeTool.name, {}) });
@@ -400,7 +413,8 @@ async function callTool(name: string, args: Json, token: string, defaultSlug: st
       {
         api,
         slug,
-        lookOnly: relayed || (caller.kind === "held" && caller.lookOnly),
+        lookOnly: consent?.mode === "off" || (caller.kind === "held" && caller.lookOnly),
+        ...(keepPlan ? { keepPlan } : {}),
         readerKey: api.readerScope ?? slug,
         // A relayed run is shown on the turn its person is watching.
         showInActivity: !relayed,

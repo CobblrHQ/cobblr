@@ -6,7 +6,7 @@ import type { Request, Response } from "express";
 import { meta } from "../db/meta.js";
 import { IP_LIMITS_OFF, makeIpLimiter } from "../platform/ip-limiter.js";
 import { isLocked } from "./lockout.js";
-import { verifyPassword } from "./password.js";
+import { CURRENT_PASSWORD_UNCHECKABLE, passwordNeedsReset, verifyPassword } from "./password.js";
 import { clearLoginAttempts, readLoginAttempt, recordFailedLogin } from "./password-login.js";
 
 export const RECENT_SIGN_IN_SEC = 10 * 60;
@@ -59,6 +59,8 @@ export async function checkCurrentPassword(userId: string, passwordHash: string,
   const bucket = `reauth:${userId}`;
   const tried = await readLoginAttempt(bucket);
   if (tried && isLocked(tried.locked_until, now)) return tooMany;
+  // Not a wrong try: this server cannot check it at all.
+  if (passwordNeedsReset(passwordHash)) return { ...wrong, message: CURRENT_PASSWORD_UNCHECKABLE };
   if (!(await verifyPassword(password, passwordHash))) {
     await recordFailedLogin(bucket, now);
     return wrong;

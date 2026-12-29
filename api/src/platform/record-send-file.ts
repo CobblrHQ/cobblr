@@ -1,3 +1,4 @@
+import { heldInsideWords } from "./record-access.js";
 import { productName } from "./product-name.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { sql } from "kysely";
@@ -48,6 +49,8 @@ async function prepareExport(orgId: string, userId: string, p: ExportSendFileReq
   await requireSendToken();
   const source = await sendMembership(orgId, userId);
   if (p.mode === "move" && !roleSatisfies(source.role, ["member"])) throw new SendError("You cannot move records from this read-only workspace.");
+  const held = await heldInsideWords(orgId, p.ids);
+  if (held) throw new SendError(held);
   if (p.include_secrets) throw new SendError("Secret fields need the encrypted reveal service before they can travel.");
   const shape = (await listKindsForOrg(orgId)).find((k) => k.id === p.entity_kind);
   if (!shape) throw new SendError("That collection is not enabled here.");

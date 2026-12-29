@@ -114,6 +114,7 @@ export async function setReaders(db: Db, who: Who, entryId: string, readBy: Read
     await log({ orgId: who.orgId, userId: who.userId, action: "document_readers_set", ref: entryRef(e.id), diff: { name: e.title, read_by: readBy === "named" ? readers.map((r) => r.name).join(", ") : readBy } });
     return row;
   });
+  // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
   void platform().events.emit("knowledge.entry.updated", { orgId: who.orgId, entryId });
   return row;
 }
@@ -137,6 +138,7 @@ export async function acknowledge(db: Db, who: Who, entryId: string, reader: Rea
     if (row) await log({ orgId: who.orgId, userId: who.userId, action: "document_read", ref: entryRef(e.id), diff: { name: e.title, rev: revision.rev, reader: reader.name } });
     return { entry: e, revision, already: !row };
   });
+  // event-loss-ok: Document readers use the saved revision and acknowledgements; this optional notice is not the release or approval itself.
   if (!out.already) void platform().events.emit("knowledge.document.acknowledged", { orgId: who.orgId, entryId, title: out.entry.title, rev: out.revision.rev, reader: reader.name });
   return out;
 }

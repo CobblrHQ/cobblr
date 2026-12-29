@@ -8,16 +8,23 @@ import { revisionOf } from "./revisions.js";
 
 const db = async (orgId: string) => (await platform().tenants.getDb(orgId)) as unknown as Kysely<BuildsDB>;
 
-async function data(orgId: string, buildId: string): Promise<PrintFormData | null> {
+async function data(orgId: string, buildId: string, userId: string | null): Promise<PrintFormData | null> {
   const conn = await db(orgId);
   const build = await conn.selectFrom("builds_builds").selectAll().where("id", "=", buildId).executeTakeFirst();
   if (!build) return null;
   const steps = await conn.selectFrom("builds_operations").selectAll().where("build_id", "=", build.id).where("planned_id", "is", null).orderBy("seq").orderBy("created_at").execute();
   const planned = await conn.selectFrom("builds_planned").selectAll().where("build_id", "=", build.id).where("status", "=", "planned").orderBy("due_date").orderBy("created_at").execute();
   const parts = await conn.selectFrom("builds_components").selectAll().where("build_id", "=", build.id).orderBy("created_at").execute();
+  const references = parts.flatMap((p) => p.part_id ?? p.sub_assembly_build_id ?? []);
+  const hidden = userId ? await platform().recordAccess.hiddenFrom(orgId, userId, references) : new Set(references);
   const rev = await revisionOf(conn, build.id);
   const partLines: string[] = [];
   for (const p of parts) {
+    const reference = p.part_id ?? p.sub_assembly_build_id;
+    if (reference && hidden.has(reference)) {
+      partLines.push(`${Number(p.quantity)} × Something you can't open`);
+      continue;
+    }
     const hit = p.part_id
       ? await platform().entities.lookup(orgId, "inventory:part", p.part_id)
       : p.sub_assembly_build_id ? await platform().entities.lookup(orgId, "builds:build", p.sub_assembly_build_id) : null;

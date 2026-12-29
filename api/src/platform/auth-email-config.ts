@@ -55,6 +55,11 @@ const TRIGGER_VARS = [
   "COBBLR_AUTH_POSTMARK_TOKEN",
 ];
 
+/** True when the operator has begun configuring auth email (no warning, no build). */
+export function authEmailIntended(): boolean {
+  return TRIGGER_VARS.some((n) => env(n) !== undefined);
+}
+
 /** Build the base EmailConfig (no `to`) from env for the chosen provider. */
 export function buildAuthEmailConfigFromEnv(): EmailConfig {
   const provider = (env("COBBLR_AUTH_EMAIL_PROVIDER") ?? "smtp") as EmailProvider;

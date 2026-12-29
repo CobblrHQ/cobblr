@@ -244,6 +244,7 @@ async function writeNeeds(
   fileId: string | null,
   source: "pattern" | "ai",
   m: PatternMaterials,
+  orgId?: string,
 ): Promise<void> {
   await db.transaction().execute(async (trx) => {
     await trx
@@ -294,6 +295,10 @@ async function writeNeeds(
     const rows = plan.insert.map((r) => ({ ...r, position: position++ }));
     if (rows.length) await trx.insertInto("projects_pattern_needs").values(rows as never).execute();
   });
+  if (orgId) await platform().activity.explain({ orgId, ref: { module: "projects", entityType: "project", entityId: projectId },
+    said: "The pattern's material suggestions were refreshed.",
+    because: { rule: source === "pattern" ? "The attached or pasted pattern's text supplied these materials; hand-edited needs were kept." : "The text rules found no materials, so a checked model reading supplied suggestions; hand-edited needs were kept.",
+      subject: `pattern-needs:${fileId ?? "pasted"}` } });
 }
 
 async function recordRead(
@@ -326,6 +331,7 @@ export async function nameAfterItsTitle(
     .where("id", "=", projectId)
     .where("name", "=", row.name)
     .execute();
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   platform().events.emit("projects.project.updated", { orgId, projectId });
 }
 
@@ -359,13 +365,13 @@ export function runPatternRead(
     }
     const sewing = readSewingPattern(got.text);
     if (sewing) {
-      await writeNeeds(db, projectId, fileId, "pattern", {yarns:[], tools:[], notions:[]});
+      await writeNeeds(db, projectId, fileId, "pattern", {yarns:[], tools:[], notions:[]}, orgId);
       await recordRead(db, projectId, fileId, {status:"ready", method:"pattern", ai_tried:false, reason:null, sewing});
       return;
     }
     const fromText = readPatternMaterials(got.text);
     if (fromText.yarns.length || fromText.tools.length || fromText.notions.length) {
-      await writeNeeds(db, projectId, fileId, "pattern", fromText);
+      await writeNeeds(db, projectId, fileId, "pattern", fromText, orgId);
       await recordRead(db, projectId, fileId, { status: "ready", method: "pattern", ai_tried: false, reason: null });
       return;
     }
@@ -387,7 +393,7 @@ export function runPatternRead(
       });
       return;
     }
-    await writeNeeds(db, projectId, fileId, "ai", ai.materials);
+    await writeNeeds(db, projectId, fileId, "ai", ai.materials, orgId);
     await recordRead(db, projectId, fileId, { status: "ready", method: "ai", ai_tried: true, reason: null });
   })().finally(() => inFlight.delete(key));
   inFlight.set(key, p);
@@ -442,6 +448,7 @@ export async function readPatternNeedsState(
 
 /** A pattern PDF landed on a pattern: read its text now (no AI; see above). */
 export function registerPatternNeedsSubscriber(): void {
+  // SAYS-WHY: writeNeeds explains the supported pattern facts after updating the design; extraction bookkeeping is not a separate record decision.
   platform().events.on("core-files.attachment.created", "projects.pattern-needs.read", async (raw: unknown) => {
     const p = raw as { orgId?: string; fileId?: string; source_module?: string; source_type?: string; source_id?: string; role?: string | null };
     if (p.source_module !== "projects" || p.source_type !== "project") return;
@@ -459,6 +466,7 @@ export function registerPatternNeedsSubscriber(): void {
  *  its words for search so a word inside the instructions finds the model.
  *  Search only: no materials are read and the record is never renamed. */
 export function registerInstructionsTextSubscriber(): void {
+  // SAYS-WHY: keeps the file's words for search only; the record is not changed.
   platform().events.on("core-files.attachment.created", "projects.instructions-text.keep", async (raw: unknown) => {
     const p = raw as { orgId?: string; fileId?: string; source_module?: string; source_type?: string; source_id?: string; role?: string | null };
     if (p.source_module !== "projects" || p.source_type !== "project") return;
@@ -481,7 +489,7 @@ export function registerInstructionsTextSubscriber(): void {
 export async function readNeedsFromText(orgId: string, projectId: string, text: string): Promise<boolean> {
   const m = readPatternMaterials(text);
   if (!m.yarns.length && !m.tools.length) return false;
-  await writeNeeds(await tenant(orgId), projectId, null, "pattern", m);
+  await writeNeeds(await tenant(orgId), projectId, null, "pattern", m, orgId);
   return true;
 }
 
@@ -495,11 +503,11 @@ export async function readPastedMaterials(
   const db = await tenant(orgId);
   const fromText = readPatternMaterials(text);
   if (fromText.yarns.length || fromText.tools.length || fromText.notions.length) {
-    await writeNeeds(db, projectId, null, "pattern", fromText);
+    await writeNeeds(db, projectId, null, "pattern", fromText, orgId);
     return { method: "pattern" };
   }
   const ai = await aiReadMaterials(orgId, projectId, text, userId);
   if ("error" in ai) return ai;
-  await writeNeeds(db, projectId, null, "ai", ai.materials);
+  await writeNeeds(db, projectId, null, "ai", ai.materials, orgId);
   return { method: "ai" };
 }

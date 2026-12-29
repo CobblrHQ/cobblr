@@ -130,7 +130,7 @@ function ArrivedForm({ at, onDone }: { at: HoldingRow; onDone: () => void }) {
 
 /** `gone`: the record is marked gone, so nothing arrives at or moves between
  *  its places until it is brought back (#6153). */
-export function HoldingsPanel({ partId, unit, gone = false }: { partId: string; unit?: string; gone?: boolean }) {
+export function HoldingsPanel({ partId, unit, gone = false, uncounted = false }: { partId: string; unit?: string; gone?: boolean; uncounted?: boolean }) {
   const { api, basePath } = useInventory();
   const qc = useQueryClient();
   const toast = useToast();
@@ -203,6 +203,7 @@ export function HoldingsPanel({ partId, unit, gone = false }: { partId: string; 
         <HoldingRows
           rows={rows}
           unit={unit}
+          uncounted={uncounted}
           onSplit={async (row) => {
             const ok = await confirm({
               title: "Split this place into its own record?",

@@ -20,7 +20,7 @@
 // a new real code is recorded once on a box that can reach the catalogs and
 // replayed from then on. One file per code; the richest answer wins, since
 // the ISBN door writes after the product chain and carries the bag.
-import { createHash } from "node:crypto";
+import { identifierSha1 } from "@cobblr/platform-contract/approved-crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BarcodeHit, BarcodeOutcome } from "./barcode-lookup.js";
@@ -113,7 +113,7 @@ const IMAGE_EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "p
 const EXT_TYPE: Record<string, string> = Object.fromEntries(Object.entries(IMAGE_EXT).map(([t, e]) => [e, t]));
 
 export function imageCassetteKey(url: string): string {
-  return createHash("sha1").update(url).digest("hex");
+  return identifierSha1(url);
 }
 
 const missedImages = new Set<string>();

@@ -24,3 +24,12 @@ export const MachineCreate = z.object({
 });
 
 export const MachineUpdate = MachineCreate.partial();
+
+/** A machine's problem is the engine's own record (report-problem, clear-problem), never a field a form or an
+ *  import can write: a second copy in the metadata would say it is down when it is not, or the reverse. */
+export function problemWriteRefusal(body: unknown): string | null {
+  const b = (body ?? {}) as { problem?: unknown; metadata?: unknown };
+  const meta = b.metadata && typeof b.metadata === "object" ? (b.metadata as Record<string, unknown>) : {};
+  if (b.problem === undefined && !("problem" in meta)) return null;
+  return "A machine's problem is reported and put back in use with its own actions (machines:report-problem, machines:clear-problem), not written as a field.";
+}

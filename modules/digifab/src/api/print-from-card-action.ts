@@ -1,3 +1,5 @@
+import { ReviewRequired } from "../drivers/job-review.js";
+import { FilamentSourcesSchema } from "@cobblr/platform-contract/filament-sources";
 // Print a file from a Bambu printer's card (digifab:print-from-card): the handler its manifest entry names. Wired in ./index.ts.
 // Starts a file already on the printer's card over the Bambu cloud. The driver
 // decides: only a printer whose firmware is before Bambu's lock, and only when
@@ -10,6 +12,7 @@ import type { DigifabDB } from "../db.js";
 import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
 import { buildDriver } from "./connections.js";
 import { machineHoldRefusal } from "../core/holds.js";
+import { machineProblemRefusal } from "../machine-problem-gate.js";
 import { clearedSinceLastEnd, startCardPrintThroughGate } from "../bed-state.js";
 import { CHECK_PRINTER_NOTE } from "../start-outcome.js";
 import { personMarksBedClear } from "../bed-person.js";
@@ -32,6 +35,8 @@ export function pickBambuDevice(devices: Dev[], ref: string): { ok: true; device
 export function registerPrintFromCardAction(): void {
   platform().actions.registerHandler("digifab.print-from-card", async (ctx) => {
     const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+    const sources = FilamentSourcesSchema.safeParse(ctx.args?.filament_sources ?? []);
+    if (!sources.success) return { ok: false, error: sources.error.issues[0]?.message ?? "Choose valid filament sources." };
     const file = text(ctx.args?.file);
     const connectionArg = text(ctx.args?.connection);
     const deviceArg = text(ctx.args?.device);
@@ -53,6 +58,10 @@ export function registerPrintFromCardAction(): void {
     const driver: MachineDriver = await buildDriver(db, ctx.orgId, row);
     const held = await machineHoldRefusal(db, connection.id, picked.device.id);
     if (held) return { ok: false, error: held };
+    const knowing = { despite_problem: ctx.args?.despite_problem === true, userId: ctx.userId ?? null };
+    const checkProblem = () => machineProblemRefusal(db, ctx.orgId, { connection_id: connection.id, target_device: picked.device.id }, `started the file ${file} from its card`, knowing);
+    const problem = await checkProblem();
+    if (problem) return { ok: false, error: problem };
     const key = { connectionId: connection.id, deviceId: picked.device.id };
     // bed_clear is a person saying the bed is clear: it moves the bed to Clear (a person, via the assistant), then the start gate decides.
     // A refusal that is ONLY about the bed, to an assistant, says so in its data: the platform holds the start
@@ -67,7 +76,11 @@ export function registerPrintFromCardAction(): void {
       if (!said.ok) return said.code === "bed_printing" ? forTheBed(said.message) : { ok: false, error: said.message };
     }
     const bedClear = ctx.args?.bed_clear === true || await clearedSinceLastEnd(db, key);
-    const sent = await startCardPrintThroughGate(db, key, file, () => driver.printFile!(picked.device.id, file, { bedClear }), ctx.userId);
+    const sent = await startCardPrintThroughGate(db, key, file, async () => {
+      const refusal = await checkProblem();
+      if (refusal) throw new ReviewRequired(refusal);
+      return driver.printFile!(picked.device.id, file, { bedClear, filament_sources: sources.data });
+    }, ctx.userId);
     if (!sent.ok && sent.code === "start_unknown") return { ok: false, error: `${CHECK_PRINTER_NOTE} The bed stays marked as printing until you say which.` };
     if (!sent.ok && sent.code === "bed_not_clear") return forTheBed(sent.message);
     if (!sent.ok) return { ok: false, error: sent.result.detail ?? "The start was not sent." };

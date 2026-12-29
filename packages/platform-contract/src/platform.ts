@@ -1,5 +1,6 @@
 import type { PlatformAccounts, PlatformEntitlements, PlatformMetering, PlatformTelemetry } from "@cobblr/platform-contract/overlay-seams";
 import type { PlatformActions } from "@cobblr/platform-contract/module-actions";
+import type { PlatformRecordAccess } from "@cobblr/platform-contract/record-access";
 import type { PlatformActivity, PlatformDeletedRecords, PlatformDispositions, PlatformEvents } from "@cobblr/platform-contract/activity-and-events";
 import type { PlatformAddresses } from "@cobblr/platform-contract/overdue-and-addresses";
 import type { PlatformAppSources } from "@cobblr/platform-contract/app-sources";
@@ -31,6 +32,8 @@ import type { PlatformTidy } from "@cobblr/platform-contract/tidy";
 
 export interface Platform {
   vault: PlatformVault;
+  /** Which records are held back from whom, and the labels they carry. */
+  recordAccess: PlatformRecordAccess;
   deletedRecords: PlatformDeletedRecords;
   dispositions: PlatformDispositions;
   money: PlatformMoney;

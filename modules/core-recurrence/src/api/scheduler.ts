@@ -128,6 +128,9 @@ export async function tick(
       // rarely what the user wants. Latest-only; builders who want
       // every occurrence can declare a finer schedule.
       const fireAt = occurrences[occurrences.length - 1]!;
+      await platform().activity.explain({ orgId: w.org_id, ref: { module: null, entityType: "binding", entityId: w.id },
+        said: "The saved schedule became due.", because: { rule: "At least one saved recurrence elapsed; the latest occurrence runs once instead of replaying missed ticks.", subject: `schedule:${fireAt.toISOString()}` } });
+      // event-loss-ok: The scheduler checkpoints after dispatch; a stop before this call leaves the same occurrence due on its next scan.
       await platform().events.emit("core-recurrence.rule.fired", {
         orgId: w.org_id,
         scheduleId: w.id,
@@ -231,6 +234,10 @@ export async function scanEntityRecurrence(orgId: string, now: Date): Promise<nu
             c.toUpperCase(),
           );
           const sourceIdKey = `${camelSuffix}Id`;
+          const [module, entityType] = kind.split(":") as [string, string];
+          await platform().activity.explain({ orgId, ref: { module, entityType, entityId: row.entityId },
+            said: "The record's saved recurrence became due.", because: { rule: "The latest elapsed occurrence is emitted once; missed ticks are not replayed as separate work.", subject: `recurrence:${fireAt.toISOString()}`, about: ["rrule"] } });
+          // event-loss-ok: The scheduler checkpoints after dispatch; a stop before this call leaves the same occurrence due on its next scan.
           await platform().events.emit(row.event, {
             orgId: orgId,
             kind,

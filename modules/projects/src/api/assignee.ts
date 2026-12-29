@@ -37,6 +37,7 @@ export async function tellAssignee(
       ? { link_url: link }
       : { no_link_reason: "the task has no detail page" }),
   });
+  // event-loss-ok: Task and project services write state and release dependencies directly; this optional activity notice may be missed.
   platform().events.emit("projects.task.assigned", { orgId, taskId: task.id, personId, userId });
   return true;
 }

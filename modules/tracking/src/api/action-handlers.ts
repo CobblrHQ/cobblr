@@ -133,6 +133,7 @@ export function registerTrackingActionHandlers(): void {
           });
           return made;
         });
+        // event-loss-ok: The measurement and goal are read from saved metrics; this is an optional progress notice.
         void platform().events.emit("tracking.metric.created", { orgId: ctx.orgId, metricId: metric.id });
       }
     }
