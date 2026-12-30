@@ -78,6 +78,10 @@ export type QueueHandler = (job: {
 
 const handlers = new Map<string, QueueHandler>();
 
+export class QueueRetryAfter extends Error {
+  constructor(readonly seconds: number) { super("The remote service asked to retry later."); }
+}
+
 export interface EnqueueParams {
   orgId: string;
   queue: string;
@@ -271,7 +275,7 @@ async function markFailedOrRetry(
     return "failed";
   }
   // Exponential backoff: 5s, 30s, 3m, 18m, ... bounded at 1h.
-  const delaySec = Math.min(5 * 6 ** (attempts - 1), 3600);
+  const delaySec = Math.max(Math.min(5 * 6 ** (attempts - 1), 3600), err instanceof QueueRetryAfter ? err.seconds : 0);
   const nextRun = new Date(Date.now() + delaySec * 1000);
   lostLock(id, await meta
     .updateTable("core_queue_jobs")

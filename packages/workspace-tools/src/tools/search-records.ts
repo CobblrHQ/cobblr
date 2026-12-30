@@ -42,7 +42,10 @@ const tool: WorkspaceTool = {
     // a page of them can hold none of the others: the pages are followed
     // (a few at a time) and where they stopped goes in the cursor, so a
     // match on a later page is never cut off behind "no more" (#7147).
-    const byEveryWord = async (word: string, from: number) => {
+    // `missed`: the kinds the whole phrase could not be searched in. This
+    // word's own search may reach them, but the phrase's near matches there
+    // were never seen, so a miss is still not the whole workspace (#10250).
+    const byEveryWord = async (word: string, from: number, missed: readonly string[] = []) => {
       let at = from;
       let every: unknown[] = [];
       let wide: Record<string, unknown> = {};
@@ -59,6 +62,11 @@ const tool: WorkspaceTool = {
         at += perKind;
         every = [...every, ...(Array.isArray(rest.items) ? (rest.items as unknown[]) : []).filter((it) => recordMatchesText(it, q))];
         if (every.length || !more) break;
+      }
+      if (missed.length) {
+        const failed = [...new Set([...missed, ...(Array.isArray(wide.kinds_failed) ? (wide.kinds_failed as string[]) : [])])];
+        const asked = Array.isArray(wide.kinds_asked) ? { kinds_asked: (wide.kinds_asked as string[]).filter((k) => !failed.includes(k)) } : {};
+        wide = { ...wide, ...asked, kinds_failed: failed };
       }
       return toolOk({
         ...(await shaped({ ...wide, q, items: every })),
@@ -78,7 +86,7 @@ const tool: WorkspaceTool = {
     const { has_more: _h, ...body } = res.body as Record<string, unknown>;
     const found = Array.isArray(body.items) ? (body.items as unknown[]) : [];
     if (found.length === 0 && offset === 0 && words.length >= 2) {
-      return byEveryWord([...words].sort((a, b) => b.length - a.length)[0]!, 0);
+      return byEveryWord([...words].sort((a, b) => b.length - a.length)[0]!, 0, Array.isArray(body.kinds_failed) ? (body.kinds_failed as string[]) : []);
     }
     const none = found.length === 0 && offset === 0 ? noneFound(body, q) : {};
     return toolOk({

@@ -10,7 +10,7 @@ import type { Hold, Ncr, QualityDB } from "./db.js";
 import { tellStockCosts } from "./stock-cost.js";
 import { ALL_ACTS, announceReleased, REWORK_ACTS, releaseHoldIn } from "./holds.js";
 import { DISPOSITION_WORDS, ncrNumber, type Disposition } from "./rules.js";
-import { BUILD, PART, askModule, type Subject } from "./subject.js";
+import { BUILD, PART, askModule, text, type Subject } from "./subject.js";
 
 type Db = Kysely<QualityDB>;
 type Log = (p: Parameters<ReturnType<typeof platform>["activity"]["log"]>[0]) => Promise<void>;
@@ -50,6 +50,8 @@ export interface Decision {
   qty?: number | null;
   /** The step the scrap is counted at, or what the rework step is called. */
   step?: string | null;
+  /** The job on the floor the bad pieces are on, by its number, when more than one is open. */
+  job?: string | null;
   note?: string | null;
 }
 
@@ -61,7 +63,7 @@ async function disposeSavedNcr(db: Db, orgId: string, userId: string | null, id:
   const seen = await db.selectFrom("quality_ncrs").selectAll().where("id", "=", id).executeTakeFirst();
   if (!seen) throw new ActionRefusal("That report is not here any more.");
   if (seen.status === "dispositioned" && seen.disposition === d.disposition && seen.disposition_done) return { ncr: seen, said: `${ncrNumber(seen.number)}: already completed.` };
-  if (seen.status === "dispositioned" && !seen.disposition_done) d = { disposition: seen.disposition!, qty: seen.qty === null ? null : Number(seen.qty), step: seen.step, note: seen.disposition_note };
+  if (seen.status === "dispositioned" && !seen.disposition_done) d = { disposition: seen.disposition!, qty: seen.qty === null ? null : Number(seen.qty), step: seen.step, job: seen.job_id, note: seen.disposition_note };
   const covers = numeric(seen.status === "open" ? seen.qty : seen.covered_qty);
   const qty = d.qty ?? numeric(seen.qty);
   if (seen.status === "open" && (d.disposition === "use_as_is" || d.disposition === "rework") && d.qty && covers !== null && d.qty < covers) {
@@ -77,10 +79,18 @@ async function disposeSavedNcr(db: Db, orgId: string, userId: string | null, id:
   if ((leavesStock || scrapsJob) && !qty) throw new ActionRefusal(`Say how many to ${d.disposition === "scrap" ? "scrap" : "send back"}.`);
   if (scrapsJob && !step) throw new ActionRefusal("Say which step the scrap is counted at.");
 
-  if (scrapsJob && seen.status === "open") {
-    const resolved = await askModule(orgId, userId, "builds:log-step-count", { kind: BUILD, id: seen.subject_id! }, { resolve_disposition: true, step, kind: "scrap", quantity: qty });
-    if (typeof resolved.step !== "string") throw new ActionRefusal("The affected job operation could not be identified.");
-    step = resolved.step;
+  // Which job the bad pieces are on, asked before anything is saved: a build can have several open, for different customers.
+  let job = { id: seen.job_id, no: seen.job_no };
+  if (seen.status === "open") {
+    const on = { kind: BUILD, id: seen.subject_id! };
+    const named = d.job ? { job: d.job } : {};
+    const resolved = scrapsJob ? await askModule(orgId, userId, "builds:log-step-count", on, { resolve_disposition: true, step, kind: "scrap", quantity: qty, ...named })
+      : d.disposition === "rework" && seen.subject_kind === BUILD ? await askModule(orgId, userId, "builds:add-step", on, { resolve_disposition: true, name: "Rework", ...named }) : {};
+    job = { id: text(resolved.job), no: text(resolved.job_no) };
+    if (scrapsJob) {
+      if (typeof resolved.step !== "string") throw new ActionRefusal("The affected job operation could not be identified.");
+      step = resolved.step;
+    }
   }
 
   let stockCost = seen.stock_cost;
@@ -102,7 +112,7 @@ async function disposeSavedNcr(db: Db, orgId: string, userId: string | null, id:
     if (row.status !== "open" && !again) throw new ActionRefusal(row.status === "closed" ? `${ncrNumber(row.number)} is closed.` : `${ncrNumber(row.number)} is already decided: ${DISPOSITION_WORDS[row.disposition!].toLowerCase()}.`);
     const ncr = await trx
       .updateTable("quality_ncrs")
-      .set({ stock_cost: leavesStock ? stockCost : null, status: "dispositioned", disposition: d.disposition, disposition_note: d.note ?? null, disposition_done: false, qty: qty === null ? null : String(qty), covered_qty: covers === null ? null : String(covers), step, disposed_by: userId, disposed_at: new Date(), updated_at: new Date() })
+      .set({ stock_cost: leavesStock ? stockCost : null, status: "dispositioned", disposition: d.disposition, disposition_note: d.note ?? null, disposition_done: false, qty: qty === null ? null : String(qty), covered_qty: covers === null ? null : String(covers), step, job_id: job.id, job_no: job.no, disposed_by: userId, disposed_at: new Date(), updated_at: new Date() })
       .where("id", "=", id)
       .returningAll()
       .executeTakeFirstOrThrow();
@@ -126,11 +136,11 @@ async function disposeSavedNcr(db: Db, orgId: string, userId: string | null, id:
   await withQualityDisposition({ orgId, subjectId: ncr.subject_id!, source: { kind: "quality:ncr", id: ncr.id }, qty: qty ?? 0, holds: leavesStock || scrapsJob ? changed : [] }, async () => {
     if (d.disposition === "rework" && ncr.subject_kind === BUILD) {
       const called = `Rework: ${d.step ?? ncr.title}`.slice(0, 200);
-      const answer = await askModule(orgId, userId, "builds:add-step", { kind: BUILD, id: ncr.subject_id! }, { name: called, description: [name, d.note].filter(Boolean).join(". ") });
+      const answer = await askModule(orgId, userId, "builds:add-step", { kind: BUILD, id: ncr.subject_id! }, { name: called, description: [name, d.note].filter(Boolean).join(". "), ...(ncr.job_id ? { job: ncr.job_id } : {}) });
       said = `${name}: rework. ${answer.summary ?? `Added the step ${called}.`} The hold stays until it passes inspection.`;
     } else if (scrapsJob) {
-      await askModule(orgId, userId, "builds:log-step-count", { kind: BUILD, id: ncr.subject_id! }, { disposition: true, request_key: `quality:ncr:${ncr.id}`, step: step!, kind: "scrap", quantity: qty!, reason: `${name}: ${ncr.title}` });
-      said = `${name}: scrapped ${qty} at ${step}.`;
+      const answer = await askModule(orgId, userId, "builds:log-step-count", { kind: BUILD, id: ncr.subject_id! }, { disposition: true, request_key: `quality:ncr:${ncr.id}`, step: step!, kind: "scrap", quantity: qty!, reason: `${name}: ${ncr.title}` });
+      said = `${name}: ${typeof answer.summary === "string" ? answer.summary : `Scrapped ${qty}.`}`;
     } else if (leavesStock) {
       const verb = d.disposition === "scrap" ? "scrapped" : "returned to the vendor";
       await askModule(orgId, userId, "inventory:adjust-stock", { kind: PART, id: ncr.subject_id! }, { partId: ncr.subject_id!, delta: -qty!, reason: `${name}: ${verb}`, sourceKind: "quality:ncr", sourceId: ncr.id, once: true, exact: true, ...(ncr.lot ? { lot: ncr.lot } : {}) });
@@ -199,7 +209,7 @@ async function stillThere(orgId: string, ncr: Ncr): Promise<number | null> {
 async function reopenRefused(db: Db, orgId: string, userId: string | null, ncr: Ncr, why: string): Promise<void> {
   await platform().activity.transaction(orgId, db, async (t, log) => {
     const open = await (t as Db).updateTable("quality_ncrs")
-      .set({ status: "open", disposition: null, disposition_note: null, disposed_by: null, disposed_at: null, qty: ncr.covered_qty, covered_qty: null, updated_at: new Date() })
+      .set({ status: "open", disposition: null, disposition_note: null, disposed_by: null, disposed_at: null, job_id: null, job_no: null, qty: ncr.covered_qty, covered_qty: null, updated_at: new Date() })
       .where("id", "=", ncr.id).where("status", "=", "dispositioned").where("disposition_done", "=", false)
       .returning("id").executeTakeFirst();
     if (open && ncr.disposition === "rework") await (t as Db).updateTable("quality_holds").set({ acts: ALL_ACTS, updated_at: new Date() }).where("ncr_id", "=", ncr.id).where("status", "=", "held").execute();

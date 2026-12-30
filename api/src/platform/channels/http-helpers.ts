@@ -41,6 +41,7 @@ export interface PostOptions {
   /** When the receiver is a known webhook (Discord, Slack), the
    *  channel name is helpful in the log line. */
   channelName?: string;
+  onResponse?: (response: Response) => Promise<void>;
 }
 
 /** POST and discard the response body (we don't need it; we just
@@ -79,6 +80,7 @@ export async function postJson(opts: PostOptions): Promise<boolean> {
       );
       return false;
     }
+    if (opts.onResponse) await opts.onResponse(res);
     return true;
   } catch (err) {
     const e = err as Error;

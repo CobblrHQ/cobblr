@@ -1,0 +1,10 @@
+{
+  "lint": "lint:product-definition",
+  "run": "node scripts/lint-product-definition.ts",
+  "rows": ["new-app"],
+  "ms": 1000,
+  "recorded": "2026-12-25",
+  "source": "Initial estimate; execution deferred by lane instructions",
+  "readMB": 25,
+  "readTreeMB": 50
+}

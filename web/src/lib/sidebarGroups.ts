@@ -5,6 +5,7 @@
 // sidebar" apps through this, so the page and the nav read as one map
 // (#4046). Pure: the same inputs the sidebar draws from.
 import { groupNavRows } from "../components/nav-groups";
+import { productNavigation } from "./product";
 import { HEADING_PREFIX, NAVGROUP_PREFIX } from "../components/useNavModules";
 
 interface NavRow {
@@ -56,8 +57,8 @@ export function sidebarGroups(
   };
   const groups = groupNavRows(tops, doorNames, opts);
   if (groups.grouped) {
-    walk(groups.collections, "Collections");
-    walk(groups.tools, "Tools");
+    walk(groups.collections, productNavigation.groups.collections.label);
+    walk(groups.tools, productNavigation.groups.tools.label);
   } else {
     walk(tops, opts.flatLabel ?? FLAT_GROUP);
   }

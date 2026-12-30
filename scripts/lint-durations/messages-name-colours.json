@@ -1,0 +1,8 @@
+{
+  "lint": "lint:messages-name-colours",
+  "run": "node scripts/lint-messages-name-colours.ts",
+  "rows": ["activity-sentence"],
+  "ms": 1000,
+  "recorded": "2026-12-26",
+  "source": "Initial estimate; CI records the measured duration"
+}

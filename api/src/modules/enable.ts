@@ -13,6 +13,7 @@ import { healMissingDefaults } from "./heal-missing-defaults.js";
 import { resolve } from "node:path";
 import { readdirSync } from "node:fs";
 import { sql } from "kysely";
+import { homeProduct } from "@cobblr/platform-contract/home-product";
 import { meta, metaPool } from "../db/meta.js";
 import { runMigrations } from "../db/migrate.js";
 import { migrateConcurrently } from "./migrate-concurrently.js";
@@ -38,17 +39,7 @@ import { hideIntegrationNavForOrg } from "../platform/integration-nav.js";
  *  (disableable), so no module can silently make itself permanent.
  *  (Audit 2026-06-26 P1 #2 — manifest-contract.md says the flag should be
  *  informational unless curated.) */
-const FOUNDATIONAL_ALLOWLIST = new Set([
-  "core-files",
-  "core-notifications",
-  "core-activity-log",
-  "core-tags",
-  "core-queue",
-  "core-healthcheck",
-  "core-locations",
-  "core-placement",
-  "core-services",
-]);
+const FOUNDATIONAL_ALLOWLIST = new Set(homeProduct.modules.required);
 
 const warnedNonCuratedFoundational = new Set<string>();
 /** A module a workspace is born with, no decision asked: foundational or
@@ -56,12 +47,14 @@ const warnedNonCuratedFoundational = new Set<string>();
  *  claim when they make it). */
 export function isDefaultModule(entry: { manifest: { name: string; band: string; autoEnable?: boolean; retirement?: unknown } }): boolean {
   if (entry.manifest.retirement) return false;
-  return isFoundational(entry) || entry.manifest.autoEnable === true;
+  if (isFoundational(entry) || homeProduct.modules.initiallyOn.includes(entry.manifest.name)) return true;
+  // A module the product does not name (installed by whoever runs this server) decides for itself.
+  return !homeProduct.modules.optional.includes(entry.manifest.name) && entry.manifest.autoEnable === true;
 }
 
 function isFoundational(entry: { manifest: { name: string; band: string } }): boolean {
-  if (entry.manifest.band !== "foundational") return false;
   if (FOUNDATIONAL_ALLOWLIST.has(entry.manifest.name)) return true;
+  if (entry.manifest.band !== "foundational") return false;
   if (!warnedNonCuratedFoundational.has(entry.manifest.name)) {
     warnedNonCuratedFoundational.add(entry.manifest.name);
     console.warn(

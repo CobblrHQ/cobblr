@@ -10,6 +10,8 @@
 // The collections/tools split is the sidebar's (nav-groups.ts), past the same
 // threshold, so the two navs never disagree about where Labels lives.
 
+import { productNavigation } from "../lib/product";
+
 export interface PhoneMenuSection<T> {
   /** The header over the loose rows, or null when nothing above could claim them. */
   looseTitle: string | null;
@@ -20,6 +22,7 @@ export interface PhoneMenuSection<T> {
 export function phoneMenuSections<T extends { name: string }>(
   tops: readonly T[],
   o: { isBlock: (t: T) => boolean; isTool: (t: T) => boolean; grouped: boolean },
+  groups = productNavigation.groups,
 ): PhoneMenuSection<T>[] {
   const section = (list: readonly T[], title: string, always = false): PhoneMenuSection<T> => {
     const blocks = list.filter(o.isBlock);
@@ -27,8 +30,8 @@ export function phoneMenuSections<T extends { name: string }>(
     return { blocks, loose, looseTitle: loose.length && (always || blocks.length) ? title : null };
   };
   const sections = o.grouped
-    ? [section(tops.filter((t) => !o.isTool(t)), "Collections"), section(tops.filter(o.isTool), "Tools", true)]
-    : [section(tops, tops.every((t) => !o.isTool(t)) ? "Collections" : "Other")];
+    ? [section(tops.filter((t) => !o.isTool(t)), groups.collections.label), section(tops.filter(o.isTool), groups.tools.label, true)]
+    : [section(tops, tops.every((t) => !o.isTool(t)) ? groups.collections.label : "Other")];
   return sections.filter((s) => s.blocks.length + s.loose.length > 0);
 }
 

@@ -49,6 +49,7 @@ export function PlanSections({
   onRunAll,
   onUndo,
   onCancel,
+  pickOne = false,
   busy = false,
   runningKey,
   undoingKey,
@@ -66,6 +67,10 @@ export function PlanSections({
   onRunAll?: () => void;
   onUndo?: (key: string) => void;
   onCancel?: () => void;
+  /** The sections are different readings of one sentence: doing one answers
+   *  it, so the others lose their button until it is undone, and there is no
+   *  Do all. */
+  pickOne?: boolean;
   busy?: boolean;
   runningKey?: string | null;
   undoingKey?: string | null;
@@ -74,6 +79,7 @@ export function PlanSections({
   const text = tone === "green" ? "text-emerald-800 dark:text-emerald-300" : "text-content dark:text-mortar-200";
   const left = sectionsLeft(sections, runs);
   const anyRan = sections.some((s) => !!runs?.[s.key]);
+  const picked = pickOne && sections.some((s) => { const r = runs?.[s.key]; return !!r?.pending || (!!r?.ok && !r.undone); });
   return (
     <div className="mt-1 min-w-0 space-y-2">
       {sections.map((s) => {
@@ -120,7 +126,7 @@ export function PlanSections({
             )}
             {mode === "card" && (
               <div className="mt-1 flex items-center gap-2">
-                {!done && !run?.pending && onRun && (
+                {!done && !run?.pending && !picked && onRun && (
                   <button
                     type="button"
                     onClick={() => onRun(s.key)}
@@ -149,7 +155,7 @@ export function PlanSections({
           until something ran: after that the card is a record of what did. */}
       {mode === "card" && left.length > 0 && (
         <div className="mt-1.5 flex items-center gap-2">
-          {onRunAll && (
+          {onRunAll && !pickOne && (
             <button
               type="button"
               onClick={onRunAll}

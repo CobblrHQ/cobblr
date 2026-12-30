@@ -12,8 +12,9 @@ import { connectedServiceFetch } from "@cobblr/platform-contract/connected-servi
 // and every id is checked to be a plain Discord snowflake before it joins a path.
 
 // EGRESS-FILE: vendor-fixed - Discord's REST API, the address written in the code
+import { discordBotToken } from "@cobblr/platform-net/discord-messages";
+export { discordBotToken } from "@cobblr/platform-net/discord-messages";
 import { createHmac } from "node:crypto";
-import { readFileSync } from "node:fs";
 
 export const DISCORD_API = "https://discord.com/api/v10";
 
@@ -55,18 +56,6 @@ const SNOWFLAKE = /^\d{5,25}$/;
 function id(v: string): string {
   if (!SNOWFLAKE.test(v)) throw new Error("discord: not a Discord id");
   return v;
-}
-
-export function discordBotToken(): string {
-  const direct = process.env.COBBLR_DISCORD_BOT_TOKEN || "";
-  if (direct) return direct.trim();
-  const file = process.env.COBBLR_DISCORD_BOT_TOKEN_FILE || "";
-  if (!file) return "";
-  try {
-    return readFileSync(file, "utf8").trim();
-  } catch {
-    return "";
-  }
 }
 
 /** Whether this server can manage Discord channels at all: a bot token, and the

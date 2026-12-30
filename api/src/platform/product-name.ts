@@ -8,6 +8,14 @@
 // env.ts would make every one of their tests stand up the whole environment.
 // env.ts still declares COBBLR_PRODUCT_NAME, so the server's schema lists it.
 
+import { homeProduct } from "@cobblr/platform-contract/home-product";
+import { workspaceNameFor } from "@cobblr/platform-contract/product-choices";
+
 export function productName(): string {
-  return (process.env.COBBLR_PRODUCT_NAME || "").trim() || /* PRODUCT-NAME: The engine default when this server has no product name configured. */ "Cobblr";
+  return (process.env.COBBLR_PRODUCT_NAME || "").trim() || homeProduct.identity.name;
+}
+
+/** What a new account's workspace is called when nobody named it. */
+export function newWorkspaceName(person: string): string {
+  return workspaceNameFor(homeProduct.firstRun, person);
 }

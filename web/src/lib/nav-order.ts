@@ -11,6 +11,7 @@
 // on org_modules with a `position` column and a PATCH endpoint.
 
 import { compareNames } from "@cobblr/platform-contract/name-compare";
+import { productNavigation } from "./product";
 const KEY = (slug: string) => `cobblr:nav-order:${slug}`;
 
 export type NavSplitRow = { key: string; label: string; members: string[] };
@@ -104,12 +105,14 @@ export function applyNavOrder<T extends { name: string }>(items: T[], order: str
 // (e.g. dev/sample modules) without disabling the module. Per-device
 // like nav-order — a personal preference, not an org-wide edit. Layers
 // on top of the org-wide `entity_kind_overrides.hidden` an admin can set.
+// Until the first choice, the rows the product starts hidden.
 const HKEY = (slug: string) => `cobblr:nav-hidden:${slug}`;
 
 export function readNavHidden(slug: string): string[] {
   if (!slug) return [];
   try {
     const raw = localStorage.getItem(HKEY(slug));
+    if (raw == null) return [...productNavigation.hidden];
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed)
       ? parsed.filter((x): x is string => typeof x === "string")
@@ -237,19 +240,18 @@ export function writeNavPlacement(slug: string, name: string, group: NavPlacemen
 // window narrows; these are folded unconditionally.
 const OKEY = (slug: string) => `cobblr:nav-overflow:${slug}`;
 
-/** Folded into "more ▾" BY DEFAULT, until the user first customizes the set.
+/** Folded into "more ▾" BY DEFAULT (the product's `folded` list), until the
+ *  user first customizes the set.
  *  These are always-on companions that are rarely the destination — the bar
  *  (and the dashboard's Jump-to tiles) should lead with the workhorses:
  *  Inventory, Machines, Locations, the named instances. The user's first
  *  toggle REPLACES the default wholesale (toggleNavOverflow reads-then-writes
  *  the full list), so un-folding any of these sticks. */
-export const DEFAULT_NAV_OVERFLOW = ["lists", "projects", "purchases"];
-
 export function readNavOverflow(slug: string): string[] {
   if (!slug) return [];
   try {
     const raw = localStorage.getItem(OKEY(slug));
-    if (raw == null) return [...DEFAULT_NAV_OVERFLOW];
+    if (raw == null) return [...productNavigation.folded];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === "string") : [];
   } catch {

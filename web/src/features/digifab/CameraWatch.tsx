@@ -77,8 +77,8 @@ export function CameraWatchLine({ slug, connId, d }: { slug: string; connId: str
         {admin && cam.state !== "found" ? <button type="button" className="min-h-11 underline" disabled={again.isPending} onClick={() => again.mutate()}>Look again</button> : room("Look again")}
       </div>
       <div className={`${row}flex flex-wrap items-center gap-x-2`}>
-        <span className={watch.watching ? "text-emerald-600 dark:text-emerald-500" : undefined} title={watch.watching ? `Watched by ${watch.detector.label}` : watch.label}>
-          {watch.watching ? `Watching (${watch.detector.label})` : watch.label}
+        <span className={watch.seeing ? "text-emerald-600 dark:text-emerald-500" : undefined} title={watch.label}>
+          {watch.label}
         </span>
         {admin && cam.state !== "none" ? (
           <button type="button" className="min-h-11 underline" disabled={set.isPending} onClick={() => set.mutate(!watch.watching)}>

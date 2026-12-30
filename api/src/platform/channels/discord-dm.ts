@@ -23,7 +23,7 @@ import { meta } from "../../db/meta.js";
 import { sendDiscordDm, dmResultUnverifies } from "../discord-bot-trigger.js";
 import { canDeliverDiscordDm } from "../discord-connection.js";
 import { emailableUrl } from "../link-origin.js";
-import { componentsForRows, dmPushLine } from "./discord-card.js";
+import { cardAccent, componentsForRows, dmPushLine } from "./discord-card.js";
 import type { Channel, ChannelEvent } from "./types.js";
 
 export const discordDmChannel: Channel = {
@@ -101,12 +101,13 @@ export function discordDmPayload(
           ...(event.card.body ? { description: escapeDiscord(event.card.body).slice(0, 4000) } : {}),
           ...(event.card.context ? { footer: { text: event.card.context.slice(0, 2000) } } : {}),
           ...(link ? { url: link } : {}),
-          color: 0xc98a3f,
+          color: cardAccent(event.card),
         },
       ]
     : undefined;
 
   return {
+    notification_id: event.notificationId,
     text,
     // The push line: the notification's own sentence, which a card otherwise
     // leaves out of the message entirely.

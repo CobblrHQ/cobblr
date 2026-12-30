@@ -1,3 +1,4 @@
+import { nameColour } from "@cobblr/platform-contract/colour";
 // Loaded filament: the spools on this printer, one per slot. Contributed by
 // digifab onto a machine's page through the panel seam.
 //
@@ -199,6 +200,7 @@ export function LoadedSpoolsPanel({ ctx }: { ctx: EntityDetailPanelCtx }) {
                   ) : (
                     <span className="flex-1 min-w-0 basis-40 truncate">{t.title}</span>
                   )}
+                  <span className="inline-flex items-center gap-1.5"><Swatch color={typeof t.fields?.color === "string" ? t.fields.color : null} size={14} /><span>{nameColour(t.fields?.color)}</span></span>
                   {amount(t) && <span className="font-mono text-xs text-muted dark:text-slate-400">{amount(t)}</span>}
                   <button type="button" className="min-h-11 text-sm text-accent px-2" onClick={() => runAction({ actionId: "labels:print", entityKind: t.kind, entityId: t.id })}>Queue QR label</button>
                   <button type="button" className="min-h-11 text-sm text-accent px-2" onClick={() => setPicking(slot)}>

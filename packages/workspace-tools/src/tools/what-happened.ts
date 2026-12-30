@@ -30,6 +30,8 @@ const tool: WorkspaceTool = {
       const hits = ((found.body as { items?: Hit[] }).items ?? []).filter((h) => h.kind && h.id);
       const exact = hits.filter((h) => (h.title ?? h.name ?? "").toLowerCase() === name.toLowerCase());
       const pick = exact.length === 1 ? exact[0]! : hits.length === 1 ? hits[0]! : null;
+      const missed = (found.body as { kinds_failed?: string[] }).kinds_failed ?? [];
+      if (!hits.length && missed.length) return toolFail(`"${name}" was not found, but ${missed.length} kind${missed.length === 1 ? "" : "s"} of record could not be searched just now. Try again in a moment.`);
       if (!pick) return hits.length ? toolOk({ ask: "Which one is meant?", candidates: hits.slice(0, 8) }) : toolFail(`Nothing here is called "${name}".`);
       [kind, id, record] = [pick.kind!, pick.id!, pick.title ?? pick.name];
     }

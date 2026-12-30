@@ -52,6 +52,7 @@ export function bedTestDb(seed: Record<string, Row[]> = {}): BedTestDb {
       if (o === "is") return v === null ? x == null : x === v;
       if (o === "is not") return v === null ? x != null : x !== v;
       if (o === ">") return (x as Date) > (v as Date);
+      if (o === "<") return (x as Date) < (v as Date);
       throw new Error(`bed-test-db: operator ${o}`);
     });
     const q: Record<string, unknown> = {};

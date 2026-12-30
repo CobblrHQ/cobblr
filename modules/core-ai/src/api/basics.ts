@@ -21,10 +21,12 @@ import { tenantDb, tenantContext, sessionUserId } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 import { matchBasics, normalize } from "../basics-match.js";
 import { CONTROL_KEYS, actReply, resolveControlAct } from "../control-context.js";
-import { COMPUTED_COMMANDS, computedCommandFor } from "../computed-commands.js";
+import { COMPUTED_COMMANDS, commandsFor, fromModule, insteadSaid } from "../computed-commands.js";
+import { CHOICE, commandIdOf, offerOf } from "../command-offer.js";
+import type { CodePlan } from "./plan-card.js";
+import type { ModuleComputedCommand } from "@cobblr/platform-contract/module-commands";
 import { getTool, KINDS_AS_THEIR_READER, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { bindCommand, deriveCommand, oneAtATimeReply, splitInstructions, type LearnedCommand, type Operation, writeOf, sayCommand, offerReply } from "../learned-commands.js";
-import { findStockTarget, stockAskSaid } from "../stock-change.js";
 import { readQuestionOf, dueSaid, MIN_PEEK_LENGTH, type DueEvent, type KindWords } from "../live-answers.js";
 import { addDays, dayHere } from "@cobblr/platform-contract/day";
 import { countQuestionOf, phraseCountText, phraseMostOf, type KindFields, type CountResult } from "../count-answers.js";
@@ -165,12 +167,15 @@ basicsRouter.post(
         // Said in the person's words ("Add Aran to the yarn weight choices");
         // a command that cannot say it that way is described by what it does,
         // never by a template with its blanks still in it (#7837).
-        reply: offerReply(command.summary ?? describeOps(command.operations)),
+        // A choice is a question, not a thing it can do yet.
+        reply: command.pick_one ? `${command.summary}.` : offerReply(command.summary ?? describeOps(command.operations)),
         command: {
           id: command.id,
           template: command.template,
           operations: command.operations.length,
           summary: command.summary ?? describeOps(command.operations),
+          // A choice is its options: without them there is nothing to choose.
+          ...(command.pick_one ? { pick_one: true, sections: command.sections } : {}),
         },
       });
       return;
@@ -625,6 +630,15 @@ async function loadShippedCommands(orgId: string): Promise<ShippedCommandRow[]> 
   }
 }
 
+/** The computed commands the modules this workspace has turned on bring. A
+ *  read that failed brings none, and says so: the person still gets the rest. */
+async function moduleCommandsHere(orgId: string): Promise<ModuleComputedCommand[]> {
+  return platform().actions.commandsHere(orgId).catch((err: unknown) => {
+    console.warn(`[core-ai] the modules' commands could not be read: ${(err as Error).message}`);
+    return [];
+  });
+}
+
 /** Does any adopted command claim this message? First match wins, newest
  *  first, which is the same "most recently taught wins" a person expects. */
 export async function matchCommand(
@@ -633,53 +647,14 @@ export async function matchCommand(
   orgId?: string,
   /** Where to look, when the user pointed at something. */
   ctx?: { wsApi: WorkspaceApi; selectionIds?: string[]; pageKind?: string },
-): Promise<{
-  id: string;
-  template: string;
-  operations: Operation[];
-  summary?: string;
-  lines?: string[];
-  note?: string;
-  hint?: string;
-  leftHeading?: string;
-  also?: Array<{ id: string; title: string; kind?: string; why?: string }>;
-  to?: { name: string; label: string };
-  sections?: Array<{ key: string; heading: string; lines: Array<{ id: string; title: string; kind?: string; why?: string }>; operations: number; note?: string }>;
-} | null> {
+): Promise<CodePlan | null> {
   // A COMPUTED command is checked first: it is the most specific thing that
   // can match, and unlike the others it has to go and look at the workspace
   // before it can say what it would do.
   if (ctx?.wsApi) {
-    const computed = computedCommandFor(message);
-    if (computed) {
-      const plan = await computed
-        .plan({
-          wsApi: ctx.wsApi,
-          message,
-          ...(ctx.selectionIds?.length ? { selectionIds: ctx.selectionIds } : {}),
-          ...(ctx.pageKind ? { pageKind: ctx.pageKind } : {}),
-        })
-        .catch(() => null);
-      // No plan means nothing to do — "delete duplicates" in a workspace with
-      // none is not an offer, it is an answer, and the rules below give it.
-      if (plan?.operations.length) {
-        return {
-          id: `computed:${computed.id}`,
-          template: computed.template,
-          operations: plan.operations,
-          summary: plan.summary,
-          ...(plan.lines?.length ? { lines: plan.lines } : {}),
-          ...(plan.note ? { note: plan.note } : {}),
-          ...(plan.hint ? { hint: plan.hint } : {}),
-          ...(plan.leftHeading ? { leftHeading: plan.leftHeading } : {}),
-          ...(plan.also?.length ? { also: plan.also } : {}),
-          ...(plan.to ? { to: plan.to } : {}),
-          // One per destination, with a count of its operations rather than
-          // the operations themselves: the run re-computes and names one by key.
-          ...(plan.sections?.length ? { sections: plan.sections.map((s) => ({ key: s.key, heading: s.heading, lines: s.lines, operations: s.operations.length, ...(s.note ? { note: s.note } : {}) })) } : {}),
-        };
-      }
-    }
+    const claims = commandsFor(message, orgId ? await moduleCommandsHere(orgId) : []);
+    const offer = claims.length ? await offerOf(claims, { ...ctx, message }) : null;
+    if (offer) return offer;
   }
   // The workspace's OWN commands first: something it taught itself beats
   // something we guessed everyone would want, and it is the more specific of
@@ -759,6 +734,7 @@ basicsRouter.post(
             ...(hit.also?.length ? { also: hit.also } : {}),
             ...(hit.hint ? { hint: hit.hint } : {}),
             ...(hit.sections?.length ? { sections: hit.sections } : {}),
+            ...(hit.pick_one ? { pick_one: true } : {}),
           }
         : null,
     });
@@ -1026,7 +1002,17 @@ async function executeCommand(req: Request, body: { message: string; selection_i
     // have deleted one of these themselves, and running a stale list would
     // delete whatever now sits at those ids.
     if (wanted.startsWith("computed:")) {
-      const computed = COMPUTED_COMMANDS.find((c) => c.id === wanted.slice("computed:".length));
+      const id = commandIdOf(wanted.slice("computed:".length));
+      const brought = await moduleCommandsHere(tenantContext(req).org.id);
+      const choosing = id === CHOICE;
+      if (choosing && !body.section) {
+        return { status: 409, body: { error: { code: "choose_one", message: saidWithChanges("That could mean more than one thing. Choose one on the card.", 0, { failed: true }) } } };
+      }
+      // A choice runs the command that was picked, if the sentence still asks
+      // for it: its module may have been turned off since.
+      const computed = choosing
+        ? commandsFor(body.message, brought).find((c) => c.id === body.section)
+        : [...COMPUTED_COMMANDS, ...brought.map(fromModule)].find((c) => c.id === id);
       if (!computed) {
         return { status: 404, body: { error: { code: "unknown_command", message: "No such command." } } };
       }
@@ -1039,13 +1025,13 @@ async function executeCommand(req: Request, body: { message: string; selection_i
         ...(body.selection_ids?.length ? { selectionIds: body.selection_ids } : {}),
       });
       if (!plan?.operations.length) {
-        return { status: 200, body: { ok: true, done: 0, failed: 0, message: "Nothing to do: there are no duplicates now." } };
+        return { status: 200, body: { ok: true, done: 0, failed: 0, message: computed.id === "duplicates" ? "Nothing to do: there are no duplicates now." : "Nothing to do: what this would change is not there now." } };
       }
       // One destination of several: only its operations, re-computed like the
       // rest, so a section that is no longer there (the page changed, or it
       // already ran) is refused by name rather than run as something else.
       let operations = plan.operations;
-      if (body.section) {
+      if (body.section && !choosing) {
         const section = plan.sections?.find((s) => s.key === body.section);
         if (!section) {
           return { status: 409, body: {
@@ -1242,12 +1228,12 @@ export interface WorkspaceAnswer {
 async function workspaceAnswer(req: Request, message: string, opts: { aiOn: boolean; guide: boolean; sent?: boolean }): Promise<WorkspaceAnswer | null> {
   const db = tenantDb(req);
   const wsApi = chatWorkspaceApi(ctxOf(req));
-  // A stock change that found no single part: the command offered nothing,
-  // so say which ones fit, or that none does, rather than "use + New" (#8868).
+  // A sentence whose command could offer nothing ("add 10 zip ties", and two
+  // parts fit): what the module says instead, rather than "use + New" (#8868).
   // Only once sent: while it is typed, "add 10 zi" names no part yet.
   if (opts.sent) {
-    const stock = await findStockTarget(wsApi, message).catch(() => null);
-    if (stock && stock.kind !== "one") return { ...stockAskSaid(stock), from: "workspace" };
+    const said = await insteadSaid({ wsApi, message }, await moduleCommandsHere(tenantContext(req).org.id));
+    if (said) return { ...said, from: "workspace" };
   }
   const kindsRes = await wsApi.request("GET", KINDS_AS_THEIR_READER);
   const kindRows =

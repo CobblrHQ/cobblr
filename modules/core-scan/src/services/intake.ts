@@ -178,7 +178,7 @@ export type { IntakeDoor };
  *  import cycle. Loud when a pass runs before that. */
 export interface MatchRunners {
   /** Match now (a fresh row: force). */
-  match: (o: { orgId: string; orgSlug: string; token: string; baseUrl: string; itemId: string; userId: string | null; settle?: boolean }) => Promise<unknown>;
+  match: (o: { orgId: string; orgSlug: string; token: string; baseUrl: string; itemId: string; userId: string | null; settle?: boolean; askedAt?: number }) => Promise<unknown>;
   /** Match once the identify has landed (the barcode race, the photo wire). */
   matchWhenEnriched: (o: { orgId: string; orgSlug: string; token: string; baseUrl: string; itemId: string; userId: string | null }) => void;
 }
@@ -220,6 +220,9 @@ export interface IntakeOpts {
    *  rides the scan.received wire and is still detached: `inline` says
    *  "timeout" for it, and the row fills in afterwards. */
   settle?: boolean;
+  /** When the request arrived (sharedReadClock): a match that runs at once may
+   *  share a menu read started since then with the request's own answer. */
+  askedAt?: number;
 }
 
 export interface IntakeResult {
@@ -297,9 +300,12 @@ export async function intakeRow(opts: IntakeOpts): Promise<IntakeResult> {
   // photo already is (its stored file says "scanned"): a day of barcode
   // scans left Recent activity empty (#6564). Named when shown, by the row's
   // name then.
+  // Written while the passes below start: the match does not read it, and
+  // the answer waits for it.
   const activity = platform().activity;
+  let logged: Promise<void> = Promise.resolve();
   if (activity && opts.door === "scan" && !row.image_file_id) {
-    await activity
+    logged = activity
       .log({
         orgId: opts.orgId,
         userId: opts.userId ?? null,
@@ -313,7 +319,7 @@ export async function intakeRow(opts: IntakeOpts): Promise<IntakeResult> {
   const ctx: PassContext = { ...opts, row, shape, held: !!held };
   let inline: IntakeResult["inline"] = "none";
   if (opts.settle) {
-    await runPasses(ctx, plan);
+    await Promise.all([runPasses(ctx, plan), logged]);
     return { row, shape, plan, inline: shape === "photo" ? "timeout" : "done" };
   }
   if (plan[0] === "identify-code" && shape === "barcode" && opts.inlineBudgetMs) {
@@ -322,6 +328,7 @@ export async function intakeRow(opts: IntakeOpts): Promise<IntakeResult> {
   } else {
     void runPasses(ctx, plan);
   }
+  await logged;
   return { row, shape, plan, inline };
 }
 
@@ -477,7 +484,7 @@ async function runPass(ctx: PassContext, pass: IntakePass): Promise<void> {
       // shape whose name is on the row already is matched now.
       // A settled plan has already awaited its identify, so a barcode or a
       // url is matched now; only a photo's identify is still out on the wire.
-      if (ctx.held) await r.match({ ...common, token: ctx.token, ...(ctx.settle ? { settle: true } : {}) });
+      if (ctx.held) await r.match({ ...common, token: ctx.token, askedAt: ctx.askedAt, ...(ctx.settle ? { settle: true } : {}) });
       else if (ctx.settle && ctx.shape !== "photo") await r.match({ ...common, token: ctx.token, settle: true });
       else if (ctx.shape === "barcode" || ctx.shape === "url" || ctx.shape === "photo") r.matchWhenEnriched({ ...common, token: ctx.token });
       else await r.match({ ...common, token: ctx.token });

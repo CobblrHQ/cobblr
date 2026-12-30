@@ -1,3 +1,5 @@
+import { fixedRows } from "@cobblr/platform-contract/product-choices";
+import { productNavigation, productWords } from "../lib/product";
 // The Vivaldi-style LEFT SIDEBAR rendering of the module nav — the same
 // hierarchy useNavModules feeds the top navbar, but expanded in place:
 // every child that lives in a hover popover up top is simply indented
@@ -88,7 +90,7 @@ export function SidebarNav({
           to="/"
           className="shrink-0 flex items-center gap-2 px-3 py-2 border-b border-line dark:border-slate-800 text-[13px] text-muted dark:text-slate-400 hover:text-accent transition"
         >
-          <ArrowLeft size={13} /> workspace
+          <ArrowLeft size={13} /> {productWords.workspace}
         </NavLink>
         <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2">
           <ConfigSidebarBody />
@@ -182,11 +184,11 @@ export function SidebarNav({
       <MoreAppsDoor />
     </div>
   );
-  const homeRow = !appMode && (
-    <NavLink to="/" end className={linkCls}>
-      <span className="truncate">Home</span>
+  const fixed = !appMode && fixedRows(productNavigation, "desk").map((r) => (
+    <NavLink key={r.id} to={r.path} end className={linkCls}>
+      <span className="truncate">{r.label}</span>
     </NavLink>
-  );
+  ));
   const sortable = (list: typeof tops) => (
     <K.Group ids={list.map((t) => t.name)}>
       {list.map((m) => (
@@ -209,19 +211,19 @@ export function SidebarNav({
           {groups.grouped ? (
             <>
               <div data-nav-group="collections" className={stemCls}>
-                Collections
+                {productNavigation.groups.collections.label}
               </div>
-              {homeRow}
+              {fixed}
               {sortable(groups.collections)}
               {allAppsRow}
               <div data-nav-group="tools" className={stemCls + " pt-3"}>
-                Tools
+                {productNavigation.groups.tools.label}
               </div>
               {sortable(groups.tools)}
             </>
           ) : (
             <>
-              {homeRow}
+              {fixed}
               {sortable(tops)}
               {allAppsRow}
             </>

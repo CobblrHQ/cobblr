@@ -26,9 +26,8 @@ export function keepWords(s: string): string {
     .trim();
 }
 
-/** The words of a value, in any script: what a lookup compares. */
-export function wordsOf(s: string): string[] {
-  return s.toLowerCase().split(/(?:[^\p{L}\p{M}\p{N}'.,]|(?<!\p{N})[.,]|[.,](?!\p{N}))+/u).filter(Boolean);
-}
+/** The words of a value, in the contract because a module's own commands
+ *  compare names the same way. */
+export { wordsOf } from "@cobblr/platform-contract/said-words";
 
 const NOT_A_DECIMAL_POINT = /(?<!\p{N})[.,]|[.,](?!\p{N})/gu;

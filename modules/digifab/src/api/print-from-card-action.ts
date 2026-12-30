@@ -69,7 +69,7 @@ export function registerPrintFromCardAction(): void {
     const forTheBed = (error: string) => ({
       ok: false as const,
       error,
-      ...(ctx.byAssistant ? { data: { held_for_bed: true, connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file } } : {}),
+      ...(ctx.byAssistant ? { data: { held_for_bed: true, connection: connection.id, device: picked.device.id, printer: picked.device.name, file } } : {}),
     });
     if (ctx.args?.bed_clear === true) {
       const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant, fresh: freshReadingOf(db, ctx.orgId, key) });
@@ -86,6 +86,6 @@ export function registerPrintFromCardAction(): void {
     if (!sent.ok) return { ok: false, error: sent.result.detail ?? "The start was not sent." };
     // A print nobody watches says so, in the answer and in the notice that follows it (#10032).
     const unwatched = await unwatchedOnStart(db, ctx.orgId, connection.id, picked.device.id);
-    return { ok: true, summary: `${sent.result.detail} (${picked.device.name} on ${connection.label})${unwatched ? ` ${unwatched}` : ""}`, data: { connection: connection.id, connection_label: connection.label, device: picked.device.id, printer: picked.device.name, file, ...(unwatched ? { unwatched } : {}) } };
+    return { ok: true, summary: `${sent.result.detail} (${picked.device.name})${unwatched ? ` ${unwatched}` : ""}`, data: { connection: connection.id, device: picked.device.id, printer: picked.device.name, file, ...(unwatched ? { unwatched } : {}) } };
   });
 }

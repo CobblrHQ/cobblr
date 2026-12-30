@@ -1616,6 +1616,7 @@ export function DeviceCard({ d, connId, slug, title, subtitle, dense, cams, sele
       )}
       {/* An external detector (e.g. PrintGuard) owns this printer's detection + camera. */}
       {!laser && <div className={lost ? "opacity-60" : undefined}><ToolTemperatures tools={d.temps?.tools} /></div>}
+      {d.state_why && <p className="text-xs text-muted dark:text-slate-400 break-words" data-testid="device-state-why">{d.state_why}</p>}
       {d.state === "unpaired" && d.station_kind === "print" && <SnapmakerPairing slug={slug} connectionId={connId} onPaired={invalidateFleet} />}
       {d.managed_by_detector && (
         <div className="mt-1 inline-flex items-center gap-1 text-[10px] text-faint" title={`An external detector owns this printer's detection and camera - ${productName()} isn't watching it or pulling its camera`}>
@@ -2667,6 +2668,7 @@ export function PrinterDetailModal({ slug, connId, device, onClose }: { slug: st
           {/* Header strip — status pills + machine link + LAN, all on one wrapping row. */}
           <div className="flex flex-wrap items-center gap-2 text-xs pb-2 border-b border-line dark:border-slate-800">
             <span className="px-1.5 py-0.5 rounded bg-subtle dark:bg-slate-800 text-content dark:text-mortar-100">{laser ? laserState(device.state) : device.state}</span>
+            {device.state_why && <span className="basis-full text-muted dark:text-slate-400">{device.state_why}</span>}
             {device.pool_name && <span className="px-1.5 py-0.5 rounded bg-accent/10 text-accent">{device.pool_name}</span>}
             {!device.enabled && <span className="px-1.5 py-0.5 rounded bg-ember-500/10 text-ember-600 dark:text-ember-400">disabled</span>}
             {t?.firmware_update && <span className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-600">firmware update</span>}

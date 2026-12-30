@@ -374,7 +374,7 @@ export function CommandPalette() {
               </Fragment>
             );
           })}
-          {total === 0 && <li role="presentation" className="px-3 py-4 text-sm text-faint dark:text-slate-500">Nothing matches.</li>}
+          {total === 0 && <li role="presentation" className="px-3 py-4 text-sm text-faint dark:text-slate-500">{debounced.length >= 2 && (hits.data?.kinds_failed?.length ?? 0) > 0 ? "Nothing matches in what could be searched." : "Nothing matches."}</li>}
         </ul>
         {/* The keys that work here, and the door to the rest (#4227). */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line dark:border-slate-700 px-3 py-1.5 text-[11px] text-faint dark:text-slate-500" data-testid="palette-keys">

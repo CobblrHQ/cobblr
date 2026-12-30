@@ -87,6 +87,7 @@ export interface NcrRow {
   disposition: Disposition | null;
   disposition_words: string | null;
   disposition_note: string | null;
+  job_no?: string | null;
   cause: string | null;
   corrective_action: string | null;
   opened_by_name: string | null;

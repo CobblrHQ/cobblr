@@ -10,7 +10,7 @@ export type StockRole = (typeof STOCK_ROLES)[number];
 /** `all`, `stock:<role>` or `role:<custom role id>`. */
 export type RoleKey = string;
 
-export const ROLE_KEY_PATTERN = /^(all|stock:(owner|admin|editor|member|guest)|role:[0-9a-f-]{36})$/;
+export const ROLE_KEY_PATTERN = new RegExp(`^(all|stock:(${STOCK_ROLES.join("|")})|role:[0-9a-f-]{36})$`);
 
 /** The name under which a whole screen (not a field on it) is renamed or hidden. */
 export const SCREEN_NAME = "@screen";

@@ -68,6 +68,9 @@ export interface BasicCommandOffer {
    *  runnable on its own by key (`runCommand(..., section)`). Absent for one
    *  destination, which is one card. */
   sections?: PlanSectionOffer[];
+  /** The sections are different things the sentence could mean, not parts of
+   *  one: the person does one of them, and there is no doing all. */
+  pick_one?: true;
 }
 
 /** One destination of a plan with several. */
@@ -451,6 +454,7 @@ export interface AiChatResponse {
     leftHeading?: string;
     also?: BasicCommandOffer["also"];
     sections?: PlanSectionOffer[];
+    pick_one?: true;
   };
   /** The model could not be asked (refused, rate-limited, out of quota, not
    *  entitled, or it errored) and `text` is that sentence; the plan the

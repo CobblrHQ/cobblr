@@ -86,6 +86,7 @@ import { ShortcutsSheet } from "./ShortcutsSheet";
 import { AiNoticeGiven, useAiStatus } from "./AiStatusNotice";
 import { readOpenOn, readOpenTab, restoresOn, writeOpenOn, writeOpenTab } from "../lib/panel-memory";
 import { useRoleAtLeast } from "../lib/can";
+import { productFirstRun } from "../lib/product";
 import { MANAGED_APP_REFRESHERS } from "@cobblr/platform-contract/org-roles";
 
 /** Below `sm` the side rail is the full width of the screen (SideRail's
@@ -303,7 +304,7 @@ function EditableAppLayout({ activeSlug }: { activeSlug: string }) {
     onSuccess: () => void qc.invalidateQueries({ queryKey: ["me"] }),
   });
   const tour = useTour(
-    onDashboard && contentProbe.ready && !contentProbe.hasContent,
+    productFirstRun.tour && onDashboard && contentProbe.ready && !contentProbe.hasContent,
     user?.id ?? null,
     {
       seenAt: user ? (user.tour_seen_at ?? null) : undefined,

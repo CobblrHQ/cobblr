@@ -8,6 +8,7 @@
 import { mapLimit } from "@cobblr/platform-contract/map-limit";
 import { setPlatform } from "@cobblr/platform-contract/platform-runtime";
 import type { Platform } from "./platform.js";
+import { assertSweepIsNarrow, type TenantSweepPass } from "@cobblr/platform-contract/sweeps";
 
 /** As many branches as a server's pool of five leaves a fan-out. */
 const FAN_OUT_SHARE = 3;
@@ -128,6 +129,7 @@ function withRegistrars(own: Record<string, unknown>): Record<string, unknown> {
   });
 }
 
+const checkedSweeps = new WeakSet<object>();
 const kept: Array<{ record: string; name: string; payload: Record<string, unknown>; delivery?: import("./activity-and-events.js").EventDelivery }> = [];
 
 /** A platform() for a test: its own parts, over the stand-ins every test gets.
@@ -141,6 +143,13 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
     const own = out[name] as Record<string, unknown> | undefined;
     if (!own) out[name] = { ...members };
     else for (const [key, value] of Object.entries(members)) if (!(key in own)) own[key] = value;
+  }
+  // The real scheduler refuses a frequent pass that opens every workspace, so a test's own register does too.
+  const sweeps = out.sweeps as Record<string, unknown> | undefined;
+  if (sweeps && Object.hasOwn(sweeps, "register") && !checkedSweeps.has(sweeps)) {
+    checkedSweeps.add(sweeps);
+    const own = sweeps.register as (pass: TenantSweepPass) => unknown;
+    sweeps.register = (pass: TenantSweepPass) => { assertSweepIsNarrow(pass); return own(pass); };
   }
   // Older writer tests stand in a database's business tables. Save their
   // events in this double until the postcommit flush, rather than asking that
@@ -183,6 +192,9 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
       return row ? { id: row.id ?? id, ...(row.fields ?? {}) } : null;
     };
   }
+  // No module brings a command (registerCommand itself is a no-op, below).
+  const actions = out.actions as Record<string, unknown> | undefined;
+  if (actions && !Object.isFrozen(actions) && !("commandsHere" in actions)) actions.commandsHere = async () => [];
   const placement = out.placement as Record<string, unknown> | undefined;
   if (placement && typeof placement.containerOf === "function" && typeof placement.contents === "function" && !("snapshot" in placement)) {
     placement.snapshot = async ({ orgId, refs }: { orgId: string; refs: Array<{ kind: string; id: string }> }) => {

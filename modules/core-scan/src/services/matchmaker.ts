@@ -413,8 +413,11 @@ export function assembleScanMenu(
    *  slug like the HTTP reads around it. Required, because a menu built
    *  without it would silently offer no category anywhere. */
   orgId: string,
+  /** When the request this is for arrived (sharedReadClock): a read started
+   *  since then may answer it. */
+  since?: number,
 ): Promise<ScanMenuEntry[]> {
-  return sharedScanMenu({ baseUrl, slug, token, orgId });
+  return sharedScanMenu({ baseUrl, slug, token, orgId }, since);
 }
 
 async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<ScanMenuEntry[]> {
@@ -426,6 +429,9 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
   for (const s of scanTargetsRegistered()) {
     scanByModule.set(s.kind.split(":")[0]!, { kind: s.kind, noun: s.noun });
   }
+
+  // Asked for beside the tables: neither needs the other's answer.
+  const overridesRead = apiFetch(`${baseUrl}/api/v1/orgs/${slug}/entity-kind-overrides`, { headers: auth }).catch(() => null);
 
   let instances: Array<{ module_name: string; instance_name: string; display_name: string; is_default: boolean; is_scan_fallback?: boolean; item_count?: number | null; held_count?: number | null; config?: Record<string, unknown>; from_bundles?: string[] }> = [];
   try {
@@ -477,8 +483,8 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
 
   const overridesByTarget = new Map<string, { item_noun?: string; scan_keywords?: string[] }>();
   try {
-    const res = await apiFetch(`${baseUrl}/api/v1/orgs/${slug}/entity-kind-overrides`, { headers: auth });
-    if (res.ok) {
+    const res = await overridesRead;
+    if (res?.ok) {
       const items = ((await res.json()) as { items?: Array<{ target_kind: string; target_id: string; config?: { item_noun?: string; scan_keywords?: string[] } }> }).items ?? [];
       for (const o of items) {
         if (o.target_kind === "instance" && o.config) overridesByTarget.set(o.target_id, o.config);
@@ -498,11 +504,13 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
     }
   }
 
-  const entries: ScanMenuEntry[] = [];
-  for (const inst of instances) {
+  // One table's entry waits for its own fields only, a few at a time and in the
+  // tables' own order. Asked one after another, a scan's table arrived later
+  // with every list the workspace had (#10263).
+  const entryFor = async (inst: (typeof instances)[number]): Promise<ScanMenuEntry | null> => {
     const scanInfo = scanByModule.get(inst.module_name);
-    if (!scanInfo) continue;
-    if (typeTables.has(`${inst.module_name}::${inst.instance_name}`)) continue;
+    if (!scanInfo) return null;
+    if (typeTables.has(`${inst.module_name}::${inst.instance_name}`)) return null;
     const parentName = parentInstanceOf({ instance: inst.instance_name, parent: inst.config?.parent as ParentedTable["parent"] });
     // Hide an empty auto-default that named instances have superseded — UNLESS it's
     // this module's scan catch-all. The fallback MUST be in the menu, or the model
@@ -512,7 +520,7 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
       hideDefaults.has(inst.module_name) &&
       !fallbackInstance.has(`${inst.module_name}::${inst.instance_name}`)
     )
-      continue;
+      return null;
     const kind = inst.is_default ? scanInfo.kind : `${inst.instance_name}:item`;
     const override = overridesByTarget.get(`${inst.module_name}:${inst.instance_name}`);
     const noun = override?.item_noun || scanInfo.noun;
@@ -598,7 +606,7 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
       }
     }
 
-    entries.push({
+    return {
       module: inst.module_name,
       instance: inst.is_default ? null : inst.instance_name,
       kind,
@@ -612,9 +620,9 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
       ...(yearField ? { year_field: yearField } : {}),
       ...(fallbackByModule.get(inst.module_name) === inst.instance_name ? { is_fallback: true } : {}),
       ...(inst.from_bundles?.length ? { from_bundles: inst.from_bundles } : {}),
-    });
-  }
-  return entries;
+    };
+  };
+  return (await platform().db.fanOut(orgId, instances, entryFor)).filter((e): e is ScanMenuEntry => e !== null);
 }
 
 const sharedBundleMenu = sharedRead(menuReadKey, async ({ baseUrl, slug, token }: MenuRead): Promise<ScanMenuEntry[] | null> => {
@@ -649,8 +657,11 @@ export async function assembleMergedMenu(
   slug: string,
   token: string,
   orgId: string,
+  since?: number,
 ): Promise<ScanMenuEntry[]> {
-  const live = await assembleScanMenu(baseUrl, slug, token, orgId);
+  // Both menus at once: which offers duplicate a live table is decided below.
+  const bundleRead = sharedBundleMenu({ baseUrl, slug, token, orgId }, since).catch(() => null);
+  const live = await assembleScanMenu(baseUrl, slug, token, orgId, since);
   // MERGE live tables with the not-yet-installed bundle menu — never shadow.
   // The old `if (live.length) return live` meant ONE item filed into generic
   // Inventory collapsed the whole suggestion engine: every later capture could
@@ -658,24 +669,20 @@ export async function assembleMergedMenu(
   // suggested again. Live tables come first (the model + heuristic both bias
   // toward earlier entries); bundle entries whose instance already exists live
   // are dropped as duplicates.
-  try {
-    const bundle = await sharedBundleMenu({ baseUrl, slug, token, orgId });
-    if (!bundle) return live;
-    // Drop a bundle entry that duplicates a live table by KEY *or* by display
-    // LABEL. If the workspace already has a "Bookshelf" (say `assets::bookshelf`),
-    // don't ALSO offer to install a community "Bookshelf" bundle
-    // (`inventory::cobblr-community-bookshelf`) — that surfaced as two chips the
-    // user can't tell apart, and confirming the phantom would spin up a duplicate
-    // same-named table. You already have one by that name; file into it.
-    //
-    // The same test decides, at read time, whether an offer a row was matched
-    // to earlier still stands (services/resolve-offers.ts): one rule, so the
-    // router and the reader cannot disagree about what the workspace has.
-    const liveTables = live.map((e) => ({ module: e.module, instance: e.instance, label: e.label }));
-    return [...live, ...bundle.filter((e) => liveTableForOffer(e, liveTables) === null)];
-  } catch {
-    return live;
-  }
+  const bundle = await bundleRead;
+  if (!bundle) return live;
+  // Drop a bundle entry that duplicates a live table by KEY *or* by display
+  // LABEL. If the workspace already has a "Bookshelf" (say `assets::bookshelf`),
+  // don't ALSO offer to install a community "Bookshelf" bundle
+  // (`inventory::cobblr-community-bookshelf`) — that surfaced as two chips the
+  // user can't tell apart, and confirming the phantom would spin up a duplicate
+  // same-named table. You already have one by that name; file into it.
+  //
+  // The same test decides, at read time, whether an offer a row was matched
+  // to earlier still stands (services/resolve-offers.ts): one rule, so the
+  // router and the reader cannot disagree about what the workspace has.
+  const liveTables = live.map((e) => ({ module: e.module, instance: e.instance, label: e.label }));
+  return [...live, ...bundle.filter((e) => liveTableForOffer(e, liveTables) === null)];
 }
 
 // ── robust JSON parsing of the model reply ───────────────────────────────────
@@ -1081,6 +1088,19 @@ export function heldCandidate(item: PerceivedItem, menu: ScanMenuEntry[]): Match
     ...(cat ? { category: cat.value, ...(cat.isNew ? { category_is_new: true } : {}) } : {}),
     notes: `Already in your ${entry.label}: filed where you keep it.`,
   };
+}
+
+/** The table a first match writes at once, before any model or record is asked:
+ *  the keyword router's, or the record's own for a code you keep. A forced
+ *  match gets only the second: a scan of a kept code is matched with force at
+ *  intake, and its table waited behind every check after it (#10263). */
+export function interimCandidates(item: PerceivedItem, menu: ScanMenuEntry[], force: boolean): Array<MatchCandidate & { interim: true }> {
+  const kept = heldCandidate(item, filterMenuForItem(item, menu));
+  if (force && !kept) return [];
+  return (kept ? [kept] : heuristicMatch(item, menu)).map((c) => {
+    const { ai_fallback: _f, ai_fallback_reason: _r, notes: _n, ...rest } = c;
+    return { ...rest, interim: true as const };
+  });
 }
 
 export function learnedCandidate(item: PerceivedItem, menu: ScanMenuEntry[]): MatchCandidate | null {

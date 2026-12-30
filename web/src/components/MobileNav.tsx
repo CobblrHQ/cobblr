@@ -1,3 +1,5 @@
+import { fixedRows } from "@cobblr/platform-contract/product-choices";
+import { productNavigation } from "../lib/product";
 import { useImpersonation } from "../lib/impersonation";
 // Mobile navigation. On narrow screens the desktop ModuleNav's
 // horizontal link strip is unusable (links scroll out of view with
@@ -137,8 +139,7 @@ export function MobileNav() {
   ) });
   let entries: MenuEntry[] = [];
   if (!appMode) {
-    entries.push(row("home", "/", "Home"));
-    entries.push(row("search", "/search", "Search"));
+    for (const r of fixedRows(productNavigation, "phone")) entries.push(row(r.id, r.path, r.label));
   }
   const isBlock = (t: { name: string }) => t.name.startsWith(NAVGROUP_PREFIX) || t.name.startsWith(HEADING_PREFIX) || (childrenByParent.get(t.name)?.length ?? 0) > 0;
   const sections = phoneMenuSections(visibleTops, {
@@ -154,7 +155,7 @@ export function MobileNav() {
     if (group) {
       // A bundle's group (LEGO: Sets, Bricks): its label is the header and each
       // member an ordinary row, never two links squeezed into one cell.
-      entries.push(header(m.name, group.label || "Collections", null, arrangeMenu(group.label || "Collections", group.members)));
+      entries.push(header(m.name, group.label || productNavigation.groups.collections.label, null, arrangeMenu(group.label || productNavigation.groups.collections.label, group.members)));
       for (const mem of group.members) {
         // Under its header a row drops the group's word ("Filament vendors" → "Vendors"), and starts with a capital like every other row.
         const label = stripNavStem(mem.displayName, group.label);
@@ -443,7 +444,7 @@ function PointedInNav({ isNew }: { isNew: boolean }) {
 }
 
 /** The rows every menu opens with, kept or not: not a sign anything is kept. */
-const ALWAYS_THERE = new Set(["home", "search"]);
+const ALWAYS_THERE = new Set(fixedRows(productNavigation, "phone").map((r) => r.id));
 
 type MenuEntry = { key: string; content: ReactNode; fullWidth?: boolean; header?: boolean; door?: boolean };
 

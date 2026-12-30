@@ -304,7 +304,7 @@ function LinkDialog({
           </ul>
         ) : (
           <p className="text-xs text-faint italic">
-            {how ? (candidates.isLoading ? "Loading…" : "Nothing to link to yet.") : query.trim().length >= 2 ? "No matches." : "Type to search."}
+            {how ? (candidates.isLoading ? "Loading…" : "Nothing to link to yet.") : query.trim().length >= 2 ? ((search.data?.kinds_failed?.length ?? 0) > 0 ? "No matches in what could be searched." : "No matches.") : "Type to search."}
           </p>
         )}
       </div>

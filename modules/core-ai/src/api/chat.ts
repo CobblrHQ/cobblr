@@ -98,6 +98,7 @@ import { summariseAction, type ActionCopy } from "./action-summary.js";
 import { actionArgValues, writeValues } from "./write-values.js";
 import { actionRunsUnconfirmed, type ActionConsent } from "@cobblr/platform-contract/action-consent";
 import { moveInReply } from "./tool-shaped-move.js";
+import { recordNotFoundSaid } from "./record-not-found.js";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { asksForAChange, proposesSeriousChange } from "./plan-tier.js";
 import type { PlanStepBefore } from "@cobblr/platform-contract";
@@ -1702,9 +1703,7 @@ async function answerTurn(
     const hits = ((sr.body.items as Array<{ id: string; kind?: string; title?: string }> | undefined) ?? []).filter(
       (h) => !h.kind || h.kind === move.entity_kind,
     );
-    if (hits.length === 0) {
-      return { type: "reply", text: `I couldn't find ${withArticle(move.entity_kind)} matching "${move.entity_query}".` };
-    }
+    if (hits.length === 0) return { type: "reply", text: recordNotFoundSaid(move.entity_kind, move.entity_query, sr) };
     if (hits.length > 1) {
       const names = hits.slice(0, 6).map((h) => `“${h.title ?? h.id}”`).join(", ");
       return { type: "reply", text: `I found a few matching "${move.entity_query}": ${names}. Which one?` };
@@ -1784,6 +1783,7 @@ chatRouter.post(
           ...(hit.note ? { note: hit.note } : {}),
           ...(hit.leftHeading ? { leftHeading: hit.leftHeading } : {}),
           ...(hit.also?.length ? { also: hit.also } : {}),
+          ...(hit.pick_one ? { choose: (hit.sections ?? []).map((s) => s.heading) } : {}),
         }
       : undefined;
     const situational: PromptOptions = {

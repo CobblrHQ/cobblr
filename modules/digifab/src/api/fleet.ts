@@ -46,7 +46,8 @@ import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
 import { lentDeviceRefs } from "../lent-machines.js";
-import { bambuSignInExpired, classify, fleetState, summarizeFloor, unlinkedDevices } from "../state.js";
+import { bambuSignInExpired, classify, fleetState, shownState, summarizeFloor, unlinkedDevices } from "../state.js";
+import { watchAsSeen } from "../watch-seen.js";
 import { offeredStationKind } from "../station-offer.js";
 import type { MachineDriver, RemoteDevice } from "../drivers/types.js";
 import { sql, type Kysely } from "kysely";
@@ -100,7 +101,7 @@ fleetRouter.get(
     // (connection, target_device). One active job per device shown.
     const jobs = await db
       .selectFrom("digifab_jobs")
-      .select(["id", "connection_id", "target_device", "target_pool", "file_ref", "metadata", "status", "progress", "priority", "attempts", "max_attempts", "eta_sec", "created_at"])
+      .select(["id", "connection_id", "target_device", "target_pool", "file_ref", "metadata", "status", "progress", "priority", "attempts", "max_attempts", "eta_sec", "created_at", "sent_at"])
       .where("status", "not in", TERMINAL)
       .execute();
     // A snapshot begun before completion can mistake the finished job for an external run.
@@ -232,7 +233,8 @@ fleetRouter.get(
             const setting = settings.find((s) => s.connection_id === c.id && s.remote_device_id === d.id) ?? null;
             const fw = failureRows.find((f) => f.connection_id === c.id && f.device_id === d.id) ?? null;
             const live = bambuLive?.get(d.id) ?? null;
-            const state = fleetState(live?.state ?? d.state ?? "unknown", job?.status);
+            const shown = shownState(fleetState(live?.state ?? d.state ?? "unknown", job?.status), { why: d.state_why, type: c.type });
+            const state = shown.state;
             // Owned by an external detector → the detector handles the camera +
             // detection; Cobblr reports no camera source so nothing here pulls it.
             const managedByDetector = owned.has(`${c.id}:${d.id}`);
@@ -240,14 +242,14 @@ fleetRouter.get(
               id: d.id,
               serial: deviceSerial(d) ?? (c.type === "bambu" ? d.id : null),
               name: d.name,
-              state,
+              ...shown,
               klass: classify(state),
               enabled: d.enabled,
               // Out of contact (#7902): its state, temperatures and progress are
               // the last reading, not now. The card says so, with the time.
               out_of_contact: outOfContact,
               ...familyFleetFields(d),
-              ...cameraOf(c.id, d.id),
+              ...watchAsSeen(cameraOf(c.id, d.id), { klass: classify(state), outOfContact: !!outOfContact, printStartedAt: job ? job.sent_at : outside.get(`${c.id}:${d.id}`)?.started_at ?? null }),
               laser_backend: d.raw?.laserBackend ?? null,
               laser_setup: d.raw?.laserSetup === true,
               tags: d.tags ?? [],

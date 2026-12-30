@@ -17,7 +17,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "builds",
-  version: "0.6.4",
+  version: "0.6.6",
   displayName: "Builds",
   description:
     "Describe what you make as a recipe of parts, see how many you could build right now and what runs out first, and take the parts from stock when you build one. A part can be kept by revision, changed only through a change somebody approves.",
@@ -943,6 +943,8 @@ export default defineModule({
           work_centre: { label: "Where it is done", type: "text" },
           required_skill: { label: "A skill whoever does it must hold", type: "text" },
           description: { label: "What is done", type: "text" },
+          job: { label: "The job a quality decision sends for rework (its number)", type: "text" },
+          resolve_disposition: { label: "Only name the job the rework is for", type: "boolean" },
         },
       },
       {
@@ -1053,6 +1055,7 @@ export default defineModule({
           quantity: { label: "How many", type: "number", required: true },
           reason: { label: "Why (for scrap or rework)", type: "text" },
           disposition: { label: "This count carries out a saved quality decision", type: "boolean" },
+          job: { label: "The job a quality decision scraps from (its number)", type: "text" },
           resolve_disposition: { label: "Only name the job operation the step stands for", type: "boolean" },
         },
       },

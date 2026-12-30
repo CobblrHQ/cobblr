@@ -2,6 +2,7 @@ import type { ActionAppliesToDecl } from "@cobblr/platform-contract/module-manif
 import type { ActionUndoContext, ActionUndoer, ActionUndoStep } from "@cobblr/platform-contract/action-undo";
 import type { CollectionTraits } from "@cobblr/platform-contract/entity-fields";
 import type { FaceName } from "@cobblr/platform-contract/field-vocabulary";
+import type { ModuleComputedCommand } from "@cobblr/platform-contract/module-commands";
 
 // ──────────────── Pillar B runtime — actions ───────────────────────
 
@@ -268,6 +269,15 @@ export interface PlatformActions {
    *  role (#5192): a person may always answer, undo or cancel what they
    *  themselves started. The handler still checks it too. */
   registerRequester(handlerKey: string, requester: ActionRequester): void;
+  /** A sentence that proposes one of the module's actions once it has looked
+   *  at the workspace, with no AI (module-commands.ts). Register it beside the
+   *  handler. Throws when the module, an action or a kind it names does not
+   *  exist: a command that could only fail on press never starts. */
+  registerCommand(command: ModuleComputedCommand): void;
+  /** The registered commands this workspace has: a module that is off brings
+   *  none, nor does one whose action belongs to a part that is off. In id
+   *  order, so nothing depends on which module loaded first. */
+  commandsHere(orgId: string): Promise<ModuleComputedCommand[]>;
   /** Find every registered action that applies to a given entity
    *  kind, factoring in `applies_to` predicates. When `orgId` is
    *  provided, per-org appliesTo overrides take precedence over the

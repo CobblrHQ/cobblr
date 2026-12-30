@@ -46,6 +46,10 @@ export function registerActionSettlement(actionIds: readonly string[], settle: A
   for (const id of actionIds) actionSettlers.set(id, settle);
 }
 
+export function notificationStateKinds(): { entities: string[]; actions: string[] } {
+  return { entities: [...resolvers.keys()], actions: [...actionSettlers.keys()] };
+}
+
 interface SettleableRow {
   org_id: string;
   entity_type: string | null;

@@ -379,8 +379,6 @@ export interface StartRecord {
   words: string;
   file: string;
   device: string;
-  /** The printer's name and its connection's, when the action said. */
-  where: string | null;
   outcome: string;
   /** What the action said about nobody watching this print, when it said so: said in the notice as it is. */
   unwatched?: string | null;
@@ -419,17 +417,16 @@ export async function recordStart(s: StartRecord, claimId: string): Promise<void
         words_the_assistant_reported: s.words,
         file: s.file,
         printer: s.device,
-        where: s.where,
         outcome: s.outcome,
       },
     })
     .catch((err) => console.warn(`[assistant-start] could not log the start: ${(err as Error).message}`));
   if (!s.started && !s.unknown) return;
-  const at = s.where ? ` (${s.where})` : "";
+  // The printer by its own name only: a connection's label can be an account address (#10065).
   const nobody = s.unwatched ? ` ${s.unwatched}` : "";
   const message = s.started
-    ? `${s.connectionName} started ${s.file} on ${s.device}${at}.${nobody} The assistant says you said: “${s.words}”`
-    : `${s.connectionName} tried to start ${s.file} on ${s.device}${at} and it is not known whether the start was sent. Look at the printer. The assistant says you said: “${s.words}”`;
+    ? `${s.connectionName} started ${s.file} on ${s.device}.${nobody} The assistant says you said: “${s.words}”`
+    : `${s.connectionName} tried to start ${s.file} on ${s.device} and it is not known whether the start was sent. Look at the printer. The assistant says you said: “${s.words}”`;
   await dispatch({
     orgId: s.orgId,
     userId: s.userId,
@@ -505,7 +502,7 @@ export interface StartRun {
 
 export type RunResult = { go: true; result: unknown } | { go: false; replay: unknown } | { go: false; refusal: StartRefusal };
 
-type StartData = { device?: string; connection?: string; printer?: string; connection_label?: string; unwatched?: string };
+type StartData = { device?: string; connection?: string; printer?: string; unwatched?: string };
 
 async function finishStart(claimId: string, run: StartRun, how: "started" | "not-sent" | "unknown", answer: Record<string, unknown> | null, reason: string): Promise<void> {
   const data = (answer?.data ?? null) as StartData | null;
@@ -523,7 +520,6 @@ async function finishStart(claimId: string, run: StartRun, how: "started" | "not
       words: r.words,
       file: r.file,
       device: data?.printer ?? r.device,
-      where: data?.connection_label ? `on ${data.connection_label}` : null,
       outcome: how === "started" ? "started" : how === "not-sent" ? `not sent: ${reason}` : `outcome unknown: ${reason}`,
       started: how === "started",
       unknown: how === "unknown",

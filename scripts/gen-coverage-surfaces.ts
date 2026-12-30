@@ -52,10 +52,8 @@ export async function generate(): Promise<string> {
     }
   }
 
-  // The foundational allowlist is a const in the enable path, not exported: read it where it is.
-  const enable = readFileSync(join(ROOT, "api/src/modules/enable.ts"), "utf8");
-  const allow = /FOUNDATIONAL_ALLOWLIST = new Set\(\[([\s\S]*?)\]\)/.exec(enable)?.[1] ?? "";
-  const defaultModules = new Set<string>([...allow.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
+  const product = JSON.parse(readFileSync(join(ROOT, "packages/platform-contract/src/home-product.json"), "utf8")) as { modules: { required: string[] } };
+  const defaultModules = new Set<string>(product.modules.required);
   for (const m of manifests) if (m.autoEnable) defaultModules.add(m.name);
 
   const areas: Array<{ area: string; modules: string[]; paths?: string[] }> = [];

@@ -2,6 +2,7 @@
 // once. The record page's own links go through createPairing (pairings-ops.ts),
 // which refuses a second one; a module asking again gets the one it has.
 
+import { pairingsChanged } from "./pairing-reads.js";
 import { sql } from "kysely";
 
 export interface PairingWrite {
@@ -27,7 +28,7 @@ const exactKey = (r: PairingWrite) => `${r.orgId}|${r.sourceKind}|${r.sourceId}|
 export async function writePairingsOnce(rows: PairingWrite[]): Promise<{ ids: string[]; inserted: number }> {
   if (rows.length === 0) return { ids: [], inserted: 0 };
   const { meta } = await import("../db/meta.js");
-  return meta.transaction().execute(async (trx) => {
+  const written = await meta.transaction().execute(async (trx) => {
     for (const lock of [...new Set(rows.map(pairLockKey))].sort()) await sql`select pg_advisory_xact_lock(hashtext(${lock}))`.execute(trx);
     const ids = new Map<string, string>();
     const groups = new Map<string, PairingWrite[]>();
@@ -67,4 +68,6 @@ export async function writePairingsOnce(rows: PairingWrite[]): Promise<{ ids: st
     }
     return { ids: rows.map((r) => ids.get(exactKey(r))!), inserted: fresh.length };
   });
+  pairingsChanged();
+  return written;
 }

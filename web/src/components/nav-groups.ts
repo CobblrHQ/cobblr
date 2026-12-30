@@ -24,9 +24,13 @@
 // nothing reorders itself by usage: a row that moves on its own is a row you
 // cannot find again.
 
-export const NAV_GROUP_THRESHOLD = 6;
+// Where the split happens, what the groups are called and which rows a product
+// starts in one are its definition's (lib/product.ts); a row it does not name
+// is still the manifest's.
+import { fixedRows, productGroupOf, type NavGroupId } from "@cobblr/platform-contract/product-choices";
+import { productNavigation } from "../lib/product";
 
-export type NavGroupName = "collections" | "tools";
+export type NavGroupName = NavGroupId;
 
 export interface NavGroups<T> {
   /** False under the threshold, or when one side would be empty: a single
@@ -40,25 +44,29 @@ export function isNavTool(
   row: { name: string; operates_on?: string[] | null; nav_kind?: "collection" | "tool" | null },
   doorNames: ReadonlySet<string>,
   placement: Readonly<Record<string, NavGroupName>> = {},
+  product = productNavigation,
 ): boolean {
   const chosen = placement[row.name];
   if (chosen) return chosen === "tools";
+  const started = productGroupOf(product, row.name);
+  if (started) return started === "tools";
   if (row.nav_kind) return row.nav_kind === "tool";
   return doorNames.has(row.name) || (row.operates_on?.length ?? 0) > 0;
 }
 
 /** Split the rendered tops into the two groups, or say the list stays flat.
- *  `homeRow` counts Home toward the threshold when the nav shows one (a
- *  locked app does not). Order within each group is the order given. */
+ *  `homeRow` counts the product's fixed rows (Home) toward the threshold when
+ *  the nav shows them (a locked app does not). Order within each group is the order given. */
 export function groupNavRows<T extends { name: string; operates_on?: string[] | null; nav_kind?: "collection" | "tool" | null }>(
   tops: readonly T[],
   doorNames: ReadonlySet<string>,
   opts: { homeRow: boolean; placement?: Readonly<Record<string, NavGroupName>> },
+  product = productNavigation,
 ): NavGroups<T> {
-  const rows = tops.length + (opts.homeRow ? 1 : 0);
-  const tools = tops.filter((t) => isNavTool(t, doorNames, opts.placement));
-  const collections = tops.filter((t) => !isNavTool(t, doorNames, opts.placement));
-  const grouped = rows >= NAV_GROUP_THRESHOLD && tools.length > 0 && collections.length > 0;
+  const rows = tops.length + (opts.homeRow ? fixedRows(product, "desk").length : 0);
+  const tools = tops.filter((t) => isNavTool(t, doorNames, opts.placement, product));
+  const collections = tops.filter((t) => !isNavTool(t, doorNames, opts.placement, product));
+  const grouped = rows >= product.groupFrom && tools.length > 0 && collections.length > 0;
   return { grouped, collections, tools };
 }
 

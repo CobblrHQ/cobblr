@@ -4,6 +4,7 @@
 // platform:edit-link, platform:unlink-records) link and unlink the same way
 // (#6528).
 
+import { pairingsChanged } from "./pairing-reads.js";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import * as activity from "./activity.js";
@@ -65,6 +66,7 @@ export async function createPairing(orgId: string, userId: string | null, d: Pai
       .executeTakeFirstOrThrow();
     return { row } as const;
   });
+  pairingsChanged();
   if ("already" in outcome) {
     return { ok: false, status: 409, code: "already_linked", message: `These two are already linked (${linkWords(d.relationship_kind)}).`, existing_id: outcome.already };
   }
@@ -112,6 +114,7 @@ export async function deletePairing(orgId: string, id: string): Promise<{ ok: tr
     return { ok: false, status: 409, code: "family_link", message: "This is its type. Change the type where the types are kept, not here." };
   }
   const deleted = await meta.deleteFrom("entity_pairings").where("id", "=", id).where("org_id", "=", orgId).returning(["id"]).executeTakeFirst();
+  pairingsChanged();
   if (!deleted) return { ok: false, status: 404, code: "not_found", message: "pairing not found" };
   await activity.log({
     orgId,

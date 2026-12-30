@@ -64,7 +64,13 @@ async function cameraFor(db: Kysely<DigifabDB>, connectionId: string | null, dev
 export async function managerName(orgId: string, connectionId: string | null): Promise<string> {
   if (!connectionId) return "the printer's manager";
   const c = await platform().devices.connections().get(orgId, connectionId).catch(() => null);
-  return c?.label?.trim() || "the printer's manager";
+  return nameForPeople(c?.label) || "the printer's manager";
+}
+
+/** A connection's label without the account address a cloud one is named after ("Bambu (name@host)" is "Bambu"):
+ *  these sentences reach messages that reach a whole workspace (#10065). */
+export function nameForPeople(label: string | null | undefined): string {
+  return (label ?? "").replace(/\s*\([^()]*@[^()]*\)/g, "").trim();
 }
 
 export function completedRunHours(elapsedSec: number | null, sentAt: Date | null, now = new Date()): number {

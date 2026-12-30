@@ -33,6 +33,7 @@
 // lint:tenant-sweep-registered refuses a new bare loop over the workspaces
 // reaching tenants.getDb / withDb outside this file, so the next pass is a
 // registration.
+import { assertSweepIsNarrow, NARROW_AT_OR_BELOW_MS } from "@cobblr/platform-contract/sweeps";
 import { runBecause, runChain } from "../lib/request-context.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sql, type Kysely } from "kysely";
@@ -55,12 +56,7 @@ export const SWEEP_CONCURRENCY = Math.max(1, Number(process.env.COBBLR_SWEEP_CON
 /** How often the scheduler looks for due passes. A pass's own cadence is
  *  never finer than this. */
 export const SWEEP_TICK_MS = Number(process.env.COBBLR_SWEEP_TICK_MS) || 10_000;
-/** A pass this frequent or more narrows to the workspaces with work, or says
- *  why it cannot. An hour: at 5,000 workspaces a pass that opens every one
- *  each round is 5,000 logins an hour, about 1.4 a second from that pass
- *  alone, and a pass exactly at the old ten-minute bound slipped past it and
- *  failed 700 times with "too many clients" during a roll (#9046). */
-export const NARROW_AT_OR_BELOW_MS = 60 * 60_000;
+export { NARROW_AT_OR_BELOW_MS };
 
 /** How a pass's last round went: what /healthz says about it. */
 export interface SweepLastRound {
@@ -151,8 +147,7 @@ export function setSweepRandomForTests(fn: () => number): void {
 export function registerTenantSweep(pass: TenantSweepPass): void {
   if (!/^[a-z0-9-]+\.[a-z0-9-]+$/.test(pass.name)) throw new Error(`tenant sweep: name must be <module>.<pass>, got "${pass.name}"`);
   if (!(pass.everyMs > 0)) throw new Error(`tenant sweep ${pass.name}: everyMs must be > 0`);
-  if (pass.everyMs <= NARROW_AT_OR_BELOW_MS && !pass.candidates && !pass.everyWorkspace?.trim())
-    throw new Error(`tenant sweep ${pass.name}: runs every ${Math.round(pass.everyMs / 1000)} s with no candidates, so every round opens every workspace in scope. Declare candidates (narrowSweep, or the workspaces with work from meta), or say why in everyWorkspace (#9013, #9046).`);
+  assertSweepIsNarrow(pass);
   const existing = registry.get(pass.name);
   registry.set(pass.name, { pass, nextDue: existing?.nextDue ?? (started ? firstDue(pass, Date.now()) : null), running: false, last: existing?.last ?? null });
 }

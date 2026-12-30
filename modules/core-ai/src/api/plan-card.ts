@@ -32,6 +32,9 @@ export interface CodePlan {
   /** One per destination when there are several, as the offer carries them:
    *  the records, and a count of operations (a run names one by key). */
   sections?: Array<{ key: string; heading: string; lines: Array<{ id: string; title: string; kind?: string; why?: string }>; operations: number; note?: string }>;
+  /** The sections are different readings of the sentence, one per command
+   *  that claims it: doing one is the answer, and all of them never is. */
+  pick_one?: true;
 }
 
 type Item = { summary: string; proposal: Record<string, unknown> };
@@ -114,6 +117,7 @@ export function planCard(hit: CodePlan, message: string) {
     ...(hit.also?.length ? { also: hit.also } : {}),
     // The destinations, each with its own Do this on the card.
     ...(hit.sections?.length ? { sections: hit.sections } : {}),
+    ...(hit.pick_one ? { pick_one: true as const } : {}),
   };
 }
 

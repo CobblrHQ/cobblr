@@ -434,6 +434,7 @@ export class EdgeAdapterDriver implements MachineDriver {
       station_kind: typeof d.station_kind === "string" && ((CORE_STATION_KINDS as readonly string[]).includes(d.station_kind) || familyStationKinds().has(d.station_kind)) ? d.station_kind : undefined,
       camera_available: d.camera_available === true,
       state: (d.state as string | undefined) ?? null,
+      state_why: typeof d.why === "string" ? d.why.slice(0, 300) : null,
       tags: [],
       temps: coerceTemps(d.temps),
       job: coerceJob(d.job),

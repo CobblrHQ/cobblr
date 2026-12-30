@@ -34,27 +34,36 @@ export function effectiveState(rowState: BedState | null, attentionReason: strin
   return rowState === "printing" ? "printing" : "clear";
 }
 
+/** How long after a print ends a printer can still be read as printing it (a cached answer). A print first read printing later
+ *  than this is another one, running: the old one is off the plate, whatever the bed record still says (#10065). */
+export const STALE_READING_MS = 10 * 60_000;
+
 export type BedEvent =
   | { kind: "start"; printRef: string }
   /** `supersede`: the printer itself reads printing a different print than the one on record, so the bed follows it. */
-  | { kind: "observed_start"; printRef: string; supersede?: boolean }
+  | { kind: "observed_start"; printRef: string; supersede?: boolean; at?: Date }
   | { kind: "print_ended"; printRef: string | null; startedAt: Date | null }
   | { kind: "mark_clear" }
   | { kind: "withdraw_start"; printRef: string };
 
-export interface BedNow { state: BedState; print_ref: string | null; last_clear_at: Date | null }
+export interface BedNow { state: BedState; print_ref: string | null; last_clear_at: Date | null; state_since: Date | null }
 export interface BedDecision { applied: boolean; next: BedState; why: string }
 
 /** PURE. What one report does to a bed. The only place the forward-only rule lives. */
 export function decideBed(cur: BedNow, ev: BedEvent): BedDecision {
+  /** Is this another print than the one the bed waits to be cleared of, seen too long after its end to be a stale reading of it? */
+  const another = (ref: string | null, seen: Date | null) =>
+    cur.state === "needs_clearing" && !!ref && ref !== cur.print_ref && !!seen && !!cur.state_since && seen.getTime() - new Date(cur.state_since).getTime() >= STALE_READING_MS;
   const keep = (why: string): BedDecision => ({ applied: false, next: cur.state, why });
   switch (ev.kind) {
     case "start":
       return cur.state === "clear" ? { applied: true, next: "printing", why: "the bed was clear" } : keep(cur.state === "printing" ? "another print is on the bed" : "the bed needs clearing");
     case "observed_start":
       if (ev.supersede) return { applied: true, next: "printing", why: "the printer began another print than the one on record" };
+      if (another(ev.printRef, ev.at ?? null)) return { applied: true, next: "printing", why: "the printer is running another print, so the last one is off the bed" };
       return cur.state === "clear" ? { applied: true, next: "printing", why: "a print started that Cobblr did not start" } : keep(cur.state === "printing" ? "a print is already on the bed" : "the bed needs clearing");
     case "print_ended": {
+      if (cur.state === "needs_clearing" && ev.printRef && ev.printRef !== cur.print_ref && ev.startedAt && cur.state_since && ev.startedAt.getTime() > new Date(cur.state_since).getTime()) return { applied: true, next: "needs_clearing", why: "a later print has ended, so the bed reports that one" };
       if (cur.state === "needs_clearing") return keep("the bed already needs clearing");
       if (cur.state === "printing") {
         if (cur.print_ref && ev.printRef && cur.print_ref !== ev.printRef) return keep("a different print is on the bed");
@@ -132,18 +141,25 @@ async function note(trx: Db, key: BedKey, e: { event: string; applied: boolean; 
 /** The printer's row, locked for this transaction, with the attention row folded in. Creates the row on first sight
  *  (Needs clearing when an attention row says so, else Clear) and repairs a row a family's own verdict left behind. */
 async function lockBed(trx: Db, key: BedKey): Promise<BedRowView> {
-  const att = await trx.selectFrom("digifab_device_attention").select(["reason", "job_id"]).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).executeTakeFirst();
+  const att = await trx.selectFrom("digifab_device_attention").select(["reason", "job_id", "created_at"]).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).executeTakeFirst();
   const initial = effectiveState(null, att?.reason ?? null);
   await trx.insertInto("digifab_bed_state")
-    .values({ connection_id: key.connectionId, remote_device_id: key.deviceId, state: initial, ended_how: att ? HOW_OF_REASON[att.reason] ?? null : null, print_ref: initial === "needs_clearing" ? att?.job_id ?? null : null, print_kind: initial === "needs_clearing" && att?.job_id ? "job" : null })
+    .values({ connection_id: key.connectionId, remote_device_id: key.deviceId, state: initial, ended_how: att ? HOW_OF_REASON[att.reason] ?? null : null, print_ref: initial === "needs_clearing" ? att?.job_id ?? null : null, print_kind: initial === "needs_clearing" && att?.job_id ? "job" : null, state_since: initial === "needs_clearing" ? att?.created_at ?? new Date() : new Date() })
     .onConflict((oc) => oc.columns(["connection_id", "remote_device_id"]).doNothing()).execute();
   const row = await trx.selectFrom("digifab_bed_state").selectAll().where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).forUpdate().executeTakeFirstOrThrow();
   const eff = effectiveState(row.state, att?.reason ?? null);
   let view: BedRowView = { ...row, picture_urls: row.picture_urls ?? [] } as BedRowView;
+  // Older boot initializers dated inherited attention at boot, rather than when that print ended.
+  if (eff === "needs_clearing" && row.state === eff && att?.created_at &&
+      (!row.print_ref || (row.print_kind === "job" && row.print_ref === att.job_id)) &&
+      row.ended_how === HOW_OF_REASON[att.reason] && new Date(att.created_at).getTime() < new Date(row.state_since).getTime()) {
+    await trx.updateTable("digifab_bed_state").set({ state_since: att.created_at }).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
+    view = { ...view, state_since: att.created_at };
+  }
   if (eff !== row.state) {
     const now = new Date();
     const patch = eff === "needs_clearing"
-      ? { state: eff, ended_how: HOW_OF_REASON[att!.reason] ?? null, print_ref: att!.job_id ?? row.print_ref, print_kind: att!.job_id ? "job" as const : row.print_kind, state_since: now, updated_at: now }
+      ? { state: eff, ended_how: HOW_OF_REASON[att!.reason] ?? null, print_ref: att!.job_id ?? row.print_ref, print_kind: att!.job_id ? "job" as const : row.print_kind, state_since: att!.created_at, updated_at: now }
       : { state: eff, last_clear_at: now, state_since: now, updated_at: now };
     await trx.updateTable("digifab_bed_state").set(patch).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
     await note(trx, key, { event: "reconcile", applied: true, from: row.state, to: eff, detail: { why: eff === "clear" ? "its attention row was cleared by a machine's own verdict" : "an attention row says a print left the bed occupied" } });
@@ -195,11 +211,13 @@ export async function withdrawStart(db: Db, key: BedKey, printRef: string, _refu
 }
 
 /** A print Cobblr did not start began on the printer (from its screen, the slicer). It goes through the same states. */
-export async function observedPrintStarted(db: Db, key: BedKey, observedId: string, opts: { supersede?: boolean } = {}): Promise<BedDecision> {
+export async function observedPrintStarted(db: Db, key: BedKey, observedId: string, opts: { supersede?: boolean; at?: Date } = {}): Promise<BedDecision> {
   return inTx(db, async (trx) => {
     const cur = await lockBed(trx, key);
-    const d = decideBed(cur, { kind: "observed_start", printRef: observedId, supersede: opts.supersede });
+    const d = decideBed(cur, { kind: "observed_start", printRef: observedId, supersede: opts.supersede, at: opts.at ?? new Date() });
     if (d.applied) {
+      // The last print's "clear the bed" goes with it; its own record and its unjudged parts stay.
+      await trx.deleteFrom("digifab_device_attention").where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).where("reason", "in", Object.values(ATTENTION_REASON)).execute();
       await trx.updateTable("digifab_bed_state")
         .set({ state: "printing", print_ref: observedId, print_kind: "observed", ended_how: null, sub_status: null, confirmed_by: null, confirmed_by_user: null, confirmed_via: null, picture_urls: json([]), state_since: nowOf(), updated_at: nowOf() })
         .where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
@@ -209,7 +227,7 @@ export async function observedPrintStarted(db: Db, key: BedKey, observedId: stri
   });
 }
 
-export interface PrintEnded { printRef: string; printKind: "job" | "observed"; startedAt: Date | null; how: EndedHow; note?: string | null }
+export interface PrintEnded { printRef: string; printKind: "job" | "observed"; startedAt: Date | null; how: EndedHow; note?: string | null; endedAt?: Date | null }
 
 /** A print ended, however it ended (finished, failed, cancelled). Applies only to the print that is on the bed; a late or
  *  out-of-order report is kept as history and moves nothing. */
@@ -219,15 +237,11 @@ export async function recordPrintEnded(db: Db, key: BedKey, ended: PrintEnded): 
     const d = decideBed(cur, { kind: "print_ended", printRef: ended.printRef, startedAt: ended.startedAt });
     const jobId = ended.printKind === "job" ? ended.printRef : null;
     if (d.applied) {
+      const at = ended.endedAt ?? nowOf();
       await trx.updateTable("digifab_bed_state")
-        .set({ state: "needs_clearing", print_ref: ended.printRef, print_kind: ended.printKind, ended_how: ended.how, sub_status: ended.note ?? null, confirmed_by: null, confirmed_by_user: null, confirmed_via: null, picture_urls: json([]), state_since: nowOf(), updated_at: nowOf() })
+        .set({ state: "needs_clearing", print_ref: ended.printRef, print_kind: ended.printKind, ended_how: ended.how, sub_status: ended.note ?? null, confirmed_by: null, confirmed_by_user: null, confirmed_via: null, picture_urls: json([]), state_since: at, updated_at: nowOf() })
         .where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
       await upsertAttention(trx, key, jobId, ended.how);
-    } else if (cur.state === "needs_clearing" && jobId && cur.print_ref !== jobId && ended.startedAt && ended.startedAt.getTime() > cur.state_since.getTime()) {
-      // A print that started on a bed already waiting to be cleared and has now ended: the newest print is the one a verdict is about.
-      await upsertAttention(trx, key, jobId, ended.how);
-      await trx.updateTable("digifab_bed_state").set({ print_ref: jobId, print_kind: "job", ended_how: ended.how, updated_at: nowOf() })
-        .where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
     }
     await note(trx, key, { event: "print_ended", applied: d.applied, from: cur.state, to: d.next, printRef: ended.printRef, detail: { how: ended.how, why: d.why } });
     return d;

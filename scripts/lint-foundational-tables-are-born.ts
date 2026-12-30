@@ -12,7 +12,7 @@
 //
 // THE RULE. For every modules/<name>/src/module.ts whose manifest says
 // `band: "foundational"` and `migrationsDir:`, the name is in
-// FOUNDATIONAL_ALLOWLIST (api/src/modules/enable.ts) or the manifest says
+// modules.required (home-product.json) or the manifest says
 // `autoEnable: true`. No annotation opts out: a foundational module with
 // tables that no workspace receives has no legitimate form.
 //
@@ -26,20 +26,11 @@
 //   npx tsx scripts/lint-foundational-tables-are-born.ts   (pnpm lint foundational-tables-are-born)
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { homeProduct } from "../packages/platform-contract/src/home-product.js";
 
-const ENABLE = "api/src/modules/enable.ts";
+const DEFINITION = "packages/platform-contract/src/home-product.json";
 
-function allowlist(): Set<string> {
-  const src = readFileSync(ENABLE, "utf8");
-  const m = /const FOUNDATIONAL_ALLOWLIST = new Set\(\[([\s\S]*?)\]\)/.exec(src);
-  if (!m) {
-    console.error(`lint:foundational-tables-are-born - cannot find FOUNDATIONAL_ALLOWLIST in ${ENABLE}; update this lint with it.`);
-    process.exit(2);
-  }
-  return new Set([...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
-}
-
-const curated = allowlist();
+const curated = new Set(homeProduct.modules.required);
 const violations: string[] = [];
 for (const name of readdirSync("modules")) {
   const file = join("modules", name, "src", "module.ts");
@@ -55,7 +46,7 @@ for (const name of readdirSync("modules")) {
 if (violations.length) {
   console.error(`lint:foundational-tables-are-born - ${violations.length} violation(s):`);
   for (const v of violations) console.error(`  ${v}`);
-  console.error(`Add the module to FOUNDATIONAL_ALLOWLIST in ${ENABLE}, or set autoEnable: true.`);
+  console.error(`Add the module to modules.required in ${DEFINITION}, or set autoEnable: true.`);
   process.exit(1);
 }
 console.log(`lint:foundational-tables-are-born OK (${curated.size} curated)`);

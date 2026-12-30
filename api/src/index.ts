@@ -60,6 +60,7 @@ import { bridgeCallerRefusal } from "./platform/edge-caller.js";
 import { deleteFieldDef, effectiveFieldDefsForKind, resolveFieldDefsForKind } from "./platform/field-defs.js";
 import { choiceLearns } from "@cobblr/platform-contract/field-choices";
 import { pairingResultMetadata } from "@cobblr/platform-contract/pairing-presentation";
+import { pairingReads, pairingsChanged } from "./platform/pairing-reads.js";
 import { writePairingsOnce } from "./platform/pairings-once.js";
 import { sql, type Kysely, type Generated } from "kysely";
 import { env } from "./env.js";
@@ -114,6 +115,7 @@ import { registerResolvable, resolveValue } from "./platform/resolvables.js";
 import * as activity from "./platform/activity.js";
 import { announceRecordChange } from "./platform/record-stream.js";
 import * as actions from "./platform/actions.js";
+import { commandsHere, registerCommand } from "./platform/module-commands.js";
 import * as live from "./platform/live.js";
 import * as devices from "./platform/devices.js";
 import * as entities from "./platform/entities.js";
@@ -125,6 +127,7 @@ import { registerSettingRecovery } from "./platform/assistant-setting-requests.j
 import { registerTraceSweep } from "./platform/activity-trace.js";
 import { changeWithHistory } from "./platform/activity-outbox.js";
 import { registerTenantMigrationsCatchUp } from "./platform/tenant-migrations-catch-up.js";
+import { registerDiscordCardCopies } from "./platform/discord-card-copies.js";
 import { registerRequestReplaysSweep } from "./platform/request-replays.js";
 import { registerSecretHandoffSweep } from "./platform/secret-handoff.js";
 import { registerHistoryWriter } from "./platform/history-store.js";
@@ -706,6 +709,8 @@ async function boot() {
       registerRecordCheck: actions.registerRecordCheck,
       registerUndo: actions.registerUndo,
       registerRequester: actions.registerRequester,
+      registerCommand,
+      commandsHere,
       listApplicable: actions.listApplicable,
       firstWhereApplies: actions.firstWhereApplies,
       invoke: actions.invoke,
@@ -1167,6 +1172,7 @@ async function boot() {
           .where("relationship_kind", "=", relationshipKind)
           .returning("id")
           .execute();
+        pairingsChanged();
         return { removed: gone.length };
       },
       listTargets: async ({ orgId, targetKind, relationshipKind, madeBefore, afterTargetId, limit }) => {
@@ -1191,6 +1197,7 @@ async function boot() {
           .where("target_id", "in", targetIds)
           .returning(["id", "source_kind", "source_id"])
           .execute();
+        pairingsChanged();
         if (currentBecause()) {
           const sources = new Map(gone.map((row) => [`${row.source_kind}:${row.source_id}`, row]));
           for (const row of sources.values()) {
@@ -1202,62 +1209,7 @@ async function boot() {
         return { removed: gone.length };
       },
       createMany: async (rows) => ({ inserted: (await writePairingsOnce(rows)).inserted }),
-      findByTargets: async ({ orgId, sourceKind, targetKind, targetIds, relationshipKind }) => {
-        if (targetIds.length === 0) return [];
-        // Distinct: a link a module once wrote twice is one link (#8040).
-        let q = meta
-          .selectFrom("entity_pairings")
-          .select(["source_id as sourceId", "source_kind as sourceKind", "target_id as targetId"])
-          .distinct()
-          .where("org_id", "=", orgId)
-          .where("target_kind", "=", targetKind)
-          .where("relationship_kind", "=", relationshipKind)
-          .where("target_id", "in", targetIds);
-        // No source kind: every kind matched to these targets (#5434).
-        if (sourceKind !== undefined) q = q.where("source_kind", "=", sourceKind);
-        return q.execute();
-      },
-      findBySources: async ({ orgId, sourceKind, sourceIds, targetKind, relationshipKind }) => {
-        if (sourceIds.length === 0) return [];
-        const rows = await meta
-          .selectFrom("entity_pairings")
-          .select(["source_id as sourceId", "target_id as targetId"])
-          .distinct()
-          .where("org_id", "=", orgId)
-          .where("source_kind", "=", sourceKind)
-          .where("target_kind", "=", targetKind)
-          .where("relationship_kind", "=", relationshipKind)
-          .where("source_id", "in", sourceIds)
-          .execute();
-        return rows;
-      },
-      // count(*) + max(created_at) grouped by target, in ONE query for the whole
-      // page. Rides entity_pairings_target_idx (org_id, target_kind, target_id).
-      // NOT filtered by source_kind on purpose: "how many units does this model
-      // have" counts every unit paired to it, whatever kind the unit row is —
-      // the relationship is what makes it a unit, not the kind.
-      countByTargets: async ({ orgId, targetKind, targetIds, relationshipKind }) => {
-        if (targetIds.length === 0) return [];
-        const rows = await meta
-          .selectFrom("entity_pairings")
-          .select(({ fn }) => [
-            "target_id as targetId",
-            fn.count<number>("source_id").distinct().as("count"),
-            fn.max("created_at").as("latestCreatedAt"),
-          ])
-          .where("org_id", "=", orgId)
-          .where("target_kind", "=", targetKind)
-          .where("relationship_kind", "=", relationshipKind)
-          .where("target_id", "in", targetIds)
-          .groupBy("target_id")
-          .execute();
-        return rows.map((r) => ({
-          targetId: r.targetId,
-          // pg returns count as a string over the wire; the contract says number.
-          count: Number(r.count),
-          latestCreatedAt: new Date(r.latestCreatedAt as unknown as string).toISOString(),
-        }));
-      },
+      ...pairingReads,
     },
     // Placement — the containment primitive. "A containee lives inside a
     // container." One relationship for the whole platform (a part in a machine,
@@ -2162,6 +2114,7 @@ async function boot() {
   registerTraceSweep();
   registerTenantMigrationsCatchUp();
   registerRequestReplaysSweep();
+  registerDiscordCardCopies();
   recordAccess.registerRecordPoliciesSweep();
   registerSecretHandoffSweep();
   registerWarrantyReminders();

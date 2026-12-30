@@ -19,9 +19,11 @@ import type { Kysely } from "kysely";
 import { ReorderIds, applyOrder } from "./locations.js";
 import { MoveRefused, moveEverything, planMove, putBackEverything, readMoveResult } from "./move-everything.js";
 import type { CoreLocationsDB } from "../db.js";
+import { commands } from "../commands.js";
 
 export function registerLocationsHandlers(): void {
   registerUndos();
+  for (const command of commands) platform().actions.registerCommand(command);
   // Move everything out of one place into another (move-everything.ts): the
   // assistant's door to what the place page's "Move everything to…" does.
   // The card says what stays as well as what goes: the place being emptied

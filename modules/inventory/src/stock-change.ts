@@ -9,9 +9,9 @@
 // It never guesses: two parts the words fit is a question, none is said so,
 // and either way nothing is offered to run.
 
-import type { WorkspaceApi } from "@cobblr/workspace-tools";
-import { countOf } from "@cobblr/platform-contract";
-import { wordsOf } from "./question-text.js";
+import type { CommandReader } from "@cobblr/platform-contract/module-commands";
+import { countOf } from "@cobblr/platform-contract/plural";
+import { wordsOf } from "@cobblr/platform-contract/said-words";
 
 export interface StockAsk {
   delta: number;
@@ -72,13 +72,13 @@ export type StockTarget =
 
 /** Read the message and find its part. Null when it is not a stock change, or
  *  the workspace has no parts to look in. */
-export async function findStockTarget(wsApi: WorkspaceApi, message: string): Promise<StockTarget | null> {
+export async function findStockTarget(read: CommandReader, message: string): Promise<StockTarget | null> {
   const ask = readStockAsk(message);
   if (!ask) return null;
   // The longest word narrows the read; every word is then checked here, so a
   // name with the words apart ("M3 x 10 bolts" for "M3 bolts") is still found.
   const needle = stem(wordsOf(ask.thing).sort((a, b) => b.length - a.length)[0] ?? ask.thing);
-  const r = await wsApi.request("GET", `/modules/inventory/parts?q=${encodeURIComponent(needle)}&limit=50`);
+  const r = await read.get(`/modules/inventory/parts?q=${encodeURIComponent(needle)}&limit=50`);
   const rows = (r.body as { items?: PartRow[] }).items;
   if (!Array.isArray(rows)) return null;
   const parts = pickParts(rows, ask);

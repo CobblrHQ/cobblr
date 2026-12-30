@@ -191,10 +191,15 @@ listsRouter.get(
         annotated.push(it);
         continue;
       }
-      let effects = effectsByKind.get(ref.kind);
+      // A collection's kind answers for all its lines at once. A line that names
+      // its record by the module's kind may point into a collection, whose wires
+      // are for its own records only, so that one is asked about the record.
+      const asked = (await platform().entities.baseKindOf(ctx.org.id, ref.kind)) === ref.kind ? ref.id : undefined;
+      const key = asked ? `${ref.kind}:${asked}` : ref.kind;
+      let effects = effectsByKind.get(key);
       if (!effects) {
-        effects = await platform().wires.effectsOf(ctx.org.id, "lists.item.checked", ref.kind);
-        effectsByKind.set(ref.kind, effects);
+        effects = await platform().wires.effectsOf(ctx.org.id, "lists.item.checked", ref.kind, asked);
+        effectsByKind.set(key, effects);
       }
       // A line put there to buy again restocks its record on its own (#6062):
       // said here like a wire's effect, once, and only where no wire already

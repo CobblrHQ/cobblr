@@ -12,7 +12,8 @@ import { redeemOnce } from "../lib/redeem-once";
 import { TurnstileWidget } from "../components/TurnstileWidget";
 import { ForgotPasswordRow } from "../components/ForgotPasswordRow";
 import { MagicLinkPanel } from "../components/MagicLinkPanel";
-import { hereAsLanding, landingPath } from "../lib/landing-path";
+import { firstRunLanding, hereAsLanding, landingPath } from "../lib/landing-path";
+import { productFirstRun } from "../lib/product";
 import { shareInviteFor } from "../lib/share-invite-pending";
 import { useAuth } from "../auth/AuthContext";
 import { CobblestoneMark } from "../CobblestoneMark";
@@ -146,6 +147,8 @@ export function AuthPage({ initialMode, carrying }: { initialMode?: Mode; carryi
           setVerifySent(cleanEmail);
           return;
         }
+        const landing = firstRunLanding(productFirstRun.path, window.location.pathname, window.location.search);
+        if (landing) window.location.replace(landing);
       }
     } catch (err) {
       setError(errorSentence(err, "Something went wrong."));
@@ -456,7 +459,7 @@ export function IdentityCallbackPage() {
         const made = res.provisioned;
         const meta = made?.app ? getManagedAppMeta(made.app) : null;
         const first = meta?.firstRunPath && isTouchPrimary() ? meta.firstRunPath.replace(/^\//, "") : "";
-        window.location.href = made && meta ? `/w/${made.slug}/${first}` : "/";
+        window.location.href = made && meta ? `/w/${made.slug}/${first}` : made ? productFirstRun.path : "/";
       } catch (err) {
         if (cancelled) return;
         const code = err instanceof ApiError ? err.code : "";

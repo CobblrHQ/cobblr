@@ -7,6 +7,7 @@ import { readTypedLink } from "@cobblr/platform-contract/typed-link";
 import { api, type SearchHit } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useDetailRoute } from "../lib/useDetailRoute";
+import { SearchIncomplete } from "../components/SearchIncomplete";
 import { ServiceJobCard } from "../components/ServiceJobCard";
 
 const field = "w-full rounded border border-line bg-surface p-2 text-sm";
@@ -82,6 +83,7 @@ function AttachSensor({ slug, connection, device }: { slug: string; connection: 
   return <div className="space-y-2 max-w-xl">
     <SearchInput aria-label={`Record measured by ${device}`} placeholder="Find what this sensor measures" value={draft} onChange={value => { setDraft(value); setRecord(null); }} />
     {search.isError && <p role="alert">Records could not be searched.</p>}
+    {!record && (search.data?.kinds_failed?.length ?? 0) > 0 && <SearchIncomplete compact failed={search.data?.kinds_failed} />}
     {!record && search.data?.items.map(hit => <button key={`${hit.kind}:${hit.id}`} type="button" className={`${button} block w-full text-left`} onClick={() => { setRecord(hit); setDraft(hit.title); }}>{hit.title}</button>)}
     {record && <button type="button" className={button} disabled={attach.isPending} onClick={() => attach.mutate()}>Attach sensor to {record.title}</button>}
   </div>;

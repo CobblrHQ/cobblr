@@ -139,18 +139,28 @@ interface SweepDB {
   notification_subscriptions: { user_id: string; org_id: string; channel: string; event_type: string; enabled: boolean; config: unknown };
 }
 
-/** Discord for a push that could not be sent, when this person would have had the message there. */
-export async function discordInstead(userId: string, eventType: string, event: Parameters<NonNullable<(typeof REGISTRY)["discord_dm"]>["deliver"]>[0]): Promise<boolean> {
+type DiscordEvent = Parameters<NonNullable<(typeof REGISTRY)["discord_dm"]>["deliver"]>[0];
+
+/** Would this person have had a message of this kind on Discord, were there no phone? */
+async function discordWouldTake(userId: string, eventType: string): Promise<boolean> {
+  if ((await channelsOffFor(userId)).has("discord_dm")) return false;
+  // Somebody who takes both already had the message there.
+  if ((await pushSettingsFor(userId)).discord_too) return false;
+  const choice = await kindChoiceFor(userId, eventType);
+  return choice ? choice.includes("discord_dm") : !!(await resolveAccountPrefs(userId, eventType)).discord_dm;
+}
+
+/** The held pushes the phone did not take, as the one Discord message they would have been: only the kinds this person
+ *  takes there, never a message each. Answers the rows it sent. */
+export async function discordFallbackRows<T extends Pick<SweepDB["notification_deferred"], "event_type">>(userId: string, rows: T[], eventFor: (rows: T[]) => DiscordEvent): Promise<T[]> {
   try {
-    if ((await channelsOffFor(userId)).has("discord_dm")) return false;
-    // Somebody who takes both already had the message there.
-    if ((await pushSettingsFor(userId)).discord_too) return false;
-    const choice = await kindChoiceFor(userId, eventType);
-    if (choice ? !choice.includes("discord_dm") : !(await resolveAccountPrefs(userId, eventType)).discord_dm) return false;
-    return (await REGISTRY.discord_dm?.deliver(event)) === true;
+    const kinds = new Map<string, boolean>();
+    for (const { event_type } of rows) if (!kinds.has(event_type)) kinds.set(event_type, await discordWouldTake(userId, event_type));
+    const theirs = rows.filter((r) => kinds.get(r.event_type));
+    return theirs.length && (await REGISTRY.discord_dm?.deliver(eventFor(theirs))) === true ? theirs : [];
   } catch (err) {
     console.error(`[notify] Discord in place of a push for ${userId} failed:`, (err as Error).message);
-    return false;
+    return [];
   }
 }
 
@@ -340,51 +350,40 @@ export async function deliveryTick(
         }
         let allSent = true;
         for (const { rows: batch, config } of batches) {
-          const items: DeferredItem[] = batch.map((r) => ({
-            event_type: r.event_type,
-            message: r.message,
-            link_url: r.link_url,
-          }));
-          const first = batch[0]!;
-          const org = scope === "workspace" && first.org_id ? orgs.get(first.org_id) : undefined;
-          const ok = await adapter.deliver({
-            notificationId: first.notification_id,
-            orgId: first.org_id ?? "",
-            userId: user_id,
-            eventType: batch.length === 1 ? first.event_type : "notifications.digest",
-            message: composeDigest(items, { workspace: org?.name, workspaces: new Set(batch.map((r) => r.org_id)).size }),
-            // One item keeps its own link; many from one workspace open that
-            // workspace's notifications when its slug is supplied, else the account inbox.
-            link_url: digestLink(batch, org?.slug ?? null),
-            priority: "normal",
-            subscriptionConfig: config,
-            payload: { digest_count: batch.length },
-            actions: null,
-          });
-          // A held push the phone never took goes as the Discord message it stood in for.
-          const viaDiscord = !ok && channel === "browser_push" && (await discordInstead(user_id, first.event_type, {
-            notificationId: first.notification_id, orgId: first.org_id ?? "", userId: user_id, eventType: first.event_type,
-            message: composeDigest(items, { workspace: org?.name, workspaces: new Set(batch.map((r) => r.org_id)).size }),
-            link_url: digestLink(batch, org?.slug ?? null), priority: "normal", subscriptionConfig: null, actions: null,
-          }));
-          // Clear only on success. A failed send leaves its rows, so the next
-          // tick retries rather than silently eating the day's mail.
-          if (!ok && !viaDiscord) {
+          const org = scope === "workspace" && batch[0]!.org_id ? orgs.get(batch[0]!.org_id) : undefined;
+          const eventFor = (rows: typeof batch, subscriptionConfig: typeof config): DiscordEvent => {
+            const items: DeferredItem[] = rows.map((r) => ({ event_type: r.event_type, message: r.message, link_url: r.link_url }));
+            const first = rows[0]!;
+            return {
+              notificationId: first.notification_id,
+              orgId: first.org_id ?? "",
+              userId: user_id,
+              eventType: rows.length === 1 ? first.event_type : "notifications.digest",
+              message: composeDigest(items, { workspace: org?.name, workspaces: new Set(rows.map((r) => r.org_id)).size }),
+              // One item keeps its own link; many from one workspace open that
+              // workspace's notifications when its slug is supplied, else the account inbox.
+              link_url: digestLink(rows, org?.slug ?? null),
+              priority: "normal",
+              subscriptionConfig,
+              payload: { digest_count: rows.length },
+              actions: null,
+            };
+          };
+          const ok = await adapter.deliver(eventFor(batch, config));
+          const sent = ok ? batch : channel === "browser_push" ? await discordFallbackRows(user_id, batch, (rows) => eventFor(rows, null)) : [];
+          const pending = batch.filter((row) => !sent.includes(row));
+          if (pending.length) {
             allSent = false;
-            noteOutcome(db, batch.map((r) => r.notification_id), channel, "waiting");
-            await db.updateTable("notification_deferred").set({ claimed_at: null }).where("id", "in", batch.map((r) => r.id)).execute();
-            continue;
+            noteOutcome(db, pending.map((r) => r.notification_id), channel, "waiting");
+            await db.updateTable("notification_deferred").set({ claimed_at: null }).where("id", "in", pending.map((r) => r.id)).execute();
           }
-          const ids = batch.map((r) => r.notification_id);
-          noteOutcome(db, ids, channel, viaDiscord ? "refused" : "accepted");
-          if (viaDiscord) noteOutcome(db, ids, "discord_dm", "accepted");
-          await db
-            .deleteFrom("notification_deferred")
-            .where("id", "in", batch.map((r) => r.id))
-            .execute();
+          if (!sent.length) continue;
+          const ids = sent.map((r) => r.notification_id);
+          noteOutcome(db, ids, channel, ok ? "accepted" : "refused");
+          if (!ok) noteOutcome(db, ids, "discord_dm", "accepted");
+          await db.deleteFrom("notification_deferred").where("id", "in", sent.map((r) => r.id)).execute();
           flushed++;
-          messages += batch.length;
-
+          messages += sent.length;
         }
         // A batch that did not go stays queued and the window unstamped, so the
         // next tick sends it rather than waiting a day.

@@ -40,7 +40,7 @@ import { listNotHere } from "../../services/file-through-confirm.js";
 import { candidateTableOf, destinationTables, filingDestination, type DestinationRow } from "../../services/destination.js";
 import { twinTablesOf } from "../../services/twin-tables.js";
 import { colouredTitleFor } from "../../services/auto-rank.js";
-import { assembleScanMenu, assembleMergedMenu, offeredTables, withProposedCategories, categoriesFromCandidateRows, runMatchmaker, heuristicMatch, reconcileSeriesSecondaries, type MatchCandidate, type ScanMenuEntry, perceiveRow } from "../../services/matchmaker.js";
+import { assembleScanMenu, assembleMergedMenu, offeredTables, withProposedCategories, categoriesFromCandidateRows, runMatchmaker, interimCandidates, reconcileSeriesSecondaries, type MatchCandidate, type ScanMenuEntry, perceiveRow } from "../../services/matchmaker.js";
 import { sharedRead } from "../../services/shared-menu-read.js";
 import { candidatesForNamelessRow, isCuratedBarcodeIdentification, shouldAdoptCandidateName } from "../../services/adopt-name.js";
 import { guardReplayCandidates } from "../../services/replay-guard.js";
@@ -289,11 +289,10 @@ export async function served<T extends ScanTriageRow & {
   suggested_candidates?: unknown;
   suggested_metadata?: unknown;
 }>(req: Request, row: T): Promise<T & { needs_review: boolean; waiting_days: number | null; group_image_file_id: string | null }> {
-  const [standing] = await asTheyStandFor(req, [row]);
+  // Five reads that do not need each other, each held on the request.
+  const [[standing], tables, live, containers, viewer] = await Promise.all([asTheyStandFor(req, [row]), destinationTablesFor(req), liveTablesFor(req), containerKindsFor(req), scanViewerFor(req)]);
   const [withGroup] = await withGroupImages(req, [standing!]);
-  const tables = await destinationTablesFor(req);
-  const live = await liveTablesFor(req);
-  return withHeld(withDestination(withTitle(withGroup!, await containerKindsFor(req), titleFormatFor(req)), standing!, tables, live), await scanViewerFor(req));
+  return withHeld(withDestination(withTitle(withGroup!, containers, titleFormatFor(req)), standing!, tables, live), viewer);
 }
 
 /** The rows with every list they name judged against the workspace as it is
@@ -404,12 +403,19 @@ export async function scanViewerFor(req: Request): Promise<ScanRowStateContext> 
   return holder.__scanViewer;
 }
 
+/** The menu this request's answer reads may be one its own match is reading
+ *  already. Only for a door that changes no table itself: the read may be
+ *  older than what the request did, never older than the request. */
+export function mayShareMenuSince(req: Request, askedAt: number): void {
+  (req as Request & { __menuSince?: number }).__menuSince = askedAt;
+}
+
 /** The workspace's tables as the destination resolver reads them, from the
  *  same scan menu the card is handed (GET /menu), read once per request.
  *  Empty when the menu cannot be read (a guest, a hiccup): the resolver then
  *  answers from the row alone, the person's choice first. */
 export async function destinationTablesFor(req: Request): Promise<ScanResolverTable[]> {
-  const holder = req as Request & { __destTables?: Promise<ScanResolverTable[]> };
+  const holder = req as Request & { __destTables?: Promise<ScanResolverTable[]>; __menuSince?: number };
   holder.__destTables ??= (async () => {
     const token = bearer(req);
     if (!token) return [];
@@ -422,7 +428,7 @@ export async function destinationTablesFor(req: Request): Promise<ScanResolverTa
     if (hit && Date.now() - hit.at < DEST_TABLES_TTL_MS) return hit.tables;
     try {
       const baseUrl = INTERNAL_API;
-      const tables = destinationTables(await assembleScanMenu(baseUrl, ctx.org.slug, token, ctx.org.id));
+      const tables = destinationTables(await assembleScanMenu(baseUrl, ctx.org.slug, token, ctx.org.id, holder.__menuSince));
       DEST_TABLES_CACHE.set(ctx.org.id, { at: Date.now(), tables });
       return tables;
     } catch {
@@ -702,6 +708,8 @@ export interface MatchItemOpts {
    *  search after the match is awaited too, so its answer says the picture
    *  the item really has (#4591). */
   settle?: boolean;
+  /** When the request this match runs at once for arrived (sharedReadClock). */
+  askedAt?: number;
 }
 
 /** For a book candidate whose table has an ISBN field the match left BLANK, look
@@ -1115,7 +1123,7 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
     // that has since been retaken, this pass simply goes without one.
     // The tables first, so a first match can say where it goes before any
     // model is asked (#6555).
-    const baseMenu = await assembleMergedMenu(opts.baseUrl, opts.orgSlug, opts.token, opts.orgId);
+    const baseMenu = await assembleMergedMenu(opts.baseUrl, opts.orgSlug, opts.token, opts.orgId, opts.askedAt);
     // What this item's OWN batch has already proposed, offered as ordinary axis
     // values. Without it every item in a bulk scan invents in isolation and a
     // run of like things scatters across synonyms of one category — see
@@ -1125,11 +1133,8 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
     // last): a first match writes the heuristic's table at once, so the card
     // shows where it goes with its name, and the model's answer below
     // replaces it. Marked interim, with no fallback note: nothing failed.
-    if (!opts.replay && !opts.force && row.suggested_name && storedCandidateList(row.suggested_candidates).length === 0) {
-      const quick = heuristicMatch(perceiveRow(row, { photoObservations }), menu).map((c) => {
-        const { ai_fallback: _f, ai_fallback_reason: _r, notes: _n, ...rest } = c as typeof c & { notes?: unknown };
-        return { ...rest, interim: true };
-      });
+    if (!opts.replay && row.suggested_name && storedCandidateList(row.suggested_candidates).length === 0) {
+      const quick = interimCandidates(perceiveRow(row, { photoObservations }), menu, opts.force);
       if (quick.length) {
         await db
           .updateTable("core_scan_inbox_items")

@@ -5,9 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b --noEmit --force && vite build",
+    "build": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=3072\" tsc -b --noEmit --force && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc -b --noEmit --force",
+    "typecheck": "NODE_OPTIONS=\"$NODE_OPTIONS --max-old-space-size=3072\" tsc -b --noEmit --force",
     "test": "vitest run"
   },
   "dependencies": {

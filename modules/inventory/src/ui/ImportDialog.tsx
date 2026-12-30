@@ -98,7 +98,7 @@ export function ImportDialog({ onClose }: { onClose: (importedCount: number) => 
       subtitle="paste a CSV or choose a file (common headers auto-detected; at minimum a name column)"
       size="lg"
     >
-      <div className="min-w-0 space-y-4">
+      <div className="min-w-0 space-y-4" data-touch-legible>
         {!preview && (
           <>
             {/* A file on a phone cannot be opened and copied into the box, so it

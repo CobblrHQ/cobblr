@@ -78,9 +78,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, normalize } from "node:path";
 import ts from "typescript";
 import * as orgRoles from "../packages/platform-contract/src/org-roles.ts";
-import { pageOpenTo } from "../web/src/lib/configuration-nav.ts";
+import "./lib/json-by-name.mjs";
 import { MEMBER_DEFAULT_CAPABILITIES } from "../api/src/platform/member-defaults.ts";
 import { repoFiles, repoFilesContaining } from "./lib/repo-files.ts";
+
+const { pageOpenTo } = await import("../web/src/lib/configuration-nav.ts");
 
 interface Violation {
   file: string;

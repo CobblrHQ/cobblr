@@ -5,7 +5,7 @@
 import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "./db.js";
-import { observedPrintStarted } from "./bed-state.js";
+import { STALE_READING_MS, observedPrintStarted, readBed } from "./bed-state.js";
 import { noteObservedEnd } from "./observed-end.js";
 import { closeOpenObservedPrints, openObservedPrint } from "./observed-open.js";
 import { buildDriverById, occupiesDevice, usesBedGate } from "./jobs-core.js";
@@ -14,7 +14,7 @@ import { classify } from "./state.js";
 export const OUTSIDE_WATCH_PASS = "digifab.outside-prints";
 const EVERY_MS = 2 * 60_000;
 /** A print Cobblr recorded itself (a card start) is not read as ended before the printer has had this long to show it. */
-export const START_GRACE_MS = 10 * 60_000;
+export const START_GRACE_MS = STALE_READING_MS;
 /** A print ends only when the printer has read as not printing at two readings this far apart: one stale or in-between reading
  *  (heating before the first layer, a pause for a filament change that reads idle, a cached answer) must not end it. */
 export const IDLE_CONFIRM_MS = 90_000;
@@ -41,10 +41,18 @@ export async function noteOutsideTransitions(db: Kysely<DigifabDB>, orgId: strin
       if (jobOn.has(d.id)) continue;
       // An open print the printer has since read idle, finished or failed for as long as an end takes to confirm is over: this is another print, with its own record.
       const over = rows.some((o) => o.idle_seen_at && now.getTime() - new Date(o.idle_seen_at).getTime() >= IDLE_CONFIRM_MS);
-      if (rows.length && !over) continue;
+      if (rows.length && !over) {
+        // Started soon after the last one ended, so it could not take the bed then: it has gone on printing, so it does now.
+        const key = { connectionId: connId, deviceId: d.id };
+        if ((await readBed(db, key)).state === "needs_clearing") {
+          const at = (r: (typeof rows)[number]) => new Date(r.started_at ?? r.created_at).getTime();
+          await observedPrintStarted(db, key, [...rows].sort((a, b) => at(b) - at(a))[0]!.id, { at: now });
+        }
+        continue;
+      }
       if (over) out.ended += await closeOpenObservedPrints(db, connId, d.id, "finished", now);
       const print = await openObservedPrint(db, { connectionId: connId, deviceId: d.id }, null, now);
-      await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, print.id, { supersede: over });
+      await observedPrintStarted(db, { connectionId: connId, deviceId: d.id }, print.id, { supersede: over, at: now });
       if (print.opened) out.started++;
       continue;
     }

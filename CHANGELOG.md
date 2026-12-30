@@ -2,10 +2,37 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-30
+
+### Security
+- A screen paired to an app holds a key that opens that one app and is refused everywhere else, and a machine starts from it only after someone at the screen says yes.
+
+### Features
+- An old laptop in the printer room can now show every printer and ask what it needs. The same question is on your phone and on the machine's page, and one answer closes it everywhere.
+- An app can now ask you to show it something: Cobblr's camera opens over the app, reads the label or barcode, and tells the app what it was.
+- An app can now be the whole screen, for a tablet on the wall: no header, nothing to scroll, the screen stays on, and it comes back by itself after an update or a lost network.
+- An app that shows your printers now knows which machine each one is, what spool is in each slot, and the file and layer of a print that was started from a slicer or on the printer itself.
+- An app now shows a printer's newest picture whichever way Cobblr gets it, with how long ago it was taken. When there is none, it says why.
+- Changing the filament on a Bambu P1P is one guided action now: Cobblr heats it, says when to pull the old spool out and push the new one in, and writes both spools down.
+- Each page of an app now has its own address, so you can bookmark one, and a tablet comes back to the page it was on after a reload.
+- An app can now run on a wall screen nobody signs in on: pair it from your phone, choose what it may do to which machine, and take it away at any time.
+- Product authors can now say a product's menu, words, work areas, first run and screens in one checked file. Existing workspaces look and work as before.
+- A scan fills more of a product's fields by itself: what the listing already says, then one web search for the rest, and each value found that way names the site it came from.
+
+### Fixes
+- An automation that belongs to a collection now acts only on that collection's records, whatever it does. An ordinary part you put on a list to buy again is restocked when you tick it, also with Groceries or Wine installed; it was skipped before. The Lists page no longer says everything running low goes on a list when only a collection's things do, and offers to add the rest.
+- A scanned code you already keep shows where it goes sooner. The scan read your lists twice, one list after another, and showed the table only after every other check had finished. It now reads them once, several at a time, and shows the table as soon as it knows it.
+- A mistyped search on a busy server keeps what it found when one kind of record is slow, instead of answering "nothing found". Anything it could not search in time is named, with a Try again on the search page, and near matches are labelled as near matches.
+- Ways of working now saves names and layouts for operators and viewers. Choosing either role used to be refused with "Choose a role."
+- Without AI, Cobb read only the first 50 records of a list before offering to delete duplicates, sort it into sections or move things out of it. He now reads the whole list, up to 2,000 records, and says how many he read when there are more. Pressing Do it on "from this page" also keeps to that page, and "what is low" counts every low part instead of the first few.
+
 ## 2026-12-29
 
 ### Features
 - Saved follow-ups survive longer outages with six spaced attempts. Busy saves cannot exhaust a waiting receiver. Allocation and part automations keep their transaction-backed events, and Retry hands automation delivery to its own queue. Two people completing the same planned work at once tell its receivers once.
+
+### Fixes
+- A rework or scrap decision reaches only the job it is about. When a part has more than one open job, the decision asks for the job's number and shows the open ones.
 
 ## 2026-12-28
 
@@ -83,7 +110,9 @@ User-facing changes, newest first. Dates are release dates.
 - Machine tests require a fresh machine answer. Existing printer records are offered by serial for a person to link, and assistant stock receipts keep their activity line and Undo.
 
 ### Fixes
+- Filament colours now read as names, "white PLA" instead of a code, beside their swatch in the app. A Discord card about one filament carries that colour on its edge.
 - Small foreign-currency entries with split lines can now be posted and reversed when their converted amounts round to zero.
+- Answer a request in the app, on the phone or in Discord, and every other copy of that card in Discord closes with the same answer. The old buttons go away, even if Discord was unreachable at that moment.
 - Paste checks, reel scans, placement steps and oven completion released their database connection while checking the station and materials. Concurrent edits repeat those checks before saving.
 - Admins can grant customer-parts tasks to floor staff while keeping prices hidden. A new cutover practice gets its own address after the previous copy is discarded.
 - Cancelled board batches release reservations before saying cancelled. Interrupted assembly steps, shared-item answers, serial allocations, kiln results and filed renewals recover their saved deliveries without repeating stock changes or physical Start. Undo can cancel a waiting renewal. Damaged intake orders wait with their visible error while later orders and pages continue.
@@ -143,7 +172,9 @@ User-facing changes, newest first. Dates are release dates.
 - A change you ask the assistant for through a Claude bridge or the Claude helper is offered and made once. The same change could be on the confirm card twice, so one Confirm took 24 screws off instead of 12.
 - The AI page says when a job would leave your own machines. If a job starts on your local AI and a cloud one is next in line, the job's row names where your data would go when the local one is down. One press keeps that job on your own AI only. Under This month it also counts how many of Cobb's changes were confirmed, refused, made on his own or undone.
 - Cobb asks before a change that sets off a message. With Changes on Auto, an edit applied by itself because it can be undone, even when one of your automations then messaged someone or started a machine because of it. Such a change now waits for your Confirm, and the card names the automation.
+- The floor preserves cancelled print results when repairing existing beds and reports a recorded later print even when it began soon after the previous one ended. Beds inherited during an update keep the original end time. Watching requires a recent picture from the current print with a known start time. Camera controls remain available to administrators while the card waits for a picture or a save reports an error.
 - Returning unprocessed pieces leaves the remaining processed pieces ready to ship and limits new work to the pieces still available. Undoing a shipment restores its separate return counts.
+- A spool question whose sending a restart cut short was asked again. When the phone did not take a gathered message, Discord got the kinds the person takes there and the rest waited for the phone.
 - A Bambu print that was started at the printer and finished while Cobblr was off now keeps its bed marked as needing clearing, so the next queued print is not sent onto the finished part.
 - Comments hidden by older collection moves returned in one thread with newer replies, follows and read marks intact. Older document, message, vault file and bench references also followed records whose current collection could be proved.
 - Restored workspaces are checked again by every API. Purchase and import repairs that wait for a restart remain eligible after that restart. Inventory upgrades release their schema lock before filling and indexing search text, so existing parts remain readable. Pending local repair saves and visits finish without preserving pre-restore decisions. Slow module lookups keep one scheduled round in flight.
@@ -169,6 +200,7 @@ User-facing changes, newest first. Dates are release dates.
 - The number beside a list is now the number of rows you see in it. Archived things and machines you sold or lost were counted before, so a list of five could say seven.
 - Giving a catalog, or anything else that needs a name of its own, a name that is already used now says so. It used to answer with a server error and nothing you could act on.
 - Export a list, bring the same file back with Bring your spreadsheet, and nothing changes. A thing with only a name used to be read as a heading and gave the rows under it a new Section, and a count like "0 copies" became a new text field. Edit a cell and only that field of that record is changed.
+- On a phone or tablet, Bench says when its production schedule could not be read instead of saying nothing is planned, and small text in Inventory and Bench is easier to read.
 - The optional Claude subscription helper now downloads Claude Code from Anthropic on its first start; it is no longer part of our image, and another version is one line in `.env`
 - Stop on a Duet printer really stops the print, files sent to it arrive, and when the printer refuses a command you see its reason instead of "done".
 - A file from Locations, Export goes back in with Import when a place at the top shares its name with one deeper down. It used to be refused. A file from somebody who may not see notes no longer clears everyone's notes when it is imported.
@@ -216,6 +248,7 @@ User-facing changes, newest first. Dates are release dates.
 - With your phone's text set large, the machine managers page no longer slides sideways: the Discord channel buttons in Print updates move under their heading and wrap. A machine manager, a queued job, a production run and the bars that act on several jobs or printers at once keep their name readable and put their buttons on a second line when they need one. The Print next list and the printers waiting to be linked do the same. On a phone, the list for adding machines to a pool now stays on the screen. The box for a new pool, the printer picker on a waiting job and the conditions in a print update rule stay on it too.
 - A photo search the web turned away says so instead of "no images found", leaves a machine's "#2" out, and never sets another model's picture (a Simple Metal for a Simple Pro)
 - A stock card on a phone takes two lines, not a quarter of the screen. An item with a name, a quantity and a minimum is now its name and one line of figures. Empty places, categories and minimums take no space, "avail" shows only when it differs from the quantity, and "low" sits on the name's line. Every control on the list is a 44 px target.
+- A print started at the printer takes a bed that was still marked as needing clearing. An unknown printer state gives its reason, a camera watch is shown while pictures arrive, and messages name the printer.
 
 ## 2026-12-22
 

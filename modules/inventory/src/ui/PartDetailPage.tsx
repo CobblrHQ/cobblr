@@ -1126,7 +1126,9 @@ export function PartDetailModal({
   const loadingTitle = itemNoun.charAt(0).toUpperCase() + itemNoun.slice(1);
   return (
     <RecordFormModal open onClose={onClose} title={part.data?.title ?? part.data?.name ?? loadingTitle}>
-      <PartDetailPage id={id} onClose={onClose} onDeleted={() => setDeleted(true)} />
+      <div className="contents" data-touch-legible>
+        <PartDetailPage id={id} onClose={onClose} onDeleted={() => setDeleted(true)} />
+      </div>
     </RecordFormModal>
   );
 }

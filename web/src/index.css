@@ -1,5 +1,6 @@
 @import "./fonts.css";
 @import "@cobblr/platform-web/floating-chrome.css";
+@import "@cobblr/platform-web/touch.css";
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -425,120 +426,6 @@ input[type="datetime-local"]::-webkit-date-and-time-value {
   input[type="datetime-local"][value=""]:not(:focus)::before {
     content: "Add date and time";
     color: rgb(var(--c-faint));
-  }
-}
-
-/* ── iOS focus-zoom guard ────────────────────────────────────────
-   Mobile Safari auto-zooms the page when a focused form control's
-   font-size is under 16px — most of our inputs are text-sm (14px),
-   so every tap into a field zoomed + cropped the layout (recurring
-   complaint across projects). On touch devices, render controls at
-   ≥16px; max(16px, 1em) keeps anything intentionally larger. */
-@media (pointer: coarse) {
-  input, select, textarea {
-    font-size: max(16px, 1em) !important;
-  }
-
-  /* Compact field utilities must not shrink a finger's target. */
-  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
-  select,
-  textarea,
-  .input,
-  [role="combobox"] {
-    min-height: 44px !important;
-  }
-
-  /* The label takes the tap; the checkbox keeps its compact glyph. */
-  label:has(input[type="checkbox"]),
-  label:has(input[type="radio"]) {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-  }
-
-  /* Every button and link is a finger's 44 by 44 in its OWN box (#6782):
-     never an invisible reach past it, which lies over the next control
-     (docs/design-decisions/floating-chrome.md). A link inside a sentence is
-     an inline box, which min-height and min-width do not touch: it reads as
-     text, and WCAG 2.5.8 exempts it. A row's own spacing stays the owner's;
-     where a control grew, the row lets it overlap its padding (below). */
-  /* !important, as #6791's fields: a min-h-9 on a button is a desk's size,
-     and on a phone it may not win. */
-  :where(button, a[href], [role="button"], summary) {
-    min-height: 44px !important;
-  }
-  /* A button centres what it holds and a link does not: in its 44 px box an
-     icon or a line of words sat at the top, above the row it belongs to (#9174).
-     An inline link has no such box, so this does not touch one. */
-  :where(a[href]) {
-    align-content: center;
-  }
-  /* A control that asks to be as wide as its words (min-w-min, min-w-fit,
-     min-w-max) keeps that floor: 44 px in its place let the scan row's
-     "+1 more" shrink to 44 px and draw "more" past its edge (#7338). CSS
-     cannot say max(44px, min-content); a word-wide control is wider than a
-     finger anyway, and the walk's tapTargets check holds the rest. */
-  :where(button, a[href], [role="button"], summary):not(.min-w-min, .min-w-fit, .min-w-max) {
-    min-width: 44px !important;
-  }
-  /* A control whose words never wrap (whitespace-nowrap) keeps their width as
-     its floor: 44 px in its place let "Add a serial" and "Scan within this"
-     shrink below their words in a row that does not wrap, and the words ran
-     30 and 44 px past their buttons (#7620). One that truncates on purpose
-     (truncate, min-w-0) clips instead, as it asked to. */
-  :where(button, a[href], [role="button"], summary).whitespace-nowrap:not(.truncate, .min-w-0) {
-    min-width: max-content !important;
-  }
-  /* A checkbox's label is the box a finger presses: as wide as it is tall. "Only child" cannot see
-     words that sit beside the box without an element of their own, so the label is as wide as what
-     it holds: across a whole row, centring put the box and its words in the middle of the page. */
-  :where(label:has(> input[type="checkbox"]:only-child)) {
-    width: fit-content;
-    min-width: 44px !important;
-    justify-content: center;
-  }
-  /* The app header (data-toolbar="bar") is one 44 px toolbar (AppLayout), tuned so the workspace name
-     keeps its room beside six icons. Its controls take their 44 px of height
-     out of the bar's own padding (mostly below), so the bar keeps its height, and keep their
-     tuned width, 28 px at least: six icons at 36 or 44 px left the name one
-     letter on a 393 px phone (#6782). The bar is 44 px on a phone (pt-1
-     pb-3), so the boxes end inside it and leave with it when it hides. Plain selectors: preflight's button { margin: 0 }
-     outranks a :where(). Marked, never every <header>: a card's header is
-     not the bar. */
-  [data-toolbar="bar"] button,
-  [data-toolbar="bar"] a[href],
-  [data-toolbar="bar"] [role="button"],
-  [data-toolbar="bar"] summary {
-    /* 16 px of extra height, taken mostly below: the row rides high in the
-       bar (pt-1) and a box reaching up would sit under the status bar. */
-    margin-top: -4px;
-    margin-bottom: -12px;
-    min-width: 28px !important;
-  }
-  /* Any other row the owner tuned to the pixel (the scan inbox's header,
-     whose counts have ~163 px on a phone) says so with data-toolbar="row": its
-     controls take their 44 px of height out of the row's padding and keep
-     their tuned width (28 px at least), so the row neither grows nor cuts its words. */
-  [data-toolbar="row"] button,
-  [data-toolbar="row"] a[href],
-  [data-toolbar="row"] [role="button"],
-  [data-toolbar="row"] summary {
-    margin-block: -8px;
-    min-width: 28px !important;
-  }
-  /* A row that is already 44 tall and gives back WIDTH on the narrowest
-     phones (the scan inbox's session strip, #5903): under 360 px its controls
-     keep their 44 px of height and their tuned width, 28 px at least, so the
-     date and the count still fit beside five controls. The rule above made
-     every one 44 wide, and the strip lost its date and count at 320 (#6881).
-     From 360 up the strip's own classes keep each one 44 by 44. */
-  @media (max-width: 359px) {
-    [data-toolbar="strip"] button,
-    [data-toolbar="strip"] a[href],
-    [data-toolbar="strip"] [role="button"],
-    [data-toolbar="strip"] label:has(> input[type="checkbox"]:only-child) {
-      min-width: 28px !important;
-    }
   }
 }
 

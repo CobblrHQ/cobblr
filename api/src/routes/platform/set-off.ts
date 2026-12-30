@@ -8,7 +8,7 @@ export const setOffRouter = Router({ mergeParams: true });
 // What a change to a record of this kind would set off that a person should
 // see first: automations that reach outside the workspace or cannot be undone.
 // No ?kind= is a new thing whose list is not decided yet; ?fields= are the
-// names an update changes.
+// names an update changes, ?ids= the records it changes.
 // AI-REACH: reads
 setOffRouter.get("/:slug/bindings/set-off", requireAuth, withTenant, async (req, res, next) => {
   try {
@@ -20,7 +20,8 @@ setOffRouter.get("/:slug/bindings/set-off", requireAuth, withTenant, async (req,
     }
     const kind = typeof req.query.kind === "string" && req.query.kind ? req.query.kind : null;
     const names = typeof req.query.fields === "string" ? req.query.fields.split(",").filter(Boolean) : [];
-    res.json({ items: await wiresToSayFirst(req.tenant!.org.id, kind, change, names) });
+    const ids = typeof req.query.ids === "string" ? req.query.ids.split(",").filter(Boolean) : [];
+    res.json({ items: await wiresToSayFirst(req.tenant!.org.id, kind, change, names, ids) });
   } catch (err) {
     next(err);
   }

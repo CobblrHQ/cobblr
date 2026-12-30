@@ -1,3 +1,4 @@
+import { nameColour } from "@cobblr/platform-contract/colour";
 // Which spool did a person mean? A code on its label, the number written on it
 // with a sharpie, a barcode, or a few words. Pure: the page's find route hands
 // it the workspace's spools.
@@ -83,7 +84,7 @@ export function spoolsForLabel(spools: readonly Candidate[], read: ReturnType<ty
 /** One spool, as the page shows it. */
 export function spoolView(c: Candidate) {
   return {
-    id: c.id, name: c.name, material: c.material, color: c.color, state: c.state,
+    id: c.id, name: c.name, material: c.material, color: c.color, color_name: nameColour(c.color), state: c.state,
     image_path: c.image ?? null, grams_left: c.gramsLeft, full_g: c.fullG ?? null, opened: c.opened, asset_id: c.assetId ?? null,
     upc: c.upc ?? null, where: c.where ?? null, on_machine: c.onMachine, last_here: c.lastHere ?? null,
   };

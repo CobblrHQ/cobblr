@@ -367,7 +367,7 @@ function AddEntryModal({
 
   return (
     <RecordFormModal open onClose={onClose} title="Add maintenance entry" dismissOnBackdrop={false}>
-      <form onSubmit={submit} className="space-y-3">
+      <form onSubmit={submit} className="space-y-3" data-touch-legible>
         <CreateDraftNote draft={draft} />
         <FieldPack items={[
           {

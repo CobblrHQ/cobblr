@@ -3,6 +3,7 @@
 // fresh rows and overlays temps/progress/state onto the device card. Mirrors
 // snapshot-store: tenant DB, overwrite-on-push, freshness-windowed read.
 
+import { measuredTemps } from "./sensors.js";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
 import type { DeviceTemps } from "../../../drivers/types.js";
@@ -66,7 +67,7 @@ export async function getBambuStatusMap(db: Kysely<DigifabDB>, connId: string): 
     map.set(r.serial, {
       state: r.state,
       stage: r.stage,
-      temps,
+      temps: measuredTemps(r.serial, temps),
       progress: r.progress,
       remaining_min: r.remaining_min,
       layer_num: r.layer_num,

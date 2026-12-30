@@ -1,3 +1,5 @@
+import { fixedRows } from "@cobblr/platform-contract/product-choices";
+import { productNavigation } from "../lib/product";
 // Hierarchical module nav for the header. Reads the org's
 // /modules endpoint and groups enabled modules by their first
 // dependency:
@@ -199,9 +201,10 @@ export function ModuleNav({ quiet = false }: {
         className="hidden md:flex items-center gap-0.5 flex-1 min-w-0 overflow-x-clip"
         style={{ minWidth: minRow }}
       >
-        {!appMode && (
+        {!appMode && fixedRows(productNavigation, "desk").map((r) => (
           <NavLink
-            to="/"
+            key={r.id}
+            to={r.path}
             end
             data-navfixed
             className={({ isActive }) =>
@@ -211,9 +214,9 @@ export function ModuleNav({ quiet = false }: {
                 : "text-muted dark:text-slate-400 hover:text-accent")
             }
           >
-            Home
+            {r.label}
           </NavLink>
-        )}
+        ))}
         {visible.map(renderTop)}
         {overflow.length > 0 && (
           <MoreMenu

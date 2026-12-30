@@ -16,15 +16,30 @@ import { errorSentence } from "@cobblr/platform-web";
 
 export const RUNNING_LOW_EVENT = "inventory.stock.low";
 const ADD_ITEM = "lists:add-item";
+const EVERY_ITEM = "inventory:part";
 
-/** The wire that already sends running-low things to a list, if any. */
+const sendsRunningLow = (w: PlatformWire) => w.enabled && w.trigger_event === RUNNING_LOW_EVENT && w.action_id === ADD_ITEM;
+
+/** The wire that already sends everything running low to a list, if any. One
+ *  on a collection (Groceries, Wine) is for that collection's things only. */
 export function runningLowWire(wires: PlatformWire[]): PlatformWire | undefined {
-  return wires.find((w) => w.enabled && w.trigger_event === RUNNING_LOW_EVENT && w.action_id === ADD_ITEM);
+  return wires.find((w) => sendsRunningLow(w) && w.source_kind === EVERY_ITEM);
+}
+
+/** A wire that does it for one collection, when there is one. */
+export function collectionLowWire(wires: PlatformWire[]): PlatformWire | undefined {
+  return wires.find((w) => sendsRunningLow(w) && w.source_kind !== EVERY_ITEM);
 }
 
 function wireListName(w: PlatformWire, lists: ListSummary[]): string {
   const args = (w.args ?? {}) as { listId?: string; listTitle?: string };
   return lists.find((l) => l.id === args.listId)?.title ?? args.listTitle ?? "Shopping list";
+}
+
+/** The list a wire puts things on, when it exists already. */
+function wireList(w: PlatformWire, lists: ListSummary[]): ListSummary | undefined {
+  const name = wireListName(w, lists).trim().toLowerCase();
+  return lists.find((l) => l.title.trim().toLowerCase() === name);
 }
 
 /** Whether the offer's own reads have answered, so the page around it can draw
@@ -49,7 +64,7 @@ export function RunningLowOffer({ lists }: { lists: ListSummary[] }) {
   const wires = useQuery({ queryKey: ["wires", orgSlug], queryFn: () => api.listWires!(orgSlug), enabled: can });
   const turnOn = useMutation({
     mutationFn: (listId: string) =>
-      api.createWire!(orgSlug, { source_kind: "inventory:part", action_id: ADD_ITEM, trigger_type: "event", trigger_event: RUNNING_LOW_EVENT, args: { listId } }),
+      api.createWire!(orgSlug, { source_kind: EVERY_ITEM, action_id: ADD_ITEM, trigger_type: "event", trigger_event: RUNNING_LOW_EVENT, args: { listId } }),
     onSuccess: () => {
       void qc.invalidateQueries({ queryKey: ["wires", orgSlug] });
       toast.success("Things running low will go on that list.");
@@ -64,7 +79,9 @@ export function RunningLowOffer({ lists }: { lists: ListSummary[] }) {
 
   if (!can || !events.data?.items.some((e) => e.event === RUNNING_LOW_EVENT) || !wires.data) return null;
   const on = runningLowWire(wires.data.items);
-  const listId = pick || lists[0]?.id || "";
+  const some = on ? undefined : collectionLowWire(wires.data.items);
+  // The list a collection already fills comes first: one thing on two lists is bought twice.
+  const listId = pick || (some && wireList(some, lists)?.id) || lists[0]?.id || "";
 
   return (
     <div className="rounded-lg border border-line dark:border-slate-700 px-3 py-2.5 flex flex-wrap items-center gap-2 text-sm" data-testid="running-low-offer">
@@ -86,7 +103,9 @@ export function RunningLowOffer({ lists }: { lists: ListSummary[] }) {
         <span className="flex-1 text-muted">Make a list, and things running low can go on it by themselves.</span>
       ) : (
         <>
-          <span className="flex-1 min-w-[min(12rem,calc(100%_-_23px))] text-content dark:text-mortar-100">Add running-low items to a list automatically?</span>
+          <span className="flex-1 min-w-[min(12rem,calc(100%_-_23px))] text-content dark:text-mortar-100">
+            {some ? "Some collections put what runs low on a list by themselves. Add everything else too?" : "Add running-low items to a list automatically?"}
+          </span>
           <select aria-label="Which list" value={listId} onChange={(e) => setPick(e.target.value)} className="input !w-auto text-xs">
             {lists.map((l) => (
               <option key={l.id} value={l.id}>

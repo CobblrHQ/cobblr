@@ -11,8 +11,8 @@ export async function noteObservedEnd(db: Kysely<DigifabDB>, orgId: string, conn
   if (!observedId) return;
   const key = { connectionId: connId, deviceId: serial };
   try {
-    const row = await db.selectFrom("digifab_observed_prints").select(["started_at", "created_at"]).where("id", "=", observedId).executeTakeFirst();
-    await recordPrintEnded(db, key, { printRef: observedId, printKind: "observed", startedAt: startedAt ?? row?.started_at ?? row?.created_at ?? null, how });
+    const row = await db.selectFrom("digifab_observed_prints").select(["started_at", "created_at", "ended_at"]).where("id", "=", observedId).executeTakeFirst();
+    await recordPrintEnded(db, key, { printRef: observedId, printKind: "observed", startedAt: startedAt ?? row?.started_at ?? row?.created_at ?? null, how, endedAt: row?.ended_at ?? null });
     if (opts.autoClear !== false) await autoClearWhereEnabled(db, key, async () => (await import("./jobs-core.js")).buildDriverById(db, orgId, connId));
   } catch (e) {
     console.warn(`[digifab] bed state (${serial}):`, (e as Error).message);

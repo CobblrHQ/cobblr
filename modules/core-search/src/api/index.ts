@@ -9,7 +9,7 @@ import { nearWithinBudget } from "./near-pass.js";
 
 const router = Router({ mergeParams: true });
 
-/** How long a search found nothing may spend asking again by near words. */
+/** How long a search that found nothing may spend asking again by near words. */
 const NEAR_BUDGET_MS = 3_000;
 /** How many matching places bring what is kept in them. */
 const KEPT_PLACES_MAX = 3;
@@ -30,6 +30,8 @@ const SearchQuery = z.object({
   // Skip this many of EACH kind: the next page of a search is the next
   // per_kind rows of every kind that had more.
   offset: z.coerce.number().int().min(0).max(5000).default(0),
+  /** "1" with an offset: the next page of near matches, after a first page that answered `near`. */
+  near: z.enum(["0", "1"]).default("0"),
   // Restrict to entities carrying this tag (case-insensitive), passed as
   // filter._tag. A kind whose resolver does not run it gets it reported
   // unapplied by the platform and is left out: it ignored the key and
@@ -68,6 +70,7 @@ router.get("/search", (req, res, next) => {
       const tr = req as unknown as TenantReq;
       const viewer = { userId: tr.session?.id, role: tr.tenant.role };
       const { q, per_kind, tag, offset } = parsed.data;
+      const nearPage = !!q && offset > 0 && parsed.data.near === "1";
       const kindsParam = parsed.data.kinds
         ?.split(",")
         .map((s) => s.trim())
@@ -91,12 +94,29 @@ router.get("/search", (req, res, next) => {
       // so those fall out of kinds_searched naturally.
       // Only reads from here to the answer, so the workspace's kinds, instances
       // and field scopes are asked once for the search, not once per kind (#8898).
-      const { candidateIds, perKindResults, near } = await platform().entities.readingOnly(async () => {
+      const { candidateIds, perKindResults, near, kindsUnfinished } = await platform().entities.readingOnly(async () => {
         const allKinds = await platform().entities.listKindsForOrg(orgId);
         const candidateIds = kindsParam
           ? allKinds.filter((k) => kindsParam.includes(k.id)).map((k) => k.id)
           : allKinds.map((k) => k.id);
 
+        const askKind = async (kind: string, near: boolean) => {
+          // Search finds what was retired too: "where is my old drill" is a
+          // question about something archived, and a search that cannot find
+          // it lies by omission. Lists and views leave retired records out
+          // unless asked; search asks, and ranks them below the live ones.
+          const result = await platform().entities.list(orgId, kind, {
+            q,
+            limit: per_kind,
+            offset,
+            filter: tag ? { _tag: tag } : undefined,
+            include_retired: true,
+            ...(near ? { near: true } : {}),
+          }, viewer);
+          // `lists`: this kind can answer this search at all, so it is worth asking again.
+          if (tag && result.unapplied?.some((p) => p.col === "_tag")) return { items: [], failed: false, total: undefined, lists: false };
+          return { items: result.items.map((item) => ({ ...item, kind })), failed: result.failed === true, total: result.total, lists: !result.unlisted };
+        };
         // Fan out within the workspace's pool, less two connections. Each kind's
         // list resolver is independent, but they share the workspace's pool (3
         // to 5 connections): every kind at once queued dozens behind it, and on
@@ -108,39 +128,34 @@ router.get("/search", (req, res, next) => {
         // `kinds_failed` rather than counted as "no matches": a search that could
         // not ask two kinds looked exactly like one that asked and found nothing,
         // for three weeks (#3824).
-        const ask = (near: boolean, wanted: () => boolean = () => true) => platform().db.fanOut(orgId, candidateIds, async (kind) => {
-            // The near pass is asked for only inside its budget: past it no further kind is started (PERF-03).
-            if (!wanted()) return { items: [], failed: false, total: undefined };
-            // Search finds what was retired too: "where is my old drill" is a
-            // question about something archived, and a search that cannot find
-            // it lies by omission. Lists and views leave retired records out
-            // unless asked; search asks, and ranks them below the live ones.
-            const result = await platform().entities.list(orgId, kind, {
-              q,
-              limit: per_kind,
-              offset,
-              filter: tag ? { _tag: tag } : undefined,
-              include_retired: true,
-              ...(near ? { near: true } : {}),
-            }, viewer);
-            if (tag && result.unapplied?.some((p) => p.col === "_tag")) return { items: [], failed: false, total: undefined };
-            return { items: result.items.map((item) => ({ ...item, kind })), failed: result.failed === true, total: result.total };
-        });
-        let perKindResults = await ask(false);
+        let perKindResults = await platform().db.fanOut(orgId, candidateIds, (kind) => askKind(kind, nearPage));
         // Nothing found by the words as typed: ask once more with each long
         // word widened to any spelling one edit away ("hex blot" finds "Hex
         // bolt", #9624), inside a time budget so a typo never holds the
-        // workspace. Only for a first page with words, and only when every kind
-        // answered: a kind that failed is not "found nothing".
-        let near = false;
-        if (q && offset === 0 && perKindResults.every((r) => !r.failed && r.items.length === 0)) {
-          const widened = await nearWithinBudget((wanted) => ask(true, wanted), NEAR_BUDGET_MS);
-          if (widened && widened.some((r) => r.items.length > 0)) {
-            perKindResults = widened;
-            near = true;
-          }
+        // workspace. Only for a first page with words. A kind that failed stays
+        // failed and named; it does not keep the others from being asked.
+        // What the pass found is kept when its budget ends on a slow kind, and
+        // a kind it could not finish is named with the failed ones: both used
+        // to read as "nothing found" (#10250).
+        let near = nearPage;
+        let kindsUnfinished: string[] = [];
+        if (q && offset === 0 && perKindResults.every((r) => r.items.length === 0)) {
+          const again = candidateIds.filter((_, i) => !perKindResults[i]!.failed && perKindResults[i]!.lists);
+          const pass = await nearWithinBudget(
+            again,
+            (kinds, each) => platform().db.fanOut(orgId, kinds, each),
+            (kind) => askKind(kind, true),
+            NEAR_BUDGET_MS,
+          );
+          kindsUnfinished = pass.unfinished;
+          const late = new Set(pass.unfinished);
+          perKindResults = perKindResults.map((exact, i) => {
+            const kind = candidateIds[i]!;
+            return late.has(kind) ? { ...exact, failed: true, total: undefined } : (pass.answered.get(kind) ?? exact);
+          });
+          near = perKindResults.some((r) => r.items.length > 0);
         }
-        return { candidateIds, perKindResults, near };
+        return { candidateIds, perKindResults, near, kindsUnfinished };
       });
       const kindsFailed = candidateIds.filter((_, i) => perKindResults[i]!.failed);
       const perKind = perKindResults.map((r) => r.items);
@@ -212,6 +227,9 @@ router.get("/search", (req, res, next) => {
         // nowhere" (the assistant audit, #6686).
         kinds_asked: candidateIds.filter((id) => !kindsFailed.includes(id)),
         kinds_failed: kindsFailed,
+        // Those of kinds_failed that ran out of time rather than failing: the
+        // same search asked again may well reach them.
+        ...(kindsUnfinished.length ? { kinds_unfinished: kindsUnfinished } : {}),
         items: ranked,
         // A kind that filled its share may have more: ask again with
         // offset + per_kind. more_kinds names which, so a page can offer

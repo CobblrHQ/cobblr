@@ -397,7 +397,7 @@ sandboxInstallRouter.delete("/install/:name", async (req, res, next) => {
       res.status(409).json({
         error: {
           code: "image_baked",
-          message: `${name} is image-baked — uninstall requires rebuilding the cobblr-core image with the module removed from cobblr-modules.json`,
+          message: `${name} is image-baked — uninstall requires rebuilding the cobblr-core image with the module removed from the product definition installation list`,
         },
       });
       return;

@@ -3,7 +3,7 @@
 //
 // THE BUG THIS PREVENTS. core-services (the Services job tables) and
 // core-presentation both declared `band: "foundational"` and were never added
-// to FOUNDATIONAL_ALLOWLIST in api/src/modules/enable.ts. The kernel treats an
+// to modules.required in the home product definition. The kernel treats an
 // uncurated foundational flag as a stray, prints one warning at boot, and
 // handles the module as a disableable stock module that signup does not
 // enable and the boot reconcile does not heal. So no workspace had
@@ -12,7 +12,7 @@
 // because its fresh-workspace helper enables every loaded module by hand.
 //
 // THE RULE. Every `modules/<name>/src/module.ts` whose manifest says
-// `band: "foundational"` is named in FOUNDATIONAL_ALLOWLIST. A module that
+// `band: "foundational"` is named in modules.required. A module that
 // should be optional says `band: "stock"` instead; a flag the kernel will
 // ignore is never the way to say it.
 //
@@ -24,23 +24,14 @@
 //   npx tsx scripts/lint-foundational-is-curated.ts   (pnpm lint foundational-is-curated)
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { homeProduct } from "../packages/platform-contract/src/home-product.js";
 
-const ENABLE = "api/src/modules/enable.ts";
+const DEFINITION = "packages/platform-contract/src/home-product.json";
 
 interface Violation {
   file: string;
   line: number;
   what: string;
-}
-
-function allowlist(): Set<string> {
-  const src = readFileSync(ENABLE, "utf8");
-  const m = /const FOUNDATIONAL_ALLOWLIST = new Set\(\[([\s\S]*?)\]\)/.exec(src);
-  if (!m) {
-    console.error(`lint:foundational-is-curated - FOUNDATIONAL_ALLOWLIST not found in ${ENABLE}; update this lint with it.`);
-    process.exit(1);
-  }
-  return new Set([...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!));
 }
 
 function check(curated: Set<string>): Violation[] {
@@ -56,17 +47,17 @@ function check(curated: Set<string>): Violation[] {
       out.push({
         file,
         line: bandAt + 1,
-        what: `${name} declares band "foundational" but is not in FOUNDATIONAL_ALLOWLIST (${ENABLE}): no workspace is born with it`,
+        what: `${name} declares band "foundational" but is not in modules.required (${DEFINITION}): no workspace is born with it`,
       });
   }
   return out;
 }
 
-const violations = check(allowlist());
+const violations = check(new Set(homeProduct.modules.required));
 if (violations.length) {
   console.error(`lint:foundational-is-curated - ${violations.length} violation(s):`);
   for (const v of violations) console.error(`  ${v.file}:${v.line}  ${v.what}`);
-  console.error(`Add it to FOUNDATIONAL_ALLOWLIST in ${ENABLE}, or declare band "stock" if it is meant to be optional.`);
+  console.error(`Add it to modules.required in ${DEFINITION}, or declare band "stock" if it is meant to be optional.`);
   process.exit(1);
 }
 console.log(`lint:foundational-is-curated OK`);

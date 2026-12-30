@@ -320,6 +320,8 @@ export interface DigifabFleetDevice {
   name: string;
   state: string;
   klass: DigifabDeviceClass;
+  /** Why the state is unknown and what to do; null when it is known. */
+  state_why?: string | null;
   enabled: boolean;
   tags: string[];
   linked_machine_id: string | null;
@@ -754,6 +756,8 @@ export interface DigifabCameraWatch {
   watching: boolean; why: string; printer_switch: boolean | null; label: string;
   detector: { kind: "edge" | "llm" | "detector" | "auto"; label: string };
   taking_pictures: boolean; last_picture_at: string | null;
+  /** A picture of the print on it now arrived recently; the label says so only then. */
+  seeing?: boolean;
   /** Always present while the printer is watched: when its last picture was taken, or since when it has had none and why. */
   picture?: { state: "taken"; at: string } | { state: "none"; since: string; why: string };
 }

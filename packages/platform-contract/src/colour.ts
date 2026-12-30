@@ -124,12 +124,12 @@ export function normalizeColour(value: unknown): string | null {
   const v = value.trim().toLowerCase();
   if (!v) return null;
   let m = /^#?([0-9a-f]{6})([0-9a-f]{2})?$/.exec(v);
-  if (m) return `#${m[1]}`;
+  if (m) return m[2] === "00" ? null : `#${m[1]}`;
   // A short hex only with its "#": bare, "fed" and "ace" are words.
   m = /^#([0-9a-f])([0-9a-f])([0-9a-f])([0-9a-f])?$/.exec(v);
-  if (m) return `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
-  m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*[\d.]+\s*)?\)$/.exec(v);
-  if (m) return `#${hex2(+m[1]!)}${hex2(+m[2]!)}${hex2(+m[3]!)}`;
+  if (m) return m[4] === "0" ? null : `#${m[1]}${m[1]}${m[2]}${m[2]}${m[3]}${m[3]}`;
+  m = /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})\s*(?:,\s*([\d.]+)\s*)?\)$/.exec(v);
+  if (m) return m[4] !== undefined && Number(m[4]) === 0 ? null : `#${hex2(+m[1]!)}${hex2(+m[2]!)}${hex2(+m[3]!)}`;
   return WORDS[v] ?? NAME_LOOKUP[v.replace(/[\s_-]+/g, " ")] ?? null;
 }
 
@@ -296,10 +296,9 @@ export function colourFill(spec: ColourSpec): string {
   return `linear-gradient(90deg, ${stops.join(", ")})`;
 }
 
-/** Words for a screen reader: "gradient of #ee0979 and #ff6a00". */
+/** The same colour names for a screen reader as for visible text. */
 export function colourLabel(spec: ColourSpec): string {
-  const list = spec.colours.length <= 2 ? spec.colours.join(" and ") : `${spec.colours.slice(0, -1).join(", ")} and ${spec.colours.at(-1)}`;
-  return spec.style === "solid" ? `colour ${list}` : `${spec.style === "gradient" ? "gradient" : "segments"} of ${list}`;
+  return nameColour(formatColour(spec)) ?? "Colour not known";
 }
 
 /** Several colours a product NAME plainly says: "Dual Color Red and Blue",
@@ -350,7 +349,11 @@ function nearestName(hex: string): string {
 export function nameColour(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;
   const spec = parseColour(value);
-  if (!spec) return value.trim();
+  if (!spec) {
+    const v = value.trim();
+    if (/^(gradient|multi)\(/i.test(v)) return "multi-colour";
+    return /#|^rgba?\(|^[0-9a-f]{6}(?:[0-9a-f]{2})?$/i.test(v) ? "colour not known" : v;
+  }
   const names = spec.colours.map(nearestName);
   if (spec.style === "solid" || names.length === 1) return names[0]!;
   const list = names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;

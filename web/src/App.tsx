@@ -55,6 +55,7 @@ import { ActiveOrgProvider, useActiveOrg, pickDefaultOrg, urlHandleFor } from ".
 import {BrowserLaserProvider} from "./features/digifab/BrowserLaser";
 import { shellForRole } from "@cobblr/platform-contract/org-roles";
 import { deepPathAfterWorkspace } from "./lib/deep-path";
+import { productWorkAreas } from "./lib/product";
 // Drawn only signed out, so it is not in the shell a signed-in first load
 // downloads (#5822); it arrives behind the boot scrim a sign-in already shows.
 const LazyAuthPage = lazy(() => import("./pages/AuthPage").then((m) => ({ default: m.AuthPage })));
@@ -759,7 +760,7 @@ function MemberOrgScopedRoutes() {
   const labelsEnabled = role !== "viewer" && (orgModulesQ.data?.items ?? []).some(
     (m) => m.name === "labels" && m.enabled,
   );
-  const shouldRedirectToPortal = activeSlug && role && shellForRole(role) === "portal" && !onPortal;
+  const shouldRedirectToPortal = activeSlug && role && shellForRole(role, productWorkAreas) === "portal" && !onPortal;
 
   // Managed-app lock-down: when the active workspace is a managed vertical app
   // ("Cobblr for Yarn"), the user only ever sees the app — its instance tables,

@@ -32,6 +32,20 @@ export function fleetState(deviceState: string, jobStatus?: string | null): stri
   return deviceState;
 }
 
+/** A state as a person is shown it. `unknown` cannot be said without why, and what to do about it (#10065). */
+export type ShownState = { state: "unknown"; state_why: string } | { state: string; state_why: null };
+
+export function shownState(state: string | null | undefined, said: { why?: string | null; type: string }): ShownState {
+  if (state && state.toLowerCase() !== "unknown") return { state, state_why: null };
+  return { state: "unknown", state_why: said.why?.trim() || UNREAD_BY[said.type] || "The printer's software answered without saying what the printer is doing. Check that the printer is switched on and on the network, then test the connection." };
+}
+
+/** What to do when a driver gave no reason of its own, by how the printer is reached. */
+const UNREAD_BY: Record<string, string> = {
+  edge_adapter: "The bridge could not read this printer. Check that the printer is switched on and on the network, and that the key or code saved for it in the bridge is right. An updated bridge says which.",
+  bambu: "Bambu has not sent this printer's state. Check that it is switched on and online in the Bambu app.",
+};
+
 export interface FloorSummaryDevice {
   klass: DeviceClass;
   out_of_contact?: unknown;

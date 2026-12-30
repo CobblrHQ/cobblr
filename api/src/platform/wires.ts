@@ -24,6 +24,7 @@ import { actionActed } from "@cobblr/platform-contract/action-result";
 import { meta } from "../db/meta.js";
 import { actionLabelOf, invoke } from "./actions.js";
 import { baseKindOf, lookup, resolveKind, walkPairings } from "./entities.js";
+import { wireIsForRecord } from "./wire-record-home.js";
 import { lifecycleOf } from "./wire-lifecycle.js";
 import { render } from "./templates.js";
 import { withoutFields } from "./wire-event-scope.js";
@@ -36,7 +37,7 @@ import { sandboxAwaitingVisitor } from "./sandbox-awaiting.js";
 import { parseWireFilter, passesWireFilter } from "./wire-filter.js";
 import { inWireRecords } from "./wire-records.js";
 import { FiringLedger, firingKey } from "./wire-firing-key.js";
-import { runBecause, runVia, currentActor } from "../lib/request-context.js";
+import { perReadRequest, runBecause, runVia, currentActor } from "../lib/request-context.js";
 import { WireChainRefusal, checkWireFanOut, runWireAction, runWireChain } from "./wire-chain.js";
 
 type WireTargetDecl =
@@ -195,6 +196,16 @@ export async function matchingWireBindings(eventName: string, orgId: string, _pa
   return eligible;
 }
 
+/** Whether an automation is for the record this event names. A deleted record
+ *  cannot be looked up; some deletions say which collection it was in. */
+async function isForEventRecord(orgId: string, sourceKind: string, recordId: string, eventName: string, payload: Record<string, unknown>): Promise<boolean> {
+  if (typeof payload.instance === "string" && lifecycleOf(eventName)?.trigger === "on-delete") {
+    const { instance } = await resolveKind(orgId, sourceKind);
+    return !instance || payload.instance === instance;
+  }
+  return wireIsForRecord(orgId, sourceKind, recordId);
+}
+
 export async function fireBindings(
   eventName: string,
   orgId: string,
@@ -265,6 +276,9 @@ export async function fireBindings(
         if (instance && (b.trigger_type === "on-delete"
           ? payload.instance !== instance
           : !sourceId || !(await lookup(orgId, b.source_kind, sourceId)))) continue;
+      } else if (sourceId && b.target !== "none" && !required.includes(b.action_id)) {
+        // An event names a record of the base kind, whichever collection it is in.
+        if (!(await isForEventRecord(orgId, b.source_kind, sourceId, eventName, payload))) continue;
       }
       // What this automation is told: the event minus the fields its author may
       // not read (wire-event-scope.ts). The ids above are read from the whole event.
@@ -572,26 +586,42 @@ export async function setWireEnabled(
 
 /** What a gesture is about to do. The enabled event wires that would fire for
  *  a record of `sourceKind`, matched the way fireBindings matches (by base
- *  kind) and collapsed the way it fires (same action + args once). Static args
- *  only: a templated arg renders at firing time against the record. */
-export async function effectsOf(orgId: string, eventName: string, sourceKind: string): Promise<WireEffect[]> {
-  const rows = await meta
+ *  kind, and a collection's wire for its own records only) and collapsed the
+ *  way it fires (same action + args once). Static args only: a templated arg
+ *  renders at firing time against the record.
+ *
+ *  `recordId`: the record itself, looked up where it is now. Without it the
+ *  kind is taken at its word, and a module's own kind means a record in no
+ *  collection. */
+export async function effectsOf(orgId: string, eventName: string, sourceKind: string, recordId?: string): Promise<WireEffect[]> {
+  const rows = await perReadRequest(`wire-effects:${orgId}:${eventName}`, () => meta
     .selectFrom("entity_action_bindings as b")
     .leftJoin("entity_actions as a", "a.id", "b.action_id")
-    .select(["b.id as id", "b.source_kind", "b.action_id", "b.args", "a.label as label"])
+    .select(["b.id as id", "b.source_kind", "b.action_id", "b.args", "b.target", "a.label as label"])
     .where("b.org_id", "=", orgId)
     .where("b.trigger_type", "=", "event")
     .where("b.trigger_event", "=", eventName)
     .where("b.enabled", "=", true)
-    .execute();
+    .execute());
   if (rows.length === 0) return [];
-  const wanted = await baseKindOf(orgId, sourceKind);
+  const asked = await resolveKind(orgId, sourceKind);
+  const isFor = new Map<string, boolean>();
+  const isForIt = async (wireKind: string): Promise<boolean> => {
+    let is = isFor.get(wireKind);
+    if (is === undefined) {
+      is = recordId ? await wireIsForRecord(orgId, wireKind, recordId) : wireKind === sourceKind;
+      isFor.set(wireKind, is);
+    }
+    return is;
+  };
   const seen = new Set<string>();
   const out: WireEffect[] = [];
   for (const r of rows) {
-    if ((await baseKindOf(orgId, r.source_kind)) !== wanted) continue;
+    const its = await resolveKind(orgId, r.source_kind);
+    if (its.base !== asked.base) continue;
+    if (its.instance && r.target !== "none" && !(await isForIt(r.source_kind))) continue;
     const args = r.args && typeof r.args === "object" ? (r.args as Record<string, unknown>) : null;
-    const key = firingKey({ action_id: r.action_id, target_kind: wanted, target_id: "", args });
+    const key = firingKey({ action_id: r.action_id, target_kind: asked.base, target_id: "", args });
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ binding_id: r.id, action_id: r.action_id, action_label: r.label ?? null, source_kind: r.source_kind, args });

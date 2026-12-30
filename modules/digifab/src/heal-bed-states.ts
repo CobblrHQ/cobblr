@@ -19,9 +19,9 @@ export async function healBedStates(db: Kysely<DigifabDB>, since: Date): Promise
   let n = 0;
   const run = async (q: ReturnType<typeof sql>) => { n += Number((await q.execute(db)).numAffectedRows ?? 0n); };
   await run(sql`
-    insert into digifab_bed_state (connection_id, remote_device_id, state, print_ref, print_kind, ended_how)
+    insert into digifab_bed_state (connection_id, remote_device_id, state, print_ref, print_kind, ended_how, state_since)
     select a.connection_id, a.remote_device_id, 'needs_clearing', a.job_id::text, case when a.job_id is null then null else 'job' end,
-      case a.reason when 'print-completed' then 'finished' when 'print-cancelled' then 'cancelled' else 'failed' end
+      case a.reason when 'print-completed' then 'finished' when 'print-cancelled' then 'cancelled' else 'failed' end, a.created_at
     from digifab_device_attention a
     where a.reason in ('print-completed', 'print-failed', 'print-cancelled') and a.created_at < ${since}
     on conflict (connection_id, remote_device_id) do nothing`);

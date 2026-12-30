@@ -23,6 +23,7 @@ import {
   type OrgModuleListItem,
 } from "../lib/api";
 import { applyNavOrder, readNavHidden, readNavOrder, readNavOverflow, readNavPinned, readNavPlacement, readNavRows, reconcileNavRows, type NavSplitRow, type NavPlacement } from "../lib/nav-order";
+import { productNavigation } from "../lib/product";
 import { useFeaturedBundles } from "../lib/useFeaturedBundles";
 import { inManagedAppSurface } from "../lib/managed-apps";
 import { compareNames } from "@cobblr/platform-contract/name-compare";
@@ -193,7 +194,8 @@ export function defaultModuleEntriesToHide(
 /** Order the top-level nav rows.
  *
  *  Precedence: (1) the per-device reorder (localStorage), then (2) the org-wide
- *  `nav_order` from Configuration → Presentation, then (3) alphabetical.
+ *  `nav_order` from Configuration → Presentation, then (3) the order the
+ *  product starts with, then (4) alphabetical.
  *
  *  A user-defined HEADING has none of those: it did not exist when the device
  *  order was saved, so it lost every comparison and landed at the very bottom —
@@ -207,14 +209,17 @@ export function orderTops<T extends { name: string; navOrder?: number | null }>(
   rawTops: readonly T[],
   deviceOrder: readonly string[],
   headingMembers: ReadonlyMap<string, string[]>,
+  productOrder: readonly string[] = productNavigation.order,
 ): T[] {
+  const started = new Map(productOrder.map((n, i) => [n, i] as const));
   const pos = new Map(deviceOrder.map((n, i) => [n, i] as const));
   const byName = new Map(rawTops.map((t) => [t.name, t] as const));
-  /** (device slot, org nav_order, name) — compared in that order. */
-  type Key = [number | null, number | null, string];
+  /** (device slot, org nav_order, product slot, name) — compared in that order. */
+  type Key = [number | null, number | null, number | null, string];
   const keyOf = (name: string, navOrder: number | null): Key => [
     pos.has(name) ? pos.get(name)! : null,
     navOrder,
+    started.get(name) ?? null,
     name,
   ];
   const cmp = (a: Key, b: Key): number => {
@@ -224,7 +229,10 @@ export function orderTops<T extends { name: string; navOrder?: number | null }>(
     if (a[1] !== null && b[1] !== null && a[1] !== b[1]) return a[1] - b[1];
     if (a[1] !== null && b[1] === null) return -1;
     if (b[1] !== null && a[1] === null) return 1;
-    return compareNames(a[2], b[2]);
+    if (a[2] !== null && b[2] !== null && a[2] !== b[2]) return a[2] - b[2];
+    if (a[2] !== null && b[2] === null) return -1;
+    if (b[2] !== null && a[2] === null) return 1;
+    return compareNames(a[3], b[3]);
   };
   const keys = new Map<string, Key>();
   for (const t of rawTops) {
@@ -238,7 +246,7 @@ export function orderTops<T extends { name: string; navOrder?: number | null }>(
       }
       // Keep the heading's own name as the last tiebreak so two headings whose
       // members tie are still ordered deterministically.
-      keys.set(t.name, best ? [best[0], best[1], best[2]] : keyOf(t.name, t.navOrder ?? null));
+      keys.set(t.name, best ? [...best] : keyOf(t.name, t.navOrder ?? null));
       continue;
     }
     keys.set(t.name, keyOf(t.name, t.navOrder ?? null));

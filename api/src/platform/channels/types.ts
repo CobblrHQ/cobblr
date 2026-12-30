@@ -51,6 +51,8 @@ export interface ChannelEvent {
  *  and a contract that spoke embeds would make every other channel translate
  *  out of a vocabulary it does not share. */
 export interface NotificationCard {
+  /** The single subject's colour, omitted for a digest or several filaments. */
+  color?: string;
   /** The thing being reported, e.g. a record or workspace name. */
   heading?: string;
   /** What was said or changed. Rendered as the body. */

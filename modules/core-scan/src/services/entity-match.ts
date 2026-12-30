@@ -442,14 +442,17 @@ export async function findTracked(
     tables?: ReadonlyArray<{ kind: string | null; instance: string | null; label: string | null }> | null;
   },
 ): Promise<{ barcode_matches: TrackedMatch[]; name_matches: TrackedMatch[] }> {
-  const kinds = await kindsForOrg(orgId);
-  const expiryByKind = await expiryFieldsByKind(orgId);
   const barcode = opts.barcode?.trim() || null;
+  const partNumber = opts.identifier?.trim() || null;
+  const [kinds, expiryByKind, identifierByKind] = await Promise.all([
+    kindsForOrg(orgId),
+    expiryFieldsByKind(orgId),
+    barcode || partNumber ? identifierFieldsByKind(orgId) : new Map<string, Array<{ name: string; label: string }>>(),
+  ]);
   const name = opts.name && !isJunkName(opts.name) ? opts.name.trim() : null;
 
   const barcodeMatches: TrackedMatch[] = [];
   if (barcode) {
-    const identifierByKind = await identifierFieldsByKind(orgId);
     const perKind = await Promise.all(
       kinds.map(async (k) => {
         // Every spelling of the code: a record stamped from the skein's
@@ -501,9 +504,7 @@ export async function findTracked(
   // finds it; an identifier-role field carrying it counts too. Eight bins
   // scanned in the kitchen and four in the garage are one thing in two places
   // (core#4552), and a name ("Storage Bin") cannot tell them from any other bin.
-  const partNumber = opts.identifier?.trim() || null;
   if (partNumber && !(barcode && identifierEquals(barcode, partNumber))) {
-    const identifierByKind = await identifierFieldsByKind(orgId);
     const seen = new Set(barcodeMatches.map((m) => `${m.kind}:${m.id}`));
     const spellings = [...new Set([partNumber, partNumber.toUpperCase(), partNumber.toLowerCase()])];
     const perKind = await Promise.all(

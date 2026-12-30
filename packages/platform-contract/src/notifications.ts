@@ -174,7 +174,7 @@ export interface PlatformNotifications {
      * repeating the name so it could be matched back to its line (#3282).
      * `body` still stands alone for a channel that cannot pair them.
      */
-    card?: { heading?: string; body?: string; context?: string; rows?: NotificationCardRow[] };
+    card?: { color?: string; heading?: string; body?: string; context?: string; rows?: NotificationCardRow[] };
     /**
      * A picture of what the notification is about: the record's `image_path`,
      * as the record stores it. A stored file is shown as a thumbnail in the

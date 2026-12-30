@@ -36,7 +36,6 @@ import { useBundleUpdates, type BundleUpdate } from "../lib/useBundleUpdates";
 import { classifyBundleUpdate, tierAutoApplies, updateMayTeardownCatalogs } from "../lib/bundleUpdateTier";
 import { useDetailRoute } from "../lib/useDetailRoute";
 import { MembersBorrowCard } from "../components/MembersBorrowCard";
-import { StartRequestCard } from "../components/StartRequestCard";
 import { ReadFirstCard } from "../components/ReadFirstCard";
 import { SecurityCard } from "../components/SecurityCard";
 import { composeAttention } from "../lib/attention-cards";
@@ -79,6 +78,8 @@ import { BundleDetailModal } from "../components/BundleDetailModalLazy";
 // Loaded with the dashboard only when it is drawn (#4945).
 import { PendingAiShareCallout } from "../components/PendingAiShareCallout";
 import { useNavModules, topDoor } from "../components/useNavModules";
+// Shown only while an assistant waits for a yes, so the first load does not carry it.
+const StartRequestCard = lazy(() => import("../components/StartRequestCard").then((m) => ({ default: m.StartRequestCard })));
 const SourceBlock = lazy(() => import("../components/AppSourceBlocks").then((m) => ({ default: m.SourceBlock })));
 const HeatmapRenderer = lazy(() => import("./ViewsPage").then((m) => ({ default: m.HeatmapRenderer })));
 import { useLiveNextStepLabel } from "../lib/useFeaturedBundles";
@@ -542,7 +543,7 @@ function AttentionFeed({ slug }: { slug: string }) {
         {/* A collection's overdue, today and coming-up rows as ONE card
             (attention-cards.ts); every other row as it was. */}
         {cards.map((c, i) =>
-          c.type === "row" && c.item.suggestion ? (<TidySuggestionCard key={c.item.suggestion.id} slug={slug} suggestion={c.item.suggestion} />) : c.type === "row" && c.item.kind === "members_borrow" ? (<MembersBorrowCard key="members-borrow" slug={slug} label={c.item.label} />) : c.type === "row" && c.item.kind === "start_requests" ? (<StartRequestCard key="start-requests" slug={slug} entries={c.item.entries ?? []} />) : c.type === "row" && c.item.kind === "read_first" ? (<ReadFirstCard key="read-first" slug={slug} entries={c.item.entries ?? []} />) : c.type === "dated" ? (
+          c.type === "row" && c.item.suggestion ? (<TidySuggestionCard key={c.item.suggestion.id} slug={slug} suggestion={c.item.suggestion} />) : c.type === "row" && c.item.kind === "members_borrow" ? (<MembersBorrowCard key="members-borrow" slug={slug} label={c.item.label} />) : c.type === "row" && c.item.kind === "start_requests" ? (<Suspense key="start-requests" fallback={<li aria-hidden aria-busy="true" />}><StartRequestCard slug={slug} entries={c.item.entries ?? []} /></Suspense>) : c.type === "row" && c.item.kind === "read_first" ? (<ReadFirstCard key="read-first" slug={slug} entries={c.item.entries ?? []} />) : c.type === "dated" ? (
             <DatedCard key={`dated-${c.collection.key}`} slug={slug} card={c} />
           ) : (
             <AttentionRow key={`${c.item.kind}-${c.item.route}-${i}`} slug={slug} item={c.item} tone={tone[c.item.kind] ?? tone.upcoming ?? ""} glyph={glyph[c.item.kind] ?? "•"} />

@@ -21,6 +21,8 @@ export interface RemoteDevice {
   enabled: boolean;
   /** Free-form upstream state ("operational", "printing", "offline", …). */
   state?: string | null;
+  /** When the state is unknown: why, and what to do. The floor fills in what a driver leaves out (state.ts). */
+  state_why?: string | null;
   /** Printer tags/groups (FDM Monster tags) — used for tag routing. */
   tags?: string[];
   /** Live temperatures the manager reports, if any (°C). Cockpit display only. */

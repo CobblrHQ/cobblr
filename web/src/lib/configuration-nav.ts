@@ -25,6 +25,8 @@
 
 import type { LucideIcon } from "lucide-react";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
+import { seesWorkArea } from "@cobblr/platform-contract/product-choices";
+import { productWorkAreas } from "./product";
 import {
   Activity,
   BookOpen,
@@ -734,6 +736,7 @@ export function visibleDestinations(ctx: VisibilityContext): ConfigDestination[]
  *  answer here, not a role test at each link. */
 export function configurationReachable(role: string | null | undefined): boolean {
   if (!role) return true;
+  if (!seesWorkArea(productWorkAreas, "configuration", role)) return false;
   return CONFIG_DESTINATIONS.some((d) => isDestinationVisible(d, { role, enabledModules: null }));
 }
 

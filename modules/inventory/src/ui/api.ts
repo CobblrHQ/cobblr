@@ -919,7 +919,7 @@ export class InventoryApi {
    *  picker so users pick a real entity instead of typing a raw
    *  module / type / UUID. Each hit's `kind` is the "module:type" id. */
   searchEntities = (q: string, perKind = 8) =>
-    this.requestAbs<{ items: Array<{ id: string; kind: string; title?: string; name?: string }> }>(
+    this.requestAbs<{ items: Array<{ id: string; kind: string; title?: string; name?: string }>; kinds_failed?: string[] }>(
       "GET",
       `/api/v1/orgs/${this.slug}/modules/core-search/search?${new URLSearchParams(
         { q, per_kind: String(perKind) },

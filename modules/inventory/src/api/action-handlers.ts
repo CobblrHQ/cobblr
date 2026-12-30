@@ -26,6 +26,7 @@ import { statedQuantity } from "@cobblr/platform-contract/stated-quantity";
 import { PICTURE_REFUSED, canBeAPicture } from "@cobblr/platform-contract/image-reference";
 import type { InventoryDB } from "../db.js";
 import { readOwner } from "../owner.js";
+import { commands } from "../commands.js";
 import { logPartCreated } from "./part-created.js";
 import { recordConsumption } from "./stock-ledger.js";
 import { stockMoved, stageStockMoved, type StockNotifications } from "./stock-moved.js";
@@ -1111,6 +1112,7 @@ export function registerInventoryActionHandlers(): void {
     return { ok: true, filed, areas_created: areasCreated };
   });
 
+  for (const command of commands) platform().actions.registerCommand(command);
   platform().actions.registerHandler("inventory.adjust-stock", (ctx) => {
     const args = (ctx.args as AdjustStockPayload | null) ?? {};
     if (args.draws !== undefined) return applyStockDraws(ctx.orgId, args.draws, args.reason ?? "Stock draw", args.operationKey === undefined ? undefined : { operationKey: args.operationKey, sourceKind: args.sourceKind, sourceId: args.sourceId });

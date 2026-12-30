@@ -1007,36 +1007,59 @@ export async function closeShort(db: Db, orgId: string, who: Who, jobId: string,
   return (await readJob(db, jobId))!;
 }
 
-/** A step added to a build's routing (rework a failed inspection asked for, a step somebody forgot) reaches the
- *  jobs of that build that are still open, at the end of each: a released job works from its own copy of the
- *  routing, so the recipe alone would tell nobody on the floor to do it. */
-export async function stepAddedToBuild(db: Db, orgId: string, who: Who, buildId: string, step: OperationInput & { source_operation_id: string }, rework = false): Promise<number> {
+/** One more operation at the end of a job that is still open. */
+async function appendStep(c: Change, row: BuildsPlanned, step: OperationInput & { source_operation_id: string }): Promise<void> {
+  const top = await c.trx.selectFrom("builds_operations").select(sql<number>`coalesce(max(seq), 0)`.as("m")).where("planned_id", "=", row.id).executeTakeFirst();
+  const added = await c.trx.insertInto("builds_operations").values({
+    build_id: row.build_id, planned_id: row.id, seq: num(top?.m) + 1, name: step.name.trim(), description: step.description ?? null, status: "waiting",
+    est_minutes: step.est_minutes == null ? null : String(step.est_minutes), setup_minutes: step.setup_minutes == null ? null : String(step.setup_minutes),
+    work_centre: step.work_centre?.trim() || null, required_skill: step.required_skill?.trim() || null,
+    resource_module: step.resource_module ?? null, resource_type: step.resource_type ?? null, resource_id: step.resource_id ?? null,
+    source_operation_id: step.source_operation_id, state_since: new Date(),
+  }).returning("id").executeTakeFirstOrThrow();
+  await freezeJobRatesForAddedStep(c.trx, added.id, step.work_centre ?? null, row.cost_on);
+  await note(c, row.id, { kind: "step_added", operationId: added.id, reason: step.name, system: !c.who.userId });
+  await settle(c, row.id);
+}
+
+/** A step added to a build's routing reaches the jobs of that build that are still open, at the end of each: a
+ *  released job works from its own copy of the routing, so the recipe alone would tell nobody on the floor to do it. */
+export async function stepAddedToBuild(db: Db, orgId: string, who: Who, buildId: string, step: OperationInput & { source_operation_id: string }): Promise<void> {
   const open = await db.selectFrom("builds_planned").select("id").where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").orderBy("created_at").execute();
-  const existing = await db.selectFrom("builds_operations").select("id").where("build_id", "=", buildId).where("source_operation_id", "=", step.source_operation_id).executeTakeFirst();
-  if (rework && !open.length && !existing) throw new ActionRefusal("There is no open job on the floor for rework. Release a job for this build, then decide the report again.");
-  let reached = 0;
   for (const j of open) {
-    reached += await change(db, orgId, who, j.id, async (c) => {
+    await change(db, orgId, who, j.id, async (c) => {
       const row = await plannedRow(c.trx, j.id);
-      if (!row || row.status !== "planned") return 0;
-      const already = await c.trx.selectFrom("builds_operations").select("id").where("planned_id", "=", j.id).where("source_operation_id", "=", step.source_operation_id).executeTakeFirst();
-      if (already) return 1;
-      const top = await c.trx.selectFrom("builds_operations").select(sql<number>`coalesce(max(seq), 0)`.as("m")).where("planned_id", "=", j.id).executeTakeFirst();
-      const [added] = await c.trx.insertInto("builds_operations").values({
-        build_id: buildId, planned_id: j.id, seq: num(top?.m) + 1, name: step.name.trim(), description: step.description ?? null, status: "waiting",
-        est_minutes: step.est_minutes == null ? null : String(step.est_minutes), setup_minutes: step.setup_minutes == null ? null : String(step.setup_minutes),
-        work_centre: step.work_centre?.trim() || null, required_skill: step.required_skill?.trim() || null,
-        resource_module: step.resource_module ?? null, resource_type: step.resource_type ?? null, resource_id: step.resource_id ?? null,
-        source_operation_id: step.source_operation_id, state_since: new Date(),
-      }).returning("id").execute();
-      await freezeJobRatesForAddedStep(c.trx, added!.id, step.work_centre ?? null, row.cost_on);
-      await note(c, j.id, { kind: "step_added", operationId: added!.id, reason: step.name, system: !c.who.userId });
-      await settle(c, j.id);
-      return 1;
+      if (!row || row.status !== "planned") return;
+      if (await c.trx.selectFrom("builds_operations").select("id").where("planned_id", "=", j.id).where("source_operation_id", "=", step.source_operation_id).executeTakeFirst()) return;
+      await appendStep(c, row, step);
     });
   }
-  if (rework && !reached && !existing) throw new ActionRefusal("There is no open job on the floor for rework. Release a job for this build, then decide the report again.");
-  return reached;
+}
+
+export interface PickedJob { id: string; job_no: string }
+
+/** The open job of a build a quality decision is about, by its number or id. Every job made to one revision shares
+ *  the build, so with more than one open nobody guesses: the wrong one is another customer's. */
+export async function openJobOf(db: Db, buildId: string, named: string | null): Promise<PickedJob> {
+  const open = await db.selectFrom("builds_planned").select(["id", "job_no", "customer", "qty"]).where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").orderBy("created_at").execute();
+  if (!open.length) throw new ActionRefusal("There is no open job on the floor for this. Release a job for this build, then decide the report again.");
+  const want = named?.trim().toLowerCase();
+  const hit = want ? open.filter((j) => j.id === want || j.job_no?.toLowerCase() === want) : open;
+  if (hit.length === 1) return { id: hit[0]!.id, job_no: hit[0]!.job_no ?? "" };
+  const list = open.slice(0, 10).map((j) => `${j.job_no} (${[j.customer, `${num(j.qty)} to make`].filter(Boolean).join(", ")})`).join(", ");
+  throw new ActionRefusal(`${want ? `${named!.trim()} is not an open job here.` : "More than one job is open here."} Say which job it is: ${list}${open.length > 10 ? ` and ${open.length - 10} more` : ""}.`);
+}
+
+/** A rework step on one job only; the recipe it is made to stays as it is, released or not. The step carries the
+ *  report that asked for it, so asking again after a crash finds it; once it is worked, a new decision adds another. */
+export async function reworkOnJob(db: Db, orgId: string, who: Who, job: PickedJob, step: OperationInput & { source_operation_id: string }): Promise<void> {
+  await change(db, orgId, who, job.id, async (c) => {
+    const row = await plannedRow(c.trx, job.id);
+    const there = await c.trx.selectFrom("builds_operations").select("status").where("planned_id", "=", job.id).where("source_operation_id", "=", step.source_operation_id).execute();
+    if (there.some((o) => o.status !== "done" && o.status !== "skipped")) return;
+    if (!row || row.status !== "planned") throw new ActionRefusal(`${job.job_no} has closed, so no rework can go on it. Decide the report again.`);
+    await appendStep(c, row, step);
+  });
 }
 
 export interface StoppedTimer { job_id: string; job_no: string; operation: string; minutes: number }

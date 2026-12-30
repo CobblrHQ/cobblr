@@ -197,6 +197,7 @@ export const SHARED_WORKSPACE_TABLES: Record<string, SharedTablePolicy> = {
     travels: "never",
     why: "belongs to the edge bridges paired with this workspace; they pair again with a restored one",
   },
+  notification_discord_copies: { travels: "never", why: "messages already sent on this instance; a restored workspace must never edit the source workspace's Discord cards" },
   core_queue_jobs: { travels: "never", why: "background work in flight; the restored workspace schedules its own" },
   inbound_emails: { travels: "never", why: "the raw mail kept for reprocessing; what it became travels as records" },
   bundle_snapshots: { travels: "never", why: "an undo point for one bundle removal in this workspace" },

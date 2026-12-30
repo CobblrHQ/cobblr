@@ -232,7 +232,9 @@ export function EntityPicker({
           {results.isLoading && <li className="px-3 py-2 text-xs text-faint">searching…</li>}
           {results.isError && <QueryError what="matches" onRetry={() => void results.refetch()} />}
           {results.isSuccess && items.length === 0 && (
-            <li className="px-3 py-2 text-xs text-faint italic">no matches</li>
+            <li className="px-3 py-2 text-xs text-faint italic">
+              {results.data.kinds_failed?.length ? "Some of your things couldn't be searched just now. Try again in a moment." : "no matches"}
+            </li>
           )}
           {items.map((it) => {
             const [module = "", type = ""] = it.kind.split(":");

@@ -438,7 +438,7 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
 
   return (
     <RecordFormModal open onClose={() => onClose(false)} title={`New ${itemNoun.toLowerCase()}`} dismissOnBackdrop={false}>
-      <form ref={form} onSubmit={submit} className="space-y-3">
+      <form ref={form} onSubmit={submit} className="space-y-3" data-touch-legible>
         <CreateDraftNote draft={draft} />
         {nameOffers.length > 0 && <div className="rounded-md border border-line p-3 text-sm"><p>From the name: {nameOffers.map(o => `${o.def.display_label}: ${o.value}`).join(", ")}</p><button type="button" className="underline" onClick={() => setMeta(current => {
           const next = { ...current };

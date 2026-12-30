@@ -1036,6 +1036,12 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
       ...messages,
       { role: "user", content: text, ...(selection ? { sentWith: selection } : {}) },
     ];
+    // The sentence could mean several things: the card to choose from, and
+    // nothing done until one is chosen.
+    if (s.pick_one) {
+      setMessages([...next, { role: "assistant", content: "", command: { ...s, message: text } }]);
+      return;
+    }
     setMessages(next);
 
     setBusy(true);
@@ -1154,10 +1160,14 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         // The prior turn, so control words can point at something: the last
         // untaken offer, the last command that ran, the last change's handles.
         const prior: import("../lib/api").BasicPrior = {};
+        let choiceOpen = false;
         for (let i = next.length - 1; i >= 0; i--) {
           const m = next[i]!;
           if (!prior.ran && m.ranCommand) prior.ran = m.ranCommand;
-          if (!prior.offered && m.command && !m.resolved) {
+          // "Yes" can't say which of several was meant, so a choice is not an
+          // offer it takes, and it never reaches past one to an older offer.
+          if (!prior.offered && m.command?.pick_one && !m.resolved) choiceOpen = true;
+          if (!prior.offered && !choiceOpen && m.command && !m.resolved) {
             prior.offered = { id: m.command.id, message: m.command.message };
           }
           if (!prior.ledger_ids && !m.undone) {
@@ -2376,6 +2386,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
                         slug={activeSlug ?? ""}
                         routeFor={detailRoute}
                         onGo={goTo}
+                        pickOne={!!m.command.pick_one}
                         busy={busy}
                         runningKey={runningSection?.idx === i ? runningSection.key : null}
                         undoingKey={undoingSection?.idx === i ? undoingSection.key : null}
@@ -2595,7 +2606,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
                       onClick={() => void acceptSuggestion()}
                       className="inline-flex items-center gap-1 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium px-2.5 py-1 transition"
                     >
-                      <Wand2 size={13} /> Do it
+                      <Wand2 size={13} /> {suggestion.pick_one ? "Choose" : "Do it"}
                     </button>
                     <kbd className="text-[10px] font-mono text-emerald-700/70 dark:text-emerald-400/60 border border-emerald-300 dark:border-emerald-800 rounded px-1">
                       tab

@@ -15,8 +15,17 @@
 // from scratch and arriving somewhere worse. The escape stays: if the person
 // clearly meant something the plan does not cover, the model says so.
 
-export function suggestionLine(sug?: { template: string; summary: string; operations: number; note?: string; leftHeading?: string; also?: Array<{ title: string }> }): string {
+import { countOf } from "@cobblr/platform-contract/plural";
+
+export function suggestionLine(sug?: { template: string; summary: string; operations: number; note?: string; leftHeading?: string; also?: Array<{ title: string }>; choose?: string[] }): string {
   if (!sug?.template) return "";
+  if (sug.choose?.length) {
+    return (
+      `\n\nWORKED OUT ALREADY, IN CODE: that request could mean ${countOf(sug.choose.length, "thing")} here, each planned exactly: ` +
+      `${sug.choose.map((c, i) => `(${i + 1}) ${c}`).join(" ")} They are ALREADY offered to the person as one card to choose from, so do not run, ` +
+      `invoke or propose any of them yourself. Say in one plain sentence that they can choose, then handle anything ELSE in the same message.`
+    );
+  }
   const n = sug.operations;
   // The plan's own limit, when it has one: what it found and is NOT touching.
   // Those records are exactly the ones the person may still mean ("all the

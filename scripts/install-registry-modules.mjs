@@ -25,6 +25,7 @@ import { mkdirSync, readFileSync, writeFileSync, existsSync, statSync } from "no
 import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
+import { installList } from "./lib/install-list.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -169,7 +170,8 @@ async function main() {
     writeFileSync(resolve(REPO_ROOT, "installed-modules.manifest.json"), JSON.stringify({ modules: [] }, null, 2));
     return;
   }
-  const manifest = JSON.parse(readFileSync(manifestPath, "utf-8"));
+  const config = JSON.parse(readFileSync(manifestPath, "utf-8"));
+  const manifest = installList(config, (path) => JSON.parse(readFileSync(resolve(REPO_ROOT, path), "utf-8")));
   const registryUrl = manifest.registry_url;
   const wanted = manifest.modules || [];
   log(`reading ${wanted.length} module entr${wanted.length === 1 ? "y" : "ies"}`);
@@ -178,7 +180,7 @@ async function main() {
   let registry = null;
   async function getRegistry() {
     if (registry) return registry;
-    if (!registryUrl) fail("modules use source: \"registry\" but cobblr-modules.json has no registry_url");
+    if (!registryUrl) fail("modules use source: \"registry\" but the install list has no registry_url");
     log(`fetching registry ${registryUrl}`);
     registry = await fetchJson(registryUrl);
     return registry;
@@ -206,13 +208,13 @@ async function main() {
       if (existsSync(pkgPath)) {
         const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
         if (pkg.version && pkg.version !== version) {
-          log(`WARN: cobblr-modules.json pins ${name}@${version} but vendored package.json says ${pkg.version}. Using vendored.`);
+          log(`WARN: the install list pins ${name}@${version} but vendored package.json says ${pkg.version}. Using vendored.`);
         }
         resolvedVersion = pkg.version ?? version;
       } else if (existsSync(manifestPath)) {
         const m = JSON.parse(readFileSync(manifestPath, "utf-8"));
         if (m.version && m.version !== version) {
-          log(`WARN: cobblr-modules.json pins ${name}@${version} but vendored manifest.json says ${m.version}. Using vendored.`);
+          log(`WARN: the install list pins ${name}@${version} but vendored manifest.json says ${m.version}. Using vendored.`);
         }
         resolvedVersion = m.version ?? version;
       }

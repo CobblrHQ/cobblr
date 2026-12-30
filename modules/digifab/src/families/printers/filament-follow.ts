@@ -15,6 +15,7 @@ import { noticeTiming } from "../../notice-timing.js";
 
 import { platform } from "@cobblr/platform-contract";
 import { nameColour } from "@cobblr/platform-contract/colour";
+import { narrowSweep } from "@cobblr/platform-contract/sweep-candidates";
 import { sql, type Kysely } from "kysely";
 import type { DigifabDB } from "../../db.js";
 import { readTrays, nearColor, type TrayReading } from "./bambu/tray-reading.js";
@@ -307,16 +308,13 @@ export function tenantPorts(db: Kysely<DigifabDB>, orgId: string, connId: string
   };
 }
 
-/** The colour as a person says it ("white"), never as a code. */
-const colourName = (value: string | null) => nameColour(value);
-
 /** The page a person answers on: it already knows the printer and the slot. */
 export const slotQuestionPath = (machineId: string, slot: string) => `/station/printer/${machineId}/slot/${slot}`;
 
 /** What the card says, in honest words: the colour is the printer's setting, never its eyes. */
 export function questionWords(p: { printer: string; slot: string; type: string; color: string | null; colorMatched: boolean; candidates: number; why: "tray" | "print" }): { message: string; heading: string; body: string } {
-  const colour = colourName(p.color);
-  const what = [colour, p.type].filter(Boolean).join(" ");
+  const colourWords = nameColour(p.color);
+  const what = [colourWords, p.type].filter(Boolean).join(" ");
   if (!p.type) {
     const h = `What is in ${p.printer} slot ${p.slot}?`;
     const b = "Something is in it, and the printer has not been told what. Open this and say which spool: scan its barcode, photograph its label, or pick it. Or set it on the printer and Cobblr finds it.";
@@ -328,7 +326,7 @@ export function questionWords(p: { printer: string; slot: string; type: string; 
     ? `Cobblr has no ${p.type} spool to offer. You can add it from a scan or a photo of its label.`
     : p.colorMatched || !p.color
       ? "Open this and say which one it is: scan its barcode, photograph its label, or pick it."
-      : `The printer is set to ${colour}, which matches none of your spools. The colour is a setting on the printer, not something it sees. Open this and say which one is on it: scan its barcode, photograph its label, or pick it.`;
+      : `The printer is set to ${colourWords}, which matches none of your spools. The colour is a setting on the printer, not something it sees. Open this and say which one is on it: scan its barcode, photograph its label, or pick it.`;
   const body = `${lead} ${reading}`;
   return { message: `${heading} ${body}`, heading, body };
 }
@@ -356,22 +354,32 @@ async function sendCard(orgId: string, asked: Array<{ questionId: string; machin
     : manyWords(asked.map((a) => ({ printer: names.get(a.machineId)!, slot: a.q.slot, type: a.q.type, color: a.q.color })));
   let members: string[];
   try { members = await platform().notifications.audienceFor(orgId, "digifab.filament.choose"); }
-  catch { return { recorded: 0, unconfirmed: 1 }; }
+  catch (error) {
+    platform().health.notePassFailure("digifab.slot-question-delivery", orgId, error);
+    return { recorded: 0, unconfirmed: 1 };
+  }
   const more = asked.slice(1).map((a) => a.questionId).join(",");
   const results = await Promise.all(members.map((userId) => sendDeviceNotice({ timing: noticeTiming(true, null, new Date()), urgency: "ordinary",
-    orgId, userId, eventType: "digifab.filament.choose", message: words.message, card: { heading: words.heading, body: words.body },
+    orgId, userId, eventType: "digifab.filament.choose", message: words.message, card: filamentQuestionCard(words, asked.map((a) => a.q.color)),
     module: MACHINE_KIND.split(":")[0]!, entityType: MACHINE_KIND.split(":")[1]!, entityId: machineId,
     idempotencyKey: `slot-question:${cardId}:${userId}`,
     link_url: slotQuestionPath(machineId, q.slot),
     actions: [{ id: "not-now", label: "Not now", action: SKIP_ACTION, args: { question_id: first.questionId, machine_id: machineId, slot: q.slot, ...(more ? { more } : {}) }, style: "secondary" as const }],
-  }).then((result) => ({ recorded: result.notificationId ? 1 : 0, unconfirmed: 0 })).catch(() => ({ recorded: 0, unconfirmed: 1 }))));
+  }).then((result) => ({ recorded: result.notificationId ? 1 : 0, unconfirmed: 0 })).catch((error: unknown) => {
+    platform().health.notePassFailure("digifab.slot-question-delivery", `${orgId}:${userId}`, error);
+    return { recorded: 0, unconfirmed: 1 };
+  })));
   return results.reduce((sum, result) => ({ recorded: sum.recorded + result.recorded, unconfirmed: sum.unconfirmed + result.unconfirmed }), { recorded: 0, unconfirmed: 0 });
+}
+
+export function filamentQuestionCard(words: { heading: string; body: string }, colours: readonly (string | null)[]): { heading: string; body: string; color?: string } {
+  return { heading: words.heading, body: words.body, ...(colours.length === 1 && colours[0] ? { color: colours[0] } : {}) };
 }
 
 /** Several slots in one message. */
 export function manyWords(slots: ReadonlyArray<{ printer: string; slot: string; type: string; color: string | null }>): { message: string; heading: string; body: string } {
   const heading = "Which spools are on these slots?";
-  const lines = slots.slice(0, 12).map((s) => `${s.printer} slot ${s.slot}: ${[colourName(s.color), s.type].filter(Boolean).join(" ") || "not set on the printer"}`);
+  const lines = slots.slice(0, 12).map((s) => `${s.printer} slot ${s.slot}: ${[nameColour(s.color), s.type].filter(Boolean).join(" ") || "not set on the printer"}`);
   const rest = slots.length > 12 ? `, and ${slots.length - 12} more` : "";
   const body = `${lines.join("\n")}${rest}\n\nOpen this and answer them one after another.`;
   return { message: `${heading} ${lines.join(", ")}${rest}.`, heading, body };
@@ -495,3 +503,16 @@ export async function followSettled(db: Kysely<DigifabDB>, orgId: string, connId
 }
 
 export { loadedOn };
+
+/** Which workspaces have a question waiting is kept in memory; after a restart this is what still asks it. */
+export function registerSlotQuestionDelivery(): void {
+  // SAYS-WHY: sendWaitingQuestions above records each question it sends and the policy behind it (activity.explain); a pass with nothing waiting writes nothing.
+  platform().sweeps.register(narrowSweep({
+    name: "digifab.slot-question-delivery",
+    module: "digifab",
+    everyMs: 60_000,
+    firstAfterMs: 30_000,
+    visit: async ({ orgId, db }) => { await sendWaitingQuestions(db as Kysely<DigifabDB>, orgId); },
+  }, async ({ db }) => !!await (db as Kysely<DigifabDB>).selectFrom("digifab_slot_questions").select("id")
+    .where("closed_at", "is", null).where("asked_at", "is", null).where("quiet", "=", false).limit(1).executeTakeFirst()));
+}

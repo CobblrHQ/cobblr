@@ -84,6 +84,9 @@ export function SearchPage() {
     enabled: !!activeSlug && (q.length > 0 || !!tag || !!kinds),
   });
 
+  /** Some kinds could not be searched, so an empty page is not "you have none". */
+  const unsearched = (results.data?.kinds_failed?.length ?? 0) > 0;
+
   // Later pages, per kind: what "Show more" fetched, and whether that kind
   // still has more. A new query starts over.
   const [more, setMore] = useState<Map<string, { items: SearchHit[]; more: boolean }>>(new Map());
@@ -142,7 +145,7 @@ export function SearchPage() {
     setLoadingKind(kind);
     setMoreFailed(null);
     try {
-      const r = await api.search(activeSlug, { q: q || undefined, kinds: kind, tag, per_kind: PAGE, offset: loaded });
+      const r = await api.search(activeSlug, { q: q || undefined, kinds: kind, tag, per_kind: PAGE, offset: loaded, ...(results.data?.near ? { near: true } : {}) });
       setMore((prev) => {
         const next = new Map(prev);
         const before = next.get(kind)?.items ?? [];
@@ -278,14 +281,22 @@ export function SearchPage() {
         <QueryError what="search results" onRetry={() => results.refetch()} />
       )}
       <SearchIncomplete failed={results.data?.kinds_failed} />
+      {results.data?.near && grouped.length > 0 && (
+        <p className="text-sm text-muted" data-testid="search-near">Showing near matches for “{q}”.</p>
+      )}
       {(q || tag || kinds) && !results.isLoading && !results.isError && grouped.length === 0 && exact.length === 0 && (
         <div className="space-y-2 text-sm" data-testid="search-nothing-found">
           <p className="text-muted">
             Nothing found{q ? ` for “${q}”` : ""}
             {tag ? ` tagged #${tag}` : ""}
-            {selectedKinds.size > 0 ? " in the kinds picked" : ""}.
+            {selectedKinds.size > 0 ? " in the kinds picked" : ""}{unsearched ? " in what could be searched" : ""}.
           </p>
           <div className="flex flex-wrap gap-2">
+            {unsearched && (
+              <button type="button" disabled={results.isFetching} className="min-h-11 px-3 rounded border border-line dark:border-slate-700 text-accent disabled:opacity-50" onClick={() => void results.refetch()}>
+                {results.isFetching ? "Searching…" : "Try again"}
+              </button>
+            )}
             {shorterSearches(q).map((w) => (
               <button key={w} type="button" className="min-h-11 px-3 rounded border border-line dark:border-slate-700 text-accent" onClick={() => { setDraft(w); setParam("q", w); }}>
                 Search for “{w}”

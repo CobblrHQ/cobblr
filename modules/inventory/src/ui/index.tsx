@@ -78,7 +78,7 @@ interface InventoryUIProps {
 export function InventoryUI({ orgSlug, getToken, instance, displayName, itemNoun, itemNounPlural, qtyUnit, countWords, parent, connectorImport, recordTemplates, receiptDraft, storageTracking, pasteTracking, hint, family }: InventoryUIProps) {
   return (
     <InventoryProvider orgSlug={orgSlug} getToken={getToken} instance={instance} itemNoun={itemNoun} itemNounPlural={itemNounPlural} qtyUnit={qtyUnit} countWords={countWords} parent={parent} recordTemplates={recordTemplates} receiptDraft={receiptDraft} connectorImport={connectorImport} storageTracking={storageTracking} pasteTracking={pasteTracking}>
-      <div className="space-y-4">
+      <div className="space-y-4" data-touch-legible>
         <Header title={displayName ?? "inventory"} hint={hint} listLabel={family ? displayName : undefined} />
         <Routes>
           {/* Both render the list; parts/:id additionally opens the

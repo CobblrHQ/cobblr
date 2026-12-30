@@ -1,3 +1,4 @@
+import { normalizeColour } from "@cobblr/platform-contract/colour";
 // A notification's actions, as a Discord card.
 //
 // Its own module because it is PURE and the channel beside it is not: importing
@@ -125,7 +126,15 @@ export const V2_COMPONENT_CAP = 40;
 const V2_TEXT_CAP = 4000;
 const ACCENT = 0xc98a3f;
 
+export function cardAccent(card: { color?: string } | null | undefined): number {
+  const hex = normalizeColour(card?.color);
+  if (!hex) return ACCENT;
+  // Discord reserves zero for no colour; the nearest visible black is one.
+  return Math.max(1, parseInt(hex.slice(1), 16));
+}
+
 export interface V2CardInput {
+  color?: string;
   heading?: string;
   context?: string;
   rows: Array<{ text: string; actions?: string[] }>;
@@ -205,7 +214,7 @@ export function componentsV2For(
       inner.push(textDisplay(to ? `[${more}, in ${productName()}](${to})` : more));
     }
     if (card.context) inner.push(textDisplay(`-# ${card.context.slice(0, 200)}`));
-    return [{ type: 17, accent_color: ACCENT, components: inner }];
+    return [{ type: 17, accent_color: cardAccent(card), components: inner }];
   };
 
   const fits = (tree: unknown[]): boolean => {

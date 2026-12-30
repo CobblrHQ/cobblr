@@ -1,3 +1,4 @@
+import { nameColour } from "@cobblr/platform-contract/colour";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
 import { ReceivePackage } from "./ReceivePackage";
 import { useStockWrites } from "./stock-writes";
@@ -20,7 +21,7 @@ import { createPortal } from "react-dom";
 import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal } from "lucide-react";
-import { AmountControl, colorSwatch, LocationPicker, PopoverLayer, SearchInput, Swatch, swatchFill, useConfirm, useEscapeToClose, useMenuFocus, useToast, useUnits, useCan } from "@cobblr/platform-web";
+import { AmountControl, LocationPicker, PopoverLayer, SearchInput, Swatch, swatchFill, useConfirm, useEscapeToClose, useMenuFocus, useToast, useUnits, useCan } from "@cobblr/platform-web";
 import { countOf, pluralise, withArticle } from "@cobblr/platform-contract";
 import { valuesAnswer } from "@cobblr/platform-contract/measure";
 import { InventoryProvider, useInventory } from "./context";
@@ -36,10 +37,8 @@ function fmt(n: number): string {
 
 
 
-/** The type's colour: the shared swatch (one colour, a gradient or
- *  segments), a dashed ring when it names none. */
 function TypeSwatch({ value }: { value: unknown }) {
-  return <Swatch value={value} showEmpty className="w-6 h-6 rounded-full" />;
+  return <span className="inline-flex items-center gap-1.5"><Swatch value={value} showEmpty className="w-6 h-6 rounded-full" /><span>{nameColour(value) ?? "No colour set"}</span></span>;
 }
 
 /** What a thing's own line says under its name: "empty" once nothing is left
@@ -159,7 +158,9 @@ function TypeCard({
   const md = type.metadata;
   const noun = data.child_noun ?? "item";
   const unit = type.children[0]?.unit;
-  const facts = [type.manufacturer, md.material, md.diameter].filter((x) => typeof x === "string" && x.trim()) as string[];
+  // On the wrapping details line, not beside the swatch: a gradient's name is three colours long.
+  const colourName = data.package_receiving ? null : nameColour(md.color) ?? nameColour(md.color_hex);
+  const facts = [colourName, type.manufacturer, md.material, md.diameter].filter((x) => typeof x === "string" && x.trim()) as string[];
   const mine = highlight === type.id;
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -173,10 +174,10 @@ function TypeCard({
     >
       <header className="px-3 pt-3 pb-2 flex items-center gap-3">
         {/* The hex a scan stores beside the colour's name, else the colour itself. */}
-        {!data.package_receiving && <TypeSwatch value={swatchFill(md.color_hex) ? md.color_hex : md.color} />}
+        {!data.package_receiving && <Swatch value={swatchFill(md.color_hex) ? md.color_hex : md.color} showEmpty className="w-6 h-6 rounded-full shrink-0" />}
         <Link to={`${basePath}/parts/${type.id}`} className="flex-1 min-w-0">
           <span className="block font-medium text-content dark:text-mortar-100 truncate">{type.name}</span>
-          {facts.length > 0 && <span className="block text-xs text-muted dark:text-slate-400 truncate">{facts.join(" · ")}</span>}
+          {facts.length > 0 && <span className="block text-xs text-muted dark:text-slate-400">{facts.join(" · ")}</span>}
         </Link>
         <span className="text-xs text-muted dark:text-slate-400 text-right shrink-0" data-testid="family-card-sum">
           {countOf(type.count, noun)}
@@ -327,7 +328,7 @@ const groupKey = (t: FamilyType, view: View): string => {
   if (view === "material") return (typeof t.metadata.material === "string" && t.metadata.material) || "No material set";
   if (view === "colour") {
     const c = swatchFill(t.metadata.color_hex) ? t.metadata.color_hex : t.metadata.color;
-    return colorSwatch(c) ? String(c) : "No colour set";
+    return typeof c === "string" && c.trim() ? c : "No colour set";
   }
   return "";
 };
@@ -467,8 +468,8 @@ export function FamilyPage({ childPath, tablePath }: { childPath: string; tableP
         <div key={key || "all"} className="space-y-2">
           {key && (
             <div className="flex items-center gap-2 text-[10px] uppercase tracking-widest text-faint pt-1">
-              {view === "colour" && colorSwatch(key) ? <TypeSwatch value={key} /> : null}
-              {view === "colour" && colorSwatch(key) ? "" : key}
+              {view === "colour" ? <TypeSwatch value={key} /> : null}
+              {view === "colour" ? "" : key}
             </div>
           )}
           {types.map((t) => (

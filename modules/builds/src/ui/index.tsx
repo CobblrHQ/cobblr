@@ -111,7 +111,7 @@ function BuildsCollectionUI({ orgSlug, getToken }: Props) {
   });
 
   return (
-    <div className="space-y-4 max-w-4xl">
+    <div className="space-y-4 max-w-4xl" data-touch-legible>
       <CollectionHeader
         title="builds"
         kind="builds:build"
@@ -368,7 +368,7 @@ export function BuildDetailModal({ buildId, api, orgSlug, onClose }: { buildId: 
 
   return (
     <RecordFormModal open onClose={onClose} title={d ? (rev ? `${d.build.name} rev ${rev.rev}` : d.build.name) : "Build"}>
-      <div className="space-y-4">
+      <div className="space-y-4" data-touch-legible>
         {detail.isLoading && <div className="text-sm text-muted">Loading…</div>}
 
         {d && (
@@ -1210,7 +1210,7 @@ function fmtWhen(iso: string): string {
   return d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 }
 
-function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[] }) {
+export function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[] }) {
   const qc = useQueryClient();
   const toast = useToast();
   const [collapsed, setCollapsed] = useState(false);
@@ -1279,7 +1279,8 @@ function SchedulePanel({ api, builds }: { api: BuildsApi; builds: BuildSummary[]
             </span>
           )}
           {sched.isLoading && <div className="text-sm text-muted">Loading…</div>}
-          {!sched.isLoading && totalItems === 0 && (
+          {sched.isError && <QueryError what="the production schedule" onRetry={() => void sched.refetch()} />}
+          {sched.isSuccess && totalItems === 0 && (
             <div className="text-sm text-muted italic">Nothing planned. Give a build's routing steps estimated minutes, then plan one here to see a projected timeline.</div>
           )}
           {lanes.map((lane) => (

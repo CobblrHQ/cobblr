@@ -14,7 +14,7 @@
 //   /super-admin/sign-in/…            the operator's providers and the
 //                                     password switch
 import { ownProofRefusal, refusedWithoutProof } from "../auth/own-proof.js";
-import { productName } from "../platform/product-name.js";
+import { newWorkspaceName, productName } from "../platform/product-name.js";
 import { Router, type Request } from "express";
 import { z } from "zod";
 import { meta } from "../db/meta.js";
@@ -104,7 +104,7 @@ oidcAuthRouter.get("/oidc/callback", async (req, res) => {
       const any = await meta.selectFrom("org_memberships").select("org_id").where("user_id", "=", userId).executeTakeFirst();
       if (!any) {
         try {
-          await provisionOrgForUser(userId, `${out.name}'s workspace`);
+          await provisionOrgForUser(userId, newWorkspaceName(out.name));
         } catch (err) {
           console.error("[oidc] org provision failed:", (err as Error).message);
         }

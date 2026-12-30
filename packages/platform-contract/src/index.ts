@@ -71,6 +71,7 @@ export * from "@cobblr/platform-contract/tenancy";
 export * from "@cobblr/platform-contract/entity-resolvers";
 export * from "@cobblr/platform-contract/platform-entities";
 export * from "@cobblr/platform-contract/module-actions";
+export * from "@cobblr/platform-contract/module-commands";
 export * from "@cobblr/platform-contract/wires-and-health";
 export * from "@cobblr/platform-contract/calendar";
 export * from "@cobblr/platform-contract/blocks";
@@ -102,5 +103,5 @@ export * from "@cobblr/platform-contract/roled-facts";
 export * from "@cobblr/platform-contract/row-history";
 export * from "@cobblr/platform-contract/text-search";
 export * from "@cobblr/platform-contract/tidy";
-
+export * from "@cobblr/platform-contract/product-definition";
 export type { ProducerEvent } from "@cobblr/platform-contract/event-outbox";

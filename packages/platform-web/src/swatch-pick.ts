@@ -43,6 +43,8 @@ export function colorSwatch(value: unknown): string | null {
   // gradient or multi-colour value its blend or segments.
   const spec = /^[a-z\s]+$/i.test(v) && !/^rainbow$/i.test(v) ? null : parseColour(v);
   if (spec) return colourFill(spec);
+  // A code that names no colour (fully transparent) draws nothing.
+  if (/^(#|rgba?\(|transparent$)/i.test(v)) return null;
   const named = v.toLowerCase().replace(/\s+/g, "");
   if (typeof CSS !== "undefined" && CSS.supports?.("color", named)) return named;
   // A maker's name for a colour ("Fire Engine Red") draws its colour word.

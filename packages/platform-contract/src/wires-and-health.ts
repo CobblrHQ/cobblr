@@ -24,10 +24,13 @@ export interface PlatformWires {
   fireEvent(eventName: string, orgId: string, payload: Record<string, unknown>): Promise<void>;
   /** The enabled wires that WOULD fire for `eventName` on a record of
    *  `sourceKind`, so a surface can say what a gesture will do before it is
-   *  made. Matches the way the engine matches: by the record's BASE kind, so
-   *  a wire on `groceries:item` and one on `inventory:part` both count for
-   *  either. Same action + args listed once, as the engine fires it once. */
-  effectsOf(orgId: string, eventName: string, sourceKind: string): Promise<WireEffect[]>;
+   *  made. Matches the way the engine matches: a wire on `inventory:part`
+   *  counts for every part, one on `groceries:item` only for a record in
+   *  Groceries. Pass `recordId` whenever there is one: a record named by its
+   *  module's kind may be in a collection, and only the record says so.
+   *  Without it, a module's own kind means a record in no collection.
+   *  Same action + args listed once, as the engine fires it once. */
+  effectsOf(orgId: string, eventName: string, sourceKind: string, recordId?: string): Promise<WireEffect[]>;
 }
 
 /** Health-probe primitive. Modules register a named probe at boot

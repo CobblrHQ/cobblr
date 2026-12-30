@@ -19,7 +19,7 @@ const SUBJECTS = ["inventory:part", "builds:build", "sales:order"];
 
 export default defineModule({
   name: "quality",
-  version: "0.1.4",
+  version: "0.1.5",
   maturity: "beta",
   displayName: "Quality",
   description:
@@ -321,15 +321,16 @@ export default defineModule({
         examples: ["rework NCR-0003", "scrap the 4 bad ones on this report", "use them as is"],
         label: "Decide what happens to it",
         description:
-          "Decide a nonconformance report: use as is (releases its hold), rework (adds a rework step to the job; the hold stays until an inspection passes), return to vendor or scrap (takes the count off the shelf, or counts scrap at the job's step). Scrap or return fewer than it covers and the rest stay on hold, on a report of their own.",
+          "Decide a nonconformance report: use as is (releases its hold), rework (adds a rework step to the one job the pieces are on; the hold stays until an inspection passes), return to vendor or scrap (takes the count off the shelf, or counts scrap at the job's step). Scrap or return fewer than it covers and the rest stay on hold, on a report of their own.",
         icon: "gavel",
         appliesTo: { kinds: ["quality:ncr"] },
         invokeHandler: "quality.dispose-ncr",
         argsSchema: {
           disposition: { label: "use as is, rework, return to vendor or scrap", type: "text", required: true },
-          qty: { label: "How many (for scrap or return)", type: "number" },
-          step: { label: "The step the scrap is counted at, or what to redo", type: "text" },
-          note: { label: "Note (optional)", type: "text" },
+          qty: { label: "How many (for scrap or return)", type: "number", ask: true },
+          step: { label: "The step the scrap is counted at, or what to redo", type: "text", ask: true },
+          job: { label: "Which job the bad pieces are on, by its number, when more than one is open", type: "text", ask: true },
+          note: { label: "Note (optional)", type: "text", ask: true },
         },
       },
       {

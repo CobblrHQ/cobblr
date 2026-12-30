@@ -18,6 +18,7 @@ import { registerMaterialRecovery } from "./loaded-spools.js";
 import { registerPrintDrawRecovery } from "./print-draw.js";
 import { registerLoadOnPrinterAction } from "./load-on-printer-action.js";
 import { registerSlotQuestionActions } from "./slot-question-actions.js";
+import { registerSlotQuestionDelivery } from "./filament-follow.js";
 import { noteFirmwareExtrusion } from "./firmware-extrusion.js";
 import { registerMakeRecovery } from "./make-recovery.js";
 import { registerPrintThis } from "./print-this.js";
@@ -150,6 +151,7 @@ export const printersFamily: DigifabFamily = {
     registerPrintDrawRecovery();
     registerLoadOnPrinterAction();
     registerSlotQuestionActions();
+    registerSlotQuestionDelivery(); // a "which spool?" question whose sending was cut short is sent again
     // Print this and batches pick up where a restart left them.
     registerMakeRecovery();
   },

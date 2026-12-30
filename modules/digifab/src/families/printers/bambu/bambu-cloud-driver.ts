@@ -162,7 +162,7 @@ export class BambuCloudDriver implements MachineDriver {
     }));
     const gone: RemoteDevice[] = this.stored
       .filter((d) => !seen.has(d.serial))
-      .map((d) => ({ id: d.serial, name: d.name ?? d.serial, enabled: true, state: "unknown", stage: "Not in Bambu's list", tags: [] }));
+      .map((d) => ({ id: d.serial, name: d.name ?? d.serial, enabled: true, state: "unknown", state_why: "Bambu's list for this account no longer has this printer. Check it is still bound to the account in the Bambu app, or remove it here.", stage: "Not in Bambu's list", tags: [] }));
     return [...live, ...gone];
   }
 

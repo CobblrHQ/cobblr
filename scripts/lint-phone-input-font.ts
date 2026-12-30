@@ -4,7 +4,7 @@
 // THE BUG THIS PREVENTS. Tapping the dashboard's "Add another thing" box on an
 // iPhone zoomed the page in on itself, which the owner then had to undo
 // (#3049, 2026-09-15). Mobile Safari zooms on a focused control whose font is
-// under 16 px. index.css carries a guard for that (every input, select and
+// under 16 px. platform-web's touch.css carries a guard for that (every input, select and
 // textarea renders at max(16px, 1em) under a coarse pointer), and the box
 // defeated it with `!text-sm`: Tailwind's important modifier compiles to
 // font-size !important on a class selector, which outranks the guard's
@@ -16,7 +16,7 @@
 // `!text-sm`, `!text-[13px]`, `!text-[0.8rem]`); a breakpoint-prefixed one
 // (`sm:!text-sm`) is fine, since sm is past every phone. No inline
 // `style={{ fontSize }}` under 16 px on those elements either. And
-// web/src/index.css keeps the coarse-pointer guard, because without it every
+// packages/platform-web/src/touch.css keeps the coarse-pointer guard, because without it every
 // text-sm control zooms. A control that must be small on a desk drops the
 // `!` (a utility already beats the `.input` component class) or prefixes it.
 //
@@ -34,7 +34,7 @@ import { onlyChanged } from "./lib/lint-only-files.ts";
  *  files whose authors never heard of it. */
 const BASE = process.env.COBBLR_LINT_ROOT?.trim() || ".";
 const ROOTS = ["web/src"].map((r) => join(BASE, r));
-const CSS_GUARD = join(BASE, "web/src/index.css");
+const CSS_GUARD = join(BASE, "packages/platform-web/src/touch.css");
 /** An important text-size utility under 16 px, not behind a breakpoint. */
 const SMALL_IMPORTANT = /(?:^|[\s"'`{])!text-(?:xs|sm|\[(?:1[0-5](?:\.\d+)?px|0?\.\d+rem|0?\.\d+em)\])(?=$|[\s"'`}])/;
 const SMALL_INLINE = /fontSize:\s*(?:"(?:1[0-5](?:\.\d+)?px|0?\.\d+rem)"|(?:[0-9]|1[0-5])(?![\d.]))/;

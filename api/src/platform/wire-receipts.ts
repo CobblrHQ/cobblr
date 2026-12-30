@@ -285,7 +285,11 @@ export async function resolveWireReceipt(orgId: string, id: string, decision: "r
   });
   if (!lock.ran) return { ok: false, error: "This delivery is being handled. Try again shortly." };
   if (!changed) return { ok: false, error: "No unresolved delivery with that id in this workspace." };
-  return { ok: true, summary: decision === 'retry' ? "Delivery queued again. Check its result before retrying again." : "Delivery dismissed." };
+  if (decision === "dismiss") return { ok: true, summary: "Delivery dismissed." };
+  // Started now, not awaited: the answer does not wait for the action. The recovery sweep is the backup, and
+  // the receipt's own lock and status let only one of them run it.
+  void deliverWireEvent(orgId, id).catch((error) => console.error(`[wires] Retry of delivery ${id} did not run; the recovery sweep tries it again:`, error));
+  return { ok: true, summary: "Trying it again now. If it fails again, it comes back to this list." };
 }
 
 export function registerWireRecovery(): void {

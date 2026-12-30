@@ -20,7 +20,7 @@ import { useMoneyCurrency } from "./MoneyCurrency";
 // platform-contract manifest schema) — same renderer id everywhere.
 
 import { asMeasure, formatMeasure } from "@cobblr/platform-contract/measure";
-import { parseColour } from "@cobblr/platform-contract/colour";
+import { nameColour, parseColour } from "@cobblr/platform-contract/colour";
 import { formatStoredMoney, moneyStorageOf, type MoneyStorage } from "@cobblr/platform-contract/money";
 import { Swatch } from "./Swatch";
 import { useState } from "react";
@@ -30,7 +30,6 @@ import { Markdown, stripMarkdown } from "./Markdown";
 import { QrCode } from "./QrCode";
 import { useUnits } from "./useUnits";
 
-import { countOf } from "@cobblr/platform-contract/plural";
 interface Props {
   fieldName: string;
   value: unknown;
@@ -155,8 +154,9 @@ export function FieldRenderer({
   // A boolean field renders as a labelled yes/no even without an explicit
   // renderer — the text default would show the raw "true"/"false". A richtext
   // field always renders as Markdown, even if no renderer was stamped.
+  const colourField = /^(color|colour|color_hex|colour_hex)$/.test(fieldName) && (!renderer || renderer === "text");
   const r =
-    renderer ?? (type === "boolean" ? "boolean" : type === "richtext" ? "markdown" : "text");
+    colourField ? "color-hex" : renderer ?? (type === "boolean" ? "boolean" : type === "richtext" ? "markdown" : "text");
 
   switch (r) {
     case "color-hex":
@@ -207,25 +207,24 @@ function NumberWithUnit({ value, unit }: { value: number; unit: string }) {
 }
 
 function ColorSwatch({ value, size }: { value: unknown; size: "inline" | "block" }) {
-  // One swatch for a single colour, a gradient or multi-colour segments
-  // (Swatch.tsx); a value that names no colour shows as text.
   const spec = parseColour(value);
-  if (!spec) return <span>{String(value)}</span>;
-  const text = spec.style === "solid" ? spec.colours[0]!.toUpperCase() : `${spec.style === "gradient" ? "Gradient" : "Segments"} · ${countOf(spec.colours.length, "colour")}`;
+  if (!spec) return <span>{nameColour(value) ?? "Colour not known"}</span>;
+  const text = nameColour(value) ?? "Colour not known";
   if (size === "block") {
     // Stacked over its code so it fills the card's image slot the way a
     // thumbnail would (~128×128 grid cell).
     return (
       <div className="flex flex-col items-center gap-1">
         <Swatch value={value} className="block w-28 h-24 rounded-md" />
-        <code className="font-mono text-[10px] text-muted dark:text-slate-400">{text}</code>
+        <span>{text}</span>
+        {spec.style === "solid" && <code className="font-mono text-[10px] text-muted dark:text-slate-400">{spec.colours[0]}</code>}
       </div>
     );
   }
   return (
     <span className="inline-flex items-center gap-1.5">
       <Swatch value={value} className="w-4 h-4 rounded-sm" />
-      <code className="font-mono text-[11px]">{text}</code>
+      <span>{text}</span>
     </span>
   );
 }

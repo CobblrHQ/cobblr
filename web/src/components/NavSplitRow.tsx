@@ -4,6 +4,7 @@ import { NavLink, useLocation } from "react-router-dom";
 import { MoreHorizontal } from "lucide-react";
 import { PopoverLayer, useEscapeToClose, useMenuFocus } from "@cobblr/platform-web";
 import { joinNavRow, splitNavRow } from "../lib/nav-order";
+import { productNavigation } from "../lib/product";
 import { navTargetFor, stripNavStem } from "./useNavModules";
 
 export type RowCollection = { name: string; displayName: string };
@@ -58,7 +59,7 @@ export function overflowingMembers(widths: number[], divider: number, room: numb
   return left;
 }
 export function NavSplitRow({ slug, group, candidates, appMode = false, onNavigate, handle = {} }: { slug: string; group: { label: string; members: RowCollection[] }; candidates: RowCollection[]; appMode?: boolean; onNavigate?: () => void; handle?: Record<string, unknown> }) {
-  const label = group.label || "Collections";
+  const label = group.label || productNavigation.groups.collections.label;
   const { pathname } = useLocation();
   const links = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLDivElement>(null);

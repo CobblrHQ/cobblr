@@ -15,7 +15,7 @@ export function registerDisposeNcrAction(): void {
     const a = ctx.args ?? {};
     const disposition = (text(a.disposition) ?? "").toLowerCase().replace(/[\s-]+/g, "_") as Disposition;
     if (!DISPOSITIONS.includes(disposition)) return { ok: false, error: "Decide one of: use as is, rework, return to vendor, scrap." };
-    const out = await disposeNcr(await qualityDb(ctx.orgId), ctx.orgId, ctx.userId, requireActionEntity(ctx).id, { disposition, qty: count(a.qty, "How many"), step: text(a.step, 180), note: text(a.note) });
+    const out = await disposeNcr(await qualityDb(ctx.orgId), ctx.orgId, ctx.userId, requireActionEntity(ctx).id, { disposition, qty: count(a.qty, "How many"), step: text(a.step, 180), job: text(a.job, 60), note: text(a.note) });
     return { ok: true, summary: out.said, data: { ncr: out.ncr.id, disposition } };
   });
 }

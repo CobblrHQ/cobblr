@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.67.2",
+  version: "0.67.5",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -67,6 +67,8 @@ export default defineModule({
       // Every printer starts with a bed state its history says: Needs clearing, Printing or Clear (heal-bed-states.ts).
       const { registerBedStatesHeal } = await import("./heal-bed-states.js");
       registerBedStatesHeal();
+      const { registerBedLaterPrintHeal } = await import("./heal-bed-later-print.js");
+      registerBedLaterPrintHeal();
       const { registerAssignWorker } = await import("./assign-worker.js");
       registerAssignWorker();
       // Keeps jobs moving across a restart: revives dead poll/assign chains and

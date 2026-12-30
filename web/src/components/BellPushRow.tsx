@@ -41,7 +41,9 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
   // Off, an offer that was put away or that this device cannot take says nothing.
   // Offered in the bell too, on any device, while a registered phone has not been asked about the others (#10065).
   const due = q.data.handoff?.due ? q.data.handoff : null;
-  if (!here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported" || readiness.kind === "needs-https") && !due) return null;
+  // Then this device's own row stays away: a button here would do nothing.
+  const nothingHere = !here && !failure && (dismissed || !publicKey || readiness.kind === "unsupported" || readiness.kind === "needs-https");
+  if (nothingHere) return due && <HandoffOffer handoff={due} onDone={refresh} justTurnedOn={turnOn.isSuccess} />;
   const state: "on" | "install-first" | "denied" | "failed" | "offer" = here ? "on" : readiness.kind === "install-first" ? "install-first" : readiness.kind === "denied" ? "denied" : failure ? "failed" : "offer";
 
   const dismiss = (

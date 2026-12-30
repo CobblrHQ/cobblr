@@ -175,8 +175,15 @@ export function roleHoldsEveryCapability(role: string | null | undefined): boole
  * else gets the workspace; what they may do in it is the gates' business
  * (rank for actions, capabilities for the few per-action doors), never the
  * shell's.
+ *
+ * A product with a definition passes its work areas, and the first one that
+ * names the role decides. A role nothing names gets the workspace.
  */
-export function shellForRole(role: string | null | undefined): "workspace" | "portal" {
+export function shellForRole(
+  role: string | null | undefined,
+  areas?: readonly { shell: "workspace" | "portal"; roles: readonly string[] }[],
+): "workspace" | "portal" {
+  if (areas) return areas.find((a) => a.roles.includes(role ?? ""))?.shell ?? "workspace";
   return role === "guest" ? "portal" : "workspace";
 }
 

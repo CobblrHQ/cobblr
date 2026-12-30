@@ -1,3 +1,5 @@
+import { authEntryAt } from "./deep-path";
+
 // A page on this site that a sign-in or a join may send someone back to: a
 // workspace page (the item they scanned), an invite, a share invite, or a
 // machine share.
@@ -20,6 +22,15 @@ export function nextFromQuery(search: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Where someone who just made an account is taken, or null to leave them on
+ *  the page they are on. A sign-up from the front door opens where the product
+ *  starts; one that came from somewhere (an invite, a scanned item) goes back
+ *  there. */
+export function firstRunLanding(start: string, pathname: string, search: string): string | null {
+  const frontDoor = pathname === "/" || authEntryAt(pathname) !== null;
+  return start !== "/" && frontDoor && !nextFromQuery(search) ? start : null;
 }
 
 /** Where the page the visitor is on now would have them come back to. */

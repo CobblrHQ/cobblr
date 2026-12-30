@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/platform-contract",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "private": true,
   "type": "module",
   "sideEffects": [
@@ -9,6 +9,7 @@
   "main": "src/index.ts",
   "exports": {
     ".": "./src/index.ts",
+    "./home-product.json": "./src/home-product.json",
     "./app-surface": "./src/app-surface.generated.ts",
     "./test-budget": {
       "types": "./src/test-budget.d.mts",

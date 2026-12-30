@@ -34,7 +34,7 @@ import { captchaVerdict, captchaRefusal, captchaEnabled } from "../platform/capt
 import { blockDisposableEnabled, isDisposableEmail } from "../platform/disposable-emails.js";
 import { confirmEmailChange, revertEmailChange } from "../platform/email-change.js";
 import { tokenLinkOrigin } from "../platform/link-origin.js";
-import { productName } from "../platform/product-name.js";
+import { newWorkspaceName, productName } from "../platform/product-name.js";
 
 // A throwaway hash, computed once, so the "no such user / inactive" login
 // path spends the same ~bcrypt time as a real password check — otherwise the
@@ -619,7 +619,7 @@ authRouter.post("/signup", async (req, res, next) => {
     try {
       provisioned = body.app
         ? await provisionAppWorkspace(userId, body.app, body.manifest, { auth_method: "session" })
-        : await provisionOrgForUser(userId, body.org_name ?? `${body.display_name.trim()}'s workspace`);
+        : await provisionOrgForUser(userId, body.org_name ?? newWorkspaceName(body.display_name.trim()));
     } catch (err) {
       if (!(err instanceof WorkspaceNotProvisioned)) throw err;
       // The workspace could not be made and was removed. The account was made a
@@ -995,7 +995,7 @@ async function adoptOrProvisionIdentity(
       wantApp = null;
     }
   }
-  provisioned ??= await provisionOrgForUser(created.id, `${profile.displayName}'s workspace`);
+  provisioned ??= await provisionOrgForUser(created.id, newWorkspaceName(profile.displayName));
   await meta.updateTable("orgs").set({ main_currency: currencyFromLocale(locale) }).where("id", "=", provisioned.orgId).execute();
   // Same lifecycle seam signup uses, so the hosted overlay sees these accounts too
   // (trial stamping, welcome flows) rather than only the ones that came through a form.
@@ -1593,7 +1593,7 @@ authRouter.post("/magic/consume", async (req, res, next) => {
       // their own beside it.
       if (!invite) {
         try {
-          await provisionOrgForUser(userId, `${defaultName}'s workspace`);
+          await provisionOrgForUser(userId, newWorkspaceName(defaultName));
         } catch (err) {
           console.error("[magic/consume] org provision failed:", err);
         }

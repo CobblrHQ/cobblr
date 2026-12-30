@@ -6,8 +6,8 @@
 // bundle nothing listened, so the line read like a restock in the guide and
 // was only a checklist: the washers stayed at 2. The consent is the gesture
 // that made the line, never a workspace-wide wire an update could switch on.
-// Where a wire already restocks the kind (the Groceries bundle's), it does
-// the restock and this steps aside, so one check-off restocks once.
+// Where a wire already restocks the record (the Groceries bundle's, for a
+// record in Groceries), it does the restock and this steps aside, so one check-off restocks once.
 import { platform } from "@cobblr/platform-contract";
 import { actionActed } from "@cobblr/platform-contract/action-result";
 import { sql, type Kysely } from "kysely";
@@ -149,7 +149,7 @@ export function registerListRestock(): void {
     const ev = raw as CheckedPayload;
     if (!ev.orgId || !ev.checked || ev.restocks !== true || !ev.partId || !ev.itemId) return;
     const kind = ev.sourceRef?.kind ?? "inventory:part";
-    const wired = await platform().wires.effectsOf(ev.orgId, "lists.item.checked", kind);
+    const wired = await platform().wires.effectsOf(ev.orgId, "lists.item.checked", kind, ev.partId);
     if (wired.some(isRestock)) return;
     const quantity = typeof ev.quantity === "number" && ev.quantity > 0 ? ev.quantity : 1;
     try {

@@ -1,7 +1,7 @@
 // Add a step (builds:add-step): the handler its manifest entry names. Wired in ./index.ts.
 // The same append as Add step on the build's routing (POST /builds/:id/operations).
 import { dispositionFor } from "@cobblr/platform-contract/quality-disposition";
-import { stepAddedToBuild } from "../jobs.js";
+import { openJobOf, reworkOnJob } from "../jobs.js";
 import { platform, requireActionEntity } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { BuildsDB } from "../db.js";
@@ -20,15 +20,20 @@ export function registerAddStepAction(): void {
     const est = num(ctx.args?.est_minutes);
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
     const decision = dispositionFor(ctx.orgId, build.id);
-    if (decision) {
-      // Rework is for the pieces being made. It goes on the jobs that are open; only a build nobody runs
+    const named = str(ctx.args?.job) || null;
+    const resolving = ctx.args?.resolve_disposition === true;
+    if (named && !decision && !resolving) return { ok: false, error: "A step for one job only comes from a quality report. Decide the report as rework, or leave the job out to add the step to this build's routing." };
+    if (decision || resolving) {
+      // Rework is for the pieces being made. It goes on the one job they are on; only a build nobody runs
       // as jobs, whose recipe may still change, keeps it in its own steps.
       const description = str(ctx.args?.description) || null;
       const locked = await isLocked(db, build.id);
       const onFloor = await db.selectFrom("builds_planned").select("id").where("build_id", "=", build.id).where("released_at", "is not", null).executeTakeFirst();
-      if (locked || onFloor) {
-        const jobs = await stepAddedToBuild(db, ctx.orgId, { userId: ctx.userId ?? null }, build.id, { name, description, source_operation_id: decision.source.id }, true);
-        return { ok: true, summary: `Rework step ${name} is on the build's open floor jobs only; the recipe is unchanged.`, data: { jobs, jobs_only: true } };
+      const job = locked || onFloor || named ? await openJobOf(db, build.id, named) : null;
+      if (resolving) return { ok: true, job: job?.id ?? null, job_no: job?.job_no ?? null };
+      if (job) {
+        await reworkOnJob(db, ctx.orgId, { userId: ctx.userId ?? null }, job, { name, description, source_operation_id: decision!.source.id });
+        return { ok: true, summary: `${name} is a step of ${job.job_no} only; the recipe is unchanged.`, data: { job: job.id, jobs_only: true } };
       }
       // Asked again after a crash: the description names the report, so the step is the one already there.
       const there = await db.selectFrom("builds_operations").select("id").where("build_id", "=", build.id).where("planned_id", "is", null).where("name", "=", name).where("description", "=", description ?? "").executeTakeFirst();

@@ -29,6 +29,8 @@ const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(und
 /** What tells identical spools apart: their number, what is left, when opened, where each is. */
 export function spoolFacts(s: SlotSpool): string {
   return [
+    nameColour(s.color),
+    s.material,
     s.asset_id != null ? `#${s.asset_id}` : null,
     s.grams_left != null ? `${Math.round(s.grams_left)} g left` : null,
     s.state === "sealed" ? "sealed" : when(s.opened) ? `opened ${when(s.opened)}` : null,

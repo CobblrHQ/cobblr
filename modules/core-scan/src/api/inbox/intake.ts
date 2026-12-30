@@ -5,6 +5,7 @@ import { pictureWasTakenBack } from "../../services/take-back-picture.js";
 import { Router } from "express";
 import { appendScanHistory } from "../../services/scan-history.js";
 import { receiptFirstLook } from "../../services/receipt-first.js";
+import { sharedReadClock } from "../../services/shared-menu-read.js";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { withSellersApart } from "../../services/seller-split.js";
 import { placeAgentFields, sellerInName, thingInName } from "../../services/agent-fields.js";
@@ -43,7 +44,7 @@ import { applyPersonName, withPersonName } from "../../services/user-name.js";
 import { modelNameBeside } from "@cobblr/platform-contract/display-identity";
 import { extractLocation, type LocationLite } from "../../services/note-location.js";
 import { optionalField, optionalText, optionalUuid } from "@cobblr/platform-contract/optional-fields";
-import { INTERNAL_API, RecordRef, agentFieldsFor, destinationTablesFor, liveTablesFor, paperworkHttp, served } from "./shared.js";
+import { INTERNAL_API, RecordRef, agentFieldsFor, destinationTablesFor, liveTablesFor, mayShareMenuSince, paperworkHttp, served } from "./shared.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
 
 export const intakeRouter = Router({ mergeParams: true });
@@ -112,6 +113,8 @@ intakeRouter.post(
   "/scan",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
+    const askedAt = sharedReadClock();
+    mayShareMenuSince(req, askedAt);
     const parsed = ScanBody.safeParse(req.body);
     if (!parsed.success) return badBody(res, parsed.error);
     const body = parsed.data;
@@ -335,6 +338,7 @@ intakeRouter.post(
       baseUrl: INTERNAL_API,
       visitorIp: req.ip ?? null,
       door: "scan",
+      askedAt,
       values: {
         ...(body.capture_id ? { id: body.capture_id } : {}),
         source_kind: body.source_kind,

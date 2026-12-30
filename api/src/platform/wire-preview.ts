@@ -12,7 +12,7 @@ import { platform, type EntityViewer } from "@cobblr/platform-contract";
 import type { WireRecords } from "@cobblr/platform-contract/wire-narrowing";
 import { templateDataOf } from "@cobblr/platform-contract/entity-metadata";
 import { meta } from "../db/meta.js";
-import { baseKindOf } from "./entities.js";
+import { baseKindOf, collectionKindsOf } from "./entities.js";
 import { parseWireFilter, passesWireFilter, type WireFilter } from "./wire-filter.js";
 import { inWireRecords } from "./wire-records.js";
 
@@ -71,6 +71,10 @@ export function meansOf(trigger: string): string {
 
 const READ_CAP = 5000;
 
+/** Triggers an event sets off. A button is on the one kind's own page, and a
+ *  schedule names no record. */
+const RUNS_ON_CHANGE: ReadonlySet<string> = new Set(["event", "on-create", "on-update", "on-delete"]);
+
 export async function previewWire(
   orgId: string,
   viewer: EntityViewer,
@@ -81,16 +85,37 @@ export async function previewWire(
   const { filter, ignored } = filterAsState(parsed.filter);
   const means = meansOf(input.trigger_type);
   const base = await baseKindOf(orgId, input.source_kind);
-  const read = await platform().entities.listAll(orgId, input.source_kind, {}, viewer, { cap: READ_CAP });
-  if (read.failed || read.unlisted) return { count: null, of: null, complete: true, means, ignored };
+  // A wire on a module's own kind runs for the records in its collections too
+  // (wires.ts), and that kind's list may hold only the ones in none.
+  const kinds = [input.source_kind, ...(RUNS_ON_CHANGE.has(input.trigger_type) ? await collectionKindsOf(orgId, input.source_kind) : [])];
+  const seen = new Set<string>();
   let count = 0;
-  for (const r of read.items) {
-    const data = templateDataOf(r.fields ?? {});
-    if (!passesWireFilter(filter, data)) continue;
-    if (filter?.in && !(await inWireRecords(orgId, filter.in as WireRecords, { kind: base, id: r.id, fields: r.fields ?? {} }).catch(() => false))) continue;
-    count++;
+  let held: number | null = 0;
+  let complete = true;
+  for (const kind of kinds) {
+    if (seen.size >= READ_CAP) {
+      complete = false;
+      held = null;
+      break;
+    }
+    const read = await platform().entities.listAll(orgId, kind, {}, viewer, { cap: READ_CAP - seen.size });
+    if (read.failed || read.unlisted) return { count: null, of: null, complete: true, means, ignored };
+    if (!read.complete) complete = false;
+    let again = 0;
+    for (const r of read.items) {
+      if (seen.has(r.id)) {
+        again++;
+        continue;
+      }
+      seen.add(r.id);
+      const data = templateDataOf(r.fields ?? {});
+      if (!passesWireFilter(filter, data)) continue;
+      if (filter?.in && !(await inWireRecords(orgId, filter.in as WireRecords, { kind: base, id: r.id, fields: r.fields ?? {} }).catch(() => false))) continue;
+      count++;
+    }
+    held += (read.total ?? read.items.length) - again;
   }
-  return { count, of: read.total ?? read.items.length, complete: read.complete, means, ignored };
+  return { count, of: held, complete, means, ignored };
 }
 
 export interface RelationshipInUse {

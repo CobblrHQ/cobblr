@@ -23,6 +23,7 @@ import { useState } from "react";
 import { LeaveWorkspaceModal } from "./LeaveWorkspaceModal";
 import { api, type AppTheme, type PortalConfig } from "../lib/api";
 import { shellForRole } from "@cobblr/platform-contract/org-roles";
+import { productWorkAreas } from "../lib/product";
 import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
 import { fontFaceCss, mutedStyle, textStyle, themeWrapperStyle } from "../lib/appTheme";
@@ -56,7 +57,7 @@ export function PortalLayout() {
   // roles that is. A member's shell is the workspace too (#3122); their
   // link says so, and a guest, whose shell is this, gets none.
   const isAdmin = caps?.all === true;
-  const hasWorkspace = !!caps && shellForRole(caps.role) === "workspace";
+  const hasWorkspace = !!caps && shellForRole(caps.role, productWorkAreas) === "workspace";
 
   const portalConfig: PortalConfig = config.data?.config ?? { pinned_views: [] };
   const headerName = portalConfig.display_name || config.data?.org_name || "Portal";

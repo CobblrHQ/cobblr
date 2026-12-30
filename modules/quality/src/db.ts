@@ -91,6 +91,9 @@ export interface NcrsTable extends Stamps {
   lot: string | null;
   qty: string | null;
   covered_qty: ColumnType<string | null, string | null | undefined, string | null>;
+  /** The floor job a rework or scrap decision was carried out on. */
+  job_id: ColumnType<string | null, string | null | undefined, string | null>;
+  job_no: ColumnType<string | null, string | null | undefined, string | null>;
   split_from: ColumnType<string | null, string | null | undefined, string | null>;
   status: Generated<"open" | "dispositioned" | "closed">;
   disposition: Disposition | null;

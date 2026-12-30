@@ -121,6 +121,7 @@ export function NcrDetailView({ api, id, onClose }: { api: QualityApi; id: strin
             <Fact label="What"><Subject to={d.subject_url} title={d.subject_title} /></Fact>
             <Fact label="How many">{d.qty}</Fact>
             <Fact label="Lot">{d.lot}</Fact>
+            <Fact label="Job">{d.job_no}</Fact>
             <Fact label="Step">{d.step}</Fact>
             <Fact label="From">{SOURCES[d.source]}</Fact>
             <Fact label="Opened">{`${day(d.created_at)}${d.opened_by_name ? `, ${d.opened_by_name}` : ""}`}</Fact>

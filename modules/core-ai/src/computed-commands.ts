@@ -11,9 +11,18 @@
 // the writes it would make, so the person sees exactly what is about to
 // happen before anything does. It is still the deterministic path — no model
 // is asked, nothing is guessed, and it works in a workspace with no AI at all.
+//
+// The commands here belong to no module: they read every kind that has said
+// what "the same place" means, or move records between any module's lists. One
+// that is about a module's own records is that module's, registered beside its
+// action (platform().actions.registerCommand): "add 10 zip ties" is
+// inventory's, "delete empty shelves" is core-locations'. This file keeps the
+// matching and the gate for all of them.
 
 import { isNotAskingForIt } from "./not-asking-for-it.js";
 import type { Operation } from "./learned-commands.js";
+import { commandProposes, type CommandContext, type CommandPlan, type CommandReader, type ModuleComputedCommand, type PlanSection } from "@cobblr/platform-contract/module-commands";
+import { kindNoun, readScoped, scopedRow, type ScopedRow } from "@cobblr/platform-contract/scoped-records";
 import type { WorkspaceApi } from "@cobblr/workspace-tools";
 import { getTool, fetchKinds } from "@cobblr/workspace-tools";
 import { rankFits, type FitTable } from "@cobblr/platform-contract/table-fit";
@@ -21,64 +30,11 @@ import { fitTablesFor } from "./table-fit-menu.js";
 import { pluralise, countOf } from "@cobblr/platform-contract";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { wordsOf } from "./question-text.js";
-import { STOCK_ASK, findStockTarget, stockChangeSaid } from "./stock-change.js";
 
-export interface ComputedPlan {
-  /** What the confirm card says, in a sentence a person can check. */
-  summary: string;
-  /** A true thing about the plan that is not part of it: what it found and
-   *  did NOT touch. "5 more tea are in other lists" belongs here, because a
-   *  plan that quietly moves 2 of 7 is precise and unhelpful, and one that
-   *  moves all 7 when the page held 2 is helpful and wrong. A SENTENCE, never
-   *  a list: the records it counts are `also`, one bullet each on the card,
-   *  and the sentence ends where that list begins (the owner, 2026-09-13,
-   *  on a note that hid five records behind "and 2 more" in parentheses). */
-  note?: string;
-  /** Everything it touches, one per line, by what a person calls it. The
-   *  summary names a few; this is the whole list, for the card to fold. */
-  lines?: string[];
-  operations: Operation[];
-  /** What the plan saw in its scope and did NOT take, by id and kind: the
-   *  records the word did not reach, every one, so the card draws each as
-   *  its own record link. `why` says what kept it out when the reason is
-   *  per record ("no category"). A later card can be built from these when
-   *  the model names some of them as covered after all. */
-  also?: Array<{ id: string; title: string; kind?: string; why?: string }>;
-  /** The continuation after the list: what pressing Enter would do about
-   *  the records the plan left ("Send the message and Cobb will look through
-   *  them."). Its own line, so the reply card, where the message has been
-   *  sent, can leave it out. */
-  hint?: string;
-  /** The label over the records the plan left, with their count: "Left in
-   *  Inventory, could not tell (6):". A block of records under a sentence
-   *  that read like a plan had the person asking why they were listed (the
-   *  owner, 2026-09-13); the label says what the block is. */
-  leftHeading?: string;
-  /** Where the plan puts things, for that later card to put more. */
-  to?: { name: string; label: string };
-  /** One per destination: what goes where, with only that destination's
-   *  operations (a new list's create included), so the card can offer each
-   *  on its own and the whole is their sum. The flat `operations` is exactly
-   *  the concatenation, in order. Always present on a plan that groups by
-   *  destination, even with one group left: a card holding a section's key
-   *  from before the other part ran must still be able to name it. The card
-   *  draws sections only when there are two or more. */
-  sections?: PlanSection[];
-}
-
-export interface PlanSection {
-  /** Names the section across a re-computation of the same sentence, so a
-   *  run can say which one: "into:<list>" or "new:<list>". */
-  key: string;
-  /** "4 into Groceries", "2 into a new Spices section". */
-  heading: string;
-  /** The records it moves, by id and kind, so each is a link on the card;
-   *  `why` is the word that put it there when that was the table's own
-   *  vocabulary rather than the person's ("seasoning"). */
-  lines: Array<{ id: string; title: string; kind?: string; why?: string }>;
-  operations: Operation[];
-  note?: string;
-}
+export type { PlanSection };
+/** What a computed command would do: the contract's, since a module's own
+ *  commands answer with the same plan. */
+export type ComputedPlan = CommandPlan;
 
 /** The label over what a plan left, and how many. */
 export function leftHeadingFor(where: string, count: number): string {
@@ -97,6 +53,21 @@ function flatten(sections: PlanSection[], labelOf: (s: PlanSection) => string): 
   return { operations, lines };
 }
 
+/** A sentence, and where it was said. */
+export interface CommandAsk {
+  wsApi: WorkspaceApi;
+  /** The records the user had selected, when they had any: the scope. */
+  selectionIds?: string[];
+  /** The kind the page on screen lists, when it lists one. "from this page"
+   *  means this. */
+  pageKind?: string;
+  /** What was actually typed. "Delete duplicates" needs nothing from the
+   *  sentence beyond having matched, but a command that has to know WHICH
+   *  things and WHERE ("move all the tea into the Tea section") cannot work
+   *  without it, and reaching around for it is how a plan ends up guessing. */
+  message: string;
+}
+
 export interface ComputedCommand {
   id: string;
   /** The sentences that mean it. Deliberately narrow. */
@@ -104,61 +75,38 @@ export interface ComputedCommand {
   /** Shown in the offer strip before anything is run. */
   template: string;
   description: string;
-  plan(ctx: {
-    wsApi: WorkspaceApi;
-    /** The records the user had selected, when they had any: the scope. */
-    selectionIds?: string[];
-    /** The kind the page on screen lists, when it lists one. "from this page"
-     *  means this. */
-    pageKind?: string;
-    /** What was actually typed. "Delete duplicates" needs nothing from the
-     *  sentence beyond having matched, but a command that has to know WHICH
-     *  things and WHERE ("move all the tea into the Tea section") cannot work
-     *  without it, and reaching around for it is how a plan ends up guessing. */
-    message: string;
-  }): Promise<ComputedPlan | null>;
+  /** Commands it wins over when both claim a sentence (a module's own say). */
+  over?: readonly string[];
+  plan(ask: CommandAsk): Promise<ComputedPlan | null>;
+  instead?(ask: CommandAsk): Promise<{ answer: string; detail: string } | null>;
 }
 
-interface Row {
-  id: string;
-  title: string;
-  /** The value of whatever field this kind says means "the same place". */
-  scope: string;
-}
-
-/** A listed record is `{id, title, fields:{…}}` — the columns live a level
- *  down, and the reading of a duplicate depends on getting the SCOPE right:
- *  read it wrong and every "Shelf 1" in the workspace looks like a duplicate
- *  of every other one. */
-function rowOf(rec: unknown, scopeField: string): Row | null {
-  const r = rec as { id?: unknown; title?: unknown; fields?: Record<string, unknown> } | null;
-  const id = typeof r?.id === "string" ? r.id : null;
-  const f = r?.fields ?? {};
-  const title =
-    typeof r?.title === "string" && r.title
-      ? r.title
-      : typeof f.name === "string"
-        ? f.name
-        : typeof f.title === "string"
-          ? f.title
-          : null;
-  if (!id || !title) return null;
-  const raw = scopeField === "workspace" ? "" : f[scopeField];
-  // A record whose scope field is empty is "loose" — every loose one shares a
-  // scope, which is right: two "Shelf 1"s filed nowhere are still two of them.
-  return { id, title, scope: typeof raw === "string" ? raw : raw == null ? "" : String(raw) };
+/** The workspace as a command reads it: the kinds and lists the tools read,
+ *  through the asker's own access, and no way to write. */
+export function readerOf(wsApi: WorkspaceApi): CommandReader {
+  return {
+    get: (path) => wsApi.request("GET", path),
+    kinds: () => fetchKinds(wsApi),
+    async list(kind) {
+      const r = await getTool("list_records")!.execute(wsApi, { kind, limit: 500 });
+      if (!r.ok) return null;
+      // The tool says so in a note when there are more than it returned.
+      const body = r.data as { items?: unknown[]; note?: string };
+      return { items: body.items ?? [], whole: !body.note };
+    },
+  };
 }
 
 /** Records sharing a title within the same scope. The FIRST one in the
  *  workspace's own order stays: it is the first one a person sees on the screen
  *  they are looking at, and the one other things have had longest to point at. */
-export function duplicateGroups(rows: Row[]): Array<{ keep: Row; remove: Row[] }> {
-  const byKey = new Map<string, Row[]>();
+export function duplicateGroups(rows: ScopedRow[]): Array<{ keep: ScopedRow; remove: ScopedRow[] }> {
+  const byKey = new Map<string, ScopedRow[]>();
   for (const r of rows) {
     const key = `${r.scope}|${r.title.trim().toLowerCase()}`;
     byKey.set(key, [...(byKey.get(key) ?? []), r]);
   }
-  const out: Array<{ keep: Row; remove: Row[] }> = [];
+  const out: Array<{ keep: ScopedRow; remove: ScopedRow[] }> = [];
   for (const group of byKey.values()) {
     if (group.length < 2) continue;
     const [keep, ...remove] = group;
@@ -169,7 +117,7 @@ export function duplicateGroups(rows: Row[]): Array<{ keep: Row; remove: Row[] }
 
 /** "Delete 2 duplicate parts (M3 bolt), keeping the original of each." */
 export function describeDuplicates(
-  groups: Array<{ keep: Row; remove: Row[] }>,
+  groups: Array<{ keep: ScopedRow; remove: ScopedRow[] }>,
   noun = "place",
 ): string {
   const n = groups.reduce((t, g) => t + g.remove.length, 0);
@@ -177,62 +125,6 @@ export function describeDuplicates(
   const more = groups.length > 4 ? ` and ${groups.length - 4} more` : "";
   return `Delete ${n} duplicate ${n === 1 ? noun : pluralise(noun)} (${names}${more}), keeping the original of each.`;
 }
-
-/** Can this kind hold one of ITSELF? A place inside a place.
- *
- *  Asking instead whether its scope points at anything we know gets it
- *  catastrophically wrong: a part's scope points at a LOCATION, which we do
- *  know, so parts looked like containers and "delete empty places" offered to
- *  delete every part with nothing inside it — which is all of them. It did,
- *  too, in the first run of this. */
-export function containsItsOwnKind(rows: Row[]): boolean {
-  const own = new Set(rows.map((r) => r.id));
-  return rows.some((r) => r.scope && own.has(r.scope));
-}
-
-/** One pass over everything a kind has said can be read as "inside something".
- *
- *  Shared by the commands below because they ask the same question from
- *  different sides: a link that points at nothing (an orphan), and a place
- *  nothing points at (an empty one).
- *
- *  `truncated` matters more than it looks: a list capped at 500 makes every
- *  record beyond it invisible, and an invisible record is indistinguishable
- *  from one that does not exist. Both readings below would then be WRONG in
- *  the dangerous direction — clearing a good link, deleting a full shelf — so
- *  a truncated scan disables them rather than guessing. */
-async function scanScoped(wsApi: WorkspaceApi): Promise<{
-  kinds: Array<{ id: string; noun: string; scopeField: string; rows: Row[] }>;
-  ids: Set<string>;
-  truncated: boolean;
-} | null> {
-  const kindRecs = (await fetchKinds(wsApi).catch(() => [])).filter(
-    (k) => k.duplicate_scope && k.duplicate_scope !== "workspace",
-  );
-  if (!kindRecs.length) return null;
-  const out: Array<{ id: string; noun: string; scopeField: string; rows: Row[] }> = [];
-  const ids = new Set<string>();
-  let truncated = false;
-  for (const k of kindRecs) {
-    const r = await getTool("list_records")!.execute(wsApi, { kind: k.id, limit: 500 });
-    if (!r.ok) return null;
-    const body = r.data as { items?: unknown[]; note?: string };
-    if (body.note) truncated = true;
-    const scopeField = String(k.duplicate_scope);
-    const rows = (body.items ?? [])
-      .map((rec) => rowOf(rec, scopeField))
-      .filter((x): x is Row => !!x);
-    for (const row of rows) ids.add(row.id);
-    out.push({
-      id: k.id,
-      noun: (k.display_name ?? k.id.split(":").pop() ?? "record").toLowerCase(),
-      scopeField,
-      rows,
-    });
-  }
-  return { kinds: out, ids, truncated };
-}
-
 
 /** Does this value MENTION the term, as a word rather than a substring?
  *
@@ -890,8 +782,8 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
         if (!r.ok) continue;
         const scopeField = String(k.duplicate_scope);
         const rows = ((r.data as { items?: unknown[] })?.items ?? [])
-          .map((rec) => rowOf(rec, scopeField))
-          .filter((x): x is Row => !!x);
+          .map((rec) => scopedRow(rec, scopeField))
+          .filter((x): x is ScopedRow => !!x);
         // A selection SCOPES it: pointing at Rack 1 and saying "delete
         // duplicates" means the ones in there, not every duplicate you own.
         const scoped = selectionIds?.length
@@ -899,8 +791,7 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
           : rows;
         const groups = duplicateGroups(scoped);
         if (!groups.length) continue;
-        const noun = (k.display_name ?? k.id.split(":").pop() ?? "record").toLowerCase();
-        parts.push(describeDuplicates(groups, noun));
+        parts.push(describeDuplicates(groups, kindNoun(k)));
         for (const g of groups) {
           for (const dupe of g.remove) {
             operations.push({ tool: "delete", entity_kind: k.id, entity_id: dupe.id, payload: {} });
@@ -921,10 +812,10 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
     template: "fix broken links",
     description: "Find records filed in a place that no longer exists, and clear the dead link.",
     async plan({ wsApi, selectionIds }) {
-      const scan = await scanScoped(wsApi);
+      const scan = await readScoped(readerOf(wsApi));
       // A capped list cannot tell "gone" from "not read yet", and clearing a
       // good link is a real loss. Say nothing rather than guess.
-      if (!scan || scan.truncated) return null;
+      if (!scan?.whole) return null;
       const operations: Operation[] = [];
       const names: string[] = [];
       for (const k of scan.kinds) {
@@ -954,67 +845,68 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       };
     },
   },
-  {
-    id: "empty-places",
-    // "Empty" must be SAID. Everything numbered in a run is empty the moment
-    // it is made, and a person who just created sixty shelves has not asked
-    // for them back.
-    match: /\b(delete|remove|clear|clean\s*up|get\s+rid\s+of)\s+(the\s+)?empty\s+\w+/i,
-    template: "delete empty places",
-    description: "Find places with nothing inside them and nothing filed in them.",
-    async plan({ wsApi, selectionIds }) {
-      const scan = await scanScoped(wsApi);
-      if (!scan || scan.truncated) return null;
-      // Anything that is somebody's scope is not empty, whatever kind it is:
-      // a rack holding shelves, a bin holding parts.
-      const occupied = new Set<string>();
-      for (const k of scan.kinds) for (const row of k.rows) if (row.scope) occupied.add(row.scope);
-      const operations: Operation[] = [];
-      const names: string[] = [];
-      for (const k of scan.kinds) {
-        // Only a kind that can CONTAIN one of ITSELF — a place inside a place.
-        //
-        // Checking "does its scope point at anything we know" is not the same
-        // question and gets this catastrophically wrong: a part's scope points
-        // at a location, which we do know, so parts looked like containers and
-        // "delete empty places" offered to delete every part that had nothing
-        // inside it. Which is all of them.
-        if (!containsItsOwnKind(k.rows)) continue;
-        for (const row of k.rows) {
-          if (occupied.has(row.id)) continue;
-          if (selectionIds?.length && !selectionIds.includes(row.id) && !selectionIds.includes(row.scope)) continue;
-          operations.push({ tool: "delete", entity_kind: k.id, entity_id: row.id, payload: {} });
-          names.push(row.title);
-        }
-      }
-      if (!operations.length) return null;
-      const shown = names.slice(0, 4).join(", ");
-      const more = names.length > 4 ? ` and ${names.length - 4} more` : "";
-      return {
-        summary: `Delete ${names.length} empty place${names.length === 1 ? "" : "s"} (${shown}${more}). Nothing is inside ${names.length === 1 ? "it" : "them"}.`,
-        operations,
-      };
-    },
-  },
-  {
-    id: "add-stock",
-    // A number is what makes it a count change: "add a place called Blue bin"
-    // is another command's (#8868).
-    match: STOCK_ASK,
-    template: "add {n} {part}",
-    description: "Add to the count of one part, found by its name and, when said, its place.",
-    async plan({ wsApi, message }) {
-      const t = await findStockTarget(wsApi, message);
-      if (t?.kind !== "one") return null;
-      return {
-        summary: stockChangeSaid(t.part, t.ask.delta),
-        operations: [{ tool: "action", entity_kind: "inventory:part", entity_id: t.part.id, action_id: "inventory:adjust-stock", payload: { partId: t.part.id, delta: t.ask.delta } }],
-      };
-    },
-  },
 ];
 
-export function computedCommandFor(message: string): ComputedCommand | null {
-  if (isNotAskingForIt(message)) return null;
-  return COMPUTED_COMMANDS.find((c) => c.match.test(message)) ?? null;
+/** The module commands as the ones above are run: with a reader over the same
+ *  api, and held to what each said it proposes. */
+export function fromModule(c: ModuleComputedCommand): ComputedCommand {
+  const seen = ({ wsApi, message, selectionIds, pageKind }: CommandAsk): CommandContext => ({
+    read: readerOf(wsApi),
+    message,
+    ...(selectionIds?.length ? { selectionIds } : {}),
+    ...(pageKind ? { pageKind } : {}),
+  });
+  return {
+    id: c.id,
+    match: c.match,
+    template: c.template,
+    description: c.description,
+    over: c.over ?? [],
+    async plan(ask) {
+      const plan = await c.plan(seen(ask));
+      const stray = [...(plan?.operations ?? []), ...(plan?.sections ?? []).flatMap((s) => s.operations)].find((op) => !commandProposes(c, op));
+      if (!stray) return plan;
+      console.warn(`[core-ai] ${c.id} offers nothing: its plan has ${stray.tool} of ${stray.action_id ?? stray.entity_kind}, which it never said it proposes`);
+      return null;
+    },
+    ...(c.instead ? { instead: (ask: CommandAsk) => c.instead!(seen(ask)) } : {}),
+  };
+}
+
+/** The commands a sentence asks for. None for one that says not to, or asks
+ *  about it: the one gate, for every command whoever brought it.
+ *
+ *  The commands above come first, in the order they are written: each reads
+ *  the whole workspace, and a list named in the sentence says more than a
+ *  number does ("put 3 teas in the Tea list" is a move). Then the modules':
+ *  one that says it wins over another does, and several left are all
+ *  returned, for the person to choose. Never by which was registered first. */
+export function commandsFor(message: string, fromModules: readonly ModuleComputedCommand[]): ComputedCommand[] {
+  if (isNotAskingForIt(message)) return [];
+  const own = COMPUTED_COMMANDS.find((c) => c.match.test(message));
+  if (own) return [own];
+  return settled(claiming(message, fromModules));
+}
+
+function claiming(message: string, fromModules: readonly ModuleComputedCommand[]): ComputedCommand[] {
+  return fromModules.filter((c) => c.match.test(message)).sort((a, b) => (a.id < b.id ? -1 : 1)).map(fromModule);
+}
+
+/** Without the ones another says it wins over. Two that each say so of the
+ *  other have settled nothing, and both stay. */
+function settled(claims: ComputedCommand[]): ComputedCommand[] {
+  const beats = (a: ComputedCommand, b: ComputedCommand) => !!a.over?.includes(b.id) && !b.over?.includes(a.id);
+  const left = claims.filter((c) => !claims.some((other) => beats(other, c)));
+  return left.length ? left : claims;
+}
+
+/** What to say to a sent sentence its command could offer nothing for ("Which
+ *  one? 2 parts fit"), or null. */
+export async function insteadSaid(ask: CommandAsk, fromModules: readonly ModuleComputedCommand[]): Promise<{ answer: string; detail: string } | null> {
+  if (isNotAskingForIt(ask.message)) return null;
+  for (const c of claiming(ask.message, fromModules)) {
+    const said = await c.instead?.(ask).catch(() => null);
+    if (said) return said;
+  }
+  return null;
 }

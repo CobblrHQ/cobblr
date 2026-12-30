@@ -7,6 +7,8 @@
 // manifest's `schema.migrationsDir` is relative to rootPath.
 
 import type { ModuleManifest } from "@cobblr/platform-contract";
+import { homeProduct } from "@cobblr/platform-contract/home-product";
+import { inProductWords, moduleWord } from "@cobblr/platform-contract/product-choices";
 
 export interface RegisteredModule {
   manifest: ModuleManifest;
@@ -18,7 +20,7 @@ export interface RegisteredModule {
  *  why one is missing instead of showing nothing. */
 const keptOut: Array<{ name: string; displayName: string; reason: string }> = [];
 export function noteKeptOut(entry: { name: string; displayName: string; reason: string }): void {
-  keptOut.push(entry);
+  keptOut.push({ ...entry, displayName: moduleWord(homeProduct.words, entry.name, entry.displayName) });
 }
 export function listKeptOut(): ReadonlyArray<{ name: string; displayName: string; reason: string }> {
   return keptOut;
@@ -27,6 +29,8 @@ export function listKeptOut(): ReadonlyArray<{ name: string; displayName: string
 const registry = new Map<string, RegisteredModule>();
 const aliases = new Map<string, string>();
 
+/** Takes a module in, in the product's words, so every reader of a name (the
+ *  modules list, refusals, the kinds table, the assistant) says the same one. */
 export function register(entry: RegisteredModule): void {
   const name = entry.manifest.name;
   const names = [name, ...(entry.manifest.aliases ?? [])];
@@ -36,7 +40,8 @@ export function register(entry: RegisteredModule): void {
       throw new Error(`Module name conflict: ${id} already registered`);
     }
   }
-  registry.set(name, entry);
+  const manifest = inProductWords(entry.manifest, homeProduct.words);
+  registry.set(name, manifest === entry.manifest ? entry : { ...entry, manifest });
   for (const alias of entry.manifest.aliases ?? []) aliases.set(alias, name);
 }
 

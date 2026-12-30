@@ -138,3 +138,16 @@ export interface PlatformSweeps {
    *  the ask is never lost (#8608, #9280). */
   soon(name: string, orgId: string): void;
 }
+
+/** A pass this frequent or more narrows to the workspaces with work, or says
+ *  why it cannot. An hour: at 5,000 workspaces a pass that opens every one
+ *  each round is 5,000 logins an hour, about 1.4 a second from that pass
+ *  alone, and a pass exactly at the old ten-minute bound slipped past it and
+ *  failed 700 times with "too many clients" during a roll (#9046). */
+export const NARROW_AT_OR_BELOW_MS = 60 * 60_000;
+/** Said by the scheduler and by platformDouble alike: a pass a unit test let through used to stop the api's whole
+ *  module from starting, and nothing said so before a merge set's full run. */
+export function assertSweepIsNarrow(pass: Pick<TenantSweepPass, "name" | "everyMs" | "candidates" | "everyWorkspace">): void {
+  if (pass.everyMs <= NARROW_AT_OR_BELOW_MS && !pass.candidates && !pass.everyWorkspace?.trim())
+    throw new Error(`tenant sweep ${pass.name}: runs every ${Math.round(pass.everyMs / 1000)} s with no candidates, so every round opens every workspace in scope. Declare candidates (narrowSweep, or the workspaces with work from meta), or say why in everyWorkspace (#9013, #9046).`);
+}

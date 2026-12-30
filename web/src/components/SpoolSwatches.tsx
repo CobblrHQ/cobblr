@@ -2,8 +2,8 @@
 // name, grams left and the number to write on it. One tap picks. The one picker for "which spool is it?",
 // so the printer's page and a print's dialog can use it later (#10018). Three across at 390 px, every
 // target at least 44 px, nothing that scrolls sideways.
-import { NAMED_COLOURS, normalizeColour } from "@cobblr/platform-contract/colour";
-import { useImageSrc } from "@cobblr/platform-web";
+import { NAMED_COLOURS, nameColour, parseColour } from "@cobblr/platform-contract/colour";
+import { Swatch as ColourSwatch, useImageSrc } from "@cobblr/platform-web";
 import type { SlotSpool } from "../lib/api";
 
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -22,24 +22,23 @@ export function colorDistance(a: string | null | undefined, b: string | null | u
 
 /** The spool's own colour as a round; with its photo, the photo in the round and a small colour dot beside it, so a list of white boxes can still be told apart. */
 export function Swatch({ color, image, size = 64 }: { color: string | null; image?: string | null; size?: number }) {
-  const hex = normalizeColour(color);
-  const ok = !!hex;
+  const ok = !!parseColour(color);
   const src = useImageSrc(image ?? null);
-  const fill = ok ? hex! : "repeating-linear-gradient(45deg,#ccc,#ccc 6px,#eee 6px,#eee 12px)";
   return (
     <span aria-hidden className="relative inline-block shrink-0" style={{ width: size, height: size }}>
       {/* a ring in the text colour, so white on white and black on black still read as a round */}
-      <span className="absolute inset-0 rounded-full border-2 border-content/40 overflow-hidden" style={{ background: fill }}>
+      <span className="absolute inset-0 rounded-full border-2 border-content/40 overflow-hidden" style={ok ? undefined : { background: "repeating-linear-gradient(45deg,#ccc,#ccc 6px,#eee 6px,#eee 12px)" }}>
+        {!src && <ColourSwatch value={color} className="h-full w-full rounded-full" />}
         {/* photo-frame: a fixed-size round swatch, its box is sized before the picture arrives */}
         {src && <img src={src} alt="" className="h-full w-full object-cover" loading="lazy" />}
       </span>
-      {src && ok && <span className="absolute -bottom-0.5 -right-0.5 rounded-full border-2 border-surface" style={{ width: size / 3, height: size / 3, background: hex! }} />}
+      {src && ok && <span className="absolute -bottom-0.5 -right-0.5" style={{ width: size / 3, height: size / 3 }}><ColourSwatch value={color} className="h-full w-full rounded-full" /></span>}
     </span>
   );
 }
 
 export function spoolLine(s: SlotSpool): string {
-  return [s.material, s.grams_left != null ? `${Math.round(s.grams_left)} g` : s.state === "sealed" ? "sealed" : null].filter(Boolean).join(" · ");
+  return [nameColour(s.color), s.material, s.grams_left != null ? `${Math.round(s.grams_left)} g` : s.state === "sealed" ? "sealed" : null].filter(Boolean).join(" · ");
 }
 
 export function SpoolSwatchGrid({ spools, onPick, printerName }: { spools: readonly SlotSpool[]; onPick: (s: SlotSpool) => void; printerName?: (machineId: string) => string | null }) {

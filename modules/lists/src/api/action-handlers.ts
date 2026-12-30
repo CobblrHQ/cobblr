@@ -181,7 +181,7 @@ export function registerListActionHandlers(): void {
       if (!line) return { ok: true, linked: 0 };
       // Choosing automatic shopping is consent for title matching on that
       // list. Words on another checklist never ask to buy a second object.
-      const incoming = await platform().wires.effectsOf(ctx.orgId, "inventory.stock.low", kind);
+      const incoming = await platform().wires.effectsOf(ctx.orgId, "inventory.stock.low", kind, id);
       const chosen = shoppingDestination(incoming, line);
       if (!chosen) return { ok: true, linked: 0 };
     }

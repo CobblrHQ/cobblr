@@ -23,7 +23,7 @@
 // reason to derive NOTHING. A missed generalisation costs a person one more
 // question to an AI; a wrong one costs them their data.
 
-import { compileTemplate, PLATFORM_COMMANDS, type CommandSlot } from "@cobblr/platform-contract";
+import { compileTemplate, PLATFORM_COMMANDS, type CommandOperation, type CommandSlot } from "@cobblr/platform-contract";
 
 export { compileTemplate };
 
@@ -52,18 +52,8 @@ export function writeOf(op: Operation): {
   };
 }
 
-export interface Operation {
-  tool: "create" | "update" | "delete" | "action";
-  entity_kind: string;
-  /** Which record, for the operations that act on one. A taught command binds
-   *  this from what it is told; a COMPUTED one works it out by looking (see
-   *  computed-commands.ts), which is the only way "delete duplicates" can name
-   *  anything at all. */
-  entity_id?: string;
-  action_id?: string | null;
-  /** create/update fields, or an action's args. */
-  payload: Record<string, unknown>;
-}
+/** One change, as a taught, shipped or computed command plans it. */
+export type Operation = CommandOperation;
 
 /** Re-exported so this module's callers have one name for it. */
 export type Slot = CommandSlot;

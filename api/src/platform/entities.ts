@@ -1501,6 +1501,30 @@ export async function listKinds(): Promise<EntityKindRecord[]> {
   return structuredClone(rows).map(rowToKindRecord);
 }
 
+/** The module's named (non-default) collections in this workspace. Rows arrive
+ *  after their own title reads; an in-flight-only load can finish before the
+ *  next row asks. Shape writes invalidate this request's answer. */
+function namedInstancesOf(orgId: string, module: string): Promise<Array<{ instance_name: string }>> {
+  return perRequest(`entity-named-instances:${orgId}:${module}`, () =>
+    meta
+      .selectFrom("workspace_module_instances")
+      .select(["instance_name"])
+      .where("org_id", "=", orgId)
+      .where("module_name", "=", module)
+      .where("is_default", "=", false)
+      .execute(),
+  );
+}
+
+/** The kinds of the collections whose records are of this module kind: none
+ *  for a collection's own kind, or for a kind its module keeps beside them (a
+ *  task, an order's line). */
+export async function collectionKindsOf(orgId: string, kind: string): Promise<string[]> {
+  const kinds = (await namedInstancesOf(orgId, kind.split(":")[0] ?? "")).map((i) => `${i.instance_name}:item`);
+  const resolved = await Promise.all(kinds.map((k) => resolveKind(orgId, k)));
+  return kinds.filter((_, i) => resolved[i]!.instance !== null && resolved[i]!.base === kind);
+}
+
 /** Find the NAMED (non-default) instance an id lives in, resolving the entity
  *  there. A BASE-kind lookup can't see an item in a named instance — the base
  *  resolver is scoped to the default instance (SELECT ... WHERE instance =
@@ -1515,18 +1539,7 @@ async function probeNamedInstance(
   module: string,
   id: string,
 ): Promise<{ instance: string; entity: ResolvedEntity } | null> {
-  // Rows arrive after their own title reads; an in-flight-only load can finish
-  // before the next row asks. Shape writes invalidate this request's answer.
-  const insts = await perRequest(`entity-named-instances:${orgId}:${module}`, () =>
-    meta
-      .selectFrom("workspace_module_instances")
-      .select(["instance_name"])
-      .where("org_id", "=", orgId)
-      .where("module_name", "=", module)
-      .where("is_default", "=", false)
-      .execute(),
-  );
-  for (const inst of insts) {
+  for (const inst of await namedInstancesOf(orgId, module)) {
     const hit = await lookup(orgId, `${inst.instance_name}:item`, id).catch(() => null);
     if (hit) return { instance: inst.instance_name, entity: hit };
   }

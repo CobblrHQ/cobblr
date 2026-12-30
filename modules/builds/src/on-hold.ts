@@ -130,8 +130,8 @@ export async function startRefusal(orgId: string, buildId: string, db?: unknown)
   }
 }
 
-export async function assertMayStart(orgId: string, buildId: string, db?: unknown): Promise<void> {
-  await assertMayGo(orgId, buildId, { db });
+export async function assertMayStart(orgId: string, buildId: string, plannedId?: string | null): Promise<void> {
+  await assertMayGo(orgId, buildId, { plannedId: plannedId ?? undefined });
 }
 
 export async function madeFor(db: Db, runs: readonly RunOf[]): Promise<BlockRef[][]> {

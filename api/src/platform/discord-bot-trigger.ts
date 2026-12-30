@@ -2,10 +2,12 @@ import { connectedServiceFetch } from "@cobblr/platform-contract/connected-servi
 // Fire-and-forget poke to the Discord support bot when a discord-origin ticket
 // is resolved → the bot posts the reply into the ticket's thread and marks it
 // done. No-op when COBBLR_DISCORD_BOT_URL is unset (the bot isn't running). The
-// bot is the only thing that holds a Discord connection; the API never talks to
-// Discord directly. `||` not `??` for the env default (core docs/architecture/platform-spec.md §14.6).
+// bot sends the DMs and says where each landed, so an answered card can be
+// closed there; a box with a bot token and no bot sends its cards itself. `||` not `??` for the env default (core docs/architecture/platform-spec.md §14.6).
 
 // EGRESS-FILE: operator-configured - the support bot's address is set in the environment
+import { discordBotToken, discordMessageCall, DiscordMessageError } from "@cobblr/platform-net/discord-messages";
+import { rememberDiscordCopy } from "./discord-card-copies.js";
 import { dmSummaryPlain } from "./channels/discord-card.js";
 const BOT_URL = process.env.COBBLR_DISCORD_BOT_URL || "";
 
@@ -65,6 +67,7 @@ export interface DiscordDmResult {
  *  button to the message. No bot configured → {ok:false, deliverable:false}. */
 export async function sendDiscordDm(args: {
   discord_user_id: string;
+  notification_id?: string;
   text: string;
   /** ONE plain line saying what this DM is, for the phone's push preview. A
    *  Components V2 message cannot carry `content`, so without it a card-only
@@ -91,6 +94,27 @@ export async function sendDiscordDm(args: {
    *  rejects the rich payload. The degraded shape still leads somewhere. */
   fallback_text?: string;
 }): Promise<DiscordDmResult> {
+  const actionable = !!args.notification_id && JSON.stringify(args.components ?? []).includes("cbl:");
+  // The support bot sends whenever it runs, buttons and all: one bot in the DM
+  // list. Without one, a box that holds a bot token sends the card itself.
+  if (actionable && !BOT_URL && discordBotToken()) {
+    try {
+      const channel = await discordMessageCall("/users/@me/channels", "POST", { recipient_id: args.discord_user_id });
+      const path = `/channels/${channel.id}/messages`;
+      const message = await discordMessageCall(path, "POST", {
+        content: args.text || dmSummaryPlain(args.summary, args.text, args.fallback_text),
+        embeds: args.embeds, components: args.components, allowed_mentions: { parse: [] },
+      }).catch(async (err: unknown) => {
+        if (!(err instanceof DiscordMessageError) || err.status !== 400 || !args.fallback_text) throw err;
+        return discordMessageCall(path, "POST", { content: args.fallback_text, allowed_mentions: { parse: [] } });
+      });
+      await rememberDiscordCopy(args.notification_id!, { id: message.id, channel_id: message.channel_id || channel.id });
+      return { ok: true, deliverable: true, transient: false };
+    } catch (err) {
+      const blocked = err instanceof DiscordMessageError && [403, 404].includes(err.status);
+      return { ok: false, deliverable: !blocked, transient: !blocked };
+    }
+  }
   // No bot (every self-host box, and the hosted box mid-restart): we cannot
   // judge deliverability, so this is transient, never "blocked".
   if (!BOT_URL) return { ok: false, deliverable: false, transient: true };
@@ -107,7 +131,10 @@ export async function sendDiscordDm(args: {
     if (!r.ok) return { ok: false, deliverable: false, transient: true };
     // The bot answered. NOW deliverable is authoritative: false here means the
     // user genuinely cannot be DM'd (privacy, no shared server, deleted).
-    const d = (await r.json().catch(() => ({}))) as Partial<DiscordDmResult>;
+    const d = (await r.json().catch(() => ({}))) as Partial<DiscordDmResult> & { message_id?: string; channel_id?: string };
+    if (d.ok && actionable && args.notification_id && d.message_id && d.channel_id) {
+      await rememberDiscordCopy(args.notification_id, { id: d.message_id, channel_id: d.channel_id });
+    }
     return { ok: Boolean(d.ok), deliverable: Boolean(d.deliverable), transient: false };
   } catch {
     // Network error / timeout — the bot may be fine and just slow. Transient.

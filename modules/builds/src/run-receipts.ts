@@ -57,14 +57,15 @@ export interface RunDone {
  *  is asked first, and only here: a run on record was let through, and its parts
  *  may already be off the shelf, so refusing it later would forget they left. */
 export async function openRun(db: Kysely<BuildsDB>, orgId: string, buildId: string, ask: RunAsk): Promise<string> {
-  await assertMayStart(orgId, buildId);
+  const open = ask.plannedId ? [] : await db.selectFrom("builds_planned").select("id").where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").limit(2).execute();
+  // The job it is for is asked too: a hold on that customer's order stops the run.
+  await assertMayStart(orgId, buildId, ask.plannedId ?? (open.length === 1 ? open[0]!.id : null));
   if (ask.plannedId) {
     const job = await db.selectFrom("builds_planned").select(["build_id", "status", "released_at"]).where("id", "=", ask.plannedId).executeTakeFirst();
     if (!job || job.build_id !== buildId || !job.released_at || job.status !== "planned") throw new ActionRefusal("Choose an open floor job for this recipe.");
   } else {
-    const jobs = await db.selectFrom("builds_planned").select("id").where("build_id", "=", buildId).where("released_at", "is not", null).where("status", "=", "planned").limit(2).execute();
-    if (jobs.length > 1) throw new ActionRefusal("More than one floor job uses this recipe. Record the material run from its floor job.");
-    ask = { ...ask, plannedId: jobs[0]?.id ?? null };
+    if (open.length > 1) throw new ActionRefusal("More than one floor job uses this recipe. Record the material run from its floor job.");
+    ask = { ...ask, plannedId: open[0]?.id ?? null };
   }
   const unitCosts: Record<string, number> = {};
   for (const part of planInputs(ask.plan)) {

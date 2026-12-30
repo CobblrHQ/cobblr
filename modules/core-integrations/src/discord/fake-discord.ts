@@ -26,6 +26,10 @@ export interface FakeCall {
 
 let fakeTokenNumber = 0;
 export class FakeDiscord {
+  messageChannels = new Set<string>();
+  messages = new Map<string, { id: string; channel_id: string; content?: string; components?: unknown[]; embeds?: unknown[] }>();
+  messageStatus: number | null = null;
+  messagePatchStatus: number | null = null;
   private readonly token = `test-token-${++fakeTokenNumber}`;
   guilds = new Map<string, FakeGuild>();
   calls: FakeCall[] = [];
@@ -58,6 +62,33 @@ export class FakeDiscord {
     this.calls.push({ method, path, body });
     const json = (status: number, v: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json", ...headers } });
     if (method === "DELETE") return json(405, { message: "Cobblr never deletes" });
+    const webhookMatch = /^\/api\/webhooks\/(\d+)\/[^/]+\/messages\/(\d+)$/.exec(path);
+    if (webhookMatch) {
+      if (this.messageStatus) return json(this.messageStatus, { retry_after: 90 });
+      const message = this.messages.get(webhookMatch[2]!);
+      if (!message) return json(404, {});
+      if (method === "PATCH") Object.assign(message, body);
+      return json(200, message);
+    }
+    const messageMatch = /^\/channels\/(\d+)\/messages(?:\/(\d+))?$/.exec(path);
+    if (messageMatch && method === "PATCH" && this.messagePatchStatus) return json(this.messagePatchStatus, { retry_after: 90 });
+    if (messageMatch && this.messageStatus) return json(this.messageStatus, { retry_after: 90 });
+    if (messageMatch?.[2]) {
+      const message = this.messages.get(messageMatch[2]);
+      if (!message || message.channel_id !== messageMatch[1]) return json(404, {});
+      if (method === "PATCH") Object.assign(message, body);
+      return json(200, message);
+    }
+    if (messageMatch && method === "POST") {
+      if (!this.messageChannels.has(messageMatch[1]!) && ![...this.guilds.values()].some((g) => g.channels.some((c) => c.id === messageMatch[1]))) return json(404, {});
+      const message = { ...body, id: String(this.next++), channel_id: messageMatch[1]! };
+      this.messages.set(message.id, message);
+      return json(200, message);
+    }
+    if (path === "/users/@me/channels" && method === "POST") {
+      this.messageChannels.add("100000000000000001");
+      return json(200, { id: "100000000000000001" });
+    }
     let m = /^\/guilds\/(\d+)$/.exec(path);
     if (m && method === "GET") {
       const g = this.guilds.get(m[1]!);
@@ -89,11 +120,6 @@ export class FakeDiscord {
         if (body && "parent_id" in body) ch.parent_id = (body.parent_id as string | null) ?? null;
         return json(200, ch);
       }
-      return json(404, {});
-    }
-    m = /^\/channels\/(\d+)\/messages$/.exec(path);
-    if (m && method === "POST") {
-      for (const g of this.guilds.values()) if (g.channels.some((c) => c.id === m![1])) return json(200, { id: String(this.next++) });
       return json(404, {});
     }
     return json(404, { message: `the fake Discord has no ${method} ${path}` });

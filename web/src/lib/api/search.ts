@@ -24,7 +24,7 @@ export const searchApi = {
   // can be combined to narrow tagged entities by name as well.
   search: (
     slug: string,
-    args: { q?: string; kinds?: string; tag?: string; per_kind?: number; offset?: number } | string,
+    args: { q?: string; kinds?: string; tag?: string; per_kind?: number; offset?: number; near?: boolean } | string,
   ) => {
     const a = typeof args === "string" ? { q: args } : args;
     const qs = new URLSearchParams();
@@ -33,10 +33,13 @@ export const searchApi = {
     if (a.tag) qs.set("tag", a.tag);
     if (a.per_kind) qs.set("per_kind", String(a.per_kind));
     if (a.offset) qs.set("offset", String(a.offset));
+    if (a.near) qs.set("near", "1");
     return request<{
       items: SearchHit[];
       kinds_searched: string[];
-      /** Kinds whose search FAILED (not "no matches"). */
+      /** Found by near words ("hex blot" found "Hex bolt"), not the words as typed. */
+      near?: boolean;
+      /** Kinds whose search FAILED or ran out of time (not "no matches"). */
       kinds_failed?: string[];
       /** Kinds that filled their share, so may have more past `offset + per_kind`. */
       more_kinds?: string[];
