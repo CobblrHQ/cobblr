@@ -453,6 +453,7 @@ API key where one exists. Set these in `.env`:
 | `COBBLR_SCAN_UPCITEMDB` | `true` | upcitemdb (free shared tier). |
 | `COBBLR_SCAN_UPCITEMDB_KEY` | - | Your [upcitemdb](https://www.upcitemdb.com) paid key → your own quota (the free tier above needs none). |
 | `COBBLR_SCAN_WEBSEARCH` | `true` | DuckDuckGo image/text fallback for codes no catalog knows. |
+| `COBBLR_SCAN_RESEARCH_DAILY` | `200` | How many products a day each workspace may have looked up on the web to fill the fields a scan left empty (a wine's ABV). `0` turns it off; it is also off when `COBBLR_SCAN_WEBSEARCH` is. Sent: the brand, the product's name and the names of the empty fields. |
 | `COBBLR_SCAN_GOUPC_API_KEY` | - | Your [go-upc](https://go-upc.com) API key → their **official API** (best coverage). |
 | `COBBLR_SCAN_GOUPC` | `false` | Enable go-upc's HTML *scraper* (no key). Off by default - we don't ship a scraper that runs unasked; prefer the API key above. |
 

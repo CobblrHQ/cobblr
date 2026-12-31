@@ -27,6 +27,7 @@ import { ContributedPageTab, ContributedDetailPanels, hasPageTab } from "../pane
 import { DirectManagerConnect } from "../components/DirectManagerConnect";
 import { MachineUnits } from "../components/MachineUnits";
 import { MachineProblemPanel } from "../components/MachineProblemPanel";
+import { RecordRoomQuestions } from "../components/RecordRoomQuestions";
 import { MachineVersions, VersionProvenance } from "../components/MachineVersions";
 import { RecordPhoto } from "../components/RecordPhoto";
 import { pictureStateFor, suggestedSrcFor, usePhotoSuggestions } from "../lib/photoSuggestions";
@@ -1371,6 +1372,7 @@ export function MachineDetailModal({
             )}
           </FacesOn>
 
+          <RecordRoomQuestions slug={activeSlug} recordId={m.id} />
           <MachineProblemPanel slug={activeSlug} machine={m} instance={instance} />
 
           <VersionProvenance machine={m} />

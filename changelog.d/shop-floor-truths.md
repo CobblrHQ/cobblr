@@ -3,6 +3,7 @@ type: feature
 scope: builds
 date: 2026-12-25
 docs_target: docs/user-guide/builds.md#3.25 Builds (light bill-of-materials)
+docs_published: 2026-12-31
 ---
 Estimates kept the floor's actual work under the right step, and operators could finish started work while its order was held.
 

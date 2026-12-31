@@ -38,6 +38,12 @@ export const AUTOMATION_ACTIONS: ReadonlySet<string> = new Set(["wire_fired", "w
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
+/** The wall screen a row came from, or null: a surface acting with a token of
+ *  its own and no person behind it. */
+function wallScreen(e: ActivityWordsEntry): string | null {
+  return !e.actor && e.via_kind === "surface" && e.auth_method === "api_token" ? str(e.via_label) : null;
+}
+
 /** Who to credit a row to, and never "someone" (#3833): the person; else an
  *  automation (a wire's own row, or a write an automation made with nobody
  *  behind it); else the platform itself ("Cobblr": an automatic bundle
@@ -52,6 +58,9 @@ export function actorWords(e: ActivityWordsEntry): string {
   // row from before the sync had its own kind ("Homebox sync") alike.
   const sync = activitySyncSource(e);
   if (sync) return sync;
+  // A wall screen's tap: nobody signed in on it, so it is named itself (#10295).
+  const screen = wallScreen(e);
+  if (screen) return screen;
   if (AUTOMATION_ACTIONS.has(e.action) || e.via_kind === "automation") return "Automation";
   return productName();
 }
@@ -83,6 +92,7 @@ export function viaWords(e: ActivityWordsEntry): string | null {
       return label ? `via label “${label}”` : "via a label";
     case "surface":
       // A place in the app that is not the record's page: "via floor plan".
+      if (wallScreen(e)) return null;
       return label ? `via ${label}` : null;
     case "share":
       return "through your share";

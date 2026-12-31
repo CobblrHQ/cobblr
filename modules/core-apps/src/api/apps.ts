@@ -13,6 +13,7 @@ import { z } from "zod";
 import { sql } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import { requireAPerson } from "@cobblr/platform-contract/person-door";
+import { screenOf } from "@cobblr/platform-contract/app-screen";
 import { roleHoldsEveryCapability, roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
@@ -38,8 +39,11 @@ export const appsRouter = Router({ mergeParams: true });
  *  app's visible_capability must be null (open to all members) or one
  *  the member holds. Mirrors the dashboard's capability checks so the
  *  worker surface and the management surface agree. */
-async function canOpen(req: Parameters<typeof tenantContext>[0], app: { visible_capability: string | null }): Promise<boolean> {
+async function canOpen(req: Parameters<typeof tenantContext>[0], app: { slug: string; visible_capability: string | null }): Promise<boolean> {
   const ctx = tenantContext(req);
+  // A wall screen opens the one app its owner paired it to, whoever else may.
+  const screen = screenOf(req);
+  if (screen) return screen.app_slug === app.slug;
   if (roleHoldsEveryCapability(ctx.role)) return true;
   if (!app.visible_capability) return true;
   const user = sessionUser(req);
@@ -70,12 +74,14 @@ async function shapeForViewer(req: Request, r: AppRow) {
   const held = r.code_held && hasCustomCode(r.pages);
   const author = r.authored_by as { kind?: string } | null;
   const canRead = roleSatisfies(ctx.role, ["owner", "admin"]);
+  // The owner's approval of a wall screen covers the code as it stood then.
+  const runsHere = !held || isOwner || !!screenOf(req)?.code_runs;
   const others = held && isOwner ? await otherMembers(ctx.org.id) : 0;
   const pages = (Array.isArray(r.pages) ? r.pages : []).map((page) => ({
     ...(page as object),
     blocks: ((page as { blocks?: unknown[] }).blocks ?? []).map((b) => {
-      const block = b as { type?: string; height?: number };
-      return held && !canRead && block.type === "custom" ? { type: "custom_waiting", ...(block.height ? { height: block.height } : {}) } : b;
+      const block = b as { type?: string; height?: number | "fill" };
+      return !runsHere && !canRead && block.type === "custom" ? { type: "custom_waiting", ...(block.height ? { height: block.height } : {}) } : b;
     }),
   }));
   return {
@@ -89,7 +95,7 @@ async function shapeForViewer(req: Request, r: AppRow) {
     code: {
       held,
       /** The custom code runs for this viewer. */
-      runs_for_you: !held || isOwner,
+      runs_for_you: runsHere,
       /** This viewer is the owner and others are waiting on them: show the one tap. */
       can_allow: held && isOwner && others > 0,
       allowed_at: r.code_allowed_at,

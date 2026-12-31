@@ -278,6 +278,8 @@ export interface ClearConfirmation {
   userId?: string | null;
   /** Which assistant connection carried a person's words, when `by` is person_via_assistant. */
   via?: string | null;
+  /** The wall screen a person said it at, one the owner allowed to. Nobody is signed in there, so it stands where `userId` would. */
+  screen?: string | null;
   pictures?: string[];
   /** The camera watched the removal. Required for `camera`; a picture alone is not a watched removal. */
   removalWatched?: boolean;
@@ -292,7 +294,7 @@ export type ClearResult =
 export async function confirmBedClear(db: Db, key: BedKey, c: ClearConfirmation): Promise<ClearResult> {
   return inTx(db, async (trx) => {
     const cur = await lockBed(trx, key);
-    if (c.by !== "camera" && !c.userId) return { ok: false as const, code: "person_required" as const, message: "A person has to say the bed is clear.", state: cur.state };
+    if (c.by !== "camera" && !c.userId && !(c.by === "person" && c.screen)) return { ok: false as const, code: "person_required" as const, message: "A person has to say the bed is clear.", state: cur.state };
     if (c.by === "camera" && c.removalWatched !== true) {
       if (cur.state === "needs_clearing") {
         await trx.updateTable("digifab_bed_state").set({ sub_status: "camera unsure", picture_urls: json(c.pictures ?? cur.picture_urls), updated_at: nowOf() }).where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
@@ -309,11 +311,11 @@ export async function confirmBedClear(db: Db, key: BedKey, c: ClearConfirmation)
     if (d.applied) {
       const at = nowOf();
       await trx.updateTable("digifab_bed_state")
-        .set({ state: "clear", sub_status: null, confirmed_by: c.by, confirmed_by_user: c.userId ?? null, confirmed_via: c.via ?? null, picture_urls: json(c.pictures ?? []), last_clear_at: at, state_since: at, updated_at: at })
+        .set({ state: "clear", sub_status: null, confirmed_by: c.by, confirmed_by_user: c.userId ?? null, confirmed_via: c.via ?? c.screen ?? null, picture_urls: json(c.pictures ?? []), last_clear_at: at, state_since: at, updated_at: at })
         .where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
       await trx.deleteFrom("digifab_device_attention").where("connection_id", "=", key.connectionId).where("remote_device_id", "=", key.deviceId).execute();
     }
-    await note(trx, key, { event: c.by === "camera" ? "camera_clear" : "mark_clear", applied: d.applied, from: cur.state, to: d.next, printRef: cur.print_ref, actor: c.by === "camera" ? "camera" : c.userId ?? null, detail: { by: c.by, via: c.via ?? null, pictures: c.pictures ?? [], why: d.why } });
+    await note(trx, key, { event: c.by === "camera" ? "camera_clear" : "mark_clear", applied: d.applied, from: cur.state, to: d.next, printRef: cur.print_ref, actor: c.by === "camera" ? "camera" : c.userId ?? null, detail: { by: c.by, via: c.via ?? c.screen ?? null, pictures: c.pictures ?? [], why: d.why } });
     return { ok: true as const, applied: d.applied, state: d.next, printRef: cur.print_ref, printKind: cur.print_kind };
   });
 }

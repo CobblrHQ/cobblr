@@ -176,7 +176,7 @@ async function startLocked(db: Kysely<DigifabDB>, orgId: string, userId: string,
     // The person pressing "start next" is the person saying the bed is clear (bed-person.ts); the start gate then decides inside the send.
     await personMarksBedClear(db, { connectionId: job.connection_id!, deviceId: job.target_device! }, { userId });
   }
-  result = await sendAndWatch(db, orgId, job.id, undefined, permitBatchStart(job.id));
+  result = await sendAndWatch(db, orgId, job.id, undefined, permitBatchStart(job.id), { userId });
   } catch (error) {
     result = { ok: false, code: "send_failed", message: error instanceof Error ? error.message : "The printer could not be reached." };
   }

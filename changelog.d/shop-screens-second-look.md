@@ -3,6 +3,7 @@ type: feature
 scope: estimates
 date: 2026-12-26
 docs_target: docs/user-guide/estimates.md#Pricing a job
+docs_published: 2026-12-31
 ---
 Shops can save their usual estimate markup once. Finished jobs offer closing
 from the list, part names have a full phone row, and a station link missing its

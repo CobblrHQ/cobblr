@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import { sql, type Kysely } from "kysely";
 import { canPurgeDeletedRecord, RecordRestoreRefused, platform, type DeletedRecordImage, type DeletionParticipant, type DeletionSnapshot, type EntityWriter } from "@cobblr/platform-contract";
 import { runSerialised } from "./exclusive.js";
-import { currentActor } from "../lib/request-context.js";
+import { actingUserId } from "../lib/request-context.js";
 import { baseKindOf, resolveKind } from "./entities.js";
 import { getHistoryWriterFor } from "./history-store.js";
 
@@ -58,7 +58,7 @@ export async function keep(orgId: string, kind: string, id: string, image: Recor
   const savedId = randomUUID();
   await sql`insert into deleted_records (id, org_id, entity_kind, entity_id, name, instance, deleted_by, image, details, related, ready, deleted_at)
     values (${savedId}, ${orgId}, ${kind}, ${id}, ${String(image.name ?? image.title ?? image.filename ?? "Untitled")},
-      ${typeof image.instance === "string" ? image.instance : null}, ${deletedBy ?? currentActor()?.userId ?? null},
+      ${typeof image.instance === "string" ? image.instance : null}, ${deletedBy ?? actingUserId()},
       ${JSON.stringify(image)}::jsonb, ${details === undefined ? null : JSON.stringify(details)}::jsonb, ${JSON.stringify(related ?? {})}::jsonb, ${active?.key !== keyOf(orgId, kind, id)}, ${deletedAt ?? new Date()})
     on conflict (org_id, entity_kind, entity_id) do update set id = excluded.id, name = excluded.name,
       instance = excluded.instance, deleted_by = excluded.deleted_by, image = excluded.image, details = excluded.details,
@@ -160,7 +160,7 @@ export async function restore(orgId: string, kind: string, id: string, expectedI
     }
     captures.getStore()!.restoring = false;
     await forget(orgId, kind, id, true);
-    await platform().activity.log({ orgId, userId: currentActor()?.userId ?? null, action: "record_restored", ref: { module: kind.split(":")[0] ?? null, entityType: kind.split(":")[1] ?? kind, entityId: id }, diff: { name: row.name } });
+    await platform().activity.log({ orgId, userId: actingUserId(), action: "record_restored", ref: { module: kind.split(":")[0] ?? null, entityType: kind.split(":")[1] ?? kind, entityId: id }, diff: { name: row.name } });
     return true;
   }).catch((err: unknown) => {
     if (err instanceof RecordRestoreRefused) throw new DeletedRecordError(err.status, err.message);

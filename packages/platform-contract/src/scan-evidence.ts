@@ -196,6 +196,8 @@ export function scanAssertedFields(row: ScanEvidenceRow): Array<{ field: string;
     // contributions, and the headline names the decisive one (#4583).
     // Only a stamp that carries its list says so: a plain stamp reads as before.
     if (s?.contributions?.some((c) => c.source === "label" || c.source === "receipt" || c.source === "order" || c.source === "decode" || c.source === "person")) continue;
+    // Found on a page, which the card names with its link (web-fact.ts).
+    if (s?.by === "inference" && s.from === "web") continue;
     if (s?.by === "inference") out.push({ field, value, from: s.from ?? "router" });
     else if (!s && listed.has(field)) out.push({ field, value, from: "model" });
     // An identifier nothing on the item carries is a suggestion, whoever

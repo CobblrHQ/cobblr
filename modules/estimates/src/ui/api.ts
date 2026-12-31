@@ -77,7 +77,7 @@ type Rates = "labour_rate" | "machine_rate";
 export type WorkCentreInput = Partial<Omit<WorkCentreView, "id" | "minutes_per_day" | Rates>> & Partial<Record<Rates, number | null>>;
 
 export class EstimatesApiError extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message); }
+  constructor(public status: number, public code: string, message: string, public details?: { choices?: unknown }) { super(message); }
 }
 
 export interface DatedRate { id: string; effective_on: string; labour_rate: number; machine_rate: number; setup_rate: number | null }
@@ -102,8 +102,8 @@ export class EstimatesApi {
     let parsed: unknown;
     try { parsed = JSON.parse(raw); } catch { throw new EstimatesApiError(res.status, "non_json", describeUnreadableBody(res.status, raw)); }
     if (!res.ok) {
-      const e = (parsed as { error?: { code?: string; message?: string } }).error;
-      throw new EstimatesApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`);
+      const e = (parsed as { error?: { code?: string; message?: string; details?: { choices?: unknown } } }).error;
+      throw new EstimatesApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`, e?.details);
     }
     return parsed as T;
   }
@@ -129,7 +129,7 @@ export class EstimatesApi {
   newVersion(id: string) { return this.req<Estimate>("POST", `/estimates/${id}/versions`, {}); }
   copyEstimate(id: string) { return this.req<Estimate>("POST", `/estimates/${id}/copy`, {}); }
   estimateFromJob(jobId: string) { return this.req<Estimate>("POST", `/estimates/from-job/${jobId}`, {}); }
-  quote(id: string, body: { quantity: number; tax_rate: number }) {
+  quote(id: string, body: { quantity: number; tax_rate: number; customer_id?: string; new_customer?: boolean }) {
     return this.req<{ estimate: Estimate; order_id: string; order_number: string | null; quote_number: string | null; warning: string | null }>("POST", `/estimates/${id}/quote`, body);
   }
   accept(id: string, body: { quantity: number; customer_po?: string; due_date?: string | null }) { return this.req<{ job: JobRow; routing: Routing }>("POST", `/estimates/${id}/accept`, body); }

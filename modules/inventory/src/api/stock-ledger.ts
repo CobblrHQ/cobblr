@@ -10,7 +10,7 @@
 // balance disagreed with reality. This helper is the funnel every one of those
 // paths now writes through.
 //
-// It only INSERTS the ledger row; it never touches inventory_parts.qty. That
+// It appends ledger and comparison evidence; it never touches inventory_parts.qty. That
 // stays with each caller (some scope by instance, some run inside a broader
 // transaction), and pairing the two is a per-caller decision:
 //   • applyStockDelta / the /stock-adjust route pass the base db — a standalone,
@@ -47,10 +47,43 @@ export interface ConsumptionEntry {
   at?: Date;
 }
 
+/** A workspace part-way through an upgrade moves stock before it has the
+ *  comparison table, and a read of a missing table would undo the move. */
+async function openingsThere(exec: LedgerExec): Promise<boolean> {
+  const row = (await sql<{ t: string | null }>`select to_regclass('inventory_number_openings')::text as t`.execute(exec)).rows[0];
+  return !!row?.t;
+}
+
+/** The count changed with no line of its own (a mirror of another system, a
+ *  record put back as it was), which is a new starting point, not a fault.
+ *  Pass the transaction that wrote the count. */
+export async function restartOpening(exec: LedgerExec, partId: string): Promise<void> {
+  if (!(await openingsThere(exec))) return;
+  await sql`update inventory_number_openings o set unit = p.unit, set_at = now(),
+      qty = p.qty - (select coalesce(sum(c.delta), 0) from inventory_consumption c where c.part_id = p.id)
+    from inventory_parts p where p.id = o.part_id and o.part_id = ${partId}::uuid`.execute(exec);
+}
+
 /** Append one row to inventory_consumption. Throws on failure — the caller
  *  decides whether that's fatal (inside a transaction it should roll back) or
  *  best-effort (a standalone stock change should still succeed). */
 export async function recordConsumption(exec: LedgerExec, e: ConsumptionEntry): Promise<void> {
+  const reset = e.kind === "correction" && !e.takesBack;
+  let opens = await openingsThere(exec);
+  if (opens && !reset) {
+    // An opening counted in another unit says nothing about this one.
+    const opening = await sql`select 1 from inventory_number_openings where part_id = ${e.partId}::uuid
+      and unit = (select unit from inventory_parts where id = ${e.partId}::uuid)`.execute(exec);
+    opens = !opening.rows.length;
+  }
+  if (opens && !exec.isTransaction) {
+    await exec.transaction().execute(trx => recordConsumption(trx, e));
+    return;
+  }
+  if (opens) {
+    // Serialize first balances with movements holding the same part lock.
+    await sql`select id from inventory_parts where id = ${e.partId}::uuid for update`.execute(exec);
+  }
   await exec
     .insertInto("inventory_consumption")
     .values({
@@ -70,6 +103,14 @@ export async function recordConsumption(exec: LedgerExec, e: ConsumptionEntry): 
       by_user: e.byUser ?? platform().accounts?.currentUserId?.() ?? null,
     })
     .execute();
+  if (opens) {
+    await sql`insert into inventory_number_openings (part_id, unit, qty, set_at)
+      select p.id, p.unit, p.qty - (select coalesce(sum(c.delta), 0) from inventory_consumption c
+        where c.part_id = p.id), now()
+      from inventory_parts p where p.id = ${e.partId}::uuid
+      on conflict (part_id) do update set unit = excluded.unit, qty = excluded.qty, set_at = excluded.set_at
+      where ${reset}::boolean or inventory_number_openings.unit <> excluded.unit`.execute(exec);
+  }
 }
 
 /** A run of readings from one source is one line: grow it, when it is still the

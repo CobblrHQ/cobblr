@@ -151,7 +151,7 @@ export function clientRepos(siblings = SIBLINGS, self = ROOT): string[] {
  *  by 17 clients. The list lives in scripts/lib/git-env.mjs. */
 const CLIENT_GIT_ENV = envForOtherRepo();
 function clientGit(repoDir: string, args: string[], opts: { timeout?: number; maxBuffer?: number } = {}): string {
-  return execFileSync("git", ["-C", repoDir, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: CLIENT_GIT_ENV, ...opts });
+  return execFileSync("git", ["-C", repoDir, ...args], { maxBuffer: 1024 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: CLIENT_GIT_ENV, ...opts });
 }
 
 /** What a client SHIPS is its default branch, not whatever branch its checkout

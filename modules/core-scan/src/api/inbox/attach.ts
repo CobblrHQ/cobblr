@@ -12,7 +12,7 @@ import { SCAN_COUNT_REASONS, scanCountLedgerReason, scanCountLeftLow } from "@co
 import { candidatesWithUserFields } from "../../services/user-fields.js";
 import { isMachineReadCode } from "../../services/barcode-source.js";
 import { buildCadenceEvents, inboxSourceRef } from "../../cadence-events.js";
-import { moveQuantity, scanTargetOf, type QuantityMove } from "../../services/scan-target.js";
+import { moveQuantity, recordMadeBy, scanTargetOf, type QuantityMove } from "../../services/scan-target.js";
 import { RAN_OUT_KEY, ranOut, withdrawRanOut, type RanOutOutcome } from "../../services/ran-out.js";
 import { FiledQuantity, filedQuantityOf } from "../../services/filed-quantity.js";
 import { sql } from "kysely";
@@ -528,13 +528,11 @@ attachRouter.post(
           if (photo.attachment_id) await platform().files.detach(ctx.org.id, photo.attachment_id).catch(() => null);
         }
       } else if (row.target_entity_id && row.target_module && row.target_kind) {
-        const kindKey = row.target_kind.includes(":")
-          ? row.target_kind
-          : `${row.target_module}:${row.target_kind}`;
-        const existing = await platform()
-          .entities.lookup(ctx.org.id, kindKey, row.target_entity_id)
-          .catch(() => null);
-        if (!existing) {
+        const existing = await recordMadeBy(ctx.org.id, row.target_module, row.target_kind, row.target_entity_id).catch(() => undefined);
+        const kindKey = existing?.kind ?? row.target_kind;
+        if (existing === undefined) {
+          note = "The created entry couldn't be looked up just now, so it may still be there. Delete it from its own page if it is.";
+        } else if (existing === null) {
           note = "The created entry was already deleted.";
         } else if (row.target_entity_id === row.target_location_id) {
           // The record is the very place the scan was taken in: a scan put onto

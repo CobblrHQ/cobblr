@@ -31,21 +31,22 @@ export function GeneralSettingsPage() {
       <section className="rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900 p-4 space-y-2">
         <h2 className="text-sm font-semibold text-content dark:text-mortar-100">Identity</h2>
         <dl className="text-sm">
-          <div className="flex gap-3 py-1">
+          <div className="flex flex-wrap gap-x-3 py-1">
             <dt className="text-faint w-24 shrink-0">Name</dt>
-            {/* min-w-0 and a break anywhere: a name or an address with no
-                space in it pushed the page sideways at 200% text (#9499). */}
-            <dd className="min-w-0 break-words [overflow-wrap:anywhere] text-content dark:text-mortar-200">{activeOrg?.name ?? "—"}</dd>
+            {/* A break anywhere: a name or an address with no space in it
+                pushed the page sideways at 200% text (#9499). And a floor, so
+                it goes under its label rather than a few letters a line. */}
+            <dd className="flex-1 min-w-[min(100%,8rem)] break-words [overflow-wrap:anywhere] text-content dark:text-mortar-200">{activeOrg?.name ?? "—"}</dd>
           </div>
-          <div className="flex gap-3 py-1">
+          <div className="flex flex-wrap gap-x-3 py-1">
             <dt className="text-faint w-24 shrink-0">Address</dt>
-            <dd className="min-w-0 [overflow-wrap:anywhere] font-mono text-xs text-content dark:text-mortar-200">
+            <dd className="flex-1 min-w-[min(100%,8rem)] [overflow-wrap:anywhere] font-mono text-xs text-content dark:text-mortar-200">
               /w/{displaySlug(activeSlug)}
             </dd>
           </div>
-          <div className="flex gap-3 py-1">
+          <div className="flex flex-wrap gap-x-3 py-1">
             <dt className="text-faint w-24 shrink-0">Your role</dt>
-            <dd className="text-content dark:text-mortar-200">{activeOrg?.role ?? "—"}</dd>
+            <dd className="flex-1 min-w-[min(100%,8rem)] text-content dark:text-mortar-200">{activeOrg?.role ?? "—"}</dd>
           </div>
         </dl>
         <p className="text-[11px] text-faint pt-1">

@@ -3,7 +3,7 @@
 import { platform } from "@cobblr/platform-contract";
 import type { Kysely } from "kysely";
 import type { DigifabDB } from "../../../db.js";
-import { lastKeptPicture } from "../camera/camera-feed.js";
+import { lastWatchPicture } from "../camera/newest-picture.js";
 import { readPictureStatus } from "../camera/picture-status.js";
 
 export function registerReadCameraPictureAction(): void {
@@ -12,7 +12,7 @@ export function registerReadCameraPictureAction(): void {
     const deviceId = typeof ctx.args?.device_id === "string" ? ctx.args.device_id.trim() : "";
     if (!connectionId || !deviceId) return { ok: false, error: "Say which printer: its connection and device, as read_fabrication_floor lists them." };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<DigifabDB>;
-    const kept = lastKeptPicture(connectionId, deviceId);
+    const kept = await lastWatchPicture(db, connectionId, deviceId);
     if (kept?.jpeg.length) {
       // Nothing is stored: the picture is read where it is held, at the printer's picture route (api/pictures.ts).
       const picture = `/modules/digifab/fleet/${encodeURIComponent(connectionId)}/${encodeURIComponent(deviceId)}/picture`;

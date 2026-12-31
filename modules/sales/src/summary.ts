@@ -3,7 +3,9 @@
 // accountant wants the same figures per order. Both come from orderMoney, the
 // one answer the order page uses, so the summary, the file and the order agree:
 //
-//   sold  =  received - refund due + owed        (always, per currency)
+//   sold + tax  =  received - refund due + owed        (always, per currency)
+//
+// Tax a customer pays is not a sale: it is said beside what was sold, never in it.
 //
 // Cancelled orders stand at nothing; a paid one that was cancelled shows in
 // "received" and in "refund due" until a refund is recorded.
@@ -23,7 +25,10 @@ export interface MoneySummary {
   /** Orders counted (cancelled ones are listed apart). */
   orders: number;
   cancelled: number;
+  /** What the sales stand at, before tax. */
   sold: number;
+  /** The tax on them. */
+  tax: number;
   received: number;
   refunded: number;
   refund_due: number;
@@ -37,13 +42,14 @@ export function summarise(orders: readonly SummaryOrder[]): MoneySummary[] {
   const by = new Map<string, MoneySummary>();
   for (const o of orders) {
     const c = o.money.currency;
-    const s = by.get(c) ?? { currency: c, orders: 0, cancelled: 0, sold: 0, received: 0, refunded: 0, refund_due: 0, owed: 0, impossible_lines: 0 };
+    const s = by.get(c) ?? { currency: c, orders: 0, cancelled: 0, sold: 0, tax: 0, received: 0, refunded: 0, refund_due: 0, owed: 0, impossible_lines: 0 };
     if (o.status === "cancelled") s.cancelled++;
     else {
       s.orders++;
       s.impossible_lines += o.money.impossible_lines;
     }
-    s.sold = addMoney(s.sold, o.money.net_total, c);
+    s.sold = addMoney(s.sold, o.money.net_total - o.money.net_tax, c);
+    s.tax = addMoney(s.tax, o.money.net_tax, c);
     s.received = addMoney(s.received, o.money.kept, c);
     s.refunded = addMoney(s.refunded, o.money.refunded, c);
     s.refund_due = addMoney(s.refund_due, o.money.refund_due, c);
@@ -53,6 +59,7 @@ export function summarise(orders: readonly SummaryOrder[]): MoneySummary[] {
   return [...by.values()].map((s) => ({
     ...s,
     sold: roundMoneyAmount(s.sold, s.currency),
+    tax: roundMoneyAmount(s.tax, s.currency),
     received: roundMoneyAmount(s.received, s.currency),
     refunded: roundMoneyAmount(s.refunded, s.currency),
     refund_due: roundMoneyAmount(s.refund_due, s.currency),
@@ -82,14 +89,14 @@ export class MoneyFileRefused extends Error {}
 export function accountingCsv(orders: readonly AccountingOrder[]): string {
   const wrong = orders.filter((o) => {
     const m = o.money;
-    return ![m.gross, m.tax, m.returned_value, m.refunded, m.net_total, m.kept, m.refund_due, m.owed].every(Number.isFinite);
+    return ![m.gross, m.tax, m.returned_value, m.refunded, m.net_total, m.net_tax, m.kept, m.refund_due, m.owed].every(Number.isFinite);
   });
   if (wrong.length) {
     const named = wrong.slice(0, 5).map((o) => o.order_number ?? "an order with no number").join(", ");
     throw new MoneyFileRefused(`Check the quantities and prices before exporting: ${named}${wrong.length > 5 ? ` and ${wrong.length - 5} more` : ""}.`);
   }
   return toCsv(
-    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Tax in total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed", "Not counted"],
+    ["Order", "Order date", "Customer", "Status", "Payment status", "Paid on", "Currency", "Order total", "Tax in total", "Returned goods", "Refunded", "Net total", "Received", "Refund due", "Owed", "Tax in net total", "Not counted"],
     orders.map((o) => [
       o.order_number ?? "",
       o.order_date?.slice(0, 10) ?? "",
@@ -106,6 +113,7 @@ export function accountingCsv(orders: readonly AccountingOrder[]): string {
       o.money.kept,
       o.money.refund_due,
       o.money.owed,
+      o.money.net_tax,
       o.money.impossible_lines > 0 ? `${notCountedWords(o.money.impossible_lines)}: ${o.money.not_counted.join("; ")}` : "",
     ]),
   );

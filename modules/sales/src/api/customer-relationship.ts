@@ -8,6 +8,7 @@ import { optionalField } from "@cobblr/platform-contract/optional-fields";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { z } from "zod";
 import { addAddress, addContact, addNote, changeAddress, changeContact, CustomerRefused, linkedJobsForCustomer, relationshipOf, removeAddress, removeContact, setFollowUpDone } from "../customer-relationship.js";
+import { customersOfOneName, mergeCustomers, undoMerge } from "../customer-merge.js";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { asyncHandler, badBody, requireRole } from "./util.js";
 
@@ -51,6 +52,32 @@ const guarded = (fn: (req: Request, res: import("express").Response) => Promise<
 });
 
 const who = (req: Request) => { const u = sessionUser(req); return { id: u?.id ?? null, name: u?.display_name || null }; };
+
+/** The names more than one customer has: what the Customers page offers to merge. */
+// AI-REACH: a read the assistant makes with sales:same-name-customers
+customerRelationshipRouter.get("/same-name", guarded(async (req, res) => {
+  res.json(await customersOfOneName(tenantDb(req), instanceOf(req)));
+}));
+
+const Merge = z.object({ customer_ids: z.array(z.string().uuid()).min(1).max(500) });
+// AI-REACH: action sales:merge-customers
+customerRelationshipRouter.post("/:id/merge", guarded(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:merge-customers"))) return;
+  const parsed = Merge.safeParse(req.body);
+  if (!parsed.success) return badBody(res, parsed.error);
+  const id = await mine(req);
+  res.json(await mergeCustomers(tenantDb(req), tenantContext(req).org.id, sessionUser(req)?.id ?? null, id, parsed.data.customer_ids, instanceOf(req)));
+}));
+
+const UndoMerge = z.object({ merge_id: z.string().uuid() });
+// AI-REACH: action sales:undo-merge-customers
+customerRelationshipRouter.post("/:id/merge/undo", guarded(async (req, res) => {
+  if (!(await requireCapability(req, res, "sales:undo-merge-customers"))) return;
+  const parsed = UndoMerge.safeParse(req.body);
+  if (!parsed.success) return badBody(res, parsed.error);
+  const id = await mine(req);
+  res.json(await undoMerge(tenantDb(req), tenantContext(req).org.id, sessionUser(req)?.id ?? null, id, parsed.data.merge_id));
+}));
 
 // AI-REACH: a read of what the customer's page shows; get_record and list_related give the assistant the same
 customerRelationshipRouter.get("/:id/relationship", guarded(async (req, res) => {

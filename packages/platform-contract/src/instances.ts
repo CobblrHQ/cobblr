@@ -94,6 +94,10 @@ export interface PlatformInstances {
    *  instances), each enriched with its item count. Org-scoped — only what
    *  this workspace has turned on. */
   list(orgId: string): Promise<InstanceInfo[]>;
+  /** Which bundles made each instance, by instance name: a table's shared name
+   *  in every workspace that has it. One a person made by hand is not in the
+   *  answer. */
+  madeBy(orgId: string): Promise<Map<string, string[]>>;
   /** Shallow-merge a patch into an instance's platform-derived config — the
    *  meta-side `entity_kind_overrides` blob (target "instance",
    *  `<module>:<instance>`) that resolveInstance surfaces on req.instanceConfig.

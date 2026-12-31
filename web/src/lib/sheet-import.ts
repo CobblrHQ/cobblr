@@ -153,10 +153,6 @@ export interface SheetsBody {
   overrides?: Record<string, SheetOverride>;
 }
 
-export function bodyOf(b: SheetsBody): Record<string, unknown> {
-  return { ...b.source, ...(b.overrides ? { overrides: b.overrides } : {}) };
-}
-
 export interface ImportRunSheet {
   sheet: string;
   label: string;
@@ -207,15 +203,6 @@ export interface ImportRun {
   undone_at: string | null;
   undo_report: UndoReport | null;
   steps?: Record<string, { made: number; undone: number }>;
-}
-
-/** Anything (the dashboard, the command menu, Scan, Integrations, an activity
- *  row) opens the one import sheet the shell mounts; `runId` opens it on a
- *  past import, its undo included. */
-export const OPEN_SHEET_IMPORT_EVENT = "cobblr:open-sheet-import";
-
-export function openSheetImport(opts: { runId?: string } = {}): void {
-  window.dispatchEvent(new CustomEvent(OPEN_SHEET_IMPORT_EVENT, { detail: opts }));
 }
 
 export const ACCEPTED_SHEETS = ".xlsx,.xlsm,.xls,.ods,.csv,.tsv,.tab,.txt";

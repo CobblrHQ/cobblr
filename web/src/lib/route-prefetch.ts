@@ -55,6 +55,7 @@ export const ROUTE_CHUNKS: ReadonlyArray<readonly [string, Loader]> = [
   ["/fields", () => import("../pages/FieldsAndFormsPage")],
   ["/activity", () => import("../pages/ActivityPage")],
   ["/approvals", () => import("../pages/ApprovalsPage")],
+  ["/room", () => import("../pages/RoomPage")],
   ["/maintenance", () => import("../pages/MaintenancePage")],
   ["/build", () => import("../pages/BuildPage")],
   ["/digifab", () => import("../pages/DigifabPage")],

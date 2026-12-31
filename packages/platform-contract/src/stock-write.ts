@@ -13,6 +13,7 @@
 //  - once: the source (a print, a job, a line) does this once, and a repeat
 //    for the same source and direction changes nothing.
 
+import type { Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 
 export type StockWriteKey =
@@ -64,4 +65,24 @@ export async function stockWrite(w: StockWrite): Promise<unknown> {
     },
     args,
   }), w.orgId);
+}
+
+export type StockReceiptQuestion = { partId: string } & ({ operationId: string } | { operationKey: string }
+  /** Everything one source moved, net, wherever it was taken from. */
+  | { sourceKind: string; sourceId: string });
+export interface StockReceiptAnswer {
+  receipt: boolean;
+  delta: string | null;
+  /** False when missing evidence proves nothing: the part is gone and took its
+   *  history with it, or another system keeps its count, so Cobblr moves none. */
+  comparable: boolean;
+}
+export type StockReceiptReader = (db: Kysely<unknown>, questions: readonly StockReceiptQuestion[]) => Promise<StockReceiptAnswer[]>;
+let receiptReader: StockReceiptReader | undefined;
+export function registerStockReceiptReader(reader: StockReceiptReader): void { receiptReader = reader; }
+export async function readStockReceipts(db: Kysely<unknown>, questions: readonly StockReceiptQuestion[]): Promise<StockReceiptAnswer[]> {
+  if (questions.length > 500) throw new Error("Stock receipt questions are limited to 500.");
+  if (!receiptReader) throw new Error("Stock receipt reader is unavailable.");
+  if (!questions.length) return [];
+  return receiptReader(db, questions);
 }

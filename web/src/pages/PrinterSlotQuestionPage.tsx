@@ -15,7 +15,7 @@ import { foldForSearch } from "@cobblr/platform-contract/search-text";
 import { resolveScannedThing } from "../lib/scanTarget";
 import { ScanOneSheet } from "../components/ScanOneSheet";
 import { MAIN_ID, SkipToContent } from "../components/a11y/shell-landmarks";
-import { colorDistance, COMMON_COLORS, MATERIALS, Swatch, SpoolSwatchGrid } from "../components/SpoolSwatches";
+import { colorDistance, COMMON_COLORS, MATERIALS, spoolFacts, Swatch, SpoolSwatchGrid } from "../components/SpoolSwatches";
 
 const AMOUNTS: Array<{ id: string; label: string }> = [
   { id: "full", label: "Full" },
@@ -23,20 +23,6 @@ const AMOUNTS: Array<{ id: string; label: string }> = [
   { id: "half", label: "Half" },
   { id: "a_quarter", label: "A quarter" },
 ];
-
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
-
-/** What tells identical spools apart: their number, what is left, when opened, where each is. */
-export function spoolFacts(s: SlotSpool): string {
-  return [
-    nameColour(s.color),
-    s.material,
-    s.asset_id != null ? `#${s.asset_id}` : null,
-    s.grams_left != null ? `${Math.round(s.grams_left)} g left` : null,
-    s.state === "sealed" ? "sealed" : when(s.opened) ? `opened ${when(s.opened)}` : null,
-    s.where ? `in ${s.where}` : null,
-  ].filter(Boolean).join(" · ");
-}
 
 /** One slot's question. "Next" goes to another slot on this same page, which starts afresh. */
 export function PrinterSlotQuestionPage() {

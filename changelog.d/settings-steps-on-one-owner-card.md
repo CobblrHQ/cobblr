@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-28
 docs_target: docs/architecture/ui-reach.md#Registered setting proposals
+docs_published: 2026-12-31
 ---
 Assistants can ask for API tokens, backups and AI keys, with related steps on one approval card.
 

@@ -57,7 +57,10 @@ export async function takeOrderMoney(trx: Trx, log: Log, who: ItemWho, m: OrderM
   const settings = await lockBooks(trx);
   if (settings.books === "elsewhere") return;
   const since = settings.starts_on;
-  const party = { id: m.customer.id ?? null, name: m.customer.name?.trim() || (m.orderNumber ? `Customer of order ${m.orderNumber}` : "Customer"), address: m.customer.address ?? null };
+  // One order's money stays with the customer it was first posted to: the books keep what they posted, and a
+  // payment only settles an invoice of the same customer. A merge or a corrected customer comes after that.
+  const posted = m.deleted ? undefined : (await readItems(trx, { side: "receivable", order: m.orderId })).find((i) => i.party_id);
+  const party = posted ? { id: posted.party_id, name: posted.party_name, address: posted.party_address } : { id: m.customer.id ?? null, name: m.customer.name?.trim() || (m.orderNumber ? `Customer of order ${m.orderNumber}` : "Customer"), address: m.customer.address ?? null };
   const base = { side: "receivable" as const, party, currency: m.currency, rate, order_ref: m.orderId };
   const round = (v: number) => roundMoneyAmount(v, m.currency);
   const about = m.orderNumber ? ` for order ${m.orderNumber}` : "";

@@ -10,7 +10,7 @@ export const printersManifest: FamilyManifest = {
     label: "Printers",
     description: "3D printers, FDM and resin: their own controls, finding them on the network, a resin print's washing and curing, watching a print for failure, a Bambu Lab account's live readings and print updates, the spools loaded on each printer, and Print this.",
     default: "on",
-    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/printing-profiles", "/timelapse", "/purge-on-change", "/slicer-host", "/slicer-setup"],
+    routes: ["/resin", "/snapmaker", "/failure", "/bambu", "/print-rules", "/loaded", "/filament-change", "/printing-profiles", "/timelapse", "/purge-on-change", "/slicer-host", "/slicer-setup"],
   },
   panels: [
     { part: "printers", id: "digifab:printing-profile", surface: "entity-detail-panel" as const, target: "machines:machine", title: "Printing profile", collections: ["3d-printers"], presence: true },
@@ -158,6 +158,67 @@ export const printersManifest: FamilyManifest = {
         connection_id: { label: "Connection", type: "text", required: true },
         device_id: { label: "Device", type: "text", required: true },
         mode: { label: "On, off, or follow the workspace", type: "text", required: true, choices: ["on", "off", "workspace"].map((value) => ({ value, label: value })) },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /station/printer/:machineId/filament
+      id: "digifab:change-material",
+      changes: "records",
+      // ADMIN-ONLY: it heats a printer; the page's own start runs this action, so both ask the operator capability
+      runBy: "admin",
+      grantedAs: "digifab:operate",
+      effect: "physical",
+      // Filament that came out of a printer cannot be put back by a program: the way back is another change.
+      undoable: false,
+      examples: ["change the filament on the bench printer to the white PETG", "swap the spool on the P1P"],
+      label: "Change a printer's filament",
+      description:
+        "Starts one guided change of the spool on a printer's outside holder: heats for the material that is in it, says when to pull it out and when to push the new one in, asks if it comes out, then sets the colour and material on the printer and records both spools. Only starts while the printer is idle. A person has to be at the printer; the questions on the way are theirs to answer, never an assistant's. An assistant asks for it with the owner's words, and the owner approves. For a tray of an AMS, say which spool is in it with digifab:load-on-printer instead.",
+      scope: "workspace",
+      invokeHandler: "digifab.change-material",
+      userInvokable: true,
+      argsSchema: {
+        machine_id: { label: "Printer", type: "text", required: true },
+        part_id: { label: "New spool (leave out to scan it at the printer)", type: "text" },
+      },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /station/printer/:machineId/filament
+      id: "digifab:read-material-change",
+      changes: "records",
+      runBy: "member",
+      examples: ["how far is the filament change on the bench printer", "what is the P1P waiting for"],
+      label: "Where a printer's filament change stands",
+      description: "The step a printer's guided filament change is on, how hot the nozzle is, and the question it waits for a person to answer, if any. The answer is a person's to give, on the printer's page or on a screen in the room.",
+      scope: "workspace",
+      effect: "none", undoable: false,
+      invokeHandler: "digifab.read-material-change",
+      userInvokable: true,
+      argsSchema: { machine_id: { label: "Printer", type: "text", required: true } },
+    },
+    {
+      part: "printers",
+      group: "make",
+      // UI-SCREEN: /station/printer/:machineId/filament
+      id: "digifab:set-material-auto-answer",
+      changes: "workspace",
+      // ADMIN-ONLY: it lets Cobblr answer for the person at a hot printer
+      runBy: "admin",
+      // Undoing it for an assistant would let one turn it on: it is a person's own switch both ways.
+      undoable: false,
+      examples: ["let Cobblr answer the P1P itself when filament is in the head"],
+      label: "Let Cobblr answer “is it coming out?”",
+      description: "For one printer: while its own sensor feels filament in the head, Cobblr answers the printer's “is it coming out of the nozzle?” by itself and says that it did. Off until a person turns it on.",
+      scope: "workspace",
+      invokeHandler: "digifab.set-material-auto-answer",
+      userInvokable: true,
+      argsSchema: {
+        machine_id: { label: "Printer", type: "text", required: true },
+        mode: { label: "On or off", type: "text", required: true, choices: ["on", "off"].map((value) => ({ value, label: value })) },
       },
     },
     {

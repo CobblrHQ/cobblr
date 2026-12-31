@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-29
 docs_target: docs/user-guide/wires.md#Saved follow-ups during an outage
+docs_published: 2026-12-31
 ---
 
 Saved follow-ups survive longer outages with six spaced attempts. Busy saves

@@ -1,3 +1,4 @@
+import "../number-check.js";
 // sales router. Mounted at /api/v1/orgs/:slug/modules/sales/.
 // Registers resolvers + action handlers at load. Orders are the primary entity.
 
@@ -11,6 +12,7 @@ import { ordersRouter } from "./orders.js";
 import { customersRouter } from "./customers.js";
 import { customerRelationshipRouter } from "./customer-relationship.js";
 import { reportsRouter } from "./reports.js";
+import { registerCustomerMergeActions } from "./customer-merge-actions.js";
 import { registerCustomerRelationshipActions } from "./customer-relationship-actions.js";
 import { registerFollowUpSweep } from "../customer-follow-up.js";
 import { registerSalesResolvers } from "./resolvers.js";
@@ -36,6 +38,7 @@ registerIntakeServices();
 registerIntakeSweep();
 registerDeliveryCloseHeal();
 registerCustomerRelationshipActions();
+registerCustomerMergeActions();
 registerFollowUpSweep();
 
 // Per-instance item count (orders are the primary entity) — lets the nav hide

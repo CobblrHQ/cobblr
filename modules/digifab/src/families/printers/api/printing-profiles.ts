@@ -150,27 +150,31 @@ function gramsLeft(fields: Record<string, unknown>): number | null {
   return null;
 }
 
+/** One spool as a printer uses it: its material, colour, grams and printing values, its type's where it has none of its own. */
+export async function spoolForPrinter(orgId: string, kind: string, partId: string): Promise<Omit<LoadedSpool, "slot"> | null> {
+  const spool = await platform().entities.lookup(orgId, kind, partId);
+  if (!spool) return null;
+  const snap = spool.fields;
+  const types = await platform()
+    .pairings.findBySources({ orgId, sourceKind: kind, sourceIds: [partId], targetKind: kind, relationshipKind: "instance-of" })
+    .catch(() => []);
+  const type = types[0]?.targetId ? (await platform().entities.lookup(orgId, kind, types[0].targetId))?.fields : null;
+  const md = { ...type, ...record(type?.metadata), ...snap, ...record(snap.metadata) };
+  return {
+    spool: { kind, id: partId, name: spool.title },
+    material: typeof md.material === "string" ? md.material : null,
+    color: typeof md.color === "string" ? md.color : null,
+    grams_left: gramsLeft(snap),
+    type_id: types[0]?.targetId ?? null,
+    values: filamentValues(md, snap.manufacturer ?? type?.manufacturer),
+  };
+}
+
 export async function loadedSpoolsForMachine(orgId: string, machineId: string): Promise<LoadedSpool[]> {
   const loaded: LoadedSpool[] = [];
-  const contents = await loadedOn(orgId, machineId);
-  for (const c of contents) {
-    const spool = await platform().entities.lookup(orgId, c.kind, c.partId);
-    if (!spool) continue;
-    const snap = spool.fields;
-    const types = await platform()
-      .pairings.findBySources({ orgId, sourceKind: c.kind, sourceIds: [c.partId], targetKind: c.kind, relationshipKind: "instance-of" })
-      .catch(() => []);
-    const type = types[0]?.targetId ? (await platform().entities.lookup(orgId, c.kind, types[0].targetId))?.fields : null;
-    const md = { ...type, ...record(type?.metadata), ...snap, ...record(snap.metadata) };
-    loaded.push({
-      spool: { kind: c.kind, id: c.partId, name: spool.title },
-      slot: c.slot!.trim(),
-      material: typeof md.material === "string" ? md.material : null,
-      color: typeof md.color === "string" ? md.color : null,
-      grams_left: gramsLeft(snap),
-      type_id: types[0]?.targetId ?? null,
-      values: filamentValues(md, snap.manufacturer ?? type?.manufacturer),
-    });
+  for (const c of await loadedOn(orgId, machineId)) {
+    const spool = await spoolForPrinter(orgId, c.kind, c.partId);
+    if (spool) loaded.push({ ...spool, slot: c.slot.trim() });
   }
   return loaded;
 }

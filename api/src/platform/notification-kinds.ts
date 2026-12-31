@@ -27,6 +27,7 @@ export interface NotificationKindDecl {
 /** Sent by the kernel itself. */
 export const KERNEL_NOTIFICATION_KINDS: readonly NotificationKindDecl[] = [
   { eventType: "scan.station.review", label: "Station scan review", description: "A scan station finished a session. Review its actions or undo them.", module: "scan" },
+  { eventType: "room.question", label: "A machine asks something", description: "A machine, a module or an assistant asks whoever is at the machine, with a button for each answer. Whoever answers first answers for everyone.", module: "room" },
   { eventType: "platform.tidy.suggested", label: "Tidy-up suggestions", description: "Up to five overnight suggestions for the things you keep." },
   // notification-sent-elsewhere: notifyOwnersOfBackup (backup-sweep.ts), called with this kind by backup-destinations.ts and tellOwnersOfLateBackups
   { eventType: "platform.backup.failing", label: "A backup is failing", description: "A scheduled backup failed twice in a row, so your newest backup is getting older." },

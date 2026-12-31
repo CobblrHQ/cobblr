@@ -1,8 +1,11 @@
+import { ASKS_NOW_HEADER } from "@cobblr/platform-web";
 import { ApiError, request } from "./client";
 import type { LiveControlPublic } from "@cobblr/platform-contract";
 import type { BridgeDiscovery } from "@cobblr/platform-contract/bridge-discovery";
 import type { ServerBridgeState } from "@cobblr/platform-contract/server-bridge";
 import type { StationCrew, StationCrewPick } from "@cobblr/platform-contract/station-screen";
+import type { AppQuestion, AppScreenGrant, AppScreenReads, AppScreenRow, AppScreenSelf, ScreenActionChoice, ScreenConfirmation } from "@cobblr/platform-contract/app-screen";
+import type { RoomMachines, RoomMay, RoomNow } from "@cobblr/platform-contract/room-question-rules";
 
 /** A driver package a workspace declares for its bridges. `bridgeId` null
  *  means every bridge; a value scopes it to one. */
@@ -12,6 +15,14 @@ export interface EdgeDriverDeclaration {
   sha256: string;
   source: string;
   bridgeId?: string | null;
+}
+
+/** An action an app on a wall screen asked for. */
+export interface ScreenPressBody {
+  actionId: string;
+  entityKind: string;
+  entityId: string;
+  args?: Record<string, unknown>;
 }
 
 export interface PairingItem {
@@ -27,6 +38,10 @@ export interface PairingItem {
   created_by: string | null;
   created_at: string;
 }
+
+/** An answer about a machine is for the machine as it stands now: one that did
+ *  not reach the server is said so, never kept and sent later. */
+const ANSWERS_NOW = { [ASKS_NOW_HEADER]: "1" };
 
 export const devicesApi = {
   /** Is my personal edge agent connected right now? (transit hint) */
@@ -134,13 +149,48 @@ export const devicesApi = {
     if (!r.ok) throw new ApiError(r.status, "station_poll", "Could not check the approval.");
     return (await r.json()) as { status: "pending" | "approved" | "gone"; token?: string; address?: string; label?: string; expires_at?: string };
   },
+  // ── A wall screen paired to one app (#10295) ──────────────────────────
+  /** A tablet asks to show an app: no session, so a plain fetch. */
+  appScreenRequest: async (slug: string, app: string) => {
+    const r = await fetch("/api/v1/app-screen/requests", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ slug, app }) });
+    if (!r.ok) throw new ApiError(r.status, "app_screen_request", (await r.json().catch(() => null))?.error?.message ?? "Could not ask to show this app.");
+    return (await r.json()) as { request_id: string; poll_key: string; code: string; expires_at: string };
+  },
+  appScreenPoll: async (requestId: string, pollKey: string) => {
+    const r = await fetch(`/api/v1/app-screen/requests/${encodeURIComponent(requestId)}?key=${encodeURIComponent(pollKey)}`, { cache: "no-store" });
+    if (!r.ok) throw new ApiError(r.status, "app_screen_poll", "Could not check the approval.");
+    return (await r.json()) as { status: "pending" | "approved" | "gone"; token?: string; app_slug?: string; name?: string; expires_at?: string };
+  },
+  /** What the screen itself is told: its name and what it may do. */
+  appScreenMe: (slug: string) => request<AppScreenSelf>("GET", `/orgs/${slug}/app-screens/me`),
+  appScreenStreamTicket: (slug: string) => request<{ ticket: string }>("POST", `/orgs/${slug}/app-screens/me/stream-ticket`, {}),
+  appScreenFrameDoc: (slug: string, html: string) => request<{ url: string; expires_in: number }>("POST", `/orgs/${slug}/app-screens/me/frame-docs`, { html }),
+  /** The words to ask before this press, or null when it needs no question. */
+  appScreenConfirm: (slug: string, press: ScreenPressBody) => request<{ confirm: ScreenConfirmation | null }>("POST", `/orgs/${slug}/app-screens/me/confirmations`, press),
+  appScreenQuestions: (slug: string) => request<{ items: AppQuestion[] }>("GET", `/orgs/${slug}/app-screens/me/questions`),
+  appScreenAnswerConfirm: (slug: string, questionId: string, answerId: string) =>
+    request<{ confirm: ScreenConfirmation | null }>("POST", `/orgs/${slug}/app-screens/me/confirmations`, { question_id: questionId, answer_id: answerId }),
+  appScreenAnswer: (slug: string, questionId: string, answerId: string, key?: string) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/app-screens/me/questions/${questionId}/answer`, { answer_id: answerId, ...(key ? { screen_confirmation: key } : {}) }),
+  appScreenPress: (slug: string, press: ScreenPressBody, key?: string) =>
+    request<{ ok: true; result: unknown }>("POST", `/orgs/${slug}/actions/invoke`, { ...press, ...(key ? { screen_confirmation: key } : {}) }),
+  appScreenChoices: (slug: string) => request<{ items: ScreenActionChoice[] }>("GET", `/orgs/${slug}/app-screens/choices`),
+  setAppScreenPermissions: (slug: string, id: string, grant: AppScreenGrant, signature: string) =>
+    request<{ grant: AppScreenGrant }>("PUT", `/orgs/${slug}/app-screens/${id}/permissions`, { ...grant, signature }),
+  lookupAppScreen: (slug: string, code: string) => request<{ app_slug: string; app_name: string; reads: AppScreenReads }>("POST", `/orgs/${slug}/app-screens/lookup`, { code }),
+  approveAppScreen: (slug: string, code: string, name?: string) =>
+    request<{ app_slug: string; name: string }>("POST", `/orgs/${slug}/app-screens/approve`, { code, ...(name ? { name } : {}) }),
+  listAppScreens: (slug: string) => request<{ items: AppScreenRow[] }>("GET", `/orgs/${slug}/app-screens`),
+  removeAppScreen: (slug: string, id: string) => request<{ ok: true }>("DELETE", `/orgs/${slug}/app-screens/${id}`),
   approveStation: (slug: string, code: string, label?: string) =>
     request<{ address: string; label: string }>("POST", `/orgs/${slug}/station-devices/approve`, { code, ...(label ? { label } : {}) }),
   listStationDevices: (slug: string) =>
-    request<{ items: Array<{ id: string; name: string; address: string; label: string; approved_by: string; created_at: string; last_used_at: string | null }> }>(
+    request<{ items: Array<{ id: string; name: string; address: string; label: string; approved_by: string; created_at: string; last_used_at: string | null; room: RoomMay }> }>(
       "GET",
       `/orgs/${slug}/station-devices`,
     ),
+  /** Which answers one paired screen may give in the printer room (#10292). */
+  setStationRoom: (slug: string, id: string, may: RoomMay) => request<{ room: RoomMay }>("PUT", `/orgs/${slug}/station-devices/${id}/room`, may),
   revokeStationDevice: (slug: string, id: string) => request<{ ok: true }>("DELETE", `/orgs/${slug}/station-devices/${id}`),
   /** A phone opened a station's kitchen QR (#5353): its key buys a token for
    *  that station's few presses. No session, so a plain fetch; null when the
@@ -166,6 +216,14 @@ export const devicesApi = {
   pickStationMember: (slug: string, address: string, userId: string, pin?: string) =>
     request<StationCrewPick>("POST", `/orgs/${slug}/station-devices/crew/${address}/pick`, { user_id: userId, ...(pin ? { pin } : {}) }),
   endStationPick: (slug: string, address: string) => request<{ ok: true }>("DELETE", `/orgs/${slug}/station-devices/crew/${address}/pick`),
+  // ── The printer room (#10292): what is asked, and the one answer ──────
+  roomNow: (slug: string) => request<RoomNow>("GET", `/orgs/${slug}/room`),
+  roomMachines: (slug: string) => request<RoomMachines>("GET", `/orgs/${slug}/room/machines`),
+  roomStreamTicket: (slug: string) => request<{ ticket: string }>("GET", `/orgs/${slug}/room/stream-ticket`),
+  answerRoomQuestion: (slug: string, id: string, body: { revision: number; answer_id: string | null; scanned: string | null }) =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/room/questions/${id}/answer`, body, ANSWERS_NOW),
+  answerRoomApproval: (slug: string, id: string, decision: "approve" | "deny") =>
+    request<{ ok: true }>("POST", `/orgs/${slug}/room/approvals/${id}/answer`, { decision }, ANSWERS_NOW),
   myStationPin: (slug: string) => request<{ has_pin: boolean }>("GET", `/orgs/${slug}/station-devices/my-pin`),
   setMyStationPin: (slug: string, pin: string | null) => request<{ has_pin: boolean }>("PUT", `/orgs/${slug}/station-devices/my-pin`, { pin }),
 };

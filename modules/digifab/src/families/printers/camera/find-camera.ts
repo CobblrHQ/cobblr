@@ -102,6 +102,11 @@ export const ADDRESS_NEEDED_NOTE = "No camera yet: Cobblr has this printer's acc
 /** The printer's address is known but its access code is not (it is not on a linked account, or the account did not give it). */
 export const CODE_NEEDED_NOTE = "No camera yet: this printer's access code is missing. Type it (Printer, LAN access) and its camera is found.";
 
+/** Whether this finding is a camera that waits for its address or code, not a printer without one. */
+export function cameraNeedsSetup(f: Pick<CameraFinding, "state" | "note"> | null | undefined): boolean {
+  return f?.state === "none" && [LAN_ACCESS_NEEDED_NOTE, ADDRESS_NEEDED_NOTE, CODE_NEEDED_NOTE].includes(f.note);
+}
+
 export interface FindCameraDeps {
   /** One frame from an address, or null when it answers none. */
   frameFromAddress: (url: string) => Promise<{ bytes: Buffer } | null>;

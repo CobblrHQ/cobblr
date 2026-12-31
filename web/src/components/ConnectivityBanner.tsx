@@ -22,6 +22,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { FloatingChrome } from "@cobblr/platform-web";
 import { getToken, subscribeConnectivity, subscribeOfflineCopies, pingHealth } from "../lib/api";
 import { asOfWords } from "../lib/offline";
+import { isFullDisplay } from "../lib/full-display";
 import { readAgainWhenBack } from "../lib/back-online";
 
 export function ConnectivityBanner() {
@@ -89,6 +90,8 @@ export function ConnectivityBanner() {
   }, [down]);
 
   if (!down && !offline) return null;
+  // A wall screen says it in its own words, with since when (AppFullDisplay).
+  if (isFullDisplay(window.location)) return null;
   const isOffline = offline || asOf !== null;
   return (
     <FloatingChrome

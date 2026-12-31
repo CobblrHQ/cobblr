@@ -4,6 +4,7 @@
 // itself the moment the device is back online.
 import { productName } from "@cobblr/platform-web";
 import { useEffect } from "react";
+import { pingHealth } from "../lib/api";
 import { WifiOff } from "lucide-react";
 import { CobblestoneMark } from "../CobblestoneMark";
 import { MAIN_ID, SkipToContent } from "./a11y/shell-landmarks";
@@ -12,7 +13,13 @@ export function OfflineScreen() {
   useEffect(() => {
     const back = () => window.location.reload();
     window.addEventListener("online", back);
-    return () => window.removeEventListener("online", back);
+    // The device can be online with Cobblr itself away (a deploy, a server starting): a screen nobody
+    // stands at opens once it answers.
+    const timer = setInterval(() => void pingHealth().then((ok) => { if (ok) back(); }), 15_000);
+    return () => {
+      window.removeEventListener("online", back);
+      clearInterval(timer);
+    };
   }, []);
   return (
     <>

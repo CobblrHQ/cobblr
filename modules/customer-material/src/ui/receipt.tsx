@@ -4,7 +4,8 @@ import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileDown, Receipt as ReceiptIcon, Trash2, Truck, Undo2 } from "lucide-react";
-import { ContributedDetailPanels, CustomFieldsPanel, downloadBlob, editOf, errorSentence, FieldPack, fieldNeed, Modal, MoneyInput, NumberField, RecordFormModal, useConfirm, useRecordAsOpened, useToast } from "@cobblr/platform-web";
+import { ContributedDetailPanels, CustomFieldsPanel, downloadBlob, editOf, errorSentence, FieldPack, fieldNeed, Modal, MoneyInput, NumberField, RecordFormModal, useConfirm, useRecordAsOpened, useToast, WhichCustomer } from "@cobblr/platform-web";
+import { customerChoices } from "@cobblr/platform-contract/customer-choice";
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { randomId } from "@cobblr/platform-contract/random-id";
 import type { CustomerMaterialApi, JobOption, Move, Receipt, ReceiptLine } from "./api.js";
@@ -31,7 +32,8 @@ export function ReceiptModal({ api, orgSlug, id, onClose }: { api: CustomerMater
 
   const undo = useMutation({ mutationFn: (by: { move_ids: string[] } | { return_id: string }) => api.undo(by), onSuccess: () => { toast.success("Taken back"); refresh(); }, onError: failed });
   const setField = useMutation({ mutationFn: (m: { name: string; value: unknown }) => api.changeReceipt(id, editOf({ metadata: receipt.data?.metadata ?? {} }, { metadata: { [m.name]: m.value } }) as never), onSuccess: refresh, onError: failed });
-  const invoice = useMutation({ mutationFn: () => api.invoice(id), onSuccess: () => { toast.success("Invoiced the work"); refresh(); }, onError: failed });
+  const invoice = useMutation({ mutationFn: (whose: { customer_id?: string; new_customer?: boolean }) => api.invoice(id, whose), onSuccess: () => { toast.success("Invoiced the work"); refresh(); }, onError: (e) => { if (!customerChoices(e)) failed(e); } });
+  const which = customerChoices(invoice.error);
   const del = useMutation({ mutationFn: () => api.deleteReceipt(id), onSuccess: () => { toast.success("Receipt deleted"); onClose(); refresh(); }, onError: failed });
   const pdf = async (s: { id: string; return_number: string }) => {
     try { downloadBlob(await api.packingList(s.id), `packing-list-${s.return_number}.pdf`); } catch (e) { failed(e); }
@@ -40,6 +42,8 @@ export function ReceiptModal({ api, orgSlug, id, onClose }: { api: CustomerMater
   const r = receipt.data;
   const here = r?.lines.reduce((n, l) => n + l.counts.here, 0) ?? 0;
   const toInvoice = r?.lines.reduce((n, l) => n + l.counts.to_invoice, 0) ?? 0;
+  // Pressed before and not finished (Sales asked something, or the answer was lost): the same press finishes it.
+  const unfinished = r?.invoices?.some((i) => !i.sales_order_id) ?? false;
   return (
     <Modal open onClose={onClose} title={r ? `${r.receipt_number} ${r.customer_name}` : "Receipt"} size="lg">
       {receipt.isLoading && <p className="text-sm text-muted">Loading…</p>}
@@ -55,9 +59,10 @@ export function ReceiptModal({ api, orgSlug, id, onClose }: { api: CustomerMater
 
           <div className="flex flex-wrap gap-2">
             <button type="button" className={primary} disabled={here <= 0} onClick={() => setSending(true)}><Truck size={14} /> Send parts back</button>
-            {r.invoices !== undefined && <button type="button" className={button} disabled={toInvoice <= 0 || invoice.isPending} onClick={() => invoice.mutate()}><ReceiptIcon size={14} /> Invoice the work</button>}
+            {r.invoices !== undefined && <button type="button" className={button} disabled={(toInvoice <= 0 && !unfinished) || invoice.isPending} onClick={() => invoice.mutate({})}><ReceiptIcon size={14} /> Invoice the work</button>}
             <button type="button" className={button} onClick={() => setDetails(true)}>Edit details</button>
           </div>
+          {which && invoice.error && <WhichCustomer message={errorSentence(invoice.error)} choices={which} busy={invoice.isPending} onChoose={(c) => invoice.mutate({ customer_id: c.id })} onNew={() => invoice.mutate({ new_customer: true })} />}
 
           {r.returns.length > 0 && (
             <section aria-label="Sent back">

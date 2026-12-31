@@ -16,6 +16,9 @@
 // There is no opt-out: a row that needs no pass is a shape whose plan is
 // empty (the import), declared in the table, not skipped at a door.
 //
+// A fixtures/ folder holds what tests load, never the app: it may write rows
+// in the state a test starts from.
+//
 // PROVE IT RED before you trust it green: run it against the real violation
 // that motivated it, watch it fail, then fix the violation. A lint that has
 // never failed has never been verified. Red first on the five inserts of
@@ -48,7 +51,7 @@ function* walk(dir: string): Generator<string> {
     return;
   }
   for (const name of names) {
-    if (name === "node_modules" || name === "dist" || name.startsWith(".")) continue;
+    if (name === "node_modules" || name === "dist" || name === "fixtures" || name.startsWith(".")) continue;
     const p = join(dir, name);
     if (statSync(p).isDirectory()) yield* walk(p);
     else if (/\.(ts|tsx)$/.test(name) && !/\.test\.tsx?$/.test(name)) yield p;

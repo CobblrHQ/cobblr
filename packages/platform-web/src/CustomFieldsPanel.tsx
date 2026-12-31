@@ -14,6 +14,7 @@ import { NumberInput } from "./NumberInput";
 import { SecretField } from "./SecretField";
 import { ColourInput } from "./ColourInput";
 import { useMemo, useState } from "react";
+import { ChevronRight } from "lucide-react";
 import { useFieldDraft } from "./use-field-draft";
 import { MovedUnderNote } from "./EditField";
 import { SavedMark, useSavedMark } from "./saved-mark";
@@ -43,6 +44,10 @@ import { Link as RouterLink } from "react-router-dom";
 import { FIELD_PROVENANCE_KEY, fieldProvenanceOf, type FieldProvenance } from "@cobblr/platform-contract/acquisition-source";
 import { openRecordPath } from "@cobblr/platform-contract/instance-detail";
 import { PersonSelect } from "./PersonSelect";
+import { webFactOf } from "@cobblr/platform-contract/web-fact";
+import { WebFactLine } from "./WebFactLine";
+import { RecordMissingDetailsOffer } from "./MissingDetails";
+import { ConnectAiFillsMore, hasEmptyProductField, useProductFacts } from "./useProductFacts";
 
 interface Props {
   entityKind: string;
@@ -168,6 +173,12 @@ export function CustomFieldsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fields, values, fallbackValues, readOnlyValues, entityKind]);
 
+  // What is missing is asked for when a record is opened, not on every record:
+  // one in a named list, whose code may be a column of its own that these values
+  // do not hold, or one that says it came from a scan.
+  const mayBeKnown = entityKind.endsWith(":item") || !isBlank(values.barcode) || Object.keys(fieldProvenanceOf(values)).length > 0;
+  const { connectAi, offer } = useProductFacts({ record_id: entityId ?? "", kind: entityKind }, !!entityId && !readOnly && mayBeKnown && hasEmptyProductField(fields, values));
+
   if (fields.length === 0) return null;
   const visible = showAll ? fields : shown;
 
@@ -278,6 +289,7 @@ export function CustomFieldsPanel({
       {/* The seller upgrade is asked where the seller notes are written: a
           kind with a where-it-came-from field and no seller field yet. */}
       {!readOnly && fields.some((f) => f.field_role === "acquired-from") && !fields.some((f) => f.field_role === "seller") && !nativeSeller && <SellerOfferNotice kind={entityKind} />}
+      {offer && <RecordMissingDetailsOffer offer={offer} />}
       {ungrouped.length > 0 && grid(ungrouped)}
       {grouped.map(({ s, fs }) => {
         const open = !folded.has(s.id);
@@ -294,8 +306,8 @@ export function CustomFieldsPanel({
               })}
               className="w-full flex items-center gap-1.5 text-left text-[10px] uppercase tracking-widest text-muted dark:text-slate-400 border-b border-line dark:border-slate-700 pb-1 hover:text-content dark:hover:text-slate-200 transition"
             >
-              {/* A square box, so the mark turned a quarter stays inside the button (#7620). */}
-              <span aria-hidden className={"inline-flex h-3 w-3 shrink-0 items-center justify-center leading-none transition-transform " + (open ? "rotate-90" : "")}>›</span>
+              {/* A drawn mark, not a letter: a letter's line is taller than its square box, so turned a quarter it stuck out of the button (#7620, #9869). */}
+              <ChevronRight aria-hidden size={12} className={"shrink-0 transition-transform " + (open ? "rotate-90" : "")} />
               <span className="flex-1">{s.name}</span>
               {!open && <span className="normal-case tracking-normal text-faint dark:text-slate-500">{fs.length} field{fs.length === 1 ? "" : "s"}</span>}
             </button>
@@ -303,6 +315,7 @@ export function CustomFieldsPanel({
           </div>
         );
       })}
+      {connectAi && <ConnectAiFillsMore />}
       {visible.length === 0 && !showAll && (
         <div className="text-[11px] text-faint dark:text-slate-500 italic">No fields set.</div>
       )}
@@ -454,6 +467,8 @@ export function FieldValueEditor({
       >
         from {evidence.from ?? "a record"}
       </RouterLink>
+    ) : webFactOf(evidence) && !isBlank(value) ? (
+      <WebFactLine stamp={evidence} unit={def.type === "number" ? def.unit : null} />
     ) : null;
   // The bundle-authored plain-language hint, rendered under any field type so
   // jargon fields (colorway, dye lot…) explain themselves.

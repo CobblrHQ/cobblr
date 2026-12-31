@@ -1,8 +1,10 @@
+import { outsideWatchersRouter } from "./outside-watchers.js";
 import { registerPanelPresence } from "../panel-presence.js";
 import {largeFormatRouter} from "./large-format.js";
 import {registerLargeFormatActions} from "../large-format/actions.js";
 
 import { registerStopAction } from "./stop-action.js";
+import { registerDigifabScreenMachines } from "./screen-machines.js";
 import { registerRevokeStationAction } from "./stations.js";
 import { registerStationRunAction } from "./station-run-action.js";
 // digifab router. Mounted at
@@ -138,6 +140,7 @@ registerMakeActions();
 registerStationRunAction();
 registerLargeFormatActions();
 registerStopAction();
+registerDigifabScreenMachines();
 registerPanelPresence();
 registerRevokeStationAction();
 registerFloorManager();
@@ -165,6 +168,7 @@ router.use("/large-format",largeFormatRouter);
 router.use("/jobs", jobsRouter);
 router.use("/links", linksRouter);
 router.use("/drivers", driversRouter);
+router.use("/failure/outside-watchers", outsideWatchersRouter);
 router.use("/fleet", fleetRouter);
 router.use("/care", careRouter);
 router.use("/floor", floorRouter);

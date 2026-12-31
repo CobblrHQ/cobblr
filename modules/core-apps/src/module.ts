@@ -22,7 +22,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "core-apps",
-  version: "0.2.3",
+  version: "0.3.0",
   displayName: "Apps",
   description:
     "Simple screens for the people who work with your things: the lists, buttons and forms they need, and nothing more.",
@@ -66,7 +66,7 @@ export default defineModule({
         undoable: true,
         label: "Build an app",
         description:
-          "Build a new app from a definition: pages of blocks (view, stat, markdown, form, action, record, scan, or a custom block of HTML and JS) and an optional theme. A view or stat block names a saved view by its id (get_workspace_setup, part views, lists them), and a stat's field must be one of that view's records' fields; check a definition first with validate-app. An app whose custom block an assistant wrote runs only for the workspace owner until they allow it for everyone, in one tap on the app. Undo takes the app away again.",
+          "Build a new app from a definition: pages of blocks (view, stat, markdown, form, action, record, scan, or a custom block of HTML and JS) and an optional theme. A custom block's height is pixels, or \"fill\" for all the room the screen has; ?display=full on an app's address shows it alone on a wall screen. A view or stat block names a saved view by its id (get_workspace_setup, part views, lists them), and a stat's field must be one of that view's records' fields; check a definition first with validate-app. An app whose custom block an assistant wrote runs only for the workspace owner until they allow it for everyone, in one tap on the app. Undo takes the app away again.",
         icon: "layout-dashboard",
         scope: "workspace",
         invokeHandler: "core-apps.create-app",
@@ -90,7 +90,7 @@ export default defineModule({
         undoable: true,
         label: "Change an app",
         description:
-          "Change an app: its name, icon, who sees it, its pages (send them whole) or its theme; what is not sent stays. Read the app first (read-app) and send its pages back changed. New references are checked as in build-an-app. A change an assistant makes to a custom block holds that code for the owner again until they allow it. Undo puts the app back as it was, unless it has been changed since.",
+          "Change an app: its name, icon, who sees it, its pages (send them whole; a custom block's height is pixels or \"fill\") or its theme; what is not sent stays. Read the app first (read-app) and send its pages back changed. New references are checked as in build-an-app. A change an assistant makes to a custom block holds that code for the owner again until they allow it. Undo puts the app back as it was, unless it has been changed since.",
         icon: "layout-dashboard",
         scope: "workspace",
         invokeHandler: "core-apps.update-app",

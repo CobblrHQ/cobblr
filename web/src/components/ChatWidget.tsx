@@ -132,7 +132,7 @@ interface Msg {
   undoOk?: boolean;
   /** The learned command this result message came from, kept so a later
    *  "do that again" can name it (see the prior sent with answerBasic). */
-  ranCommand?: { id: string; message: string };
+  ranCommand?: { id: string; message: string; page_kind?: string };
   entityKind?: string; // an executed CREATE's entity — powers a "View it" link
   entityId?: string;
   /** A learned command that fits what was typed, offered for confirmation. The
@@ -825,7 +825,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
     setBusy(true);
     setRunningSection({ idx: i, key });
     try {
-      const out = await api.runCommand(activeSlug, m.command.id, m.command.message, getChatSelection()?.ids, key);
+      const out = await api.runCommand(activeSlug, m.command.id, m.command.message, getChatSelection()?.ids, key, undefined, m.command.page_kind);
       if (out.ok) workspaceChanged();
       patchSection(i, key, () => ({
         commandRunId: out.run_id,
@@ -875,7 +875,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
     if (!m?.command || busy) return;
     setBusy(true);
     try {
-      const out = await api.runCommand(activeSlug, m.command.id, m.command.message, getChatSelection()?.ids);
+      const out = await api.runCommand(activeSlug, m.command.id, m.command.message, getChatSelection()?.ids, undefined, undefined, m.command.page_kind);
       if (out.ok) workspaceChanged();
       setMessages((prev) => {
         const copy = [...prev];
@@ -888,7 +888,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
           commandRequest: out.pendingRequest,
           content: (out.pending ? "" : out.ok ? "✓ " : "✗ ") + out.message,
           // Kept so "do that again" and "undo" can point here later.
-          ...(out.ok ? { ranCommand: { id: m.command!.id, message: m.command!.message } } : {}),
+          ...(out.ok ? { ranCommand: { id: m.command!.id, message: m.command!.message, ...(m.command!.page_kind ? { page_kind: m.command!.page_kind } : {}) } } : {}),
           // The records it changed, as chips in the sentence that says so.
           ...(out.touched?.length ? { refs: mergeRefs(out.touched) } : {}),
           ...(out.ledger_ids?.length ? { resolved: true, ledgerIds: out.ledger_ids, undoable: out.undoable !== false, ...(out.destination ? { destination: out.destination } : {}) } : {}),
@@ -1046,7 +1046,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
 
     setBusy(true);
     try {
-      const out = await api.runCommand(activeSlug, s.id, text, getChatSelection()?.ids);
+      const out = await api.runCommand(activeSlug, s.id, text, getChatSelection()?.ids, undefined, undefined, s.page_kind);
       if (out.ok) workspaceChanged();
       setMessages([
         ...next,
@@ -1161,14 +1161,22 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
         // untaken offer, the last command that ran, the last change's handles.
         const prior: import("../lib/api").BasicPrior = {};
         let choiceOpen = false;
+        // The page each was offered on, kept here: the server is told only
+        // which command and sentence it was.
+        let offeredPage: string | undefined;
+        let ranPage: string | undefined;
         for (let i = next.length - 1; i >= 0; i--) {
           const m = next[i]!;
-          if (!prior.ran && m.ranCommand) prior.ran = m.ranCommand;
+          if (!prior.ran && m.ranCommand) {
+            prior.ran = { id: m.ranCommand.id, message: m.ranCommand.message };
+            ranPage = m.ranCommand.page_kind;
+          }
           // "Yes" can't say which of several was meant, so a choice is not an
           // offer it takes, and it never reaches past one to an older offer.
           if (!prior.offered && m.command?.pick_one && !m.resolved) choiceOpen = true;
           if (!prior.offered && !choiceOpen && m.command && !m.resolved) {
             prior.offered = { id: m.command.id, message: m.command.message };
+            offeredPage = m.command.page_kind;
           }
           if (!prior.ledger_ids && !m.undone) {
             const handles = m.ledgerIds ?? (m.ledgerId ? [m.ledgerId] : []);
@@ -1189,7 +1197,8 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
             });
           setMessages([...next, { role: "assistant", content: r.reply }]);
           if (act.kind === "run-command") {
-            const out = await api.runCommand(activeSlug, act.id, act.message, getChatSelection()?.ids).catch(
+            const page = prior.offered?.id === act.id && prior.offered.message === act.message ? offeredPage : ranPage;
+            const out = await api.runCommand(activeSlug, act.id, act.message, getChatSelection()?.ids, undefined, undefined, page).catch(
               (e: unknown) => ({ run_id: undefined, pending: false, pendingRequest: undefined, ok: false, message: errorSentence(e, "That didn't work."), ledger_ids: [] as string[], undoable: false, destination: undefined as { kind: string; label: string } | undefined }),
             );
             if (out.ok) workspaceChanged();
@@ -1200,7 +1209,7 @@ export function ChatPanel({ open: railOpen, setOpen }: { open: boolean; setOpen:
               commandPending: out.pending,
               commandRequest: out.pendingRequest,
               content: (out.pending ? "" : out.ok ? "✓ " : "✗ ") + out.message,
-              ...(out.ok ? { ranCommand: { id: act.id, message: act.message } } : {}),
+              ...(out.ok ? { ranCommand: { id: act.id, message: act.message, ...(page ? { page_kind: page } : {}) } } : {}),
               ...(out.ledger_ids?.length ? { resolved: true, ledgerIds: out.ledger_ids, undoable: out.undoable !== false, ...(out.destination ? { destination: out.destination } : {}) } : {}),
             }]);
           } else if (act.kind === "undo") {

@@ -3,6 +3,7 @@ type: feature
 scope: sharing
 date: 2026-12-26
 docs_target: docs/user-guide/sharing.md#Public fields
+docs_published: 2026-12-31
 ---
 New fields stayed off existing public pages, shared links, guest portals and calendar subscriptions until an owner or admin published them.
 

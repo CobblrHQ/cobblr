@@ -2,7 +2,7 @@ import { useRunAction, useCan } from "@cobblr/platform-web";
 // Registers its Home tile with platform-web's registerDashboardWidget seam when this UI bundle loads.
 import "./DashboardWidget";
 import { quantityNumber } from "@cobblr/platform-contract/quantity-number";
-import { MovedUnderNote, downloadBlob, useMoneyCurrency, RecordFormModal, CollectionHeader, ContributedDetailPanels, MoneyInput, useRecordInPath, CustomFieldsPanel, FieldPack, fieldNeed, fieldPackControlClass, Modal, headerButton, useFieldDraft, useToast, useConfirm, usePageTitle, SearchInput, NumberField, QuantityField, editOf, useRecordEdits, subscribeWaitingWrites, browserOffline, useRecordAsOpened, CreateDraftNote, useCreateDraft, useListSearch, RecordGone, isRecordGone, ScanBox, onlyMatch, PrintFormButton } from "@cobblr/platform-web";
+import { MovedUnderNote, downloadBlob, useMoneyCurrency, RecordFormModal, CollectionHeader, ContributedDetailPanels, MoneyInput, useRecordInPath, CustomFieldsPanel, FieldPack, fieldNeed, fieldPackControlClass, Modal, headerButton, useFieldDraft, useToast, useConfirm, usePageTitle, SearchInput, NumberField, QuantityField, editOf, useRecordEdits, subscribeWaitingWrites, browserOffline, useRecordAsOpened, CreateDraftNote, useCreateDraft, useListSearch, RecordGone, isRecordGone, ScanBox, onlyMatch, PrintFormButton, WhichCustomer } from "@cobblr/platform-web";
 // sales UI — the host mounts <SalesUI /> at /sales. A list of sales orders; the
 // detail modal carries the customer, line items (each an inventory part + qty +
 // price), a running total, and the **Fulfill** button that decrements the sold
@@ -25,6 +25,10 @@ import { SalesSummary } from "./summary.js";
 import { IntakeSettings } from "./intake.js";
 import { CustomerRelationship } from "./customer-relationship.js";
 import { ReportsModal } from "./reports.js";
+import { OnFile, SameNames, useOnFile } from "./same-name.js";
+import { customerChoices } from "@cobblr/platform-contract/customer-choice";
+import { shortChoiceWords, type ShortLine } from "@cobblr/platform-contract/short-count";
+import { customerPoOf } from "@cobblr/platform-contract/order-po";
 import { invoiceCsv, lineCannotAddUp, orderTotal } from "../invoice.js";
 import { Link } from "react-router-dom";
 import { fieldCurrency, formatStoredMoney, formatUnitPrice, linesTotalWords, notCountedWords, parseMoneyAmount } from "@cobblr/platform-contract/money";
@@ -329,14 +333,15 @@ export function NewOrderModal({ api, orgSlug, onClose, onCreated, getToken }: { 
   });
 
   const create = useMutation({
-    mutationFn: () => api.createOrder({ customer_id: customerId, customer_name: customerName.trim() || null, order_number: orderNumber.trim() || null }),
+    mutationFn: (whose: { customer_id?: string; new_customer?: boolean }) => api.createOrder({ customer_id: customerId, customer_name: customerName.trim() || null, order_number: orderNumber.trim() || null, ...whose }),
     onSuccess: (o) => { draft.clear(); toast.success("Order created"); void qc.invalidateQueries({ queryKey: ["sales-orders", orgSlug] }); onCreated(o.id); },
-    onError: (e) => toast.error(errorSentence(e)),
+    onError: (e) => { if (!customerChoices(e)) toast.error(errorSentence(e)); },
   });
+  const which = customerChoices(create.error);
 
   return (
     <RecordFormModal open onClose={onClose} title="New sales order">
-      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
+      <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate({}); }}>
         <CreateDraftNote draft={draft} />
         <FieldPack items={[
           {
@@ -358,6 +363,7 @@ export function NewOrderModal({ api, orgSlug, onClose, onCreated, getToken }: { 
             ),
           },
         ]} />
+        {which && create.error && <WhichCustomer message={errorSentence(create.error)} choices={which} busy={create.isPending} onChoose={(c) => create.mutate({ customer_id: c.id })} onNew={() => create.mutate({ new_customer: true })} />}
         {create.isPending && browserOffline() && (
           <p role="status" data-testid="order-waiting" className="text-xs text-muted">No connection. This order is kept on this phone and created, once, when you are back online. Leave this open.</p>
         )}
@@ -569,6 +575,10 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
                   node: <OrderDateField label="Wanted by" value={d.due_date ? d.due_date.slice(0, 10) : ""} onSave={(due_date) => update.mutate({ due_date })} />,
                 },
                 {
+                  need: fieldNeed("customer_po", { control: "text", label: "Customer PO", valueLength: (customerPoOf(d.metadata) ?? "").length }),
+                  node: <CustomerPoField value={customerPoOf(d.metadata) ?? ""} onSave={(customer_po, refused) => update.mutate({ metadata: { customer_po } }, { onError: refused })} />,
+                },
+                {
                   need: { key: "shipping_address", minPx: 200, full: true },
                   node: <ShipToField value={d.shipping_address ?? ""} onSave={(shipping_address) => update.mutate({ shipping_address })} />,
                 },
@@ -581,7 +591,7 @@ export function OrderDetailModal({ api, orgSlug, orderId, onClose }: { api: Sale
               entityKind="sales:order"
               entityId={orderId}
               values={d.metadata ?? {}}
-              hideNames={new Set(["due_date"])}
+              hideNames={new Set(["due_date", "customer_po"])}
               onCommit={(name, value) => update.mutate({ metadata: { [name]: value } })}
             />
 
@@ -988,6 +998,34 @@ function OrderNumberField({ value, onSave }: { value: string; onSave: (v: string
   );
 }
 
+/** The customer's own order number: an invoice issued from here on carries it. */
+function CustomerPoField({ value, onSave }: { value: string; onSave: (v: string, refused: () => void) => void }) {
+  const f = useFieldDraft(value);
+  const save = () => {
+    const next = f.draft.trim();
+    if (next === value.trim() || !f.mayWrite()) return;
+    f.committed(next);
+    onSave(next, () => { f.committed(value); f.setDraft(value); });
+  };
+  return (
+    <label className="block">
+      <span className="block text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mb-1">Customer PO</span>
+      <input
+        value={f.draft}
+        maxLength={200}
+        onChange={(e) => f.setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+          if (e.key === "Escape") f.reset();
+        }}
+        className="w-full rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm"
+      />
+      <MovedUnderNote movedTo={f.movedTo} />
+    </label>
+  );
+}
+
 /** Ship: the tracking number, the words the customer will read shown first,
  *  Copy, and "Email the customer" only when this workspace can send it (its own
  *  outbound email is set up and the customer has an address). Nothing is
@@ -1131,6 +1169,10 @@ function historyLine(h: HistoryRow): string {
   if (h.kind === "stock") {
     const taken = Array.isArray(d.taken) ? (d.taken as Array<{ qty: number }>).reduce((a, t) => a + Number(t.qty || 0), 0) : 0;
     return `${taken} taken from stock${d.complete ? "" : ", the rest still owed"}`;
+  }
+  if (h.kind === "invoice") {
+    const choice = d.short_count === "bill_made" || d.short_count === "bill_ordered" ? d.short_count : null;
+    return `Invoice ${String(d.number ?? "")} issued${choice && Array.isArray(d.short_lines) ? `. ${shortChoiceWords(choice, d.short_lines as ShortLine[])}` : ""}`;
   }
   if (h.kind === "payment") return d.undone ? "A payment was taken back" : `Payment of ${String(d.amount ?? "")} (${String(d.method ?? "other")}) recorded`;
   if (h.kind === "return") return d.undone ? "A return or refund was taken back" : "A return or refund was recorded";
@@ -1310,6 +1352,7 @@ function CustomerPicker({ api, customerId, customerName, onChange }: { api: Sale
   const customers = useQuery({ queryKey: ["sales-customers", "pick", q], queryFn: () => api.listCustomers({ q, limit: PAGE }) });
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
+  const onFile = useOnFile(api, newName, creating);
   const create = useMutation({
     mutationFn: (name: string) => api.createCustomer({ name }),
     onSuccess: (c) => { toast.success("Customer added"); void qc.invalidateQueries({ queryKey: ["sales-customers"] }); setCreating(false); setNewName(""); onChange(c.id, c.name); },
@@ -1318,10 +1361,13 @@ function CustomerPicker({ api, customerId, customerName, onChange }: { api: Sale
 
   if (creating) {
     return (
-      <div className="flex gap-2">
+      <div className="space-y-2">
+      <div className="flex flex-wrap gap-2">
         <input autoFocus aria-label="Customer name" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Customer name" className="flex-1 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
-        <button type="button" disabled={!newName.trim() || create.isPending} onClick={() => create.mutate(newName.trim())} className="px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">Add</button>
+        <button type="button" disabled={!newName.trim() || create.isPending} onClick={() => create.mutate(newName.trim())} className="px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">{onFile.length ? "Add as a new customer" : "Add"}</button>
         <button type="button" onClick={() => setCreating(false)} className="px-2.5 py-1.5 rounded text-xs bg-subtle dark:bg-slate-800">Cancel</button>
+      </div>
+      <OnFile customers={onFile} onUse={(c) => { setCreating(false); setNewName(""); onChange(c.id, c.name); }} />
       </div>
     );
   }
@@ -1386,6 +1432,7 @@ function CustomersModal({ api, initialEditing, onClose }: { api: SalesApi; initi
       <div className="space-y-3">
         {customers.isLoading && <div className="text-sm text-muted">Loading…</div>}
         {(q || customers.total > PAGE) && <SearchInput value={find} onChange={setFind} placeholder="search customers…" aria-label="Search customers" />}
+        <SameNames api={api} onChanged={invalidate} />
         {customers.data && shown.length === 0 && !q && editing !== "new" && <div className="text-sm text-muted italic">No customers yet. Add the people you sell to.</div>}
         {customers.data && shown.length === 0 && q && <div className="text-sm text-muted italic">No customer matches "{q}".</div>}
         <ul className="space-y-2">
@@ -1446,6 +1493,7 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
     onSuccess: () => { toast.success(customer ? "Customer updated" : "Customer added"); onDone(); },
     onError: (e) => toast.error(errorSentence(e)),
   });
+  const onFile = useOnFile(api, name, !customer);
   // A field a bundle or a person adds to customers saves on its own, as it is
   // edited, like every other sheet's; the form's Save is for the fields above.
   const [fields, setFields] = useState<Record<string, unknown>>(customer?.metadata ?? {});
@@ -1457,6 +1505,7 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
   return (
     <form className="rounded-lg border border-line dark:border-slate-700 p-3 space-y-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) save.mutate(); }}>
       <input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="Name *" className="w-full min-w-0 min-h-11 rounded border border-line dark:border-slate-600 bg-surface dark:bg-slate-900 px-3 py-2 text-sm" />
+      <OnFile customers={onFile} />
       <FieldPack items={[
         {
           need: fieldNeed("email", { control: "text", label: "Email", valueLength: email.length }),
@@ -1477,7 +1526,7 @@ function CustomerForm({ api, customer: shown, onDone, onCancel }: { api: SalesAp
       )}
       <div className="flex flex-wrap justify-end gap-2">
         <button type="button" onClick={onCancel} className="min-h-11 min-w-11 px-2.5 py-1.5 rounded text-xs bg-subtle dark:bg-slate-800">Cancel</button>
-        <button type="submit" disabled={!name.trim() || save.isPending} className="min-h-11 min-w-11 px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">{customer ? "Save" : "Add"}</button>
+        <button type="submit" disabled={!name.trim() || save.isPending} className="min-h-11 min-w-11 px-2.5 py-1.5 rounded text-xs bg-cobble-600 text-white disabled:opacity-50">{customer ? "Save" : onFile.length ? "Add as a new customer" : "Add"}</button>
       </div>
     </form>
   );

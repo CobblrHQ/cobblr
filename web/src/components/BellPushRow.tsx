@@ -33,6 +33,10 @@ const row = "mx-2 mt-2 flex flex-wrap items-center gap-2 rounded-xl border borde
 const act = "rounded-md bg-cobble-600 hover:bg-cobble-700 px-2.5 py-1 text-xs font-medium text-white disabled:opacity-60";
 const quietAct = "rounded-md border border-line dark:border-slate-600 px-2.5 py-1 text-xs text-content dark:text-mortar-200 hover:bg-subtle dark:hover:bg-slate-800 disabled:opacity-60";
 
+/** The row's words. Their floor is 12rem or the room beside the sign, whichever is less: 12rem is 384 px at
+ *  200% text, wider than a phone (#8431), and with none the button beside them left one word a line (#9869). */
+const WORDS = "flex-1 min-w-[min(12rem,calc(100%_-_22px))]";
+
 export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
   const { q, route, readiness, here, publicKey, turnOn, failure, remove, test, refresh } = usePushHere();
   const [dismissed, setDismissed] = useState(wasDismissed);
@@ -76,7 +80,7 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
         on: (
           <>
             <BellRing size={14} className="text-accent shrink-0" aria-hidden />
-            <span className="flex-1 min-w-0">Notifications on this device</span>
+            <span className={WORDS}>Notifications on this device</span>
             <button type="button" className={quietAct} disabled={test.isPending || !here} onClick={() => here && test.mutate(here.id)} data-testid="bell-push-test">
               {test.isPending ? "Sending…" : "Send a test"}
             </button>
@@ -88,7 +92,7 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
         "install-first": (
           <>
             <Smartphone size={14} className="text-accent shrink-0" aria-hidden />
-            <span className="flex-1 min-w-0">Get notifications on this device: add {productName()} to your Home Screen first, then open it from there.</span>
+            <span className={WORDS}>Get notifications on this device: add {productName()} to your Home Screen first, then open it from there.</span>
             <button type="button" className={quietAct} onClick={() => setWalking(true)}>
               Show me how
             </button>
@@ -104,15 +108,13 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
         denied: (
           <>
             <BellRing size={14} className="text-faint shrink-0" aria-hidden />
-            <span className="flex-1 min-w-0">This device blocks notifications from {productName()}. {readiness.kind === "denied" ? readiness.howToAllow : null}</span>
+            <span className={WORDS}>This device blocks notifications from {productName()}. {readiness.kind === "denied" ? readiness.howToAllow : null}</span>
           </>
         ),
         failed: (
           <>
             <AlertTriangle size={14} className="text-ember-600 dark:text-ember-300 shrink-0 self-start mt-0.5" aria-hidden />
-            {/* Its floor is 12rem or the room beside the sign, whichever is
-                less: 12rem is 384 px at 200% text, wider than a phone (#8431). */}
-            <span className="flex-1 min-w-[min(12rem,calc(100%_-_22px))]" role="alert" data-testid="bell-push-problem">
+            <span className={WORDS} role="alert" data-testid="bell-push-problem">
               {failure?.says} {failure?.next}
             </span>
             <button type="button" className={act} disabled={turnOn.isPending} onClick={() => turnOn.mutate()} data-testid="bell-push-retry">
@@ -123,7 +125,7 @@ export function BellPushRow({ onNavigate }: { onNavigate: () => void }) {
         offer: (
           <>
             <BellRing size={14} className="text-accent shrink-0" aria-hidden />
-            <span className="flex-1 min-w-0">Get notifications on this device</span>
+            <span className={WORDS}>Get notifications on this device</span>
             <button type="button" className={act} disabled={turnOn.isPending} onClick={() => turnOn.mutate()} data-testid="bell-push-turn-on">
               {turnOn.isPending ? "Turning on…" : "Turn on"}
             </button>
@@ -147,7 +149,7 @@ function HandoffOffer({ handoff, onDone, justTurnedOn }: { handoff: MePushHandof
   const [open, setOpen] = useState(justTurnedOn);
   return (
     <div className={row} data-testid="bell-push-handoff">
-      <span className="flex-1 min-w-0">Your phone takes notifications. Choose what else still sends them.</span>
+      <span className={WORDS}>Your phone takes notifications. Choose what else still sends them.</span>
       <button type="button" className={quietAct} onClick={() => setOpen(true)}>
         Choose
       </button>

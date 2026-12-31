@@ -85,6 +85,18 @@ const CLUTTERED_DOMAINS = [
 ];
 const normalize = (s: string): string => s.toLowerCase().replace(/[^a-z0-9]/g, "");
 
+/** How well placed a site is to say what a product is: its maker (0), a shop
+ *  that sells it (1), any other page (2), and a social page or a blog (3). */
+export function siteStanding(host: string, url: string, brand?: string | null): 0 | 1 | 2 | 3 {
+  const h = host.toLowerCase();
+  const b = brand ? normalize(brand) : "";
+  if (b.length >= 4 && normalize(h).includes(b)) return 0;
+  // From the start of a name: "x.com" is not the end of "winebox.com".
+  if (CLUTTERED_DOMAINS.some((d) => h.startsWith(d) || h.includes(`.${d}`))) return 3;
+  if (CLEAN_DOMAINS.some((d) => h.includes(d)) || /\/(?:products?|p|dp|itm|item|shop|store)\//i.test(url)) return 1;
+  return 2;
+}
+
 // Words that mean "several of the thing", in a RESULT's title. Penalised only
 // when the query didn't ask for one — see catalogScore. Deliberately about
 // plurality, not any product category: a lot of yarn, a set of chisels and a
@@ -668,6 +680,55 @@ export interface DdgTextResult {
   title: string;
   /** Result URL (DDG redirect form). */
   url: string;
+  /** What the engine quotes from the page. Absent on a cassette recorded
+   *  before it was read. */
+  snippet?: string;
+  /** The page's own address, unwrapped from the engine's redirect. */
+  link?: string;
+}
+
+/** The page behind a result address: the engine wraps each one in a redirect
+ *  whose `uddg` holds the real address. Null for anything that is not an http
+ *  page, the engine's own adverts among them. Pure. */
+export function resultLink(href: string): string | null {
+  try {
+    const u = new URL(href, "https://duckduckgo.com");
+    const target = u.hostname.endsWith("duckduckgo.com") ? u.searchParams.get("uddg") : u.href;
+    if (!target) return null;
+    const page = new URL(target);
+    if (page.protocol !== "http:" && page.protocol !== "https:") return null;
+    return page.hostname.endsWith("duckduckgo.com") ? null : page.href;
+  } catch {
+    return null;
+  }
+}
+
+const plainText = (html: string): string => decodeEntities(html.replace(/<[^>]*>/g, "")).replace(/\s+/g, " ").trim();
+
+/** The results on the engine's text page, each with the snippet that follows
+ *  it. Pure; exported for the test. */
+export function parseTextResults(html: string, limit: number): DdgTextResult[] {
+  const out: DdgTextResult[] = [];
+  const re = /class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
+  const heads = [...html.matchAll(re)];
+  for (let i = 0; i < heads.length && out.length < limit; i++) {
+    const m = heads[i]!;
+    const title = plainText(m[2] ?? "");
+    if (!title) continue;
+    const url = decodeEntities(m[1] ?? "");
+    const body = html.slice(m.index + m[0].length, heads[i + 1]?.index ?? html.length);
+    const snippet = plainText(/class="result__snippet"[^>]*>([\s\S]*?)<\/(?:a|div|td)>/.exec(body)?.[1] ?? "");
+    const link = resultLink(url);
+    out.push({ title, url, ...(snippet ? { snippet } : {}), ...(link ? { link } : {}) });
+  }
+  return out;
+}
+
+/** The text page is the bot check, not an answer: it carries no result and
+ *  says so by its status or its form. Read as "nothing found", it would be
+ *  kept as a miss for a product the engine was never asked about. */
+export function isTextChallenge(status: number, html: string): boolean {
+  return status === 202 || /anomaly-modal|anomaly\.js|id="challenge-form"/.test(html);
 }
 
 function decodeEntities(s: string): string {
@@ -683,23 +744,17 @@ function decodeEntities(s: string): string {
 }
 
 async function textSearchOnce(query: string, limit: number): Promise<DdgTextResult[]> {
-  const res = await fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
-    headers: { "User-Agent": AGENTS[identityState.index % AGENTS.length]!, Accept: "text/html", Referer: "https://duckduckgo.com/" },
-    signal: AbortSignal.timeout(15_000),
-  });
+  const res = await askEngine(() =>
+    fetch(`https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, {
+      headers: { "User-Agent": AGENTS[identityState.index % AGENTS.length]!, Accept: "text/html", Referer: "https://duckduckgo.com/" },
+      signal: AbortSignal.timeout(15_000),
+    }),
+  );
+  if (refusedByHandshake(res.status)) throw new DdgThrottledError(res.status, "refused");
   if (!res.ok) throw new Error(`DDG text search returned ${res.status}`);
   const html = await res.text();
-  const out: DdgTextResult[] = [];
-  const re = /class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(html)) !== null && out.length < limit) {
-    const href = m[1] ?? "";
-    const rawTitle = m[2] ?? "";
-    const title = decodeEntities(rawTitle.replace(/<[^>]*>/g, ""))
-      .replace(/\s+/g, " ")
-      .trim();
-    if (title) out.push({ title, url: decodeEntities(href) });
-  }
+  const out = parseTextResults(html, limit);
+  if (out.length === 0 && isTextChallenge(res.status, html)) throw new DdgThrottledError(res.status, "challenge");
   return out;
 }
 
@@ -709,21 +764,28 @@ async function textSearchOnce(query: string, limit: number): Promise<DdgTextResu
  * titles) — observed in the field: a UPC that returns NO image results yields a
  * clean "Cuisinart Chef's Classic Nonstick…" title here. So this is the reliable
  * name-grounding source for the web-search fallback. Retry-on-empty for the same
- * anti-bot flakiness the image endpoint has.
+ * anti-bot flakiness the image endpoint has. Throws when the engine refused
+ * the question; an empty answer means it was asked and had nothing.
  */
 export async function searchText(query: string, limit = 10): Promise<DdgTextResult[]> {
   const recorded = readWebCassette<DdgTextResult[]>("text", query);
   if (recorded) return recorded.slice(0, limit);
   if (replayingWeb()) return [];
   const ATTEMPTS = 3;
+  let refusal: DdgThrottledError | undefined;
   for (let i = 0; i < ATTEMPTS; i++) {
-    const out = await textSearchOnce(query, limit);
+    const out = await textSearchOnce(query, limit).catch((err: unknown): DdgTextResult[] => {
+      if (!(err instanceof DdgThrottledError) || err.reason !== "challenge") throw err;
+      refusal = err;
+      return [];
+    });
     if (out.length > 0) {
       writeWebCassette("text", query, out);
       return out;
     }
     if (i < ATTEMPTS - 1) await new Promise((r) => setTimeout(r, 450 * (i + 1)));
   }
+  if (refusal) throw refusal;
   writeWebCassette("text", query, []);
   return [];
 }

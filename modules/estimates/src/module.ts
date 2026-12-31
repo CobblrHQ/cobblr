@@ -11,7 +11,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "estimates",
-  version: "0.2.2",
+  version: "0.2.3",
   displayName: "Estimates and jobs",
   description: "Price work from setup and run time at several quantities, quote it, and run it as a job that shows what it really took.",
   icon: "calculator",
@@ -194,11 +194,11 @@ export default defineModule({
         runBy: "member",
         examples: ["quote the brackets at 50"],
         label: "Quote this estimate",
-        description: "Give the customer this price: makes a draft order in Sales at the quantity you name, with a quote PDF that lists the other quantities, and keeps the prices as they are. Nothing is sent to the customer. Args: { quantity, tax_rate? }.",
+        description: "Give the customer this price: makes a draft order in Sales at the quantity you name, with a quote PDF that lists the other quantities, and keeps the prices as they are. Nothing is sent to the customer. A typed customer name that is on file once is that customer; when several have it, it answers which_customer with choices: ask the person, then send customer_id, or new_customer: true for somebody new. Args: { quantity, tax_rate?, customer_id?, new_customer? }.",
         icon: "file-text",
         appliesTo: { kinds: ["estimates:estimate"] },
         invokeHandler: "estimates.quote-estimate",
-        argsSchema: { quantity: { label: "Which of its quantities to quote", type: "number" }, tax_rate: { label: "Tax percentage", type: "number" } },
+        argsSchema: { quantity: { label: "Which of its quantities to quote", type: "number" }, tax_rate: { label: "Tax percentage", type: "number" }, customer_id: { label: "Which customer on file it is, when several have the typed name", type: "text" }, new_customer: { label: "Add the typed name as a new customer", type: "boolean" } },
       },
       {
         group: "plan",

@@ -17,7 +17,7 @@ export const freshReadingOf = (db: Kysely<DigifabDB>, orgId: string, key: BedKey
 
 type Db = Kysely<DigifabDB>;
 type Result = { ok: true; summary: string; data?: unknown } | { ok: false; error: string; code?: string };
-export interface Who { userId: string | null; byAssistant?: boolean; via?: string | null; fresh?: () => Promise<string | null> }
+export interface Who { userId: string | null; byAssistant?: boolean; via?: string | null; screen?: string | null; fresh?: () => Promise<string | null> }
 
 const OUTCOMES: readonly string[] = ["removed", "still_there", "unknown"];
 

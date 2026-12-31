@@ -73,8 +73,9 @@ export async function stopAction(db: Kysely<DigifabDB>, orgId: string, args: unk
 
 export function registerStopAction(): void {
   platform().actions.registerHandler("digifab.stop", async (ctx) => {
-    // Anyone in the workspace may stop a machine, as on the page.
-    if (!ctx.userId || !(await platform().auth.userHasRole({ orgId: ctx.orgId, userId: ctx.userId, minRole: "member" }))) {
+    // Anyone in the workspace may stop a machine, as on the page; a paired
+    // screen is nobody, and its owner ticked this machine for it (#10302).
+    if (!ctx.screen && (!ctx.userId || !(await platform().auth.userHasRole({ orgId: ctx.orgId, userId: ctx.userId, minRole: "member" })))) {
       return { ok: false, error: "Sign in to this workspace to stop its machines." };
     }
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<DigifabDB>;

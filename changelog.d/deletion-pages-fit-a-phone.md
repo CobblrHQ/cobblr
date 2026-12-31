@@ -3,6 +3,7 @@ type: feature
 scope: workspaces
 date: 2026-12-27
 docs_target: docs/user-guide/backup.md#Backup and blueprints
+docs_published: 2026-12-31
 ---
 Operators can see when workspace deletion is in progress. Deletion confirmations and retention figures fit a phone with enlarged text.
 

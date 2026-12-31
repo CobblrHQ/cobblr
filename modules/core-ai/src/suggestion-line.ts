@@ -17,6 +17,11 @@
 
 import { countOf } from "@cobblr/platform-contract/plural";
 
+/** Records a plan left that are named to the model; the rest are counted. The
+ *  whole list is on the card, and a list of thousands would be most of the
+ *  prompt. */
+export const LEFT_NAMED = 60;
+
 export function suggestionLine(sug?: { template: string; summary: string; operations: number; note?: string; leftHeading?: string; also?: Array<{ title: string }>; choose?: string[] }): string {
   if (!sug?.template) return "";
   if (sug.choose?.length) {
@@ -33,7 +38,7 @@ export function suggestionLine(sug?: { template: string; summary: string; operat
   // eight are groceries by judgement), and judgement is the model's part.
   // The note is a sentence; the records it counts are named here for the
   // model (a comma list is fine for a model; a person gets them as bullets).
-  const left = sug.also?.length ? ` ${sug.leftHeading ?? "Left where they are:"} ${sug.also.map((r) => r.title).join(", ")}.` : "";
+  const left = sug.also?.length ? ` ${sug.leftHeading ?? "Left where they are:"} ${sug.also.slice(0, LEFT_NAMED).map((r) => r.title).join(", ")}${sug.also.length > LEFT_NAMED ? `, and ${sug.also.length - LEFT_NAMED} more not named here` : ""}.` : "";
   const said = [sug.note, left.trim()].filter(Boolean).join(" ");
   const limit = said
     ? ` The plan adds: "${said}" Where it says it could not tell, or that records say nothing about the word, they may still be what the person ` +

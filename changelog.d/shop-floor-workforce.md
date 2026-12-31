@@ -3,6 +3,7 @@ type: feature
 scope: workforce
 date: 2026-12-21
 docs_target: docs/user-guide/workforce.md#3.32 Workforce (`workforce`, stock)
+docs_published: 2026-12-31
 ---
 
 Workforce keeps your people, shifts and certificates, lets them clock in and out, and gives you hours and a payroll file.

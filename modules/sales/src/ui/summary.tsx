@@ -41,7 +41,7 @@ function SummaryRow({ m, many }: { m: MoneySummaryView; many: boolean }) {
         {cell("Refund due", m.refund_due, "bad")}
       </div>
       <p className="mt-1 text-xs text-muted">
-        {m.orders} {m.orders === 1 ? "order" : "orders"}{m.cancelled ? `, ${m.cancelled} cancelled (not counted as sold)` : ""}{many ? ` in ${m.currency}` : ""}.
+        {m.orders} {m.orders === 1 ? "order" : "orders"}{m.cancelled ? `, ${m.cancelled} cancelled (not counted as sold)` : ""}{many ? ` in ${m.currency}` : ""}.{m.tax > 0 ? ` Sold is before tax; the tax on it is ${say(m.tax, m.currency)}.` : ""}
       </p>
       {m.impossible_lines > 0 && <p data-testid="summary-not-counted" className="text-xs text-ember-600 dark:text-ember-400">{notCountedWords(m.impossible_lines)}. The orders below that say so have a line to correct.</p>}
     </div>

@@ -22,6 +22,7 @@ import { asyncHandler, badBody, requireRole } from "./util.js";
 import { matchBasics, normalize } from "../basics-match.js";
 import { CONTROL_KEYS, actReply, resolveControlAct } from "../control-context.js";
 import { COMPUTED_COMMANDS, commandsFor, fromModule, insteadSaid } from "../computed-commands.js";
+import { readerOf } from "../command-reader.js";
 import { CHOICE, commandIdOf, offerOf } from "../command-offer.js";
 import type { CodePlan } from "./plan-card.js";
 import type { ModuleComputedCommand } from "@cobblr/platform-contract/module-commands";
@@ -198,7 +199,7 @@ basicsRouter.post(
     // A question about this workspace that code can answer gets that answer,
     // the one the bubble showed while it was typed (#8864). Before the keyword
     // rules, whose "questions about your records need AI" is untrue of it.
-    const read = await workspaceAnswer(req, parsed.data.message, { aiOn: false, guide: false, sent: true }).catch(() => null);
+    const read = await workspaceAnswer(req, parsed.data.message, { aiOn: false, guide: false, sent: true, ...(parsed.data.selection_ids?.length ? { selectionIds: parsed.data.selection_ids } : {}) }).catch(() => null);
     if (read) {
       res.json({
         matched: true,
@@ -654,7 +655,7 @@ export async function matchCommand(
   if (ctx?.wsApi) {
     const claims = commandsFor(message, orgId ? await moduleCommandsHere(orgId) : []);
     const offer = claims.length ? await offerOf(claims, { ...ctx, message }) : null;
-    if (offer) return offer;
+    if (offer) return ctx.pageKind ? { ...offer, page_kind: ctx.pageKind } : offer;
   }
   // The workspace's OWN commands first: something it taught itself beats
   // something we guessed everyone would want, and it is the more specific of
@@ -735,6 +736,8 @@ basicsRouter.post(
             ...(hit.hint ? { hint: hit.hint } : {}),
             ...(hit.sections?.length ? { sections: hit.sections } : {}),
             ...(hit.pick_one ? { pick_one: true } : {}),
+            // Sent back with the run, which plans the sentence again.
+            ...(hit.page_kind ? { page_kind: hit.page_kind } : {}),
           }
         : null,
     });
@@ -915,6 +918,9 @@ const runConfirmedCommand = asyncHandler(async (req, res) => {
         /** One section of a computed plan (its key), when the card offered
          *  the destinations one at a time. Absent: the whole plan. */
         section: z.string().min(1).max(120).optional(),
+        /** The page the offer was made for (its `page_kind`). Without it
+         *  "from this page" is planned again over every list. */
+        page_kind: z.string().max(120).optional(),
       })
       .safeParse(req.body);
     if (!body.success) return badBody(res, body.error);
@@ -981,7 +987,7 @@ basicsRouter.get("/command-runs/:id", asyncHandler(async (req, res) => {
   res.json({ run });
 }));
 
-async function executeCommand(req: Request, body: { message: string; selection_ids?: string[]; section?: string }, runId: string): Promise<{ status: number; body: Record<string, unknown> }> {
+async function executeCommand(req: Request, body: { message: string; selection_ids?: string[]; section?: string; page_kind?: string }, runId: string): Promise<{ status: number; body: Record<string, unknown> }> {
     const db = tenantDb(req);
     const wanted = req.params.id!;
     // A shipped command has no row in the tenant: it belongs to a module, and
@@ -1017,14 +1023,19 @@ async function executeCommand(req: Request, body: { message: string; selection_i
         return { status: 404, body: { error: { code: "unknown_command", message: "No such command." } } };
       }
       const wsApiC = chatWorkspaceApi(ctxOf(req));
-      const plan = await computed.plan({
+      const asked = {
         wsApi: wsApiC,
         // The same sentence the offer was made for, so the re-computation is
         // of the SAME request rather than of the command in the abstract.
         message: body.message,
         ...(body.selection_ids?.length ? { selectionIds: body.selection_ids } : {}),
-      });
+        ...(body.page_kind ? { pageKind: body.page_kind } : {}),
+      };
+      const plan = await computed.plan(asked);
       if (!plan?.operations.length) {
+        // "There are none now" is only said of lists that were read to the end.
+        const said = await computed.instead(asked).catch(() => null);
+        if (said) return { status: 200, body: { ok: true, done: 0, failed: 0, message: saidWithChanges(`${said.answer}${said.detail ? `: ${said.detail}` : ""}`, 0, { failed: true }) } };
         return { status: 200, body: { ok: true, done: 0, failed: 0, message: computed.id === "duplicates" ? "Nothing to do: there are no duplicates now." : "Nothing to do: what this would change is not there now." } };
       }
       // One destination of several: only its operations, re-computed like the
@@ -1225,14 +1236,14 @@ export interface WorkspaceAnswer {
   from: "workspace" | "guide";
 }
 
-async function workspaceAnswer(req: Request, message: string, opts: { aiOn: boolean; guide: boolean; sent?: boolean }): Promise<WorkspaceAnswer | null> {
+async function workspaceAnswer(req: Request, message: string, opts: { aiOn: boolean; guide: boolean; sent?: boolean; selectionIds?: string[] }): Promise<WorkspaceAnswer | null> {
   const db = tenantDb(req);
   const wsApi = chatWorkspaceApi(ctxOf(req));
   // A sentence whose command could offer nothing ("add 10 zip ties", and two
   // parts fit): what the module says instead, rather than "use + New" (#8868).
   // Only once sent: while it is typed, "add 10 zi" names no part yet.
   if (opts.sent) {
-    const said = await insteadSaid({ wsApi, message }, await moduleCommandsHere(tenantContext(req).org.id));
+    const said = await insteadSaid({ wsApi, message, ...(opts.selectionIds?.length ? { selectionIds: opts.selectionIds } : {}) }, await moduleCommandsHere(tenantContext(req).org.id));
     if (said) return { ...said, from: "workspace" };
   }
   const kindsRes = await wsApi.request("GET", KINDS_AS_THEIR_READER);
@@ -1322,18 +1333,19 @@ async function workspaceAnswer(req: Request, message: string, opts: { aiOn: bool
     // `low_stock` is the filter the parts route reads; `low` (what this asked
     // for until 2026-09-13) is no filter at all, so "what is low" counted
     // every part in the workspace and named the first three of them.
-    const r = await wsApi.request("GET", "/modules/inventory/parts?low_stock=true&limit=50");
-    const items = (r.body as { items?: Array<{ id?: string; name?: string }> }).items;
-    if (!Array.isArray(items)) return null;
+    // Low is judged after each page is read, so one page is the low ones among
+    // its 50 parts, not the low ones there are: every page is read.
+    const listed = await readerOf(wsApi).listAt("/modules/inventory/parts?low_stock=true", "part");
+    if (!listed) return null;
+    const items = (listed.whole ? listed.items : listed.some) as Array<{ id?: string; name?: string }>;
     const shown = items.slice(0, 3);
-    const detail = shown.map((i) => i.name).filter(Boolean).join(", ") || "nothing to reorder";
+    const said = lowStockSaid(items, listed.whole);
     // The parts it lists open from the bubble: a name with nothing to press
     // was the whole complaint (see mentions.ts).
     const low = shown.flatMap((i) => (i.id && i.name ? [{ kind: "inventory:part", id: i.id, label: i.name }] : []));
-    const named = namedRecords(detail, low).named;
+    const named = namedRecords(said.detail, low).named;
     return {
-      answer: items.length === 0 ? "Nothing is low" : `${items.length} low on stock`,
-      detail,
+      ...said,
       ...(named.length ? { mentions: named } : {}),
       from: "workspace",
     };
@@ -1341,6 +1353,16 @@ async function workspaceAnswer(req: Request, message: string, opts: { aiOn: bool
     // A read that fails is not an answer. Say nothing and let the AI have it.
     return null;
   }
+}
+
+/** "What is low" answered: how many and the first three. A list that was not
+ *  read to its end gives at least that many, and never "nothing". */
+export function lowStockSaid(items: ReadonlyArray<{ name?: string }>, whole: boolean): { answer: string; detail: string } {
+  if (!items.length) return whole ? { answer: "Nothing is low", detail: "nothing to reorder" } : { answer: "I could not check every part", detail: "none of the ones I read is low" };
+  return {
+    answer: `${whole ? "" : "At least "}${items.length} low on stock`,
+    detail: items.slice(0, 3).map((i) => i.name).filter(Boolean).join(", "),
+  };
 }
 
 /** One search hit as the where answer reads it. */

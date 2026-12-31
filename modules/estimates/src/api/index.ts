@@ -3,6 +3,7 @@
 
 import { Router } from "express";
 import { registerOrderFollower } from "../estimates.js";
+import { registerMadeForLines } from "../made-for-lines.js";
 import { registerAcceptEstimateAction } from "./accept-estimate-action.js";
 import { registerCancelJobAction } from "./cancel-job-action.js";
 import { registerCloseJobAction } from "./close-job-action.js";
@@ -36,6 +37,7 @@ registerCloseJobAction();
 registerReopenJobAction();
 registerCancelJobAction();
 registerOrderFollower();
+registerMadeForLines();
 
 const router = Router({ mergeParams: true });
 router.use("/work-centres", workCentresRouter);

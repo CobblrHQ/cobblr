@@ -32,6 +32,10 @@ export interface BundleMenuField {
   choices?: string[];
   decode_role?: string;
   field_role?: string;
+  learns?: boolean;
+  unit?: string;
+  fact_scope?: string;
+  renderer?: string;
 }
 
 /** A field def as the menu carries it, from a manifest entry or a stored
@@ -46,6 +50,10 @@ export function bundleMenuField(d: Record<string, unknown>): BundleMenuField {
     ...(Array.isArray(d.choices) && d.choices.length ? { choices: (d.choices as unknown[]).map(String) } : {}),
     ...(typeof d.decode_role === "string" && d.decode_role ? { decode_role: d.decode_role } : {}),
     ...(typeof d.field_role === "string" && d.field_role ? { field_role: d.field_role } : {}),
+    ...(d.learns === true ? { learns: true } : {}),
+    ...(typeof d.unit === "string" && d.unit ? { unit: d.unit } : {}),
+    ...(typeof d.fact_scope === "string" && d.fact_scope ? { fact_scope: d.fact_scope } : {}),
+    ...(typeof d.renderer === "string" && d.renderer ? { renderer: d.renderer } : {}),
   };
 }
 

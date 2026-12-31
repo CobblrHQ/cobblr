@@ -29,6 +29,7 @@ import { putBambuStatus, type BambuLiveStatus } from "./bambu-status-store.js";
 import { evaluatePrintRules } from "../print-rules.js";
 import { ensureCameraFeed } from "../camera/camera-feed.js";
 import { firmwareFromVersionReport } from "./bambu-lock.js";
+import { noteFilamentReport } from "../filament-change-run.js";
 import { followPrinterFilament, followSettled, sendWaitingQuestions } from "../filament-follow.js";
 import { readTrays } from "./tray-reading.js";
 import { noteBambuPrintEnded } from "../print-draw.js";
@@ -411,6 +412,7 @@ async function pollLanTelemetry(): Promise<void> {
                 await putBambuStatus(db, c.id, serial, status);
                 await db.updateTable("digifab_bambu_status").set({ report: JSON.stringify(raw) as unknown as Record<string, unknown> }).where("connection_id", "=", c.id).where("serial", "=", serial).execute().catch(() => {});
                 await followTraysIfChanged(db, org.id, c.id, serial, raw as Record<string, unknown>);
+                await noteFilamentReport(org.id, db, c.id, serial, raw as Record<string, unknown>);
                 if ((status.state === "completed" || status.state === "failed" || status.state === "cancelled") && (prevRow?.state === "printing" || prevRow?.state === "paused")) {
                   // A cancelled print used filament up to where it stopped, as a failed one did.
                   await noteBambuPrintEnded(db, org.id, c.id, serial, { outcome: status.state === "completed" ? "completed" : "failed", report: raw as Record<string, unknown>, file: modelOf(raw as Record<string, unknown>), startedAt: null })
@@ -580,6 +582,8 @@ async function handleReportInChain(connId: string, orgId: string, serial: string
   }
   await followTraysIfChanged(db, orgId, connId, serial, merged);
   if (newState) pc.lastState.set(serial, newState);
+  // Last, and slow while it hears a command's answer: the reports after this one are read meanwhile.
+  await noteFilamentReport(orgId, db, connId, serial, merged);
 }
 
 /** Fetch the cloud print-history, dump it to the logs (so we can see every field),

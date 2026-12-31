@@ -50,27 +50,25 @@ export function kindNoun(k: { id: string; display_name?: string | null }): strin
   return (k.display_name ?? k.id.split(":").pop() ?? "record").toLowerCase();
 }
 
-/** One pass over everything a kind has said can be read as "inside something".
+/** One pass over everything a kind has said can be read as "inside something",
+ *  or null when any of it was not read to the end.
  *
- *  `whole` matters more than it looks: a capped list makes every record beyond
- *  it invisible, and an invisible record is indistinguishable from one that
- *  does not exist. Both readings would then be WRONG in the dangerous
- *  direction (clearing a good link, deleting a full shelf), so a caller with
- *  part of the records offers nothing rather than guessing. */
-export async function readScoped(read: CommandReader): Promise<{ kinds: ScopedKind[]; ids: Set<string>; whole: boolean } | null> {
+ *  A capped list makes every record beyond it invisible, and an invisible
+ *  record is indistinguishable from one that does not exist. Both readings
+ *  would then be WRONG in the dangerous direction (clearing a good link,
+ *  deleting a full shelf), so nobody is handed part of the records. */
+export async function readScoped(read: CommandReader): Promise<{ kinds: ScopedKind[]; ids: Set<string> } | null> {
   const kindRecs = (await read.kinds().catch(() => [])).filter((k) => k.duplicate_scope && k.duplicate_scope !== "workspace");
   if (!kindRecs.length) return null;
   const kinds: ScopedKind[] = [];
   const ids = new Set<string>();
-  let whole = true;
   for (const k of kindRecs) {
     const listed = await read.list(k.id);
-    if (!listed) return null;
-    if (!listed.whole) whole = false;
+    if (!listed?.whole) return null;
     const scopeField = String(k.duplicate_scope);
     const rows = listed.items.map((rec) => scopedRow(rec, scopeField)).filter((x): x is ScopedRow => !!x);
     for (const row of rows) ids.add(row.id);
     kinds.push({ id: k.id, noun: kindNoun(k), scopeField, rows });
   }
-  return { kinds, ids, whole };
+  return { kinds, ids };
 }

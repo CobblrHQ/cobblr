@@ -3,6 +3,7 @@ type: feature
 scope: core-record-access
 date: 2026-12-26
 docs_target: docs/modules/core-record-access.md#Private lists
+docs_published: 2026-12-31
 ---
 Lists can be kept to chosen people, roles and custom roles, with records inheriting the list's restriction.
 

@@ -1245,6 +1245,10 @@ async function answerTurn(
           if (job?.job_id) serviceJobs.push({ job_id: job.job_id, capability: job.capability, status: job.status });
           return r;
         }
+        if (tool?.consentBy === "the-answer") {
+          if (prefs.write_mode === "off") return { ok: false, error: "Changes are turned off for this chat, so nobody was asked. The person can allow them in the chat's tool settings." };
+          return tool.execute(cobbApi, args);
+        }
         if (!tool || tool.mode !== "read") return { ok: false, error: `no such read tool: ${name}` };
         // An escort to a screen whose job an action already does is the least
         // useful answer available, and saying so in the prompt was not enough:

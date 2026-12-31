@@ -229,7 +229,7 @@ export async function creditWarningFor(db: Db, customerId: string | null | undef
   }));
   if (!warning) return null;
   const hidden = await platform().recordAccess.unreadableFields();
-  const creditFields = ["name", "credit_limit", "unit_price", "price_basis", "qty", "total", "net_total", "owed", "paid", "currency", "amount", "credit_used", "over_by", "made_not_invoiced", "on_order", "subtotal", "tax", "tax_rate", "gross", "refunded", "paid_amount", "returned_value", "tax_taken_as_paid", "qty_returned"];
+  const creditFields = ["name", "credit_limit", "unit_price", "price_basis", "qty", "total", "net_total", "net_tax", "owed", "paid", "currency", "amount", "credit_used", "over_by", "made_not_invoiced", "on_order", "subtotal", "tax", "tax_rate", "gross", "refunded", "paid_amount", "returned_value", "tax_taken_as_paid", "qty_returned"];
   if (!creditFields.some((field) => hidden.has(field))) {
     const visible = customerId ? await db.selectFrom("sales_orders").select("id").where("customer_id", "=", customerId).where("status", "!=", "cancelled").execute() : [];
     const seen = new Set(visible.map((row) => row.id));

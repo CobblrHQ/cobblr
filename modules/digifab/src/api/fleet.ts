@@ -41,7 +41,7 @@ import { managerName, buildDriverById, recordJobOutcome } from "../jobs-core.js"
 import { familyOneGrab, familyOutcome } from "../core/families.js";
 import { ReviewRequired } from "../drivers/job-review.js";
 import { openObservedPrints, outsidePrintOf, isPrintingNow } from "../outside-print.js";
-import { unwatchedOnStart, familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess, familyFleetCameras } from "../core/families.js";
+import { unwatchedOnStart, familyControlFor, familyDeviceLan, familyDeviceTelemetry, familyFleetFields, familyFleetLive, familyLanCameras, familyManagedDevices, familyPreferredDriver, requireFamilyPrinting, requireFamilyProcess, familyFleetCameras, familyFloorSpools, type FloorSpool } from "../core/families.js";
 import { LaserPlanRefusal, recordFinishedLayout } from "../sheet-layout.js";
 import { recordRunVerdict } from "../runs-core.js";
 import { availableDriverKeys } from "../drivers/registry.js";
@@ -58,6 +58,7 @@ import { fetchDevicesCached, withTimeout } from "./fleet-device-cache.js";
 import { runBedClearHooks } from "../print-seams.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
 import { plannedPrints } from "../planned-prints.js";
+import { loadedColours } from "../loaded-colours.js";
 
 export const fleetRouter = Router({ mergeParams: true });
 
@@ -148,6 +149,17 @@ fleetRouter.get(
       }
     }
 
+    // The spools in each linked printer's slots, named as the person asking may read them.
+    // Best effort: a floor with no word on its spools is still the floor.
+    let spoolsOn: ReadonlyMap<string, FloorSpool[]> = new Map();
+    if (links.length) {
+      try {
+        spoolsOn = await familyFloorSpools(orgId, [...new Set(links.map((l) => l.machine_id))], { userId: sessionUser(req)?.id, role: tenantContext(req).role });
+      } catch (e) {
+        console.warn("[digifab] the floor's spools could not be read:", (e as Error).message);
+      }
+    }
+
     // Pool membership per device, so the UI can present a pool as ONE farm
     // (cards grouped by pool, even across connections).
     const poolRows = await db
@@ -202,6 +214,10 @@ fleetRouter.get(
 
     // Print tasks in projects linked to a printer: its "up next" until a job is queued (planned-prints.ts).
     const planned = await plannedPrints(db, orgId, { role: tenantContext(req).role });
+    // What is loaded, only for the screen that shows it: a floor whose colours could not be read is still a floor.
+    const loaded = req.query?.loaded === "1"
+      ? await loadedColours(orgId, db, links).catch((err) => { console.error("[fleet] loaded colours:", (err as Error).message); return new Map<string, never[]>(); })
+      : null;
     const connections = await platform().db.fanOut(orgId, conns, async (c) => {
         // A Bambu account's printers are listed by the cloud, so one it gained is on no machine record until linked; the sign-in is the account's, shown at its group. Only this read's own answer says it is expired: a stale last-sync note would outlive the fix.
         const account = c.type === "bambu" ? { account_email: String((c.config as { account_email?: unknown } | null)?.account_email ?? "") || null } : {};
@@ -259,8 +275,10 @@ fleetRouter.get(
               // identity. Null when unlinked or the machine didn't resolve.
               linked_machine:
                 link && machineById.has(link.machine_id)
-                  ? { id: link.machine_id, ...machineById.get(link.machine_id)! }
+                  ? { kind: "machines:machine", id: link.machine_id, ...machineById.get(link.machine_id)! }
                   : null,
+              // The spool in each of its slots, when it is linked and one is loaded.
+              spools: (link && spoolsOn.get(link.machine_id)) || [],
               pool_id: pool?.pool_id ?? null,
               pool_name: pool?.pool_name ?? null,
               // Cockpit: live temps — the Bambu cloud-MQTT pump's reading wins
@@ -325,11 +343,12 @@ fleetRouter.get(
               // AI failure watch: live score while printing + whether it auto-paused.
               failure: fw && (fw.watch_at || fw.paused_at) ? { score: Number(fw.score), watching: !!fw.watch_at, paused: !!fw.pause_seen_at, pause_failed: !!fw.pause_failed_at && !fw.paused_at } : null,
               active_job: job
-                ? { id: job.id, file_ref: job.file_ref, metadata: job.metadata, status: job.status, progress: job.progress, priority: job.priority, attempts: job.attempts, max_attempts: job.max_attempts, eta_sec: job.eta_sec }
+                ? { id: job.id, file_ref: job.file_ref, metadata: job.metadata, status: job.status, progress: job.progress, priority: job.priority, attempts: job.attempts, max_attempts: job.max_attempts, eta_sec: job.eta_sec, started_at: job.sent_at ? new Date(job.sent_at).toISOString() : null }
                 : null,
               // What this machine will do next (queued to it or its pool).
               next_job: next ? { id: next.id, file_ref: next.file_ref, metadata: next.metadata, pooled: !!next.target_pool } : null,
               planned: planned.on(c.id, d.id),
+              ...(loaded ? { loaded: loaded.get(`${c.id}:${d.id}`) ?? [] } : {}),
             };
           });
           const unlinked = c.type === "bambu" ? unlinkedDevices(devices, new Set(links.filter((l) => l.connection_id === c.id).map((l) => l.remote_device_id))).map((d) => ({ id: d.id, name: d.name })) : [];
@@ -473,7 +492,7 @@ fleetRouter.get(
   asyncHandler(async (req, res) => {
     const db = tenantDb(req);
     const key = { connectionId: req.params.connectionId!, deviceId: req.params.deviceId! };
-    res.json({ bed: await readBedFor(db, key), history: await bedHistory(db, key, 50) });
+    res.json({ bed: await readBedFor(db, key), history: await bedHistory(db, key, 50), outside_watchers: ((await familyFleetCameras(db))(key.connectionId, key.deviceId)).outside_watchers ?? [] });
   }),
 );
 

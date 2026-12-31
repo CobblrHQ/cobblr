@@ -6,6 +6,8 @@ import { ENGINE_SCREENS, rowNames } from "@cobblr/platform-contract/product-choi
 const text = z.string().trim().min(1);
 const id = text.regex(/^[a-z][a-z0-9-]*$/);
 const address = text.regex(/^\/(?!\/)[^?#]*$/);
+// A screen may end in one part that can be left out (/app/:appSlug/:page?), as the router writes it.
+const screenAddress = text.regex(/^\/(?!\/)[^?#]*(?:\/:[A-Za-z]+\?)?$/);
 /** An address a browser can be sent to: nothing left to fill in. */
 const destination = address.refine((path) => !/[:*]/.test(path), "must be an address a person can open, with nothing left to fill in");
 const version = text.regex(/^\d+\.\d+\.\d+$/, "write a version as three numbers, such as 1.2.0");
@@ -15,9 +17,9 @@ const Platform = z.object({ from: version, before: version.optional() }).strict(
 
 /** A hand-written page of the product's own shell, a module's packaged screens, or a screen the engine draws from data. */
 const Screen = z.union([
-  z.object({ path: address, screen: z.literal("page"), page: text }).strict(),
-  z.object({ path: address, screen: z.literal("module"), module: id }).strict(),
-  z.object({ path: address, screen: z.enum(ENGINE_SCREENS) }).strict(),
+  z.object({ path: screenAddress, screen: z.literal("page"), page: text }).strict(),
+  z.object({ path: screenAddress, screen: z.literal("module"), module: id }).strict(),
+  z.object({ path: screenAddress, screen: z.enum(ENGINE_SCREENS) }).strict(),
 ], {
   errorMap: (_issue, ctx) => {
     const screen = (ctx.data as { screen?: unknown } | undefined)?.screen;

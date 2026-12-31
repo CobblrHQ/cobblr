@@ -3,6 +3,7 @@ type: feature
 scope: builds
 date: 2026-12-21
 docs_target: docs/user-guide/builds.md#3.25 Builds (light bill-of-materials)
+docs_published: 2026-12-31
 ---
 
 Run a planned build as a job on the shop floor: report pieces as they come off, split a job, print a traveler, and see what is next at every work centre.

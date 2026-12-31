@@ -31,6 +31,7 @@ export * from "./api/machines";
 export * from "./api/maintenance";
 export * from "./api/members";
 export * from "./api/notifications";
+export * from "./api/number-checks";
 export * from "./api/people";
 export * from "./api/placement";
 export * from "./api/print";

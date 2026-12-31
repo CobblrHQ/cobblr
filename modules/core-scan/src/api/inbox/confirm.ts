@@ -11,6 +11,7 @@ import { canonicalColourFields, type ColourFieldDef } from "../../services/colou
 import { choicesNamedIn, identifierFromScan, type FactFieldDef } from "../../services/scan-field-facts.js";
 import { locationForPlaces, stripPlaceFields } from "../../services/place-fields.js";
 import { lotFieldOf, lotPatchFor, yearMadeFieldOf, yearMadePatchFor } from "../../services/lot-field.js";
+import { forgetCorrected, startResearch } from "../../services/research-pass.js";
 import { reportPackIfFiled } from "../../services/pack-network.js";
 import { shareableProductFields } from "@cobblr/platform-contract/learned-route";
 import { rowLots } from "../../services/row-lots.js";
@@ -22,7 +23,7 @@ import { resolveRequirement, storageRequirementFor } from "../../services/storag
 import { FILING_OWED_KEY, filingOwedOf, owedAfterRefusal, resumesOn } from "../../services/filing-owed.js";
 import { FILED_SEEN_KEY } from "../../services/who-did-it.js";
 import { categoryFitsDestination } from "../../services/category-buckets.js";
-import { moveQuantity, scanTargetOf, scanTargetsRegistered, startingCount, startingMeasure } from "../../services/scan-target.js";
+import { listOfFiling, moveQuantity, scanTargetOf, scanTargetsRegistered, startingCount, startingMeasure } from "../../services/scan-target.js";
 import { RAN_OUT_KEY, ranOut, type RanOutOutcome } from "../../services/ran-out.js";
 import { applyAxisValue, clearAxisValue, readAxisValue, type AxisTarget } from "@cobblr/platform-contract/category-axis";
 import { FiledQuantity, copiedCountOf, filedQuantityOf, isOwnCopy } from "../../services/filed-quantity.js";
@@ -270,6 +271,7 @@ confirmRouter.post(
         if (goes.instance) parsed.data.instance = goes.instance;
       }
     }
+    parsed.data.instance = (await listOfFiling(ctx.org.id, parsed.data.target_module, parsed.data.target_kind, parsed.data.instance)) ?? undefined;
     // A picked catalog entry must still be there: checked before anything is
     // filed, so a stale pick refuses instead of making a record bound to
     // nothing (#6888).
@@ -1554,6 +1556,7 @@ confirmRouter.post(
             upc: row.barcode_text!,
             bundle,
             fields: shareableProductFields(defs, { ...candidateFields, ...typedMetadata }),
+            given: Object.keys(entityStamps).filter((k) => entityStamps[k]?.by === "person"),
             userId: sess?.id ?? null,
             lots: unitLots,
           });
@@ -1628,6 +1631,14 @@ confirmRouter.post(
         });
       }
     }
+
+    // A value looked up on the web that the person changed is wrong for this
+    // product: forgotten, so the next scan of it asks again. Then what the
+    // search did not finish before the filing lands on the record.
+    // DETACHED: a web look-up about a record that is already saved; only its empty fields are filled, and opening it asks again
+    void forgetCorrected(ctx.org.id, id, { ...candidateFields, ...typedMetadata })
+      .catch((e: Error) => console.warn("[core-scan] forgetting a corrected product fact:", e.message))
+      .then(() => startResearch({ orgId: ctx.org.id, itemId: id, userId: sess?.id ?? null }));
 
     // A product with no barcode is reported by its label's product words
     // (#3769): only the words also in what the person filed ever leave, with

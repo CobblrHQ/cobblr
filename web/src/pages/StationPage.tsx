@@ -18,13 +18,15 @@ import { productName } from "@cobblr/platform-web";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Navigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import QRCode from "qrcode";
 import { ArrowLeft, Check, Minus, MoreHorizontal, Plus, Hash, MapPin, Undo2, WifiOff, X } from "lucide-react";
 import { StationCamera, StationLensChoice, deviceLens, rememberDeviceLens } from "./StationCamera";
 import { StationQrPanel } from "./StationQrPanel";
+import { ScreenApproval } from "../components/ScreenApproval";
 import {
   DEFAULT_STATION_ADDRESS,
+  DEFAULT_STATION_SETTINGS,
   STATION_ACTIONS,
+  STATION_MODES,
   isStationAddress,
   oneTapOp,
   stationLens,
@@ -36,6 +38,7 @@ import {
   type StationCrewPick,
   type StationLens,
   type StationLookup,
+  type StationMode,
   type StationRecord,
   type StationRecordNow,
   type StationRecountAnswer,
@@ -55,6 +58,8 @@ import { FixedActiveOrgProvider } from "../auth/ActiveOrgContext";
 import { WorkspacePlatformWeb } from "../WorkspacePlatformWeb";
 import { InboxCard } from "./ScanInboxCard";
 import { StationPhoto } from "./StationNewFace";
+import { RoomStation } from "./RoomStation";
+import { useStayAwake } from "../lib/stay-awake";
 import {
   flushQueue,
   QUEUE_KEEP_MS,
@@ -216,6 +221,15 @@ function DeviceStation({ slug, address, token, kiosk, onForget }: { slug: string
     return () => setStationTokenOverride(null);
   }, [token]);
   if (!ready) return <Shell kiosk={kiosk}><Centered title="Opening…" /></Shell>;
+  return <DeviceStationInMode slug={slug} address={address} token={token} kiosk={kiosk} onForget={onForget} />;
+}
+
+/** A printer room's screen shows its wall to everyone and asks for a name
+ *  only when somebody answers; any other station asks before it scans. */
+function DeviceStationInMode({ slug, address, token, kiosk, onForget }: { slug: string; address: string; token: string; kiosk: boolean; onForget: () => void }) {
+  const screen = useStationScreen(slug, address);
+  if (screen.isPending) return <Shell kiosk={kiosk}><Centered title="Opening…" /></Shell>;
+  if (screen.data?.settings.mode === "room") return <StationLoader slug={slug} address={address} kiosk={kiosk} device onForget={onForget} />;
   return (
     <CrewGate slug={slug} address={address} deviceToken={token} kiosk={kiosk}>
       {(worker) => <StationLoader slug={slug} address={address} kiosk={kiosk} device worker={worker} onForget={onForget} />}
@@ -231,6 +245,17 @@ interface Worker {
   ending: boolean;
 }
 
+/** Who works at this station, as its screen reads it. */
+function useStationCrew(slug: string, address: string, on = true) {
+  return useQuery({
+    queryKey: ["station-crew", slug, address, "screen"],
+    queryFn: () => crewOf(slug, address),
+    enabled: on,
+    retry: false,
+    refetchInterval: 60_000,
+  });
+}
+
 /** A station a team shares asks "Who's working?" (#8845). Picking a member
  *  makes their own token the station's, so every row it writes is theirs and
  *  their role is what the server checks. It goes back to Who's working?
@@ -241,7 +266,7 @@ function CrewGate({ slug, address, deviceToken, kiosk, children }: { slug: strin
   // The last crew this tablet heard of is kept on it: a tablet that cannot
   // reach the server still asks for the right names, and never writes as
   // its approver because the answer did not arrive.
-  const crew = useQuery({ queryKey: ["station-crew", slug, address, "screen"], queryFn: () => crewOf(slug, address), retry: false, refetchInterval: 60_000 });
+  const crew = useStationCrew(slug, address);
   const [pick, setPick] = useState<StationCrewPick | null>(null);
   const [ending, setEnding] = useState(false);
   const touched = useRef(Date.now());
@@ -425,54 +450,10 @@ function PersonOrApproval({ slug, address, kiosk, personToken, fromQr, qrKey, on
 // ── Approve this screen ────────────────────────────────────────────────────
 
 function ApprovalView({ slug, address, onApproved }: { slug: string; address: string; onApproved: (token: string) => void }) {
-  const [ask, setAsk] = useState<{ request_id: string; poll_key: string; code: string } | null>(null);
-  const [error, setError] = useState("");
-  const canvas = useRef<HTMLCanvasElement | null>(null);
-
-  const start = useCallback(async () => {
-    setError("");
-    try {
-      setAsk(await api.stationRequest(slug, address));
-    } catch (e) {
-      setError(errText(e));
-    }
-  }, [slug, address]);
-
-  useEffect(() => {
-    void start();
-  }, [start]);
-
-  const approveUrl = ask ? `${window.location.origin}/w/${slug}/configuration/devices?tab=stations&approve=${ask.code}` : "";
-  useEffect(() => {
-    if (!approveUrl || !canvas.current) return;
-    void QRCode.toCanvas(canvas.current, approveUrl, { width: 220, margin: 4 });
-  }, [approveUrl]);
-
-  useEffect(() => {
-    if (!ask) return;
-    let stop = false;
-    const tick = async () => {
-      if (stop) return;
-      try {
-        const r = await api.stationPoll(ask.request_id, ask.poll_key);
-        if (r.status === "approved" && r.token) return onApproved(r.token);
-        if (r.status === "gone") return void start();
-      } catch {
-        // quiet: the network blinked; the next tick asks again, and the code stays on screen.
-      }
-      if (!stop) t = window.setTimeout(tick, 2000);
-    };
-    let t = window.setTimeout(tick, 2000);
-    return () => {
-      stop = true;
-      window.clearTimeout(t);
-    };
-  }, [ask, onApproved, start]);
-
+  const ask = useCallback(() => api.stationRequest(slug, address), [slug, address]);
   return (
     <Shell kiosk>
-      <div className="mx-auto flex min-h-screen max-w-3xl flex-col items-center justify-center gap-6 px-4 py-10 text-center" data-testid="station-approve">
-        <h1 className="text-3xl font-semibold">Approve this screen</h1>
+      <ScreenApproval ask={ask} poll={api.stationPoll} approvePath={(code) => `/w/${slug}/configuration/devices?tab=stations&approve=${code}`} onApproved={onApproved}>
         {slug === "work-centre" && <div role="status" className="max-w-xl space-y-2"><h2 className="text-sm font-semibold">Open this station from its workspace</h2><p className="text-sm text-muted">{WORK_CENTRE_ADDRESS_HELP}</p></div>}
         <p className="max-w-xl text-lg text-muted">
           To make this tablet{" "}
@@ -486,32 +467,28 @@ function ApprovalView({ slug, address, onApproved }: { slug: string; address: st
           )}
           , approve it from a phone or computer that is signed in to this workspace: scan the code, or open Configuration → Devices → Stations and type it.
         </p>
-        {ask ? (
-          <div className="flex max-w-full flex-col items-center gap-6 sm:flex-row sm:gap-10">
-            <div className="min-w-0 max-w-full break-all font-mono text-6xl font-bold tracking-[0.2em] max-sm:text-5xl" data-testid="station-code" aria-label={`Code ${ask.code.split("").join(" ")}`}>
-              {ask.code}
-            </div>
-            {/* White in both themes: a phone's camera reads dark on light. */}
-            <canvas ref={canvas} className="rounded-lg bg-white dark:bg-white" aria-label="QR code to approve this screen" />
-          </div>
-        ) : (
-          !error && <p className="text-muted">Asking for a code…</p>
-        )}
-        {error && (
-          <p className="text-red-700 dark:text-red-300">
-            {error}{" "}
-            <button type="button" className="underline" onClick={() => void start()}>
-              Try again
-            </button>
-          </p>
-        )}
-        <p className="text-sm text-muted">The code works once, for 15 minutes. Nothing is typed on this screen.</p>
-      </div>
+      </ScreenApproval>
     </Shell>
   );
 }
 
 // ── The station ────────────────────────────────────────────────────────────
+
+/** The station's name and settings, read again on its own: a screen on a wall
+ *  has nobody to reload it, after a power cut or a change made on a phone. */
+function useStationScreen(slug: string, address: string) {
+  return useQuery({
+    queryKey: ["station-screen", slug, address],
+    queryFn: () => api.stationScreen(slug, address),
+    retry: 1,
+    networkMode: "always",
+    staleTime: 5_000,
+    refetchInterval: (q) => (q.state.status === "error" && !stationGone(q.state.error) ? 5_000 : 60_000),
+    refetchIntervalInBackground: true,
+  });
+}
+
+const stationGone = (e: unknown) => e instanceof ApiError && (e.status === 401 || e.status === 403);
 
 function StationLoader({ slug, address, kiosk, device, qr, personRole, worker, onForget }: { slug: string; address: string; kiosk: boolean; device: boolean; qr?: boolean; personRole?: OrgMembership["role"]; worker?: Worker | null; onForget: () => void }) {
   const [stopped, setStopped] = useState(false);
@@ -522,15 +499,18 @@ function StationLoader({ slug, address, kiosk, device, qr, personRole, worker, o
       setStopped(true);
     });
   }, [device, slug, address]);
-  const screen = useQuery({ queryKey: ["station-screen", slug, address], queryFn: () => api.stationScreen(slug, address), retry: 1 });
+  const screen = useStationScreen(slug, address);
   if (screen.isPending) return <Shell kiosk={kiosk}><Centered title="Opening…" /></Shell>;
-  if (stopped || screen.error) {
-    const gone = stopped || (screen.error instanceof ApiError && (screen.error.status === 401 || screen.error.status === 403));
+  // A picked person's own pass that ran out sends the screen back to Who's
+  // working?, and is no word on the tablet's. A read that failed once does
+  // not take a working screen down either.
+  const gone = stopped || (stationGone(screen.error) && !(worker && screen.data));
+  if (gone || !screen.data) {
     return (
       <Shell kiosk={kiosk}>
         <Centered
           title={gone ? (qr ? "This QR no longer opens the station" : "This screen was stopped") : "The station did not open"}
-          body={gone ? (qr ? "A new label was printed, or the QR was turned off. Scan the new label, or sign in." : "Its approval was taken away in Configuration → Devices. Approve it again to use it.") : errText(screen.error)}
+          body={gone ? (qr ? "A new label was printed, or the QR was turned off. Scan the new label, or sign in." : "Its approval was taken away in Configuration → Devices. Approve it again to use it.") : `${errText(screen.error)} It tries again by itself.`}
           action={gone && device ? <BigButton onClick={onForget}>{qr ? "Forget this QR" : "Approve again"}</BigButton> : undefined}
         />
       </Shell>
@@ -542,9 +522,58 @@ function StationLoader({ slug, address, kiosk, device, qr, personRole, worker, o
       {/* The workspace's own platform context: the inbox card a new thing
           shows needs it, and the station is drawn outside the shell. */}
       <WorkspacePlatformWeb orgSlug={slug} role={org.role} appMode={false}>
-        <Station slug={slug} address={address} kiosk={kiosk} device={device} qr={qr} label={screen.data.label} settings={screen.data.settings} hasPin={screen.data.has_pin} worker={worker ?? null} onForget={onForget} />
+        {screen.data.settings.mode === "room" && !qr ? (
+          <RoomScreen slug={slug} address={address} device={device} label={screen.data.label} settings={screen.data.settings} hasPin={screen.data.has_pin} onForget={onForget} />
+        ) : (
+          <Station slug={slug} address={address} kiosk={kiosk} device={device} qr={qr} label={screen.data.label} settings={screen.data.settings} hasPin={screen.data.has_pin} worker={worker ?? null} onForget={onForget} />
+        )}
       </WorkspacePlatformWeb>
     </FixedActiveOrgProvider>
+  );
+}
+
+/** The station in its "Printer room" mode (RoomStation.tsx), with the two
+ *  sheets every station has: its settings, and Who's working? */
+function RoomScreen({ slug, address, device, label, settings, hasPin, onForget }: { slug: string; address: string; device: boolean; label: string; settings: StationSettings; hasPin: boolean; onForget: () => void }) {
+  const qc = useQueryClient();
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const setsUp = useRoleAtLeast(ADMIN_TIER);
+  const canConfigure = device || setsUp;
+  const crew = useStationCrew(slug, address, device);
+  const menu = useQuery({ queryKey: ["station-menu", slug], queryFn: () => api.scanMenu(slug).then((r) => r.items), staleTime: 5 * 60_000, enabled: settingsOpen });
+  useStationTheme(settings.theme);
+  return (
+    <>
+      <RoomStation
+        slug={slug}
+        address={address}
+        label={label}
+        settings={settings}
+        device={device}
+        onSettings={canConfigure ? () => setSettingsOpen(true) : undefined}
+        whoIsWorking={(onPicked) =>
+          crew.data?.members?.length ? (
+            <WhoIsWorking slug={slug} address={address} kiosk crew={crew.data} onPicked={onPicked} />
+          ) : (
+            <Shell kiosk><Centered title={crew.isError ? "The names could not be read" : "Reading who works here…"} /></Shell>
+          )
+        }
+      />
+      {settingsOpen && canConfigure && (
+        <SettingsSheet
+          slug={slug}
+          address={address}
+          device={device}
+          hasPin={hasPin}
+          label={label}
+          settings={settings}
+          menu={menu.data ?? []}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={() => void qc.invalidateQueries({ queryKey: ["station-screen", slug, address] })}
+          onForget={onForget}
+        />
+      )}
+    </>
   );
 }
 
@@ -617,7 +646,7 @@ function Station(props: { slug: string; address: string; kiosk: boolean; device:
   // just the items made the picker say "No locations yet" (#7165).
   const places = useQuery({ queryKey: ["core-locations", slug], queryFn: () => api.listLocations(slug), select: (r) => r.items, staleTime: 60_000 });
 
-  useWakeLock();
+  useStayAwake();
   useStationTheme(settings.theme);
 
   const later = useLater();
@@ -1381,6 +1410,8 @@ function MoveToSheet({ places, onCancel, onPick }: { places: Location[]; onCance
   );
 }
 
+const MODE_WORDS: Record<StationMode, string> = { scan: "Scanning", room: "Printer room" };
+
 function SettingsSheet(props: {
   slug: string;
   address: string;
@@ -1425,6 +1456,7 @@ function SettingsSheet(props: {
       setSaving(false);
     }
   };
+  const room = draft.mode === "room";
   const actionWords: Record<StationAction, string> = { ask: "Ask: show the buttons", "add-one": "One-tap: every scan adds 1", "use-one": "One-tap: every scan uses 1" };
   return (
     <Overlay onCancel={props.onClose} label="Station settings" wide>
@@ -1452,6 +1484,21 @@ function SettingsSheet(props: {
           <Field label="Name">
             <input aria-label="Name" value={label} onChange={(e) => setLabel(e.target.value)} className="w-full rounded-xl border border-line px-3 py-2 text-lg dark:border-slate-600 dark:bg-slate-800" />
           </Field>
+          <Field label="What this screen is for">
+            <SegmentedChoice
+              label="What this screen is for"
+              value={draft.mode}
+              onChange={(m) => set("mode", m)}
+              options={STATION_MODES.map((m) => ({ value: m, label: MODE_WORDS[m] }))}
+            />
+            {room && (
+              <p className="mt-1 text-sm text-muted">
+                Shows the machines, and any question one of them asks. It may always say what a person sees. Heating, starting a print and approvals stay off until you allow them for each screen, in Configuration → Devices → Stations.
+              </p>
+            )}
+          </Field>
+          {!room && (
+            <>
           <Field label="When a scan is something you have">
             <div className="grid gap-2">
               <SegmentedChoice
@@ -1527,13 +1574,29 @@ function SettingsSheet(props: {
           <Field label={`Back to Ready after ${draft.reset_seconds} seconds with no touch`}>
             <DragInput control="range" min={3} max={60} value={draft.reset_seconds} onPreview={(v) => set("reset_seconds", Number(v))} onCommit={(v) => set("reset_seconds", Number(v))} className="w-full" aria-label="Seconds before Ready" />
           </Field>
+            </>
+          )}
+          {room && (
+            <Field label="Dim at night">
+              <label className="flex items-center gap-2">
+                <input type="checkbox" checked={draft.dim_from !== null && draft.dim_to !== null} onChange={(e) => setDraft((d) => ({ ...d, dim_from: e.target.checked ? DEFAULT_STATION_SETTINGS.dim_from : null, dim_to: e.target.checked ? DEFAULT_STATION_SETTINGS.dim_to : null }))} /> Dim the screen between two times. A touch or an urgent question lights it.
+              </label>
+              {draft.dim_from !== null && draft.dim_to !== null && (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <input type="time" value={draft.dim_from} onChange={(e) => e.target.value && set("dim_from", e.target.value.slice(0, 5))} className="rounded-xl border border-line px-3 py-2 dark:border-slate-600 dark:bg-slate-800" aria-label="Dim from" />
+                  to
+                  <input type="time" value={draft.dim_to} onChange={(e) => e.target.value && set("dim_to", e.target.value.slice(0, 5))} className="rounded-xl border border-line px-3 py-2 dark:border-slate-600 dark:bg-slate-800" aria-label="Dim until" />
+                </div>
+              )}
+            </Field>
+          )}
           <Field label="Signals">
             <label className="mr-4 inline-flex items-center gap-2">
               <input type="checkbox" checked={draft.sound} onChange={(e) => set("sound", e.target.checked)} /> Sound
             </label>
-            <label className="inline-flex items-center gap-2">
+            {!room && <label className="inline-flex items-center gap-2">
               <input type="checkbox" checked={draft.flash} onChange={(e) => set("flash", e.target.checked)} /> Flash
-            </label>
+            </label>}
           </Field>
           <Field label="Camera on the screen">
             <select value={draft.camera} onChange={(e) => set("camera", e.target.value as StationCameraSetting)} className="rounded-xl border border-line px-3 py-2 dark:border-slate-600 dark:bg-slate-800" aria-label="Camera">
@@ -1543,8 +1606,9 @@ function SettingsSheet(props: {
                 </option>
               ))}
             </select>
-            <p className="mt-1 text-sm text-muted">For a tablet with no scanner. Each tablet can flip its own camera.</p>
+            <p className="mt-1 text-sm text-muted">{room ? "The camera goes on only when a question asks for a spool and somebody presses the button. This says which one opens first." : "For a tablet with no scanner. Each tablet can flip its own camera."}</p>
           </Field>
+          {!room && (
           <Field label="A dashboard this station opens from">
             <LinkInput
               value={draft.back_url ?? ""}
@@ -1562,6 +1626,7 @@ function SettingsSheet(props: {
             />
             <p className="mt-1 text-sm text-muted">Shows a Back to {draft.back_label || "Home Assistant"} button on the station.</p>
           </Field>
+          )}
           <Field label="Display">
             <select value={draft.theme} onChange={(e) => set("theme", e.target.value as StationSettings["theme"])} className="mr-3 rounded-xl border border-line px-3 py-2 dark:border-slate-600 dark:bg-slate-800" aria-label="Theme">
               <option value="system">Follow the tablet</option>
@@ -1572,7 +1637,7 @@ function SettingsSheet(props: {
               <input type="checkbox" checked={draft.large_text} onChange={(e) => set("large_text", e.target.checked)} /> Large text
             </label>
           </Field>
-          {!props.device && (
+          {!props.device && !room && (
             <Field label="A QR for phones">
               <StationQrPanel slug={props.slug} address={props.address} label={props.label} draft={draft} set={set} />
             </Field>
@@ -1691,32 +1756,6 @@ function useStationManifest() {
     const was = link.href;
     link.href = "/station.webmanifest";
     return () => void (link.href = was);
-  }, []);
-}
-
-/** Keep the screen on while the station is open; a tablet that says no is
- *  left to its own sleep setting. */
-function useWakeLock() {
-  useEffect(() => {
-    let stopped = false;
-    let lock: WakeLockSentinel | undefined;
-    const acquire = async () => {
-      if (document.visibilityState !== "visible" || !navigator.wakeLock) return;
-      try {
-        const next = await navigator.wakeLock.request("screen");
-        if (stopped) await next.release();
-        else lock = next;
-      } catch {
-        // The tablet can refuse to stay awake (battery saver).
-      }
-    };
-    void acquire();
-    document.addEventListener("visibilitychange", acquire);
-    return () => {
-      stopped = true;
-      document.removeEventListener("visibilitychange", acquire);
-      void lock?.release();
-    };
   }, []);
 }
 

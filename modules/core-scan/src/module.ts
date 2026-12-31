@@ -30,7 +30,7 @@ const actions: ModuleActionInput[] = await Promise.all(
 
 export default defineModule({
   name: "core-scan",
-  version: "0.80.6",
+  version: "0.82.1",
   displayName: "Scan",
   description:
     "Scan a barcode or snap a photo, and get the thing named and ready to file in one tap.",
@@ -153,7 +153,15 @@ export default defineModule({
       // one (services/record-photos.ts).
       const { subscribeRecordPhotos, registerRecordPhotoSweep } = await import("./services/record-photos.js");
       subscribeRecordPhotos();
+      // A looked-up value a person changes on a record is forgotten, and a
+      // wrong COBBLR_SCAN_RESEARCH_DAILY refuses boot here (research-pass.ts).
+      const { subscribeResearchCorrections } = await import("./services/research-pass.js");
+      subscribeResearchCorrections();
       registerRecordPhotoSweep();
+      // What is known of a product by now is offered to the records filed
+      // before it was (services/missing-details-pass.ts).
+      const { registerMissingDetails } = await import("./services/missing-details-pass.js");
+      registerMissingDetails();
       // Boot-time heal: a stock agency's watermarked preview is set aside and
       // the next picture looked for - see the DONE WHEN in
       // heal-stock-pictures.ts for when this call goes.

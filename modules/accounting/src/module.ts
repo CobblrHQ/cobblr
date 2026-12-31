@@ -20,7 +20,7 @@ const actions: ModuleActionInput[] = await Promise.all(
 
 export default defineModule({
   name: "accounting",
-  version: "0.1.8",
+  version: "0.1.9",
   displayName: "Accounting",
   description: "The books: a chart of accounts, journal entries that always balance, what customers owe and what you owe vendors, checks and bank files, and the trial balance, profit and loss and balance sheet.",
   icon: "landmark",

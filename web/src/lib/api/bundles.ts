@@ -105,10 +105,10 @@ export type AppBlock =
   | { type: "markdown"; body: string }
   | { type: "scan" }
   | { type: "source"; source: string; title?: string; options?: Record<string, string | number | boolean> }
-  | { type: "custom"; html: string; height?: number }
+  | { type: "custom"; html: string; height?: number | "fill" }
   /** What the server sends in place of custom code the owner has not allowed
    *  yet, to anyone it may not run for. Never written back. */
-  | { type: "custom_waiting"; height?: number };
+  | { type: "custom_waiting"; height?: number | "fill" };
 export interface AppPage {
   slug: string;
   title: string;

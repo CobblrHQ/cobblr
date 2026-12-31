@@ -12,7 +12,7 @@ import { sql, type Kysely } from "kysely";
 import type { AudienceChoice, PdfStamper, PlatformRecordAccess, RecordLabel, RecordRef } from "@cobblr/platform-contract/record-access";
 import { platform } from "@cobblr/platform-contract";
 import { ORG_ROLES } from "@cobblr/platform-contract/org-roles";
-import { currentActor, currentAutomaticOrg, currentWorkspace, workspaceFieldRead, currentRequestScope, forgetPerRequest, perRequest } from "../lib/request-context.js";
+import { actingUserId, currentActor, currentAutomaticOrg, currentWorkspace, workspaceFieldRead, currentRequestScope, forgetPerRequest, perRequest } from "../lib/request-context.js";
 import { meta } from "../db/meta.js";
 import { ASSISTANT, EXTERNAL_AI, installRecordPolicies, OUTSIDE, OWNER, READER_SETTING } from "./record-access-sql.js";
 
@@ -170,7 +170,7 @@ export const logExport: PlatformRecordAccess["logExport"] = async (orgId, refs, 
   if (!labelled.length) return;
   const { lookupMany } = await import("./entities.js");
   const titles = new Map((await lookupMany(orgId, labelled.map((r) => ({ kind: r.kind, id: r.id })))).map((e) => [e.id, e.title]));
-  const userId = currentActor()?.userId ?? null;
+  const userId = actingUserId();
   const user = userId ? await meta.selectFrom("users").select("display_name").where("id", "=", userId).executeTakeFirst() : null;
   await writeExports(orgId, labelled.map((r) => ({ ...r, title: titles.get(r.id) ?? "A record", labels: labels.get(r.id)!.map((l) => l.name) })), { ...what, userId, userName: user?.display_name ?? null });
 };

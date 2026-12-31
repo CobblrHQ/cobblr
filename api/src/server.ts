@@ -1,3 +1,4 @@
+import { numberChecksRouter } from "./routes/number-checks.js";
 import { readServerDump } from "./platform/server-dump.js";
 import { argumentRefusal } from "@cobblr/platform-contract";
 import { GateProbeStop, stopAtGate } from "./lib/gate-probe.js";
@@ -124,8 +125,10 @@ import { resolveRouter } from "./routes/resolve.js";
 import { scanDriveRouter } from "./routes/scan-drive.js";
 import { scanStationsRouter } from "./routes/scan-stations.js";
 import { stationDevicesRouter, stationPublicRouter } from "./routes/station-devices.js";
+import { appScreenPublicRouter, appScreensRouter } from "./routes/app-screens.js";
 import { liveRouter } from "./routes/live.js";
 import { recordStreamRouter } from "./routes/record-stream.js";
+import { roomRouter } from "./routes/room.js";
 import { instancesRouter, overridesRouter } from "./routes/instances.js";
 import { navHeadingsRouter } from "./routes/nav-headings.js";
 import { discordServersRouter, discordServerCallbackRouter } from "./routes/discord-servers.js";
@@ -592,7 +595,10 @@ export function createApp(): AppHandles {
   v1.use("/orgs/:slug/edge", edgeRouter);
   v1.use("/edge", edgePairRouter);
   v1.use("/orgs/:slug/station-devices", stationDevicesRouter);
+  v1.use("/orgs/:slug/room", roomRouter);
   v1.use("/station", stationPublicRouter);
+  v1.use("/orgs/:slug/app-screens", appScreensRouter);
+  v1.use("/app-screen", appScreenPublicRouter);
   // Sharing: a workspace's shares, and the doors another Cobblr knocks on.
   v1.use("/orgs", shareLinksOrgRouter);
   v1.use("/orgs", mePushOrgRouter);
@@ -616,6 +622,7 @@ export function createApp(): AppHandles {
   // Who each kind of workspace notification is for (owner/admin setting).
   v1.use("/orgs/:slug/notification-audiences", notificationAudiencesRouter);
   v1.use("/orgs/:slug/notification-defaults", notificationDefaultsRouter);
+  v1.use("/orgs/:slug/number-checks", numberChecksRouter);
   v1.use("/orgs/:slug/pairings", pairingsRouter);
   // Workspace owner: review + approve members' AI-share offers.
   v1.use("/orgs/:slug", workspaceAiSharesRouter);

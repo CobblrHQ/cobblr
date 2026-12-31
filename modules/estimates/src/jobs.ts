@@ -138,7 +138,7 @@ export async function jobProgress(db: Db, who: Who, job: JobRow): Promise<{ comp
 
 /** A work centre's rates by the name the floor knows it by. */
 async function ratesByName(db: Db, who: Who, at: Date): Promise<(name: string) => Rates | null> {
-  const by = new Map((await workCentres(db, { who, on: await platform().accounts.dayFor(null, { now: new Date(at) }) })).filter((c) => !c.rate_missing).map((c) => [c.name.trim().toLowerCase(), { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate }]));
+  const by = new Map((await workCentres(db, { who, on: await platform().accounts.dayFor(who.userId, { now: new Date(at) }) })).filter((c) => !c.rate_missing).map((c) => [c.name.trim().toLowerCase(), { labour_rate: c.labour_rate, machine_rate: c.machine_rate, setup_rate: c.setup_rate }]));
   return (name) => by.get(name.trim().toLowerCase()) ?? null;
 }
 

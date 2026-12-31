@@ -88,7 +88,6 @@ function ThingBox({ t, bound, editable, onDrop, print, pxPerMm, flags = [] }: { 
   const ref = useRef<HTMLDivElement>(null);
   // A finger's tap shows the whole name (there is no hover to read it by).
   const [peek, setPeek] = useState(false);
-  const peekAtPress = useRef(false);
   const r = t.rect!;
   // The name the box has room for, at the size it has room for.
   const label = pxPerMm === null ? { text: t.name, small: false } : chipLabel(t.name, t.short, r.w_mm * pxPerMm, r.d_mm * pxPerMm, CHAR_PX);
@@ -101,14 +100,11 @@ function ThingBox({ t, bound, editable, onDrop, print, pxPerMm, flags = [] }: { 
       data-moved={t.moved ? "true" : undefined}
       data-in-the-way={flags.length ? flags.map((f) => f.kind).join(" ") : undefined}
       title={why ? `${t.name}: ${why}` : t.name}
-      onPointerDown={(e) => {
-        peekAtPress.current = peek;
-        if (editable) startThingDrag(e, t.key, ref.current!, onDrop);
-      }}
+      onPointerDown={editable ? (e) => startThingDrag(e, t.key, ref.current!, onDrop) : undefined}
       onClick={(e) => {
         if (editable) return;
         e.stopPropagation();
-        setPeek(e.detail === 0 ? !peek : !peekAtPress.current);
+        setPeek((p) => !p);
       }}
       aria-label={why ? `${t.name}: ${why}` : t.name}
       className={`absolute overflow-hidden rounded-[3px] border text-[10px] leading-tight px-0.5 ${

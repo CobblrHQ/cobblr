@@ -11,7 +11,7 @@ import { defineModule } from "@cobblr/platform-contract";
 
 export default defineModule({
   name: "customer-material",
-  version: "0.1.5",
+  version: "0.1.6",
   displayName: "Customer Material",
   description: "Your customers' own parts: received against their PO, worked on, sent back with a packing list, and only the work invoiced.",
   icon: "package-open",
@@ -209,7 +209,7 @@ export default defineModule({
         runBy: "member",
         examples: ["invoice Acme for the coating", "bill the work done on that receipt"],
         label: "Invoice the work",
-        description: "Invoice the work done on a customer's parts, never the parts: the pieces processed and not yet invoiced, at the price per piece or lot on each line, as a numbered invoice in Sales. Args: { receipt_id?, shop_name?, tax_rate?, deadline? }.",
+        description: "Invoice the work done on a customer's parts, never the parts: the pieces processed and not yet invoiced, at the price per piece or lot on each line, as a numbered invoice in Sales. When several customers have the receipt's typed name it answers which_customer with choices: ask the person, then send customer_id, or new_customer: true for somebody new. Args: { receipt_id?, shop_name?, tax_rate?, deadline?, customer_id?, new_customer? }.",
         appliesTo: { kinds: ["customer-material:receipt"] },
         invokeHandler: "customer-material.invoice-service",
         userInvokable: true,
@@ -218,6 +218,8 @@ export default defineModule({
           shop_name: { label: "Your name on the invoice, when it is not the workspace's", type: "text" },
           tax_rate: { label: "Tax percentage", type: "number" },
           deadline: { label: "When it is due (YYYY-MM-DD)", type: "text" },
+          customer_id: { label: "Which customer on file it is, when several have the typed name", type: "text" },
+          new_customer: { label: "Add the typed name as a new customer", type: "boolean" },
         },
       },
     ],

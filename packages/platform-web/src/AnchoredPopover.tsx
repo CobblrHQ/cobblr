@@ -29,8 +29,9 @@ export interface AnchoredPopoverProps extends HTMLAttributes<HTMLDivElement> {
   over?: boolean;
   /** What a person does in it. "menu": pick one of its choices, and the arrows
    *  walk them. "dialog": type or tick in it. "look": only read it; it takes
-   *  no press and no focus, the page under it stays live, and a press anywhere
-   *  but on its anchor puts it away. */
+   *  no press and no focus, the page under it stays live, it moves with its
+   *  anchor when the page scrolls, and a press anywhere but on its anchor puts
+   *  it away. */
   kind?: "menu" | "dialog" | "look";
 }
 
@@ -44,7 +45,9 @@ export function AnchoredPopover({ anchor, onClose, align = "left", over = false,
   useDialogFocus(kind === "dialog", panel);
   // Its place was measured once, so a page scrolled under it would leave it
   // behind. Not a box a person types in: a phone's keyboard scrolls the page.
-  useCloseOnPageScroll(kind !== "dialog", onClose);
+  // Nor a look, which follows its anchor instead: closed by a scroll between
+  // two taps, the second tap opened the name it was meant to put away (#9869).
+  useCloseOnPageScroll(kind === "menu", onClose);
   // A look has no backdrop to press, and a finger's tap moves neither hover nor
   // focus, so nothing else would put it away. Captured, because a thing on a
   // plan keeps its own press from travelling.
@@ -62,9 +65,18 @@ export function AnchoredPopover({ anchor, onClose, align = "left", over = false,
   useEffect(() => {
     const place = () => setRect(anchor.current?.getBoundingClientRect() ?? null);
     window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
-  }, [anchor]);
+    const follows = kind === "look";
+    // Captured, so a scroll of the box the anchor sits in counts too.
+    if (follows) window.addEventListener("scroll", place, { capture: true, passive: true });
+    return () => {
+      window.removeEventListener("resize", place);
+      if (follows) window.removeEventListener("scroll", place, { capture: true });
+    };
+  }, [anchor, kind]);
   if (!rect) return null;
+  // Kept on the screen whatever its place, a name would stick to the edge
+  // after its thing had scrolled away.
+  const away = kind === "look" && (rect.bottom < 0 || rect.top > window.innerHeight || rect.right < 0 || rect.left > window.innerWidth);
   const across = align === "right" ? { right: document.documentElement.clientWidth - rect.right } : { left: rect.left };
   return createPortal(
     <>
@@ -82,7 +94,7 @@ export function AnchoredPopover({ anchor, onClose, align = "left", over = false,
         ref={panel}
         role={kind === "look" ? undefined : kind}
         flipAbove={over ? undefined : rect.top}
-        style={{ ...style, ...across, top: over ? rect.top : rect.bottom + GAP }}
+        style={{ ...style, ...across, top: over ? rect.top : rect.bottom + GAP, ...(away ? { visibility: "hidden" as const } : {}) }}
         className={(kind === "look" ? "pointer-events-none " : "") + "z-[61] " + className}
         {...rest}
       >

@@ -3,6 +3,7 @@ type: feature
 scope: activity
 date: 2026-12-26
 docs_target: docs/user-guide/activity.md#What happened here, and why
+docs_published: 2026-12-31
 ---
 
 What happened here, and why: a record's History panel and Cobb say what was done, what was not and why, and where each message went

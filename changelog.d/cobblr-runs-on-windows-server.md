@@ -3,6 +3,7 @@ type: feature
 scope: selfhost
 date: 2026-12-21
 docs_target: docs/operations/WINDOWS_SERVER.md#Cobblr on Windows Server 2022
+docs_published: 2026-12-31
 ---
 
 Added a way to run Cobblr on Windows Server 2022, natively or in a Hyper-V virtual machine

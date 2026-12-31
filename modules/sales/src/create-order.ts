@@ -8,6 +8,7 @@ import { isSaleDay } from "./sale-day.js";
 import { creditWarningFor } from "./customer-relationship.js";
 import { orderHappened } from "./history.js";
 import { webLink } from "@cobblr/platform-contract/web-link";
+import { findCustomer, whichCustomer } from "./customer-match.js";
 
 const text = z.string().trim().min(1).max(2000);
 export const CreateOrder = z.object({
@@ -20,7 +21,11 @@ export const CreateOrder = z.object({
   notes: z.string().max(10000).optional(),
   metadata: z.record(z.unknown()).optional(),
   source: z.object({ name: text, ref: text, url: webLink().max(4000).refine((v) => /^https?:\/\//.test(v)).optional() }).optional(),
-  customer: z.object({ id: z.string().uuid().optional(), name: text.optional(), email: z.string().trim().toLowerCase().email().optional(), phone: z.string().max(200).optional(), address: z.string().max(4000).optional() }).optional(),
+  customer: z.object({ id: z.string().uuid().optional(), name: text.optional(), email: z.string().trim().toLowerCase().email().optional(), phone: z.string().max(200).optional(), address: z.string().max(4000).optional(),
+    /** Said outright: a customer of their own, whoever else has the name. */
+    new: z.boolean().optional(),
+    /** A person here typed the name, though the order carries a source: an estimate's quote, not a store's buyer. */
+    typed: z.boolean().optional() }).optional(),
   items: z.array(z.object({ part_id: z.string().uuid().nullable().optional(), description: z.string().max(2000).nullable().optional(), qty: z.number().finite().positive().max(MOST_ON_A_LINE), unit_price: z.number().finite().nonnegative().max(MOST_A_LINE_COSTS).nullable().optional(), metadata: z.record(z.unknown()).optional() })).min(1).max(200),
 });
 export type CreateOrderInput = z.infer<typeof CreateOrder>;
@@ -44,16 +49,10 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
     }
     let customerId: string | null = null;
     let customerName = a.customer?.name ?? null;
-    // A customer already chosen from this shop's list, by id: never matched again by email or name.
-    if (a.customer?.id) {
-      const chosen = await trx.selectFrom("sales_customers").select(["id", "name"]).where("instance", "=", a.instance).where("id", "=", a.customer.id).executeTakeFirst();
-      if (!chosen) return { ok: false as const, error: "That customer is not in Sales any more. Choose one that is." };
-      customerId = chosen.id; customerName = chosen.name;
-    } else if (a.customer?.email) {
-      const old = await trx.selectFrom("sales_customers").select(["id", "name"]).where("instance", "=", a.instance)
-        .where(sql<string>`lower(email)`, "=", a.customer.email).executeTakeFirst();
-      if (old) { customerId = old.id; customerName = old.name; }
-    }
+    const known = await findCustomer(trx, a.instance, a.customer, !a.source || a.customer?.typed === true);
+    if ("gone" in known) return { ok: false as const, error: "That customer is not in Sales any more. Choose one that is." };
+    if ("ask" in known) return { ok: false as const, error: "", ask: known.ask };
+    if (known.found) { customerId = known.found.id; customerName = known.found.name; }
     if (!customerId && a.customer && (a.customer.name || a.customer.email)) {
       const c = await trx.insertInto("sales_customers").values({ instance: a.instance, name: a.customer.name || a.customer.email!, email: a.customer.email ?? null, phone: a.customer.phone ?? null, address: a.customer.address ?? null, notes: null, metadata: {} }).returningAll().executeTakeFirstOrThrow();
       customerId = c.id; customerName = c.name;
@@ -82,6 +81,7 @@ export async function createOrder(db: Kysely<SalesDB>, orgId: string, userId: st
     });
     return { ok: true as const, orderId: order.id, orderNumber: order.order_number, customerId, lineIds, duplicate: false };
   });
+  if (!result.ok && "ask" in result && result.ask) return { ...(await whichCustomer(db, result.ask)), credit_warning: null as string | null };
   for (const publish of afterCommit) await publish();
   if (result.ok && a.status === "confirmed" && !result.duplicate) {
     const credit_warning = await creditWarningFor(db, result.customerId, await platform().money.currency(orgId));

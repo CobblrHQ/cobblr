@@ -3,6 +3,7 @@ type: feature
 scope: ai
 date: 2026-12-25
 docs_target: docs/user-guide/ai.md#3.22 AI providers & the AI kill-switch (operator)
+docs_published: 2026-12-31
 ---
 **Your assistant can plan many changes at once, and you agree to them once.** When Claude or another assistant you connected needs to change several things, it can now write them all down as one plan first. Nothing changes until the plan is agreed to. You can leave lines out, and each change that was made can be undone by itself.
 

@@ -1,13 +1,15 @@
 // /api/v1/orgs/:slug/modules/digifab/fleet: the latest kept picture of a printer, for a program (#10043).
-// It takes nothing new from the camera and stores nothing: what is answered is the picture already held for the
+// /picture takes nothing new from the camera and stores nothing: what is answered is the picture already held for the
 // watch and the print updates, with the time it was really taken. A token scoped printers:pictures reaches these
 // two routes and nothing else (api/src/auth/scopes.ts).
 import { byName } from "@cobblr/platform-contract/name-order";
 import { Router, type Response } from "express";
 import type { Kysely } from "kysely";
-import { tenantDb, type DigifabDB } from "../../../db.js";
+import { tenantContext, tenantDb, type DigifabDB } from "../../../db.js";
 import { asyncHandler, requireRole } from "../../../api/util.js";
-import { lastKeptPicture } from "../camera/camera-feed.js";
+import { PICTURE_AGE_HEADER, PICTURE_SOURCE_HEADER, PICTURE_TAKEN_AT_HEADER, PRINTER_PICTURE_REASONS } from "@cobblr/platform-contract/printer-picture";
+import { lastWatchPicture, newestPicture } from "../camera/newest-picture.js";
+import { isPng } from "../camera/take-picture.js";
 import { readPictureStatus } from "../camera/picture-status.js";
 import { classify } from "../../../state.js";
 
@@ -65,7 +67,7 @@ printerPicturesRouter.get(
     const db = tenantDb(req);
     // A printer of this workspace: the kept pictures are one memory for the whole server.
     const known = await db.selectFrom("digifab_printer_cameras").select("device_id").where("connection_id", "=", connectionId).where("device_id", "=", deviceId).executeTakeFirst();
-    const kept = known ? lastKeptPicture(connectionId, deviceId) : null;
+    const kept = known ? await lastWatchPicture(db, connectionId, deviceId) : null;
     res.setHeader("Cache-Control", "private, no-cache");
     // On every answer, a 304 too: the picture can be the same while the printer is not.
     const now = known ? await stateNow(db, connectionId, deviceId) : null;
@@ -83,7 +85,26 @@ printerPicturesRouter.get(
     res.setHeader("X-Cobblr-Taken-At", kept.at.toISOString());
     momentHeaders(res, { state: kept.print?.state, layer: kept.print?.layer, layers: kept.print?.totalLayers, job: kept.printKey });
     if (req.headers["if-none-match"] === etag) return void res.status(304).end();
-    res.setHeader("Content-Type", "image/jpeg");
+    res.setHeader("Content-Type", isPng(kept.jpeg) ? "image/png" : "image/jpeg");
     res.end(kept.jpeg);
+  }),
+);
+
+// AI-ACTION: digifab:read-camera-picture
+// The picture an app shows of a printer: the newest there is by any route, with its age, or a reason from the closed
+// list. Unlike /picture it may ask the camera; unlike /camera an old picture is answered, and says that it is one.
+printerPicturesRouter.get(
+  "/:connectionId/:deviceId/newest-picture",
+  asyncHandler(async (req, res) => {
+    if (!requireRole(req, res, "owner", "admin", "member")) return;
+    const { connectionId, deviceId } = req.params as { connectionId: string; deviceId: string };
+    const got = await newestPicture(tenantDb(req), tenantContext(req).org.id, connectionId, deviceId);
+    res.setHeader("Cache-Control", "no-store");
+    if (!got.picture) return void res.json({ available: false, code: got.reason, reason: PRINTER_PICTURE_REASONS[got.reason] });
+    res.setHeader(PICTURE_TAKEN_AT_HEADER, got.takenAt.toISOString());
+    res.setHeader(PICTURE_AGE_HEADER, String(Math.max(0, Math.round((Date.now() - got.takenAt.getTime()) / 1000))));
+    res.setHeader(PICTURE_SOURCE_HEADER, got.live ? "live" : "kept");
+    res.setHeader("Content-Type", isPng(got.picture) ? "image/png" : "image/jpeg");
+    res.end(got.picture);
   }),
 );

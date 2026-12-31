@@ -97,6 +97,22 @@ export interface CommandKind {
   duplicate_scope?: string | null;
 }
 
+/** One list as it was read. A list that was not finished has no `items`, only
+ *  `some`, so a plan can't take part of a list for all of it without saying
+ *  which it has: every command once read the first page as the whole (#10309). */
+export type ListRead =
+  | { whole: true; items: unknown[] }
+  | {
+      whole: false;
+      /** The records that were read, from the top. */
+      some: unknown[];
+      /** How many there are, when the workspace says. */
+      total?: number;
+      /** True when a page could not be read; false when there were more than a
+       *  command reads. */
+      failed: boolean;
+    };
+
 /** The workspace as the person asking may see it. Reads only: a command
  *  changes nothing, it says what it would change. */
 export interface CommandReader {
@@ -105,10 +121,16 @@ export interface CommandReader {
   get(path: string): Promise<{ status: number; body: Record<string, unknown> }>;
   /** Every kind the workspace has turned on. */
   kinds(): Promise<CommandKind[]>;
-  /** The records of one kind, or null when they can't be read. `whole` is
-   *  false when there are more than were read: a plan that would act on what
-   *  is MISSING from the list must then offer nothing. */
-  list(kind: string): Promise<{ items: unknown[]; whole: boolean } | null>;
+  /** The records of one kind, every page of them up to a ceiling, or null when
+   *  they can't be read. A plan that would act on what is MISSING from a list
+   *  that is not whole must offer nothing. What was not finished is said on
+   *  the offer by core-ai, with how many were read of how many. */
+  list(kind: string): Promise<ListRead | null>;
+  /** The same for one of the module's own list addresses, when the plan needs
+   *  what only that answers (a part's place by name): `{items, next_cursor}`,
+   *  asked for without `limit` or `cursor`. `noun` is what one of them is
+   *  called ("part"). Never read a list with `get`: that is one page of it. */
+  listAt(path: string, noun: string): Promise<ListRead | null>;
 }
 
 export interface CommandContext {

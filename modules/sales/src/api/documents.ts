@@ -4,6 +4,8 @@ import { platform } from "@cobblr/platform-contract";
 import { requireCapability } from "@cobblr/platform-contract/action-gate";
 import { instanceOf, sessionUser, tenantContext, tenantDb } from "../db.js";
 import { PrepareDocument, prepareDocument, documentPayment } from "../documents.js";
+import { poDiffers } from "../customer-po.js";
+import { ShortCountRefusal } from "../short-count.js";
 import { addedLines } from "../print-forms.js";
 import { documentPdf, shopForm } from "../document-pdf.js";
 import { DocumentSendRefusal, sendDocument } from "../document-send.js";
@@ -24,7 +26,7 @@ documentsRouter.get("/", asyncHandler(async (req, res) => {
   const customer = order.customer_id ? await db.selectFrom("sales_customers").select("email").where("id", "=", order.customer_id).where("instance", "=", order.instance).executeTakeFirst() : null;
   const owner = tenantContext(req).role === "owner";
   const sender = owner ? await platform().outboundEmail.status(tenantContext(req).org.id) : { configured: false, from: null };
-  res.json({ items, shop_name: tenantContext(req).org.name, email: { to: customer?.email ?? null, from: sender.from, available: owner && sender.configured && !!customer?.email,
+  res.json({ items: items.map((d) => ({ ...d, po_differs: poDiffers(d.snapshot, order) })), shop_name: tenantContext(req).org.name, email: { to: customer?.email ?? null, from: sender.from, available: owner && sender.configured && !!customer?.email,
     reason: !owner ? "Only a workspace owner can email a quote or invoice." : !sender.configured ? "Set up outbound email in Configuration, Email to send documents." : !customer?.email ? "Add an email address to the linked customer to send documents." : null } });
 }));
 
@@ -37,7 +39,10 @@ documentsRouter.post("/", asyncHandler(async (req, res) => {
   if (!await orderHere(req)) { res.status(404).json({ error: { code: "not_found", message: "Order not found." } }); return; }
   try {
     res.json(await prepareDocument(tenantDb(req), tenantContext(req).org.id, sessionUser(req)?.id ?? null, req.params.id!, body.data, instanceOf(req)));
-  } catch (e) { res.status(400).json({ error: { code: "document_not_ready", message: e instanceof Error ? e.message : "The document could not be prepared." } }); }
+  } catch (e) {
+    if (e instanceof ShortCountRefusal) { res.status(409).json({ error: { code: e.code, message: e.message, details: e.details } }); return; }
+    res.status(400).json({ error: { code: "document_not_ready", message: e instanceof Error ? e.message : "The document could not be prepared." } });
+  }
 }));
 
 documentsRouter.get("/:kind/pdf", asyncHandler(async (req, res) => {

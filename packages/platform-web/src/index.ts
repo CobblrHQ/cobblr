@@ -103,6 +103,9 @@ export { FooterActionPopover, type FooterActionPopoverProps } from "./FooterActi
 export { BulkTagAction } from "./BulkTagAction";
 export { MoveToChoices, readRecentPlaces, noteRecentPlace, type PlaceChoice } from "./MoveToChoices";
 export { CustomFieldsPanel, FieldValueEditor, RelationSelect, MemberSelect } from "./CustomFieldsPanel";
+export { WebFactLine, WebFactSourceWords } from "./WebFactLine";
+export { MissingDetailsBar, MissingDetailsReviewDialog, RecordMissingDetailsOffer } from "./MissingDetails";
+export { ConnectAiFillsMore, hasEmptyProductField, useProductFacts } from "./useProductFacts";
 export { TipLine, pickTip, registerTip, registeredTips, type Tip, type TipState, type TipStripProps } from "./tips";
 export { useRecordInPath, type RecordInPathOptions } from "./useRecordInPath";
 export { EditableCell, type EditableCellDef } from "./EditableCell";
@@ -433,6 +436,7 @@ export { forgetPhoto, keepPhoto, keptDoor, keptPhotos, lostConnection, type Kept
 export { deviceKeeper, keeperKey, keeperOwner, type KeeperOwner, OWN_ACCOUNT } from "./device-keeper";
 export { KeptPhotoNote, keptPhotoDoor, newKeptPhotoKey, useKeptPhotos, type KeptPhotoState } from "./useKeptPhoto";
 export { NearSpellings, nearSpellings } from "./NearSpellings";
+export { WhichCustomer } from "./WhichCustomer";
 export { PrintFormButton, printHtmlPage } from "./PrintFormButton";
 export { ScanBox, onlyMatch, type ScanAnswer } from "./ScanBox";
 export { RecordActionItem } from "./RecordActionContributions";

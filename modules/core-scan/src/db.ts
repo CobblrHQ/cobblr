@@ -3,6 +3,7 @@
 import type { ColumnType, Generated, Kysely } from "kysely";
 import type { Request } from "express";
 import type { OrgRoleName } from "@cobblr/platform-contract/org-roles";
+import type { WebFactSource } from "@cobblr/platform-contract/web-fact";
 
 export type ScanStatus = "pending" | "enriching" | "resolved" | "discarded";
 export type ScanSourceKind = "barcode" | "photo" | "url" | "receipt" | "note";
@@ -304,7 +305,35 @@ export interface CoreScanQrRuleTalliesTable {
   ambiguous: ColumnType<number, number | undefined, number>;
 }
 
+/** One empty field of a filed record: what may be filled in, or what must be
+ *  remembered about it (services/missing-details.ts). */
+export interface CoreScanMissingDetailsTable {
+  entity_id: string;
+  field: string;
+  entity_kind: string;
+  /** Null: nothing is offered now. */
+  value: string | number | null;
+  web: WebFactSource | null;
+  /** The product code it was found by; null when looked up by name here. */
+  code: string | null;
+  /** Values a person said "Not now" to. */
+  turned_down: Generated<Array<string | number>>;
+  /** A person emptied this field themselves. */
+  hands_off: Generated<boolean>;
+  updated_at: Generated<Date>;
+}
+
+/** A filed record whose empty fields are still to be looked up. */
+export interface CoreScanMissingLookupsTable {
+  entity_id: string;
+  entity_kind: string;
+  item_id: string;
+  due_at: Generated<Date>;
+}
+
 export interface CoreScanDB {
+  core_scan_missing_details: CoreScanMissingDetailsTable;
+  core_scan_missing_lookups: CoreScanMissingLookupsTable;
   core_scan_photo_rank_config: CoreScanPhotoRankConfigTable;
   core_scan_record_photo_suggestions: CoreScanRecordPhotoSuggestionsTable;
   core_scan_record_photo_searches: CoreScanRecordPhotoSearchesTable;

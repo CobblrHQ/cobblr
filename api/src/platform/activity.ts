@@ -21,7 +21,7 @@ import { secretHistoryDiff } from "@cobblr/platform-contract/secret-field";
 import { sql, type Kysely, type RawBuilder } from "kysely";
 import type { MetaDB } from "../db/schema.js";
 import { meta } from "../db/meta.js";
-import { currentActor, currentVia, runOutsideRequestScope, type Via, perRequest, currentChainId } from "../lib/request-context.js";
+import { actingUserId, currentActor, currentVia, runOutsideRequestScope, type Via, perRequest, currentChainId } from "../lib/request-context.js";
 import { currentReader, hiddenCandidates, hiddenForUser } from "./record-access.js";
 import type { AuthMethod } from "../db/schema.js";
 
@@ -78,7 +78,7 @@ export async function lineOf(p: LogParams, opts: { ownDiffOnly?: boolean } = {})
   // Auto-resolve actor from the current request's AsyncLocalStorage
   // context when caller didn't override.
   const actor = currentActor();
-  const userId = p.userId !== undefined ? p.userId : (actor?.userId ?? null);
+  const userId = p.userId !== undefined ? p.userId : actingUserId();
   const authMethod: AuthMethod =
     p.authMethod ?? (actor ? actor.authMethod : "system");
   const apiTokenId =
@@ -189,6 +189,36 @@ export async function createdNamesMatching(
   return out;
 }
 
+/** The fields a person emptied, by record: a value was there and the edit left
+ *  none. `changes` holds each edit's old and new value (activity-changes.ts). */
+export async function fieldsPeopleEmptied(orgId: string, p: { module: string; entityType: string; ids: readonly string[] }): Promise<Map<string, Set<string>>> {
+  const out = new Map<string, Set<string>>();
+  const ids = [...new Set(p.ids)];
+  const CHUNK = 1000;
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const rows = await meta
+      .selectFrom("activity_log")
+      .select(["entity_id", sql<unknown>`diff->'changes'`.as("changes")])
+      .where("org_id", "=", orgId)
+      .where("module_name", "=", p.module)
+      .where("entity_type", "=", p.entityType)
+      .where("entity_id", "in", ids.slice(i, i + CHUNK))
+      .where("user_id", "is not", null)
+      .where("auth_method", "!=", "system")
+      .where("action", "<>", "explained")
+      .where(sql<boolean>`jsonb_path_exists(diff, '$.changes[*] ? (@.to == null || @.to == "")')`)
+      .execute();
+    for (const r of rows) {
+      for (const c of Array.isArray(r.changes) ? (r.changes as Array<{ field?: unknown; from?: unknown; to?: unknown }>) : []) {
+        const none = (v: unknown) => v === null || v === undefined || v === "";
+        if (typeof c.field !== "string" || !none(c.to) || none(c.from)) continue;
+        out.set(r.entity_id, (out.get(r.entity_id) ?? new Set()).add(c.field));
+      }
+    }
+  }
+  return out;
+}
+
 /** The newest change anyone recorded on these records, or null for none. */
 export async function newestChangeOn(orgId: string, ids: readonly string[]): Promise<number | null> {
   if (!ids.length) return null;
@@ -257,7 +287,7 @@ export const IMPORT_ROW = "import_row";
 export async function logMany(p: { orgId: string; userId?: string | null; rows: ReadonlyArray<{ action: string; ref: ActivityRef; diff?: Record<string, unknown> }> }): Promise<void> {
   if (!p.rows.length) return;
   const actor = currentActor();
-  const userId = p.userId !== undefined ? p.userId : (actor?.userId ?? null);
+  const userId = p.userId !== undefined ? p.userId : actingUserId();
   const authMethod: AuthMethod = actor ? actor.authMethod : "system";
   const apiTokenId = actor?.apiTokenId ?? null;
   const via = currentVia();

@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { CreateDraftNote, errorSentence, Modal, NumberField, RecordFormModal, useCreateDraft, useToast } from "@cobblr/platform-web";
+import { CreateDraftNote, errorSentence, Modal, NumberField, RecordFormModal, useCreateDraft, useToast, WhichCustomer } from "@cobblr/platform-web";
+import { customerChoices } from "@cobblr/platform-contract/customer-choice";
 import type { Estimate, EstimatesApi } from "./api.js";
 import { amount, each, Field, money, NamePicker, primary, secondary } from "./bits.js";
 
@@ -28,7 +29,7 @@ export function NewEstimate({ api, onClose, onCreated }: { api: EstimatesApi; on
     <RecordFormModal open onClose={onClose} title="New estimate">
       <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); create.mutate(); }}>
         <CreateDraftNote draft={draft} />
-        <div><span className="mb-1 block text-xs text-muted">Customer</span><NamePicker api={api} kind="sales:customer" label="Customer" name={v.customer} linkedId={v.customerId} placeholder="Who is it for?" onChange={(customer, o) => set({ customer, customerId: o?.id ?? null })} /></div>
+        <div><span className="mb-1 block text-xs text-muted">Customer</span><NamePicker api={api} kind="sales:customer" sayOnFile label="Customer" name={v.customer} linkedId={v.customerId} placeholder="Who is it for?" onChange={(customer, o) => set({ customer, customerId: o?.id ?? null })} /></div>
         <div><span className="mb-1 block text-xs text-muted">Part</span><NamePicker api={api} kind="inventory:part" label="Part" name={v.part} linkedId={v.partId} placeholder="What are you pricing?" onChange={(part, o) => set({ part, partId: o?.id ?? null })} /></div>
         <Field label="Part number"><input className="input" value={v.number} onChange={(e) => set({ number: e.target.value })} /></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={!v.ours} onChange={(e) => set({ ours: !e.target.checked })} /><span>The customer sends us the parts</span></label>
@@ -63,13 +64,14 @@ export function QuoteDialog({ api, estimate, onClose, onDone }: { api: Estimates
   const [quantity, setQuantity] = useState(estimate.prices[0]?.qty ?? 0);
   const [tax, setTax] = useState(0);
   const quote = useMutation({
-    mutationFn: () => api.quote(estimate.id, { quantity, tax_rate: tax }),
+    mutationFn: (whose: { customer_id?: string; new_customer?: boolean }) => api.quote(estimate.id, { quantity, tax_rate: tax, ...whose }),
     onSuccess: (r) => {
       if (r.warning) toast.error(r.warning);
       else toast.success(`${r.quote_number ? `Quote ${r.quote_number}` : "The quote"} is on order ${r.order_number ?? "in Sales"}.`);
       onDone();
     },
   });
+  const which = customerChoices(quote.error);
   return (
     <Modal open onClose={onClose} title={`Quote ${estimate.number}`} subtitle={estimate.customer_name ?? undefined}>
       <div className="space-y-3">
@@ -77,8 +79,9 @@ export function QuoteDialog({ api, estimate, onClose, onDone }: { api: Estimates
         {estimate.markup_pct === 0 && <p role="status" data-testid="no-markup-quote" className="text-sm text-amber-700 dark:text-amber-300">The {estimate.markup_mode} is 0%, so no profit is added to the cost. Sold at cost.</p>}
         <QuantityChoice estimate={estimate} value={quantity} onChange={setQuantity} />
         <Field label="Tax, %"><NumberField className="input" min={0} max={100} value={tax} onChange={setTax} label="Tax percent" /></Field>
-        {quote.isError && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{errorSentence(quote.error)}</p>}
-        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className={secondary}>Cancel</button><button type="button" disabled={quote.isPending || !quantity} onClick={() => quote.mutate()} className={primary}>{quote.isPending ? "Quoting…" : "Make the quote"}</button></div>
+        {which && quote.error && <WhichCustomer message={errorSentence(quote.error)} choices={which} busy={quote.isPending} onChoose={(c) => quote.mutate({ customer_id: c.id })} onNew={() => quote.mutate({ new_customer: true })} />}
+        {quote.isError && !which && <p role="alert" className="text-sm text-ember-700 dark:text-ember-300">{errorSentence(quote.error)}</p>}
+        <div className="flex justify-end gap-2"><button type="button" onClick={onClose} className={secondary}>Cancel</button><button type="button" disabled={quote.isPending || !quantity} onClick={() => quote.mutate({})} className={primary}>{quote.isPending ? "Quoting…" : "Make the quote"}</button></div>
       </div>
     </Modal>
   );

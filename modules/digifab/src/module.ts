@@ -11,7 +11,7 @@ import { FAMILY_ACTIONS, FAMILY_NOTIFICATIONS, FAMILY_PANELS, FAMILY_PARTS } fro
 
 export default defineModule({
   name: "digifab",
-  version: "0.67.5",
+  version: "0.70.0",
   displayName: "Digital Fabrication",
   description:
     "Send a design to the software that runs your machine (FDM Monster, OctoPrint and others) and follow the job until it is done.",
@@ -78,6 +78,7 @@ export default defineModule({
       // A print started outside Cobblr, on any brand, is recorded and ended from the printer's own reading (outside-watch.ts).
       const { registerOutsideWatch } = await import("./outside-watch.js");
       registerOutsideWatch();
+      (await import("./api/outside-watchers.js")).registerOutsideWatcherReceiver();
       // A good build output is stamped credited only on builds' word, and asked again until it is.
       const { registerOutputCredit } = await import("./output-credit.js");
       registerOutputCredit();
@@ -1096,7 +1097,7 @@ export default defineModule({
         undoable: false,
         examples: ["Load filament on the P1P", "Load the AMS tray 2 on Bambi"],
         label: "Load filament on a Bambu printer",
-        description: "Heats the printer and loads filament over the Bambu cloud: from the external spool unless an AMS tray is named. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        description: "Heats the printer and loads filament over the Bambu cloud: from the external spool unless an AMS tray is named. On a printer whose filament change Cobblr guides (digifab:change-material) it goes step by step and asks which spool goes in. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
         scope: "workspace",
         invokeHandler: "digifab.load-material",
         userInvokable: true,
@@ -1104,7 +1105,7 @@ export default defineModule({
           connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
           device: { label: "The printer (its name or serial number)", type: "text", required: true },
           tray: { label: "AMS tray 0 to 15; leave out for the external spool", type: "number" },
-          temperature: { label: "Load temperature in degrees C (150 up to the model's limit; 220 if left out)", type: "number" },
+          temperature: { label: "Load temperature in degrees C (150 up to the model's limit); left out, it comes from the spool, and an AMS tray heats to 220", type: "number" },
         },
       },
       { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
@@ -1119,14 +1120,14 @@ export default defineModule({
         undoable: false,
         examples: ["Unload the filament on the P1P", "Pull the filament out of Bambi"],
         label: "Unload filament from a Bambu printer",
-        description: "Heats the printer and retracts the loaded filament over the Bambu cloud. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
+        description: "Heats the printer and retracts the loaded filament over the Bambu cloud. On a printer whose filament change Cobblr guides (digifab:change-material) it says when to pull it out and records that the spool is off. This physically moves or heats a machine, so it asks a person first, from every door including an assistant the owner has switched on for starting prints: that switch covers starting a print only. It sends nothing while a print is running.",
         scope: "workspace",
         invokeHandler: "digifab.unload-material",
         userInvokable: true,
         argsSchema: {
           connection: { label: "The Bambu connection (its name), when there is more than one", type: "text" },
           device: { label: "The printer (its name or serial number)", type: "text", required: true },
-          temperature: { label: "Unload temperature in degrees C (150 up to the model's limit; 220 if left out)", type: "number" },
+          temperature: { label: "Unload temperature in degrees C (150 up to the model's limit); left out, it comes from the spool on the printer, or is asked", type: "number" },
         },
       },
       { // ACTION-TEMPLATE: the five Bambu cloud actions share one handler module (api/bambu-cloud-command-actions.ts) and are held by families/printers/bambu/the-cloud-commands-send-bambus-exact-payloads.test.ts
@@ -1141,7 +1142,7 @@ export default defineModule({
         undoable: false,
         examples: ["The filament is loaded, tell the P1P it is done", "Retry the filament change on Bambi"],
         label: "Answer a Bambu printer's filament change (done or retry)",
-        description: "Tells a Bambu printer that a filament change is done, or to try it again, over the Bambu cloud. Sent only when the print is waiting on the AMS (paused) or no print runs. This physically moves a machine, so it asks a person first, from every door.",
+        description: "Tells a Bambu printer that a filament change is done, or to try it again, over the Bambu cloud. While a guided change is open it answers that change's own question. Sent only when the print is waiting on the AMS (paused) or no print runs. This physically moves a machine, so it asks a person first, from every door.",
         scope: "workspace",
         invokeHandler: "digifab.material-change-answer",
         userInvokable: true,

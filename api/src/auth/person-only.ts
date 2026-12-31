@@ -66,6 +66,11 @@ export const PERSONS_OWN_IN_A_WORKSPACE: readonly Rule[] = [
   ["POST", /^\/orgs\/[^/]+\/station-devices\/(approve|qr\/[^/]+)$/],
   ["DELETE", /^\/orgs\/[^/]+\/station-devices\/(qr\/[^/]+|[0-9a-f-]{36})$/],
   ["PUT", /^\/orgs\/[^/]+\/station-devices\/my-pin$/],
+  ["POST", /^\/orgs\/[^/]+\/app-screens\/(lookup|approve)$/],
+  ["PUT", /^\/orgs\/[^/]+\/app-screens\/[0-9a-f-]{36}\/permissions$/],
+  ["DELETE", /^\/orgs\/[^/]+\/app-screens\/[0-9a-f-]{36}$/],
+  // What a paired screen may set off at a machine (#10292).
+  ["PUT", /^\/orgs\/[^/]+\/station-devices\/[0-9a-f-]{36}\/room$/],
   ["POST", /^\/orgs\/[^/]+\/(modules\/digifab\/)?edge\/(server-bridge|pairing-codes)$/],
   ["POST", /^\/orgs\/[^/]+\/members\/invites\/[^/]+\/link$/],
   ["POST", /^\/orgs\/[^/]+\/share-links\/[^/]+\/view-as$/],

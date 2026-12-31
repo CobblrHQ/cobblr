@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/core-files",
-  "version": "0.11.3",
+  "version": "0.11.5",
   "private": true,
   "type": "module",
   "main": "dist/module.js",

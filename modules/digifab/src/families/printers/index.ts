@@ -17,6 +17,11 @@ import { printingProfilesRouter, registerPickPrinter } from "./api/printing-prof
 import { registerMaterialRecovery } from "./loaded-spools.js";
 import { registerPrintDrawRecovery } from "./print-draw.js";
 import { registerLoadOnPrinterAction } from "./load-on-printer-action.js";
+import { registerFilamentChange, registerFilamentChangeSweep } from "./filament-change-run.js";
+import { registerChangeMaterialAction } from "./api/change-material-action.js";
+import { registerReadMaterialChangeAction } from "./api/read-material-change-action.js";
+import { registerSetMaterialAutoAnswerAction } from "./api/set-material-auto-answer-action.js";
+import { filamentChangeRouter } from "./api/filament-change.js";
 import { registerSlotQuestionActions } from "./slot-question-actions.js";
 import { registerSlotQuestionDelivery } from "./filament-follow.js";
 import { noteFirmwareExtrusion } from "./firmware-extrusion.js";
@@ -65,6 +70,7 @@ import { registerDetectorServices } from "./detectors/services.js";
 import { ensureFailureWatch } from "./failure-detect.js";
 import { registerCameraFeedAndReaders } from "./camera/index.js";
 import { cameraFleetFields, cameraFloorFields } from "./camera/fleet-camera.js";
+import { floorSpools } from "./floor-spools.js";
 import { registerDetectorsToConnectionsHeal } from "./heal-detectors-to-connections.js";
 import { controlResinPrinter, registerResinControlAction } from "./resin-controls.js";
 import { registerResinPostprocessAction } from "./resin-postprocess.js";
@@ -91,6 +97,8 @@ export const printersFamily: DigifabFamily = {
     { path: "/printing-profiles", router: printingProfilesRouter },
     // spools loaded on a printer, by slot
     { path: "/loaded", router: loadedRouter },
+    // changing a printer's filament, step by step (#10291)
+    { path: "/filament-change", router: filamentChangeRouter },
     // a slicer sends files here as to an OctoPrint server (#10068), and the card that says how
     { path: "/slicer-host", router: slicerHostRouter },
     { path: "/slicer-setup", router: slicerSetupRouter },
@@ -119,6 +127,10 @@ export const printersFamily: DigifabFamily = {
     decorateHistoryWith("timelapse", (db, items) => timelapsesAmong(db as never, items));
     registerSetPrinterTimelapseAction();
     registerSetPurgeOnChangeAction();
+    registerChangeMaterialAction();
+    registerReadMaterialChangeAction();
+    registerSetMaterialAutoAnswerAction();
+    registerFilamentChange(); // the room's answers, and the plain load and unload
     registerListTimelapsesAction();
     registerPrintUpdateActions();
     registerAnswerCameraWatchAction();
@@ -151,6 +163,7 @@ export const printersFamily: DigifabFamily = {
     registerPrintDrawRecovery();
     registerLoadOnPrinterAction();
     registerSlotQuestionActions();
+    registerFilamentChangeSweep(); // an open change goes on after a restart
     registerSlotQuestionDelivery(); // a "which spool?" question whose sending was cut short is sent again
     // Print this and batches pick up where a restart left them.
     registerMakeRecovery();
@@ -180,6 +193,7 @@ export const printersFamily: DigifabFamily = {
   // Each printer's camera and whether it is watched, and the one-time question, on the floor read.
   fleetCameras: (db) => cameraFleetFields(db),
   floorFields: (db) => cameraFloorFields(db),
+  fleetSpools: (orgId, machineIds, viewer) => floorSpools(orgId, machineIds, viewer),
   // A connection was just added: look for its printers' cameras now, not at the next round.
   onConnectionCreated: (orgId) => noteCameraOrg(orgId),
   // A live print: make sure its failure watch is running (a no-op when detection is off).

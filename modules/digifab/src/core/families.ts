@@ -9,7 +9,7 @@
 // (lint:family-imports-only-core). src/families/index.ts and manifests.ts
 // are the one place the module gathers them.
 import type { Router } from "express";
-import type { ModuleActionInput, ModulePanelInput, ModulePartInput } from "@cobblr/platform-contract";
+import type { EntityViewer, ModuleActionInput, ModulePanelInput, ModulePartInput } from "@cobblr/platform-contract";
 import type { Kysely, Selectable } from "kysely";
 import type { DigifabDB } from "../db.js";
 import type { CompletedMaterialJob, FamilyPrinting, LoadedSpool, MaterialPlan, PrinterMaterial } from "./printing.js";
@@ -108,6 +108,9 @@ export interface FamilyCamera {
   storedPicture(orgId: string, connectionId: string, deviceId: string): Promise<{ path: string; takenAt: Date } | null>;
 }
 
+/** A spool in a printer's slot, as the floor names it. */
+export interface FloorSpool { slot: string; kind: string; id: string; name: string; material: string | null; color: string | null; grams_left: number | null }
+
 /** What a family declares in Digital Fabrication's manifest (families/manifests.ts). */
 export interface FamilyManifest { part: ModulePartInput; panels: ModulePanelInput[]; actions: ModuleActionInput[]; notifications?: { eventType: string; label: string; description: string }[] }
 
@@ -156,6 +159,8 @@ export interface DigifabFamily {
   fleetFields?(device: RemoteDevice): Record<string, unknown>;
   /** What the fleet card shows about each printer's camera and its watch (read once for the floor, then per device). */
   fleetCameras?(db: Kysely<DigifabDB>): Promise<(connectionId: string, deviceId: string) => Record<string, unknown>>;
+  /** The spools loaded on each of these machines, by slot, named as this viewer may read them. */
+  fleetSpools?(orgId: string, machineIds: readonly string[], viewer: EntityViewer): Promise<ReadonlyMap<string, FloorSpool[]>>;
   /** What the floor read says beyond its machines: a question the workspace has not answered yet. */
   floorFields?(db: Kysely<DigifabDB>): Promise<Record<string, unknown>>;
   /** The driver of an installed manifest that carries its section. */
@@ -261,6 +266,13 @@ export function familyFleetFields(device: RemoteDevice): Record<string, unknown>
 export async function familyFleetCameras(db: Kysely<DigifabDB>): Promise<(connectionId: string, deviceId: string) => Record<string, unknown>> {
   const each = await Promise.all(families.map((f) => f.fleetCameras?.(db)));
   return (connectionId, deviceId) => Object.assign({}, ...each.map((fn) => fn?.(connectionId, deviceId) ?? {}));
+}
+
+/** The spools loaded on the floor's machines, keyed by machine; empty where no family loads any. */
+export async function familyFloorSpools(orgId: string, machineIds: readonly string[], viewer: EntityViewer): Promise<Map<string, FloorSpool[]>> {
+  const out = new Map<string, FloorSpool[]>();
+  if (machineIds.length) for (const f of families) for (const [id, on] of (await f.fleetSpools?.(orgId, machineIds, viewer)) ?? []) out.set(id, [...(out.get(id) ?? []), ...on]);
+  return out;
 }
 
 /** Every family's extra fields of the floor read. */

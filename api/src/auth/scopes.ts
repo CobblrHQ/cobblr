@@ -342,6 +342,10 @@ const STATION_SHARED: Array<[string, RegExp]> = [
   ["POST", new RegExp(`^${ORG}/modules/core-files/files$`)],
   ["GET", new RegExp(`^${ORG}/(modules|ai-status|ai-chain|entity-kind-overrides|entity-kinds|quickstart/bundle-menu)$`)],
   ["POST", new RegExp(`^${ORG}/approval-requests/describe$`)],
+  // The printer room (#10292): what is asked, the machines, and an answer. Which
+  // answers this screen may give is the owner's setting (routes/room.ts).
+  ["GET", new RegExp(`^${ORG}/room(/machines|/stream-ticket)?$`)],
+  ["POST", new RegExp(`^${ORG}/room/(questions|approvals)/[0-9a-fA-F-]{36}/answer$`)],
   ["GET", /^\/qr\/[^/]+(\/[^/]+)?$/],
   ["GET", /^\/me$/],
 ];

@@ -16,7 +16,7 @@
 // worker-navigation-and-identity.md.
 
 import { MAIN_ID, RouteAnnouncer, SkipToContent } from "./a11y/shell-landmarks";
-import { Link, Outlet, useNavigate, useParams } from "react-router-dom";
+import { Link, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { DoorOpen, LogOut, Moon, Settings, Sun } from "lucide-react";
 import { useState } from "react";
@@ -28,6 +28,7 @@ import { useAuth } from "../auth/AuthContext";
 import { useTheme } from "../theme/ThemeContext";
 import { fontFaceCss, mutedStyle, textStyle, themeWrapperStyle } from "../lib/appTheme";
 import { useCapabilitiesFor } from "../lib/can";
+import { isFullDisplay } from "../lib/full-display";
 
 export function PortalLayout() {
   const { slug } = useParams<{ slug: string }>();
@@ -35,6 +36,7 @@ export function PortalLayout() {
   const [leaving, setLeaving] = useState(false);
   const { theme, toggle } = useTheme();
   const navigate = useNavigate();
+  const wall = isFullDisplay(useLocation());
 
   const config = useQuery({
     queryKey: ["portal-config", slug],
@@ -87,7 +89,7 @@ export function PortalLayout() {
       <RouteAnnouncer />
       {/* capability-except html:raw: the workspace font's @font-face rule, CSS built by fontFaceCss from the skin, never a record's or an answer's words */}
       {fontFace && <style dangerouslySetInnerHTML={{ __html: fontFace }} />}
-      <header
+      {!wall && <header
         className="border-b border-line dark:border-slate-700 bg-surface dark:bg-slate-900/80 backdrop-blur"
         style={skin ? { background: "var(--app-surface)", borderColor: "var(--app-border)" } : undefined}
       >
@@ -170,7 +172,7 @@ export function PortalLayout() {
             </button>
           </div>
         </div>
-      </header>
+      </header>}
 
       <LeaveWorkspaceModal
         workspace={leaving && slug ? { slug, name: config.data?.org_name ?? headerName } : null}

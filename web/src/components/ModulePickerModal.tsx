@@ -56,6 +56,14 @@ function MaturityBadge({ maturity }: { maturity?: OrgModuleListItem["maturity"] 
   );
 }
 
+/** The module a card sits inside: its first dependency, unless that is platform
+ *  plumbing. A core-* row is one line and draws nothing inside it, so Purchases
+ *  and Sales, which need the activity log, were on this page nowhere (#9869). */
+function baseOf(m: OrgModuleListItem): string | null {
+  const first = m.dependencies[0];
+  return first && !first.startsWith("core-") ? first : null;
+}
+
 interface Props {
   /** Render in-flow (settings page mode) instead of as an overlay. */
   inline?: boolean;
@@ -93,21 +101,21 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
   const enabledNames = new Set(items.filter((m) => m.enabled).map((m) => m.name));
 
   // Build the parent → children map. A "parent" here is a module
-  // with no dependencies; everything else nests under its FIRST dep
+  // with no base (baseOf); everything else nests under its FIRST dep
   // (matching ModuleNav's grouping rule). If a child's first dep
   // isn't a base module in our list, it falls through as orphan.
   const { parents, kidsByParent, orphans } = useMemo(() => {
-    const parents = items.filter((m) => m.dependencies.length === 0);
+    const parents = items.filter((m) => baseOf(m) === null);
     const parentNames = new Set(parents.map((p) => p.name));
     const kidsByParent = new Map<string, OrgModuleListItem[]>();
     const orphans: OrgModuleListItem[] = [];
     for (const m of items) {
-      if (m.dependencies.length === 0) continue;
-      const firstDep = m.dependencies[0];
-      if (firstDep && parentNames.has(firstDep)) {
-        const arr = kidsByParent.get(firstDep) ?? [];
+      const base = baseOf(m);
+      if (base === null) continue;
+      if (parentNames.has(base)) {
+        const arr = kidsByParent.get(base) ?? [];
         arr.push(m);
-        kidsByParent.set(firstDep, arr);
+        kidsByParent.set(base, arr);
       } else {
         orphans.push(m);
       }
@@ -179,7 +187,7 @@ export function ModulePickerModal({ open, onClose, scopeToParent, inline, chrome
       message:
         m.retirement
           ? "Your data stays in this workspace, but this retired module cannot be enabled again. Export anything you need before disabling it."
-          : m.dependencies.length === 0
+          : baseOf(m) === null
           ? "Your records stay, and come back when you turn it on again."
           : "Its extra fields and wires leave this workspace. Your records stay, and come back when you turn it on again.",
       confirmLabel: "Disable",

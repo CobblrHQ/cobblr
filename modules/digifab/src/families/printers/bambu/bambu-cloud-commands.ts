@@ -21,6 +21,12 @@
 //     the Bambu clients send when a filament change is finished; it is not in the
 //     public document, so it is pinned by the exact-payload test and must be
 //     confirmed against a real printer by the owner before it is relied on.
+//   - ams_filament_setting: {"print":{"sequence_id","command":"ams_filament_setting",
+//     "ams_id":255,"tray_id":254,"tray_info_idx","tray_color":"RRGGBBFF",
+//     "nozzle_temp_min","nozzle_temp_max","tray_type"}} (OpenBambuAPI mqtt.md,
+//     "ams_filament_setting"; 255/254 is the external spool there). The
+//     `tray_info_idx` values are Bambu's own generic filaments. Not confirmed
+//     against a real printer yet.
 import type { CloudCommand, CommandResult } from "../../../drivers/types.js";
 export type { CloudCommand };
 import { cloudStartGate, normaliseModel } from "./bambu-lock.js";
@@ -33,6 +39,11 @@ export const EXTERNAL_SPOOL = 254;
 export const UNLOAD = 255;
 /** An AMS tray is ams*4 + slot: four AMS units of four trays. */
 export const MAX_AMS_TRAY = 15;
+
+/** Bambu's own generic filament for a material, the only ones Cobblr sets. */
+export const GENERIC_FILAMENT: Readonly<Record<string, string>> = {
+  PLA: "GFL99", PETG: "GFG99", ABS: "GFB99", ASA: "GFB98", TPU: "GFU99", PA: "GFN99", PC: "GFC99",
+};
 
 /** The hottest a Bambu printer's nozzle and bed may be told to go, by model (normalised). A model with
  *  no row is refused: a limit Cobblr does not know is not one it may guess. */
@@ -75,11 +86,18 @@ export function cloudCommandPayload(command: CloudCommand, sequence: string, fil
     case "nozzle_temp": return gcode(`M104 S${command.value}`);
     case "bed_temp": return gcode(`M140 S${command.value}`);
     case "load_filament":
-      return { print: { sequence_id: sequence, command: "ams_change_filament", target: command.tray ?? EXTERNAL_SPOOL, curr_temp: filamentTemp, tar_temp: filamentTemp } };
+      return { print: { sequence_id: sequence, command: "ams_change_filament", target: command.tray ?? EXTERNAL_SPOOL, curr_temp: command.from ?? filamentTemp, tar_temp: filamentTemp } };
     case "unload_filament":
       return { print: { sequence_id: sequence, command: "ams_change_filament", target: UNLOAD, curr_temp: filamentTemp, tar_temp: filamentTemp } };
     case "filament_answer":
       return { print: { sequence_id: sequence, command: "ams_control", param: command.answer === "done" ? "done" : "resume" } };
+    case "set_filament":
+      return {
+        print: {
+          sequence_id: sequence, command: "ams_filament_setting", ams_id: 255, tray_id: EXTERNAL_SPOOL, tray_info_idx: GENERIC_FILAMENT[command.material] ?? "",
+          tray_color: `${command.color.replace(/^#/, "").toUpperCase()}FF`, nozzle_temp_min: command.range[0], nozzle_temp_max: command.range[1], tray_type: command.material,
+        },
+      };
   }
 }
 
@@ -96,6 +114,7 @@ export function rangeRefusal(model: string, command: CloudCommand, name = "The p
   }
   if (command.kind === "load_filament" || command.kind === "unload_filament") {
     const t = command.temperature;
+    if (command.kind === "load_filament" && command.from !== undefined && limits && (!whole(command.from) || command.from < MIN_FILAMENT_TEMP || command.from > limits.nozzle)) return `A filament change heats to ${MIN_FILAMENT_TEMP} to ${limits.nozzle} degrees C on the ${model}. ${command.from} was not sent.`;
     if (t !== undefined) {
       const max = limits?.nozzle;
       if (!limits) return `Cobblr does not know the temperature limits of the ${model || "unknown"} model, so it will not heat ${name}.`;
@@ -106,6 +125,10 @@ export function rangeRefusal(model: string, command: CloudCommand, name = "The p
     if (command.kind === "load_filament" && command.tray !== undefined && (!whole(command.tray) || command.tray < 0 || (command.tray > MAX_AMS_TRAY && command.tray !== EXTERNAL_SPOOL))) {
       return `Name an AMS tray from 0 to ${MAX_AMS_TRAY}, or leave it out for the external spool.`;
     }
+  }
+  if (command.kind === "set_filament") {
+    if (!GENERIC_FILAMENT[command.material]) return `Cobblr does not know how ${name} names ${command.material}. Set it on the printer.`;
+    if (!/^#?[0-9a-f]{6}$/i.test(command.color)) return `That is not a colour ${name} can be set to. Set it on the printer.`;
   }
   return null;
 }

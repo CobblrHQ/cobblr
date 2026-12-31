@@ -3,6 +3,7 @@ type: feature
 scope: digifab
 date: 2026-12-25
 docs_target: docs/modules/digifab-farm-management.md#Job updates found after a gap
+docs_published: 2026-12-31
 ---
 Late print updates now say when the change could have happened in workspace time, and arrive together after an outage. Safety warnings still arrive immediately. Camera evidence keeps its capture time, bridge notices distinguish last contact from outage time, and mailbox and shared-record batches keep their original timing context.
 

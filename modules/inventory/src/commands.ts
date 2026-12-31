@@ -23,10 +23,11 @@ export const commands: ModuleComputedCommand[] = [
       };
     },
     // A stock change that found no single part: say which ones fit, or that
-    // none does, rather than "use + New" (#8868).
+    // none does, rather than "use + New" (#8868). Parts left unread are
+    // core-ai's to say, with how many.
     async instead({ read, message }) {
       const t = await findStockTarget(read, message);
-      return t && t.kind !== "one" ? stockAskSaid(t) : null;
+      return t?.kind === "many" || t?.kind === "none" ? stockAskSaid(t) : null;
     },
   },
 ];

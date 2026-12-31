@@ -127,6 +127,9 @@ export interface ActionInvokeContext {
    *  not a person. A handler that would spend the workspace's AI on a
    *  fallback skips it: an assistant's read is never an AI bill (#7858). */
   byAssistant?: boolean;
+  /** Pressed on a wall screen paired to one app (#10302): nobody's press, on
+   *  a machine the owner ticked for it. `userId` is null then. */
+  screen?: { id: string; name: string } | null;
   /** A person pressed this on a page (the request said x-cobblr-page), not
    *  an assistant, a token, a wire or an issued Undo. A form save through
    *  the action that does not say what its form opened with is a page older

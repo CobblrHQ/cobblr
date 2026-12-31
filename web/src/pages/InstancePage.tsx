@@ -28,7 +28,7 @@ import { navTargetFor, INSTANCE_PREFIX } from "../components/useNavModules";
 import { initialViewId, rememberView, rememberedView } from "../lib/instance-view";
 import { ClearExpiredBar } from "../components/ClearExpired";
 import { SavedViewPage } from "./SavedViewPage";
-import { CollectionHeader, usePageWidth } from "@cobblr/platform-web";
+import { CollectionHeader, MissingDetailsBar, usePageWidth } from "@cobblr/platform-web";
 
 export function InstancePage({ instanceName }: { instanceName?: string } = {}) {
   const { activeSlug, activeOrg } = useActiveOrg();
@@ -302,6 +302,8 @@ export function InstancePage({ instanceName }: { instanceName?: string } = {}) {
       {/* What is past its date, cleared in one go: said at the top of the list the
           rows are in, so the Groceries page offers what the dashboard card does. */}
       {!showsOneThing && inst.module_name === "inventory" && <ClearExpiredBar slug={activeSlug} instance={inst.instance_name} kind={`${inst.instance_name}:item`} actionId="inventory:clear-expired" />}
+      {/* What is known of these products by now and still missing on the rows. */}
+      {!showsOneThing && <MissingDetailsBar kind={`${inst.instance_name}:item`} />}
       {shownView && showsOneThing && (
         <Link
           to={collectionPath || "."}

@@ -14,7 +14,7 @@ import { connectedServiceFetch } from "@cobblr/platform-contract/connected-servi
 
 // EGRESS-FILE: operator-configured - the shared barcode database address is the operator's setting
 import crypto from "node:crypto";
-import { LEARNED_BUNDLE_KEY } from "@cobblr/platform-contract/learned-route";
+import { LEARNED_BUNDLE_KEY, learnedFieldKey } from "@cobblr/platform-contract/learned-route";
 import { isStockPreviewUrl } from "./stock-preview.js";
 import { isStoreCode } from "./barcode-lookup.js";
 import { filterToFiled, labelTarget } from "./label-words.js";
@@ -306,11 +306,15 @@ export async function reportLabelConfirm(opts: {
  *  vote, so the next workspace holding the same table files it with no AI.
  *  Only what shareableProductFields lets out (the owner's decision of
  *  2026-10-11: never a lot, serial, price, seller, place, note or free text),
- *  and only alongside a table: a field with nowhere to go teaches nothing. */
+ *  and only alongside a table: a field with nowhere to go teaches nothing. The
+ *  table is the filing person's vote; a field is only when they gave it. */
 export async function reportLearnedRoute(opts: {
   upc: string;
   bundle: string | null;
   fields: Readonly<Record<string, string | number | boolean>>;
+  /** The fields a person typed or changed, by name. A value nobody looked at
+   *  is not a person's vote, so every other field is sent as the machine's. */
+  given: readonly string[];
   userId?: string | null;
   lots: readonly string[];
   send?: typeof reportBarcodeCorrection;
@@ -318,8 +322,9 @@ export async function reportLearnedRoute(opts: {
   if (!opts.bundle || !/^[a-z0-9][a-z0-9-]{0,80}$/.test(opts.bundle)) return 0;
   const send = opts.send ?? reportBarcodeCorrection;
   const votes: Array<[string, string]> = [[LEARNED_BUNDLE_KEY, opts.bundle], ...Object.entries(opts.fields).map(([k, v]) => [k, String(v)] as [string, string])];
+  const persons = new Set<string | null>([LEARNED_BUNDLE_KEY, ...opts.given.map(learnedFieldKey)]);
   for (const [key, value] of votes) {
-    await send({ upc: opts.upc, field: `attributes.${key}`, was: null, now: value, userId: opts.userId ?? null, commitSignal: true, origin: "person", lots: opts.lots });
+    await send({ upc: opts.upc, field: `attributes.${key}`, was: null, now: value, userId: opts.userId ?? null, commitSignal: true, origin: persons.has(key) ? "person" : "ai", lots: opts.lots });
   }
   return votes.length;
 }

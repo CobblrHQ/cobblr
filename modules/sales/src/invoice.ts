@@ -1,5 +1,6 @@
 import type { LineAvailability } from "./availability.js";
 import { toCsv } from "@cobblr/platform-contract/csv";
+import type { ShortChoice, ShortLine } from "@cobblr/platform-contract/short-count";
 import { fieldCurrency, formatStoredMoney, formatUnitPrice, roundMoneyAmount, totalOfLines, type LinesTotal, lineIsUnusable, notCountedWords } from "@cobblr/platform-contract/money";
 
 interface InvoiceOrder {
@@ -98,6 +99,10 @@ export interface DocumentOptions {
   customer_address?: string | null;
   /** A quote's other quantities and what each costs, printed under its total. */
   price_breaks?: PriceBreak[] | null;
+  /** The customer's PO as it was when the invoice was issued. Absent on one issued before it was kept. */
+  customer_po?: string | null;
+  /** Fewer were made than ordered, and which of the two this invoice bills. For the shop: never printed. */
+  short_count?: { choice: ShortChoice; lines: ShortLine[] };
 }
 export interface PriceBreak { qty: number; unit_price: number; total: number }
 export interface SalesDocument extends DocumentOptions {
@@ -126,6 +131,7 @@ export function documentText(d: SalesDocument, payment: DocumentPayment = { paid
   const money = (n: number) => formatStoredMoney(n, "amount", { currency: d.currency, locale: "en" });
   const lines = [d.shop_name, `${d.kind === "quote" ? "Quote" : "Invoice"} ${d.number}`, `Order: ${d.reference}`, `Customer: ${d.customer}`];
   if (d.customer_address) lines.push(d.customer_address);
+  if (d.kind === "invoice" && d.customer_po) lines.push(`Your PO: ${d.customer_po}`);
   lines.push(`${d.kind === "quote" ? "Prepared" : "Issued"}: ${d.date}`);
   if (d.deadline) lines.push(`${d.kind === "quote" ? "Valid until" : "Due"}: ${d.deadline}`);
   lines.push("", ...d.lines.map(l => `${l.description} | ${l.qty}${l.unit ? ` ${l.unit}` : ""} x ${formatUnitPrice(l.price!, { currency: d.currency, locale: "en" })} | ${money(l.total!)}`));

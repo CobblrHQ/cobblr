@@ -188,6 +188,7 @@ export function siblingReviewWords(fields: readonly string[]): string {
 // so no pass here touches it; its `person` stamp is what the passes and the
 // confirm read to keep their hands off.
 
+import { WEB_FACT_FROM } from "@cobblr/platform-contract/web-fact";
 import { userFieldsOf } from "./user-fields.js";
 import { BRAND_FIELD_NAMES, CREATOR_FIELD_NAMES, IDENTIFIER_FIELD_NAMES, brandsAgree, evidenceFactsOf, namesAgree } from "@cobblr/platform-contract/scan-evidence";
 
@@ -259,6 +260,13 @@ export function provenanceStamps(opts: {
   const hint = typeof opts.meta?.user_hint === "string" ? opts.meta.user_hint : "";
   for (const [name, value] of Object.entries(top)) {
     if (out[name] || value === null || value === undefined || value === "") continue;
+    // Found on a page, and still what the row said before this match: the page
+    // stays its source (web-fact.ts).
+    const was = prior[name];
+    if (was?.by === "inference" && was.from === WEB_FACT_FROM && String(opts.priorFields?.[name] ?? "") === String(value)) {
+      out[name] = was;
+      continue;
+    }
     const f = byName.get(name) ?? { name };
     const role = purchaseFieldRole(f);
     const withRole = role && (isAcquiredFromField(f) || isSellerField(f)) ? { role } : {};

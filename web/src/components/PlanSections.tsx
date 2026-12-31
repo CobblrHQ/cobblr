@@ -14,6 +14,7 @@
 import { Check, RotateCcw } from "lucide-react";
 import type { CommandRunResult, PlanSectionOffer } from "../lib/api";
 import { ChatRefChip } from "./ChatRefChip";
+import { OPEN_BY_DEFAULT_UP_TO } from "./PlanNote";
 
 /** What one section's run came back with, kept on the message. */
 export interface SectionRun {
@@ -91,7 +92,8 @@ export function PlanSections({
               {done && <Check size={12} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />}
               <span className={done ? "line-through decoration-1" : ""}>{s.heading}</span>
             </div>
-            <ul className={`text-xs ${done ? faint : text} space-y-0.5`}>
+            {/* A long part scrolls in place, so its button stays in reach. */}
+            <ul className={`text-xs ${done ? faint : text} space-y-0.5 ${s.lines.length > OPEN_BY_DEFAULT_UP_TO ? "max-h-56 overflow-y-auto pr-1" : ""}`}>
               {s.lines.map((l) => {
                 const href = l.kind ? routeFor(l.kind, l.id) : null;
                 return (

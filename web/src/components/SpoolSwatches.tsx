@@ -20,6 +20,20 @@ export function colorDistance(a: string | null | undefined, b: string | null | u
   return Math.hypot((x >> 16) - (y >> 16), ((x >> 8) & 255) - ((y >> 8) & 255), (x & 255) - (y & 255));
 }
 
+const when = (iso: string | null) => (iso ? new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" }) : null);
+
+/** What tells identical spools apart: their number, what is left, when opened, where each is. */
+export function spoolFacts(s: SlotSpool): string {
+  return [
+    nameColour(s.color),
+    s.material,
+    s.asset_id != null ? `#${s.asset_id}` : null,
+    s.grams_left != null ? `${Math.round(s.grams_left)} g left` : null,
+    s.state === "sealed" ? "sealed" : when(s.opened) ? `opened ${when(s.opened)}` : null,
+    s.where ? `in ${s.where}` : null,
+  ].filter(Boolean).join(" · ");
+}
+
 /** The spool's own colour as a round; with its photo, the photo in the round and a small colour dot beside it, so a list of white boxes can still be told apart. */
 export function Swatch({ color, image, size = 64 }: { color: string | null; image?: string | null; size?: number }) {
   const ok = !!parseColour(color);

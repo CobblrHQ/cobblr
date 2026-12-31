@@ -21,7 +21,7 @@ export const answered = (record: ((ctx: ActionInvokeContext) => string) | null, 
   try {
     return { ok: true, ...(await run({ db, who: { orgId: ctx.orgId, userId: ctx.userId }, id, args: (ctx.args ?? {}) as Record<string, unknown>, ctx })) };
   } catch (e) {
-    if (e instanceof Refusal) return { ok: false, error: e.message, code: e.code, ...(e.module ? { module: e.module } : {}) };
+    if (e instanceof Refusal) return { ok: false, error: e.message, code: e.code, ...(e.module ? { module: e.module } : {}), ...(e.choices ? { choices: e.choices } : {}) };
     throw e;
   }
 };

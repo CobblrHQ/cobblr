@@ -16,7 +16,7 @@
 //     "Put it back" button never appeared and a hand-picked catalog photo was
 //     unrecoverable (reported 2026-08-01).
 //
-// Allowed: mergeMeta / identityMeta / dropMeta, or a raw sql`` expression that
+// Allowed: mergeMeta / mergeMetaMaps / identityMeta / dropMeta, or a raw sql`` expression that
 // evaluates against the LIVE row. Banned: a JS object or a JSON.stringify of one.
 //
 //   npx tsx scripts/lint-metadata-merge.ts   (pnpm run lint metadata-merge)
@@ -73,9 +73,9 @@ for (const file of walk(join(ROOT, "modules"))) {
     for (const m of region.text.matchAll(/suggested_metadata\s*:\s*([^,\n]+)/g)) {
       const value = m[1]!.trim();
       // Sanctioned: a merge helper, or raw SQL against the live row.
-      if (/mergeMeta\(|identityMeta\(|dropMeta\(|^sql`/.test(value)) continue;
+      if (/mergeMeta\(|mergeMetaMaps\(|identityMeta\(|dropMeta\(|^sql`/.test(value)) continue;
       // Or a name bound to one of those: the merge is built before the transaction that writes it opens.
-      if (/^[A-Za-z_$][\w$]*$/.test(value) && new RegExp(`\\b(?:const|let)\\s+${value.replace(/\$/g, "\\$")}\\s*=\\s*(?:mergeMeta|identityMeta|dropMeta)\\(`).test(src)) continue;
+      if (/^[A-Za-z_$][\w$]*$/.test(value) && new RegExp(`\\b(?:const|let)\\s+${value.replace(/\$/g, "\\$")}\\s*=\\s*(?:mergeMeta|mergeMetaMaps|identityMeta|dropMeta)\\(`).test(src)) continue;
       const line = src.slice(0, region.start + m.index!).split("\n").length;
       offenders.push({ file, line, text: `suggested_metadata: ${value}`.slice(0, 96) });
     }

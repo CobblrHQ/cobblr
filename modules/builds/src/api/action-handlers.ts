@@ -16,7 +16,8 @@ import { isActionRefusal, platform } from "@cobblr/platform-contract";
 import type { BuildsDB } from "../db.js";
 import { explodeLeafComponents, planBuild, planLines, withoutCost, withoutParts } from "../build-engine.js";
 import { finishRunNow, openRun, reverseRun, reversalOf, reversedSoFar, finishReversalNow, runToReverse } from "../run-receipts.js";
-import { closeFilledWorkOrders, madeByWorkOrder } from "../work-orders.js";
+import { closeFilledWorkOrders } from "../work-orders.js";
+import { madeFor } from "../made-for.js";
 import { buildUndoStep } from "../build-undo.js";
 import { moveStock, outputPartIsHere, OUTPUT_PART_GONE } from "./stock-moves.js";
 import { mayStartWork } from "./stops.js";
@@ -294,22 +295,7 @@ export function registerBuildsActionHandlers(): void {
     const a = (ctx.args ?? {}) as { source_kind?: string; source_id?: string };
     if (!a.source_kind || !a.source_id) return { ok: true, items: [] };
     const db = (await platform().tenants.getDb(ctx.orgId)) as Kysely<BuildsDB>;
-    const mine = await db
-      .selectFrom("builds_planned")
-      .innerJoin("builds_builds", "builds_builds.id", "builds_planned.build_id")
-      .select(["builds_planned.id as id", "builds_planned.build_id as build_id", "builds_builds.name as build_name", "builds_builds.output_part_id as output_part_id"])
-      .where("builds_planned.source_kind", "=", a.source_kind)
-      .where("builds_planned.source_id", "=", a.source_id)
-      .where("builds_planned.status", "!=", "cancelled")
-      .execute();
-    const made = await madeByWorkOrder(db, [...new Set(mine.map((m) => m.build_id))]);
-    return {
-      ok: true,
-      items: mine.map((m) => {
-        const w = made.get(m.id);
-        return { id: m.id, build_id: m.build_id, build_name: m.build_name, output_part_id: m.output_part_id, qty: w?.qty ?? 0, made: w?.made ?? 0, status: w?.status ?? "planned" };
-      }),
-    };
+    return { ok: true, items: (await madeFor(db, a.source_kind, a.source_id)).map(({ id, build_id, build_name, output_part_id, qty, made, good, status }) => ({ id, build_id, build_name, output_part_id, qty, made, good, status })) };
   });
 
   // The failure leg of build-one: a recorded build whose fabrication run then

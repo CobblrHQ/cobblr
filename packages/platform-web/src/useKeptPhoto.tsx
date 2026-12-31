@@ -154,7 +154,9 @@ export function KeptPhotoNote({ kept, noun = "photo" }: { kept: KeptPhotoState; 
   const what = n === 1 ? (noun === "photo" ? "Photo didn't save" : "File didn't save") : `${n} ${noun === "photo" ? "photos" : "files"} didn't save`;
   return (
     <div data-testid="kept-photo" role="status" className="mt-2 flex flex-wrap items-center gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-700 dark:bg-amber-950/40 dark:text-amber-200">
-      <span className="min-w-0 flex-1">
+      {/* A floor, so a narrow row puts the buttons under the words: beside
+          them in a photo's own column the sentence had one letter a line. */}
+      <span className="min-w-[min(100%,12rem)] flex-1">
         {kept.unstored
           ? `${what}, and this phone could not keep ${n === 1 ? "it" : "them"} (its storage is full or private). Try again when you have signal; leaving this page loses ${n === 1 ? "it" : "them"}.`
           : kept.lost ? `${what} yet. ${n === 1 ? "It is" : "They are"} kept here and ${n === 1 ? "sends itself" : "send themselves"} when you're back online.` : `${what}. ${n === 1 ? "It is" : "They are"} kept here until you retry or let ${n === 1 ? "it" : "them"} go.`}

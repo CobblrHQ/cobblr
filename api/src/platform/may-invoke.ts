@@ -52,6 +52,9 @@ export interface InvokeAsker {
   tokenOrgId?: string | null;
   /** The door this request arrived through (assistant, mcp, ...). */
   via?: string | null;
+  /** A wall screen paired to one app is asking. It has its own door
+   *  (screen-press.ts), and this one lets it do nothing. */
+  screen?: boolean;
   /** Asked for as one line of a plan (plan-door.ts). */
   forPlan?: boolean;
   /** This request's answers, asked once: a list asks of every action, and
@@ -97,6 +100,7 @@ export function askedByAnAssistant(asker: InvokeAsker): boolean {
 
 /** The door's half: what this connection may never run, whoever is on it. */
 export async function doorRefusal(asker: InvokeAsker, actionId: string, target: InvokeTarget, opts: { ownUndo?: boolean } = {}): Promise<InvokeRefusal | null> {
+  if (asker.screen) return refuse(403, { code: "app_screen_looks_only", message: "A paired screen only presses what its owner allowed on it." });
   if (personSettingAction(actionId) && (asker.byToken || asker.appScope || asker.via || askedByAnAssistant(asker))) return refuse(403, { code: "needs_a_person", message: "Only the owner runs this, signed in themselves. Ask for its public values with platform:request-setting-change and steps; the owner enters any private input on the card." });
   if (asker.role === "viewer") return refuse(403, { code: "viewer_read_only", message: "A viewer sees the shop and cannot run actions, including an old Undo." });
   const args = (target.args ?? null) as Record<string, unknown> | null;

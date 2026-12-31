@@ -65,6 +65,10 @@ export async function resolveActor(): Promise<ActionInvokeActor> {
       api_token_name: null,
     };
   }
+  // A wall screen acts for nobody: its own name is who did it.
+  if (actor.screen) {
+    return { user_id: null, display_name: actor.screen.name, auth_method: actor.authMethod, api_token_id: actor.apiTokenId, api_token_name: actor.screen.name };
+  }
   // One query: pull user display_name (and api token name if present).
   const userRow = await meta
     .selectFrom("users")

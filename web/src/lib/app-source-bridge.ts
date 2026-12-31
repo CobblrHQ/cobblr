@@ -6,7 +6,9 @@
 // source a module declares later gains its method with no change here.
 
 import { bindAppSource, type AppSourceListing } from "@cobblr/platform-contract/app-sources";
+import { PICTURE_ALONE_MAX_AGE_SEC, type PrinterPicture } from "@cobblr/platform-contract/printer-picture";
 import { shapeSource, sourceRefusal } from "./app-sources";
+import { noPrinterPicture, readPictureAnswer } from "./printer-picture";
 
 const MAX_PICTURE_BYTES = 8_000_000;
 
@@ -21,7 +23,8 @@ export function sourceMethodsScript(sources: readonly Pick<AppSourceListing, "so
     if (!s.method || !/^[a-z][A-Za-z0-9]*$/.test(s.method) || !/^[a-z0-9][a-z0-9_-]*:[a-z][a-z0-9-]*$/.test(s.source)) continue;
     lines.push(
       s.returns === "image"
-        ? `c.${s.method}=function(a){return c.source("${s.source}",a).then(function(r){return (r&&r.dataUrl)||null;},function(){return null;});};`
+        ? // Alone, a picture can't say how old it is, so an old one is not handed over; with its details any age is.
+          `c.${s.method}=function(a,o){var d=!!(o&&o.details);return c.source("${s.source}",a).then(function(r){if(d)return r;return r&&r.dataUrl&&!(r.age_sec>${PICTURE_ALONE_MAX_AGE_SEC})?r.dataUrl:null;},function(e){return d?{dataUrl:null,taken_at:null,age_sec:null,live:false,reason:e&&e.code==="no-access"?"no_access":"unavailable",message:(e&&e.message)||""}:null;});};`
         : `c.${s.method}=function(a){return c.source("${s.source}",a);};`,
     );
   }
@@ -29,38 +32,39 @@ export function sourceMethodsScript(sources: readonly Pick<AppSourceListing, "so
 }
 
 async function dataUrlOf(blob: Blob): Promise<string> {
-  return new Promise<string>((resolve, reject) => {
-    const fr = new FileReader();
-    fr.onload = () => resolve(String(fr.result));
-    fr.onerror = () => reject(new Error("read failed"));
-    fr.readAsDataURL(blob);
-  });
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let raw = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) raw += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:${blob.type};base64,${btoa(raw)}`;
 }
 
 /** One read of a declared source for a sandboxed app: the source's route, as the viewer, GET only. */
 export async function readSourceForApp(opts: {
   slug: string;
-  token: string;
+  /** Left out when `doFetch` signs the request itself. */
+  token?: string;
   sources: readonly AppSourceListing[];
   name: string;
   args: Record<string, unknown> | null | undefined;
-  doFetch?: typeof fetch;
+  doFetch?: (url: string, init?: RequestInit) => Promise<Response>;
 }): Promise<SourceReply> {
   const source = opts.sources.find((s) => s.source === opts.name);
   if (!source) return { ok: false, error: `This workspace does not offer "${opts.name}" to apps.`, code: "unknown_source" };
   const bound = bindAppSource(source, opts.args);
   if (!bound.ok) return { ok: false, error: `${source.label}: ${bound.error}.`, code: "bad_request" };
   const doFetch = opts.doFetch ?? fetch;
-  const res = await doFetch(`/api/v1/orgs/${opts.slug}${bound.path}${bound.query}`, { headers: { authorization: `Bearer ${opts.token}` }, cache: "no-store" });
+  const res = await doFetch(`/api/v1/orgs/${opts.slug}${bound.path}${bound.query}`, { ...(opts.token ? { headers: { authorization: `Bearer ${opts.token}` } } : {}), cache: "no-store" });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
     const refused = sourceRefusal(source.label, res.status, body);
     return { ok: false, error: refused.message, code: refused.kind };
   }
   if (source.returns === "image") {
-    const blob = await res.blob();
-    if (blob.size > MAX_PICTURE_BYTES || !/^image\//.test(blob.type)) return { ok: false, error: "That is not a picture.", code: "unavailable" };
-    return { ok: true, data: { dataUrl: await dataUrlOf(blob) } };
+    const got = await readPictureAnswer(res);
+    if (!got.blob) return { ok: true, data: noPrinterPicture(got.reason) };
+    if (got.blob.size > MAX_PICTURE_BYTES) return { ok: false, error: "That picture is too large to show.", code: "unavailable" };
+    const picture: PrinterPicture = { dataUrl: await dataUrlOf(got.blob), taken_at: got.taken_at, age_sec: got.age_sec, live: got.live, reason: null, message: null };
+    return { ok: true, data: picture };
   }
   const body = await res.json().catch(() => null);
   return { ok: true, data: shapeSource(source.block?.renderer, body, opts.args ?? {}) };

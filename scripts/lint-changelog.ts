@@ -30,7 +30,7 @@ import { lintProse } from "./prose-rules.mjs";
 import { ALL_ENTRY_TYPES, AUDIENCE_TYPES, isInternalChangelogEntry } from "./publish/changelog-filter.mjs";
 // plain .mjs module, shared with docs-flush so this gate and the
 // release-time splice can never disagree about what "the heading exists" means
-import { docsBlurbProblem, findHeadingLine, headingsAlreadyIn, listHeadings, paragraphsAlreadyIn, parseDocsTarget, resolveDocsTarget } from "./docs-target.mjs";
+import { docsBlurbProblem, findHeadingLine, headingsAlreadyIn, listHeadings, paragraphsAlreadyIn, parseDocsTarget, relinkBlurb, resolveDocsTarget } from "./docs-target.mjs";
 import { isSecurityEntry, notSecurityReason, owedEntryMessage, securityReasons } from "./lib/security-changelog.mjs";
 import { areaForScope, AREAS_FILE, GUIDE_INDEX } from "./lib/user-guide.mjs";
 import { closeSync, existsSync, openSync, readFileSync, readSync, readdirSync } from "node:fs";
@@ -175,7 +175,8 @@ function findBase(): string | null {
     }
     // A staged body whose own heading the target already has would publish a
     // second copy of that section; the guide documents it already.
-    const body = readFileSync(`changelog.d/${f}`, "utf8").split(/^## docs\s*$/m)[1] ?? "";
+    const { body, missing } = relinkBlurb(file, readFileSync(`changelog.d/${f}`, "utf8").split(/^## docs\s*$/m)[1] ?? "");
+    if (missing.length) bad.push(`  changelog.d/${f}: its ## docs links to ${missing.join(", ")}, which is not there`);
     for (const h of headingsAlreadyIn(readOnce(file), body)) {
       bad.push(
         `  changelog.d/${f}: its ## docs adds the heading "${h}", which ${file} already has. ` +

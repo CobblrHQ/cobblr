@@ -14,7 +14,7 @@ import { usePageTitle } from "@cobblr/platform-web";
 import { MAIN_ID, SkipToContent } from "../components/a11y/shell-landmarks";
 import { useAuth } from "../auth/AuthContext";
 import { CobblestoneMark } from "../CobblestoneMark";
-import { CreateWorkspaceModal } from "../components/WorkspaceSwitcher";
+import { CreateWorkspaceModal } from "../components/WorkspaceDialogs";
 import { DownloadMyDataSection } from "../components/DownloadMyDataSection";
 import { DeleteAccountSection } from "../components/DeleteAccountSection";
 import { DeletedWorkspaceBackups } from "../components/DeletedWorkspaceBackups";

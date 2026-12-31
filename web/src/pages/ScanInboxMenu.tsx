@@ -15,7 +15,7 @@ import { useNavigate } from "react-router-dom";
 import { HeaderMenu, MenuFilterLine, MenuHead, MenuItem, MenuSep } from "../components/HeaderMenu";
 import { ReceiptAddressMenuBlock } from "../components/ReceiptAddressChip";
 import { PairPhoneButton } from "../components/PairPhoneButton";
-import { openSheetImport } from "../lib/sheet-import";
+import { openSheetImport } from "../lib/sheet-import-door";
 
 export interface ScanInboxMenuProps {
   handheld: boolean;

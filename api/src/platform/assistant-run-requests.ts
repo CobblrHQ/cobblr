@@ -12,6 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { apiFetch, selfOrigin } from "@cobblr/platform-contract/self-api";
+import { mayBeApprovedLater } from "@cobblr/platform-contract/approved-later";
 import { humanOnlyRefusal } from "@cobblr/platform-contract/human-only";
 import { personSettingAction } from "@cobblr/platform-contract/person-settings";
 import { serviceMovesAMachine } from "@cobblr/platform-contract/service-consent";
@@ -19,6 +20,7 @@ import { platform } from "@cobblr/platform-contract";
 import { signSession } from "../auth/jwt.js";
 import { meta } from "../db/meta.js";
 import { actionGateOf } from "./action-gates.js";
+import { planFor } from "./actions.js";
 import { actionSafety } from "./ai-action-door.js";
 import { isUndoOnly } from "./may-invoke.js";
 import { stableJson } from "./services.js";
@@ -33,7 +35,8 @@ export async function notAskable(actionId: string, args: Args | null): Promise<s
   const safety = await actionSafety(actionId);
   if (!safety) return `There is no action called ${actionId}.`;
   // A yes given now can be read an hour later, when the bed is no longer clear.
-  if (safety.effect && serviceMovesAMachine(safety.effect)) return "It moves a machine, so a person starts it while they can see the machine.";
+  // The few where that does no harm are written down with why (approved-later.ts).
+  if (safety.effect && serviceMovesAMachine(safety.effect) && !mayBeApprovedLater(actionId)) return "It moves a machine, so a person starts it while they can see the machine.";
   // The way back for one run, and the buttons of one card: each has its own press.
   if (isUndoOnly(actionId)) return "It is only the Undo of another run.";
   if (actionGateOf(actionId).runBy === "requester") return "It answers a request, so only the person asked presses it.";
@@ -44,6 +47,8 @@ export interface RunDeps {
   /** The invoke route, as this person: `dry` asks every gate and runs nothing. */
   invoke: (orgId: string, userId: string, body: Args) => Promise<{ status: number; body: { result?: { ok?: unknown; error?: unknown; summary?: unknown; message?: unknown }; error?: { message?: string } } }>;
   record: (orgId: string, userId: string, kind: string, id: string) => Promise<{ title: string; fields: Args } | null>;
+  /** What a machine action says it would do now, in lines a person reads (approved-later.ts). */
+  plan?: (orgId: string, userId: string, call: Args) => Promise<{ lines: string[] } | { error: string } | null>;
 }
 
 const realRunDeps: RunDeps = {
@@ -62,7 +67,19 @@ const realRunDeps: RunDeps = {
     const rec = await platform().entities.lookup(orgId, kind, id, { userId, role: m.role });
     return rec ? { title: rec.title, fields: rec.fields as Args } : null;
   },
+  plan: (orgId, userId, call) => planFor(String(call.action_id), {
+    orgId, userId, args: (call.action_args ?? {}) as Args,
+    ...(typeof call.entity_kind === "string" && typeof call.entity_id === "string" ? { scope: "entity" as const, entity: { kind: call.entity_kind, id: call.entity_id } } : { scope: "workspace" as const }),
+    event: { name: null, payload: {}, actor: { user_id: userId, display_name: null, auth_method: "session" }, timestamp: new Date().toISOString(), trigger_type: "user-invoked" },
+  }),
 };
+
+/** The lines a machine action's card shows, or why there is no card. */
+async function planLines(orgId: string, userId: string, call: Args, deps: RunDeps): Promise<{ lines: string[] } | { error: string }> {
+  const plan = deps.plan ? await deps.plan(orgId, userId, call) : null;
+  if (plan && "error" in plan) return plan;
+  return plan?.lines.length ? { lines: plan.lines } : { error: "It does not say what it would do, so it cannot be asked for." };
+}
 
 const isUuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const hash = (v: unknown): string => createHash("sha256").update(stableJson(v)).digest("hex").slice(0, 32);
@@ -115,7 +132,9 @@ export async function prepareRun(orgId: string, userId: string, given: Args, dep
   const row = await meta.selectFrom("entity_actions").select(["label", "args_schema"]).where("id", "=", actionId).executeTakeFirstOrThrow();
   const rec = kind && id ? await deps.record(orgId, userId, kind, id) : null;
   if (kind && id && !rec) return refuse("no_record", "There is no such record for them to see.");
-  const shows = await valuesShown(orgId, userId, (row.args_schema ?? {}) as Record<string, { label?: string }>, actionArgs, deps);
+  const plan = mayBeApprovedLater(actionId) ? await planLines(orgId, userId, call, deps) : null;
+  if (plan && "error" in plan) return refuse("would_not_run", plan.error);
+  const shows = plan ? plan.lines : await valuesShown(orgId, userId, (row.args_schema ?? {}) as Record<string, { label?: string }>, actionArgs, deps);
   return {
     ok: true,
     args: { ...call, label: row.label, on: rec?.title ?? null, shows, ...(rec ? { seen: hash(rec) } : {}) },
@@ -130,6 +149,11 @@ export async function applyRun(orgId: string, userId: string, args: Args | null,
   if (typeof a.entity_kind === "string" && typeof a.entity_id === "string") {
     const rec = await deps.record(orgId, userId, a.entity_kind, a.entity_id);
     if (!rec || hash(rec) !== a.seen) return { ok: false, message: `${a.on ? `“${String(a.on)}”` : "The record"} changed since this was asked, so nothing was done. The assistant can ask again with it as it is now.` };
+  }
+  if (mayBeApprovedLater(String(a.action_id ?? ""))) {
+    const plan = await planLines(orgId, userId, a, deps);
+    if ("error" in plan) return { ok: false, message: `Not done: ${plan.error}` };
+    if (stableJson(plan.lines) !== stableJson(a.shows)) return { ok: false, message: "What this would do has changed since it was asked, so nothing was done. The assistant can ask again with it as it is now." };
   }
   const ran = await (ownInvoke ?? deps.invoke)(orgId, userId, callOf(a));
   const no = failure(ran);

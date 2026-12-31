@@ -133,6 +133,7 @@ services:
       COBBLR_SCAN_UPCITEMDB_KEY: ${COBBLR_SCAN_UPCITEMDB_KEY:-}
       COBBLR_SCAN_OPENFACTS: ${COBBLR_SCAN_OPENFACTS:-}
       COBBLR_SCAN_WEBSEARCH: ${COBBLR_SCAN_WEBSEARCH:-}
+      COBBLR_SCAN_RESEARCH_DAILY: ${COBBLR_SCAN_RESEARCH_DAILY:-}
       # Instance kill-switch for ALL built-in LLM features. Default
       # "true". Set "false" for a guaranteed no-outbound-LLM deploy —
       # platform().ai.invoke() then refuses every call and AI features

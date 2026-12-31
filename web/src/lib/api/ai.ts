@@ -71,6 +71,9 @@ export interface BasicCommandOffer {
   /** The sections are different things the sentence could mean, not parts of
    *  one: the person does one of them, and there is no doing all. */
   pick_one?: true;
+  /** The kind the page listed when it was offered: sent back with the run, so
+   *  "from this page" means the page the person was on. */
+  page_kind?: string;
 }
 
 /** One destination of a plan with several. */
@@ -105,7 +108,7 @@ export interface CommandRunResult {
 export interface CommandRun {
   id: string;
   command_id: string;
-  request: { message: string; selection_ids?: string[]; section?: string };
+  request: { message: string; selection_ids?: string[]; section?: string; page_kind?: string };
   status: "running" | "done";
   result: (CommandRunResult & { error?: { message: string } }) | null;
 }
@@ -455,6 +458,7 @@ export interface AiChatResponse {
     also?: BasicCommandOffer["also"];
     sections?: PlanSectionOffer[];
     pick_one?: true;
+    page_kind?: string;
   };
   /** The model could not be asked (refused, rate-limited, out of quota, not
    *  entitled, or it errored) and `text` is that sentence; the plan the
@@ -656,8 +660,8 @@ export const aiApi = {
     ),
   commandRuns: (slug: string) =>
     request<{ items: CommandRun[] }>("GET", `/orgs/${slug}/modules/core-ai/basics/command-runs`),
-  runCommand: async (slug: string, id: string, message: string, selectionIds?: string[], section?: string, runId: string = randomId()): Promise<CommandRunResult> => {
-    const input = { message, ...(selectionIds?.length ? { selection_ids: selectionIds } : {}), ...(section ? { section } : {}) };
+  runCommand: async (slug: string, id: string, message: string, selectionIds?: string[], section?: string, runId: string = randomId(), pageKind?: string): Promise<CommandRunResult> => {
+    const input = { message, ...(selectionIds?.length ? { selection_ids: selectionIds } : {}), ...(section ? { section } : {}), ...(pageKind ? { page_kind: pageKind } : {}) };
     const unknown = (): CommandRunResult => ({ ...unknownCommandOutcome(runId), pendingRequest: { command_id: id, request: input, durable: true } });
     try {
       // Older APIs ignore run_id on /run; this path must refuse there before any write.
@@ -686,7 +690,7 @@ export const aiApi = {
     }
     if (!pending.replayable) return null;
     const input = pending.request;
-    const result = await aiApi.runCommand(slug, pending.command_id, input.message, input.selection_ids, input.section, pending.id);
+    const result = await aiApi.runCommand(slug, pending.command_id, input.message, input.selection_ids, input.section, pending.id, input.page_kind);
     return result.recorded ? { ...pending, status: "done", result } : null;
   },
 

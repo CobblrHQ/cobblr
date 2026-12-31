@@ -14,10 +14,12 @@ import {
   requestStationApproval,
   revokeStationDevice,
   rotateStationQr,
+  setStationRoom,
   stationQrState,
 } from "../platform/station-devices.js";
 import { isStationAddress, isStationCrewScope, stationAddressOfScope } from "@cobblr/platform-contract/station-screen";
 import { endStationPick, pickStationMember, setStationCrew, setStationMemberPin, stationCrew, stationMemberHasPin } from "../platform/station-crews.js";
+import { roomMayOf } from "@cobblr/platform-contract/room-question-rules";
 import { answerIsNotKept } from "@cobblr/platform-contract/write-answers";
 
 /** The tablet's half: no session, so a per-IP limit stands in front of both. */
@@ -92,6 +94,7 @@ stationDevicesRouter.post("/approve", async (req, res, next) => {
       code: body.code,
       label: typeof body.label === "string" ? body.label : null,
     });
+    if (!r.ok && r.reason === "too_many") return void rateLimited(res);
     if (!r.ok) {
       res.status(r.reason === "unknown" ? 404 : 409).json({
         error:
@@ -126,6 +129,25 @@ stationDevicesRouter.delete("/:id", async (req, res, next) => {
       return;
     }
     res.json({ ok: true });
+  } catch (e) {
+    next(e);
+  }
+});
+
+// What this screen may answer in the printer room (#10292): off until allowed.
+// AI-REACH: exempt, what a shared screen may set off at a machine is a security step an owner or admin takes beside it, as approving the screen is.
+stationDevicesRouter.put("/:id/room", async (req, res, next) => {
+  if (!requireRole(req, res, "owner", "admin")) return;
+  try {
+    const b = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof b.heat !== "boolean" || typeof b.start !== "boolean" || typeof b.approvals !== "boolean") {
+      return void res.status(400).json({ error: { code: "bad_room", message: "Say yes or no for heating, starting and approvals." } });
+    }
+    const may = roomMayOf(b);
+    if (!/^[0-9a-f-]{36}$/i.test(req.params.id ?? "") || !(await setStationRoom(req.tenant!.org.id, req.params.id!, may))) {
+      return void res.status(404).json({ error: { code: "not_found", message: "No such station device." } });
+    }
+    res.json({ room: may });
   } catch (e) {
     next(e);
   }

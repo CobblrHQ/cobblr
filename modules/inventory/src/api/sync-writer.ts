@@ -26,6 +26,7 @@ import { storedPicture } from "@cobblr/platform-contract/image-reference";
 import { sql, type Kysely } from "kysely";
 import type { InventoryDB } from "../db.js";
 import { costOnOwned, ownerOf } from "../owner.js";
+import { restartOpening } from "./stock-ledger.js";
 import { adoptAxisValuesInto } from "./adopt-axis-values.js";
 
 let registered = false;
@@ -72,6 +73,21 @@ async function patchOf(db: Kysely<InventoryDB>, id: string, fields: Record<strin
     patch.metadata = sql`${JSON.stringify(fields.metadata ?? {})}::jsonb`;
   }
   return patch;
+}
+
+/** Run a write that may set the count. A mirrored or put-back count has no
+ *  ledger line (see the header), so the number check starts again from it. */
+async function writingCount<T>(db: Kysely<InventoryDB>, id: string, setsCount: boolean, write: (db: Kysely<InventoryDB>) => Promise<T>): Promise<T> {
+  if (!setsCount) return write(db);
+  return db.transaction().execute(async trx => {
+    const count = () => trx.selectFrom("inventory_parts").select("qty").where("id", "=", id);
+    const before = await count().forUpdate().executeTakeFirst();
+    const result = await write(trx);
+    if (!before) return result;
+    const after = await count().executeTakeFirst();
+    if (after && Number(after.qty) !== Number(before.qty)) await restartOpening(trx, id);
+    return result;
+  });
 }
 
 /** Columns the system keeps up to date by itself, never a person's data, so a
@@ -130,7 +146,8 @@ export function registerInventoryWriter(): void {
 
     async update(orgId, id, fields) {
       const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
-      await db.updateTable("inventory_parts").set((await patchOf(db, id, fields)) as never).where("id", "=", id).execute();
+      const patch = await patchOf(db, id, fields);
+      await writingCount(db, id, patch.qty !== undefined, on => on.updateTable("inventory_parts").set(patch as never).where("id", "=", id).execute());
       // No emit — see the file header.
     },
 
@@ -138,7 +155,8 @@ export function registerInventoryWriter(): void {
 
     async updateIf(orgId, id, fields, version) {
       const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
-      const v = await updateRowAt(db, "inventory_parts", id, await patchOf(db, id, fields), version);
+      const patch = await patchOf(db, id, fields);
+      const v = await writingCount(db, id, patch.qty !== undefined, on => updateRowAt(on, "inventory_parts", id, patch, version));
       // No emit — see the file header.
       return v;
     },
@@ -164,7 +182,8 @@ export function registerInventoryWriter(): void {
      *  Not a create: no name-clash rule, no re-derived id, no new row for
      *  everything that pointed at the old one to miss. */
     async restore(orgId, image) {
-      await restoreRow(await platform().tenants.getDb(orgId), "inventory_parts", image);
+      const db = (await platform().tenants.getDb(orgId)) as Kysely<InventoryDB>;
+      await writingCount(db, String(image.id), typeof image.id === "string" && image.qty !== undefined, on => restoreRow(on, "inventory_parts", image));
     },
 
     /** Every column of one row — the state a change ledger keeps so an undo

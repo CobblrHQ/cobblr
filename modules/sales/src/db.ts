@@ -35,6 +35,26 @@ export interface SalesCustomersTable {
   updated_at: Generated<Date>;
 }
 
+/** Copies of one customer folded into one, with the way back. */
+export interface SalesCustomerMergesTable {
+  id: Generated<string>;
+  instance: string;
+  kept_id: string;
+  dropped_ids: string[];
+  receipt: ColumnType<CustomerMergeReceipt, string, never>;
+  created_by: string | null;
+  created_at: Generated<Date>;
+  undone_at: ColumnType<Date | null, Date | null | undefined, Date | null | undefined>;
+}
+export interface CustomerMergeReceipt {
+  /** Each merged customer's row as it was, with what hung on it. */
+  dropped: Array<{ row: Record<string, unknown> & { id: string }; orders: string[]; contacts: Array<{ id: string; is_primary: boolean }>; addresses: Array<{ id: string; is_default: boolean }>; notes: string[] }>;
+  /** What the kept customer was given: before, and as written. */
+  filled: Record<string, { before: unknown; after: unknown }>;
+  /** Rows made so an email, phone or address of a merged one is not lost. */
+  made: { contacts: string[]; addresses: string[] };
+}
+
 export interface SalesCustomerContactsTable {
   id: Generated<string>;
   customer_id: string;
@@ -174,7 +194,7 @@ export interface SalesPaymentsTable {
   created_at: Generated<Date>;
 }
 
-export type SalesHistoryKind = "status" | "stock" | "shipped" | "email" | "work_order" | "line" | "delivered" | "return" | "payment" | "hold";
+export type SalesHistoryKind = "status" | "stock" | "shipped" | "email" | "work_order" | "line" | "delivered" | "return" | "payment" | "hold" | "invoice";
 
 export interface SalesOrderHistoryTable {
   id: Generated<string>;
@@ -258,6 +278,7 @@ export interface SalesDB {
   sales_order_documents: SalesOrderDocumentsTable;
   sales_document_counters: { instance: string; kind: "quote" | "invoice"; last_number: number };
   sales_customers: SalesCustomersTable;
+  sales_customer_merges: SalesCustomerMergesTable;
   sales_customer_contacts: SalesCustomerContactsTable;
   sales_customer_addresses: SalesCustomerAddressesTable;
   sales_customer_notes: SalesCustomerNotesTable;

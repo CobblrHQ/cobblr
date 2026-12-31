@@ -14,7 +14,7 @@ import { HomeboxImportModal } from "./HomeboxImportModal";
 import { HomeboxLiveImportModal } from "./HomeboxLiveImportModal";
 import { PartdbLiveImportModal } from "./PartdbLiveImportModal";
 import { SnipeitLiveImportModal } from "./SnipeitLiveImportModal";
-import { openSheetImport } from "../lib/sheet-import";
+import { openSheetImport } from "../lib/sheet-import-door";
 import { SettingsSection } from "./SettingsSection";
 
 type Method = { id: string; label: string; desc: string; icon: LucideIcon };

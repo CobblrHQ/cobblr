@@ -5,6 +5,7 @@ import type { PrintBlockDecl, PrintColumnDecl, PrintFormData, PrintFormDecl } fr
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import type { Kysely } from "kysely";
 import type { SalesDB } from "./db.js";
+import { orderPo } from "./customer-po.js";
 import { salesDocument, type DocumentPayment, type SalesDocument } from "./invoice.js";
 
 const db = async (orgId: string) => (await platform().tenants.getDb(orgId)) as unknown as Kysely<SalesDB>;
@@ -45,7 +46,7 @@ export function documentFormData(d: SalesDocument, payment: DocumentPayment, add
     blocks: {
       shop: [d.shop_name],
       customer: [d.customer, ...(d.customer_address ? d.customer_address.split("\n") : [])],
-      details: [`Order: ${d.reference}`, `${d.kind === "quote" ? "Prepared" : "Issued"}: ${d.date}`, ...(d.deadline ? [`${d.kind === "quote" ? "Valid until" : "Due"}: ${d.deadline}`] : [])],
+      details: [`Order: ${d.reference}`, ...(d.kind === "invoice" && d.customer_po ? [`Your PO: ${d.customer_po}`] : []), `${d.kind === "quote" ? "Prepared" : "Issued"}: ${d.date}`, ...(d.deadline ? [`${d.kind === "quote" ? "Valid until" : "Due"}: ${d.deadline}`] : [])],
       added,
       totals: [`Subtotal (${d.currency}): ${money(d.subtotal, d.currency)}`, ...(d.tax_rate ? [`Tax (${d.tax_rate}%): ${money(d.tax, d.currency)}`] : []), `Total (${d.currency}): ${money(d.total, d.currency)}`],
       payment: d.kind === "invoice" ? [`Payment: ${payment.paid ? "Paid" : "Not marked paid"}`, ...(payment.paid ? [`Payment date: ${payment.paid_on || "Not recorded"}`] : [])] : [],
@@ -96,6 +97,7 @@ async function documentData(kind: "quote" | "invoice", orgId: string, orderId: s
     if (found.customerHidden) {
       snapshot.customer = "Something you can't open";
       snapshot.customer_address = null;
+      snapshot.customer_po = null;
     }
     // Saved lines have no subject ids. Keep their figures, but withhold their
     // wording when a linked part cannot be opened.
@@ -112,6 +114,7 @@ async function documentData(kind: "quote" | "invoice", orgId: string, orderId: s
     deadline: null,
     tax_rate: 0,
     customer_address: customer?.address ?? null,
+    ...(kind === "invoice" && !found.customerHidden ? { customer_po: orderPo(order) } : {}),
   });
   return documentFormData(draft, payment, added);
 }

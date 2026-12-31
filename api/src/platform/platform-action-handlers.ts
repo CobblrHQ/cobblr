@@ -108,7 +108,8 @@ import { answerOnce } from "./request-replays.js";
 import { approveSettingPress, declineSettingRequest, raiseSettingRequests, readRequestsOf, settingRequestRequester } from "./assistant-setting-requests.js";
 import { PERSON_SETTING_ACTIONS } from "@cobblr/platform-contract/person-settings";
 import { isAPersonsOwnAnswer } from "@cobblr/platform-contract/person-door";
-import { currentActor } from "../lib/request-context.js";
+import { currentActor, currentNoticePress } from "../lib/request-context.js";
+import { ROOM_MAY_ALL } from "@cobblr/platform-contract/room-question-rules";
 import { confirmServiceJob, mayConfirm } from "./service-confirm.js";
 import { cancelRun } from "./service-supervisor.js";
 import { invokeAs, retryJob, skipJob, stableJson } from "./services.js";
@@ -3605,6 +3606,28 @@ export function registerPlatformActionHandlers(): void {
     } catch (err) {
       return { ok: false, error: (err as Error).message };
     }
+  });
+
+  // ── A question for the machine room, answered from its notice (room-questions.ts) ──
+  registerHandler("platform.answer-room-question", async (ctx: ActionInvokeContext) => {
+    const args = (ctx.args ?? {}) as Record<string, unknown>;
+    const questionId = str(args.question_id);
+    if (!questionId || typeof args.revision !== "number") return { ok: false, error: "question_id and revision are required" };
+    // The notice's own button, pressed by the person it was sent to. The
+    // Discord door has no request actor and has checked who pressed.
+    const actor = currentActor();
+    if (!ctx.userId || !currentNoticePress() || (actor && (actor.door !== "person" || !!actor.assistant || actor.onBehalf))) {
+      return { ok: false, error: "Only a person can answer this, from the question itself." };
+    }
+    const who = await meta.selectFrom("users").select(["display_name"]).where("id", "=", ctx.userId).executeTakeFirst();
+    const { answerRoomQuestion } = await import("./room-questions.js");
+    const r = await answerRoomQuestion({
+      orgId: ctx.orgId, id: questionId, revision: args.revision, answerId: str(args.answer_id) || null, scanned: null,
+      by: { userId: ctx.userId, name: who?.display_name || "Someone", may: ROOM_MAY_ALL },
+    });
+    if (!r.ok) return { ok: false, error: r.message };
+    const label = r.row.answers.find((a) => a.id === r.row.answer_id)?.label ?? "Answered";
+    return { ok: true, summary: `Answered: ${label}.` };
   });
 
   // ── Approvals: the two buttons on an approver's card (approvals.ts) ──

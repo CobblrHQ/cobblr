@@ -67,11 +67,15 @@ export function WorksWith({ module, orgSlug }: { module: string; orgSlug: string
       </h2>
       <ul className="mt-2 space-y-3">
         {recs.map(({ bundle: b, says }) => (
-          <li key={b.manifest.id} className="flex items-start gap-3" data-testid="works-with-item" data-bundle={b.manifest.id}>
-            <span className="text-lg leading-none mt-0.5" aria-hidden>{b.glyph}</span>
-            <div className="flex-1 min-w-0">
-              <div className="text-sm font-medium text-content dark:text-mortar-100">{b.manifest.name}</div>
-              <p className="text-xs text-muted">{says.join(" ")}</p>
+          <li key={b.manifest.id} className="flex flex-wrap items-start gap-3" data-testid="works-with-item" data-bundle={b.manifest.id}>
+            {/* A floor for the words, so larger text puts the buttons under
+                them: beside them the name had one letter a line. */}
+            <div className="flex flex-1 min-w-[min(100%,10rem)] items-start gap-3">
+              <span className="text-lg leading-none mt-0.5" aria-hidden>{b.glyph}</span>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-medium text-content dark:text-mortar-100">{b.manifest.name}</div>
+                <p className="text-xs text-muted">{says.join(" ")}</p>
+              </div>
             </div>
             <button
               type="button"

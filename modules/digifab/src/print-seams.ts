@@ -40,3 +40,23 @@ export async function decorateHistory<Db>(db: Db, items: Array<HistoryEntry & Re
     }
   }
 }
+
+/** A load, an unload or a done-or-retry somebody asked for on a printer's outside spool holder. */
+export interface FilamentAsk {
+  orgId: string;
+  userId: string | null;
+  connectionId: string;
+  deviceId: string;
+  kind: "load" | "unload" | "answer";
+  temperature?: number;
+  answer?: "done" | "retry";
+}
+/** Carried out as a guided change, or the temperature to send the plain command with. */
+export type FilamentGuided = { ok: true; summary: string } | { ok: false; error: string } | { temperature: number };
+let filamentGuide: ((ask: FilamentAsk) => Promise<FilamentGuided | null>) | null = null;
+
+/** The family that guides a filament change registers here; without one the plain command is sent. */
+export function onFilamentAsk(guide: (ask: FilamentAsk) => Promise<FilamentGuided | null>): void {
+  filamentGuide = guide;
+}
+export const askFilamentGuide = (ask: FilamentAsk): Promise<FilamentGuided | null> => (filamentGuide ? filamentGuide(ask) : Promise.resolve(null));

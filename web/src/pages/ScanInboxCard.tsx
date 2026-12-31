@@ -76,6 +76,7 @@ import { catalogUndoHistory, catalogUndoLabel, catalogUndoTitle } from "./scanCa
 import { shouldPersistNameEdit } from "./scanNameEdit";
 import { ChipFields, type ChipFieldDef, type ChipFieldType } from "../components/ChipFields";
 import { useAiStatus, aiStatusLine, aiReach } from "../components/AiStatusNotice";
+import { ProductFactLines } from "../components/ProductFactLines";
 import { filingLabel } from "../lib/scanFiling";
 import { measureDevice, photoPressAction } from "../lib/photoDevice";
 import { safeHref } from "@cobblr/platform-contract/safe-href";
@@ -2064,6 +2065,19 @@ export function InboxCard({
                     Who does what, in order
                   </Link>
                 </p>
+              )}
+              {/* Said whether or not the box is open: a value a web page gave is
+                  worth a look at the label, and the photo it asks for is one
+                  tap. */}
+              {topCand && item.status === "pending" && (
+                <ProductFactLines
+                  slug={activeSlug}
+                  item={item}
+                  fields={(menu ?? []).find((m) => m.module === topCand.module && (m.instance ?? null) === (topCand.instance ?? null))?.fields ?? []}
+                  values={topCand.fields ?? {}}
+                  settled={!aiWorking && !!(item.suggested_metadata as { finalized_at?: string } | null)?.finalized_at}
+                  onPhotograph={() => setCaptureSheet("add")}
+                />
               )}
               {aiOpen && (<>
               {/* A warning already reads in amber above; repeating it here in

@@ -11,7 +11,7 @@ import { ORDER_MONEY_KEYS } from "./order-money-keys.js";
 
 export default defineModule({
   name: "sales",
-  version: "0.7.4",
+  version: "0.8.0",
   displayName: "Sales",
   description:
     "Customers and the orders they place; fulfilling an order takes what you sold out of stock.",
@@ -273,6 +273,51 @@ export default defineModule({
           note_id: { label: "The note whose follow-up it is", type: "text", required: true },
           done: { label: "true (default) marks it done; false opens it again", type: "boolean" },
         },
+      },
+      { // ACTION-TEMPLATE: the list of copies, the merge and its Undo share api/customer-merge-actions.ts, tested in modules/sales/src/one-buyer-typed-many-times-is-one-customer.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:same-name-customers",
+        changes: "records",
+        runBy: "member",
+        effect: "none",
+        examples: ["which customers do we have twice", "are there duplicate customers"],
+        label: "Customers with one name",
+        description: "List the names that more than one customer has (case and extra spaces do not count), with what tells them apart: email, phone, how many orders and the last one. Two of one name can be two people. Changes nothing; sales:merge-customers makes copies one.",
+        icon: "users",
+        scope: "workspace" as const,
+        invokeHandler: "sales.same-name-customers",
+      },
+      { // ACTION-TEMPLATE: the list of copies, the merge and its Undo share api/customer-merge-actions.ts, tested in modules/sales/src/one-buyer-typed-many-times-is-one-customer.test.ts
+        // UI-SCREEN: /sales
+        group: "more",
+        id: "sales:merge-customers",
+        changes: "records",
+        runBy: "member",
+        undoable: true,
+        examples: ["those three Acmes are the same customer, merge them"],
+        label: "Merge copies of this customer",
+        description: "Make copies of a customer one: this customer is kept, and the ones in customer_ids (the same name, from sales:same-name-customers) are folded into it with their orders, contacts, addresses and notes. An email, phone or address only a copy had is kept too. Say who would be merged and wait for the person's yes first: two of one name can be two people. Undo puts them back. Args: { customer_ids }.",
+        icon: "merge",
+        appliesTo: { kinds: ["sales:customer"] },
+        invokeHandler: "sales.merge-customers",
+        argsSchema: { customer_ids: { label: "The copies to fold into this one", type: "list", required: true } },
+      },
+      { // ACTION-TEMPLATE: the list of copies, the merge and its Undo share api/customer-merge-actions.ts, tested in modules/sales/src/one-buyer-typed-many-times-is-one-customer.test.ts
+        // NO-PHRASING: the way back for a merge, run only from Undo
+        group: "more",
+        id: "sales:undo-merge-customers",
+        changes: "records",
+        runBy: "member",
+        internal: true,
+        examples: ["undo that merge"],
+        label: "Take merged customers apart",
+        description: "Internal, the inverse of merging customers: puts each merged customer back with what came from them, and says no when the kept one was changed since.",
+        icon: "undo",
+        appliesTo: { kinds: ["sales:customer"] },
+        userInvokable: false,
+        invokeHandler: "sales.undo-merge-customers",
+        argsSchema: { merge_id: { label: "The merge to take back", type: "text", required: true } },
       },
       { // ACTION-TEMPLATE: the customer doors and their Undo share api/customer-relationship-actions.ts, tested in modules/sales/src/customer-actions-do-what-their-routes-do.test.ts
         // NO-PHRASING: the way back for adding a contact, address or note, run only from Undo
@@ -617,7 +662,7 @@ export default defineModule({
         examples: ["a new order came in", "record an order from the shop"],
         label: "Create order",
         description:
-          "Create a sales order programmatically (e.g. importing an order from a connected store). Optionally upserts the customer by email and adds line items. Args: { order_number?, status?, order_date?, due_date?, notes?, metadata?, customer?: {id} or {name,email,phone,address}, items?: [{part_id?, description?, qty, unit_price?, metadata?}] }.",
+          "Create a sales order programmatically (e.g. importing an order from a connected store). The customer is the one of that id, or on file under that email; with no source, a typed name on file once is that customer, and one held by several is refused with choices (code which_customer): ask the person which, then send that id, or new: true when they say it is a new customer. Args: { order_number?, status?, order_date?, due_date?, notes?, metadata?, customer?: {id} or {name,email,phone,address,new?}, items?: [{part_id?, description?, qty, unit_price?, metadata?}] }.",
         // Creates an order; it never operates on an existing one, so it is
         // not a button on an order (#3378).
         scope: "workspace",
@@ -626,7 +671,7 @@ export default defineModule({
           source: { label: "Source name, stable order reference and optional URL for duplicate prevention", type: "json" },
           instance: { label: "Sales instance to receive the order", type: "text" },
           order_number: { label: "Your reference for the order, generated if you leave it out", type: "text" },
-          customer: { label: "The customer: id of one already in Sales, or name, email, phone, address", type: "json" },
+          customer: { label: "The customer: id of one already in Sales, or name, email, phone, address, with new: true for one who is not on file yet", type: "json" },
           items: { label: "The line items to order", type: "json", required: true },
           status: { label: "Order status", type: "text" },
           order_date: { label: "The date of the order, ISO date", type: "text" },
@@ -643,7 +688,7 @@ export default defineModule({
         runBy: "member",
         examples: ["Make a quote for this order", "Issue an invoice for this order"],
         label: "Prepare a quote or invoice",
-        description: "Create a quote or issue a numbered invoice from this order, with a saved copy of its lines and totals.",
+        description: "Create a quote or issue a numbered invoice from this order, with a saved copy of its lines and totals. An invoice carries the customer's PO from the order, as it is when it is issued. When fewer pieces were made than the invoice would bill it is refused with code short_count and details.lines (made and ordered for each): tell the person both numbers and ask which to bill, then send short_count: \"bill_made\" or \"bill_ordered\" with those same lines back as short_lines. Never choose for them. Billing what was made leaves the rest open on the order.",
         appliesTo: { kinds: ["sales:order"] },
         invokeHandler: "sales.prepare-document",
         argsSchema: {
@@ -653,6 +698,8 @@ export default defineModule({
           tax_rate: { label: "Tax percentage", type: "number" },
           logo_file_id: { label: "Optional PNG or JPEG logo file", type: "text" },
           price_breaks: { label: "For a quote: other quantities offered, each { qty, unit_price, total }", type: "json" },
+          short_count: { label: "For an invoice with fewer made than ordered: bill_made or bill_ordered, as the person chose", type: "text" },
+          short_lines: { label: "The lines the refusal named, unchanged", type: "json" },
         },
       },
       {

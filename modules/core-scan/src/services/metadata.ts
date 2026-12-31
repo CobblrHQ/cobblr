@@ -145,6 +145,15 @@ export function mergeMeta(
   return sql`(coalesce(suggested_metadata, '{}'::jsonb) ${dropped}) || ${JSON.stringify(set)}::jsonb`;
 }
 
+/** Merge maps kept inside the bag (a stamp per field) key by key, DB-side, so
+ *  an entry another pass wrote into the same map meanwhile stands. */
+export function mergeMetaMaps(maps: Readonly<Record<string, Record<string, unknown>>>): RawBuilder<unknown> {
+  return Object.entries(maps).reduce(
+    (acc, [key, map]) => sql`${acc} || jsonb_build_object(${key}::text, coalesce(suggested_metadata->${key}::text, '{}'::jsonb) || ${JSON.stringify(map)}::jsonb)`,
+    sql`coalesce(suggested_metadata, '{}'::jsonb)` as RawBuilder<unknown>,
+  );
+}
+
 /** Drop keys and set nothing — e.g. releasing the user's catalog-image lock. */
 export function dropMeta(drop: readonly string[]): RawBuilder<unknown> {
   return mergeMeta({}, drop);

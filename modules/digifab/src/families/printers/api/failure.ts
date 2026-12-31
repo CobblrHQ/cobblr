@@ -1,3 +1,4 @@
+import { outsideFleetFields } from "../detectors/outside-watcher-read.js";
 // /api/v1/orgs/:slug/modules/digifab/failure — AI print-failure detection config
 // + status + a manual "check now". The watch loop itself lives in
 // ../failure-detect.ts; this is its HTTP surface.
@@ -122,6 +123,7 @@ failureRouter.get(
       .where("device_id", "=", req.params.deviceId!)
       .executeTakeFirst();
     res.json({
+      outside_watchers: (await outsideFleetFields(tenantDb(req)))(req.params.connectionId!, req.params.deviceId!),
       watching: !!row?.watch_at,
       score: row ? Number(row.score) : 0,
       samples: row ? Number(row.samples) : 0,

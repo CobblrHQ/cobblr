@@ -20,6 +20,7 @@ import { labelsApi } from "./api/labels";
 import { machinesApi } from "./api/machines";
 import { maintenanceApi } from "./api/maintenance";
 import { membersApi } from "./api/members";
+import { numberChecksApi } from "./api/number-checks";
 import { peopleApi } from "./api/people";
 import { printApi } from "./api/print";
 import { publicSurfacesApi } from "./api/public-surfaces";
@@ -61,6 +62,7 @@ export const lazyAreas = {
   ...machinesApi,
   ...maintenanceApi,
   ...membersApi,
+  ...numberChecksApi,
   ...peopleApi,
   ...printApi,
   ...publicSurfacesApi,

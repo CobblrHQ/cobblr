@@ -159,6 +159,12 @@ export async function recordModelFacts(db: Kysely<ModelFactsDB>, kind: string, k
   return changed;
 }
 
+/** Stop filling these fields of a model from what no person said. */
+export async function forgetModelFacts(db: Kysely<ModelFactsDB>, kind: string, key: string, fields: readonly string[]): Promise<void> {
+  if (!fields.length) return;
+  await db.deleteFrom("core_scan_model_facts").where("kind", "=", kind).where("model_key", "=", key).where("field", "in", [...fields]).where("source", "!=", "person").execute();
+}
+
 const FILLED_STAMP = { by: "inference", from: "model" } as const;
 
 /** Fill what is known about a model into every OTHER pending row of it,

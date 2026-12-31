@@ -27,7 +27,7 @@ import { sql, type Generated, type Kysely, type Selectable } from "kysely";
 import { isPlatformSet, platform } from "@cobblr/platform-contract";
 import type { AuthMethod, MetaDB } from "../db/schema.js";
 import { omitSecretValues, secretHistoryDiff } from "@cobblr/platform-contract/secret-field";
-import { currentActor, currentVia, currentBecause, currentChainId } from "../lib/request-context.js";
+import { actingUserId, currentActor, currentVia, currentBecause, currentChainId } from "../lib/request-context.js";
 import { historyBag, historyDiff } from "./record-history.js";
 
 export const TRACE_PASS = "core-activity-log.traces";
@@ -175,7 +175,7 @@ export async function keepLine(line: ActivityLine, refused: unknown): Promise<bo
 export async function beginIntent(orgId: string, kind: string, entityId: string, before: Record<string, unknown>, forceLog: boolean): Promise<string | null> {
   const actor = currentActor();
   const via = currentVia();
-  const who: Who = { ...(currentChainId() ? { chain_id: currentChainId()! } : {}), ...(currentBecause() ? { because: currentBecause()! } : {}), user_id: actor?.userId ?? null, auth_method: actor ? actor.authMethod : "system", api_token_id: actor?.apiTokenId ?? null, via_kind: via?.kind ?? null, via_label: via?.label ?? null };
+  const who: Who = { ...(currentChainId() ? { chain_id: currentChainId()! } : {}), ...(currentBecause() ? { because: currentBecause()! } : {}), user_id: actingUserId(), auth_method: actor ? actor.authMethod : "system", api_token_id: actor?.apiTokenId ?? null, via_kind: via?.kind ?? null, via_label: via?.label ?? null };
   const id = randomUUID();
   const db = await tdb(orgId);
   if (!db) return null;

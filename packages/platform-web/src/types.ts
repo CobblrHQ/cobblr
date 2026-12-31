@@ -6,6 +6,7 @@ import type { WorkAccess } from "@cobblr/platform-contract/people-roster";
 import type { ContributedPanelSpec } from "./panels";
 import type { BindingAskEntry } from "@cobblr/platform-contract/binding-ask";
 import type { ActionArgSpec } from "@cobblr/platform-contract/action-args";
+import type { ListMissingDetails, MissingDetailsReview, RecordMissingDetails } from "@cobblr/platform-contract/missing-details";
 
 /** An action this record would have if a module that is off here were on:
  *  shown as a door to that module, never as a button that runs (#3883). */
@@ -174,6 +175,8 @@ export interface PlatformFieldDef {
   /** What the field MEANS (a record role such as "acquired-from"). */
   decode_role?: string | null;
   field_role?: string | null;
+  /** A fact about the product ("model") or about this one unit ("instance"). */
+  fact_scope?: string | null;
   /** Whether what a person types becomes a choice (field-choices.ts). */
   learns?: boolean | null;
 }
@@ -197,6 +200,15 @@ export interface PlatformWebApi {
    *  useCan / useCapabilities (can.ts); a host without it draws no gated
    *  control, since nothing can say it would be allowed. */
   getMyCapabilities?(slug: string): Promise<import("./can").MyCapabilities>;
+  /** A scanned item, or a record filed from one, was opened with product
+   *  fields still empty: they are looked up, and the answer says whether an AI
+   *  would fill more. A record filed a while ago is not filled by itself:
+   *  `offer` is what can be filled in on it. */
+  productFactsOpened?(slug: string, what: { item_id: string } | { record_id: string; kind?: string }): Promise<{ looking: boolean; connect_ai: boolean; offer?: RecordMissingDetails | null }>;
+  /** What can be filled in on a list's records, or null for nothing. */
+  missingDetails?(slug: string, kind: string): Promise<{ offer: ListMissingDetails | null }>;
+  /** Every one of those values, a row per record. */
+  reviewMissingDetails?(slug: string, kind: string): Promise<MissingDetailsReview>;
   lookupBarcode?(slug: string, code: string): Promise<import("./barcode-fill").BarcodeLookup>;
   /** How a collection presents its native fields: relabels and hides
    *  (GET /:slug/native-field-overrides?kind=). Read through

@@ -1,3 +1,4 @@
+import "../number-check.js";
 import { costsRouter } from "./costs.js";
 import { outlook, registerMaterialOutlookAction } from "./material-outlook-action.js";
 import { ActionRefusal, platform } from "@cobblr/platform-contract";
@@ -32,9 +33,11 @@ import { registerRemovePlanAction } from "./remove-plan-action.js";
 import { registerStopActions } from "./stop-actions.js";
 import { registerStopSource, stopsRouter } from "./stops.js";
 import { registerJobActions } from "./job-actions.js";
+import { registerMadeForOrders } from "../made-for.js";
 import { jobsRouter } from "./jobs.js";
 
 registerJobActions();
+registerMadeForOrders();
 
 import { TRAVELER_FORM } from "../print-forms.js";
 

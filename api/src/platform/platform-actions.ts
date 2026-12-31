@@ -2166,6 +2166,31 @@ export const PLATFORM_ACTIONS: PlatformActionDecl[] = [
     version: "0.1.0",
     wire_only: true,
   },
+  // One button per answer on the notice a question for the machine room sends
+  // (room-question-bell.ts). Pressed by a person from that notice and by
+  // nothing else: the handler refuses a wire, a token and an assistant.
+  {
+    // UI-SCREEN: /room
+    group: "more",
+    id: "platform:answer-room-question", changes: "data", run_by: "member",
+    min_role: "member",
+    label: "Answer a machine's question",
+    description:
+      "Give one answer to a question a machine, a module or an assistant asked. The first answer counts for everyone, and the question closes on every screen. Pressed from its notice.",
+    icon: "message-circle-question",
+    scope: "workspace",
+    invoke_handler: "platform.answer-room-question",
+    user_invokable: false,
+    // said once, to an asker that may already have acted on it
+    undoable: false,
+    args_schema: {
+      question_id: { label: "The question", type: "text", required: true },
+      revision: { label: "The words it was answered from", type: "number", required: true },
+      answer_id: { label: "The answer", type: "text", required: true },
+    },
+    version: "0.1.0",
+    wire_only: true,
+  },
   // The two buttons on the card an assistant's held delete sends its person
   // (ai-held-changes.ts). Only that person can press them; wire-only and not
   // grantable, so nothing but the card reaches them.

@@ -325,10 +325,12 @@ export function RecordPhoto({
     // search wrap under the thumbnail rather than widening the column, which
     // left a header's title 93 px and five lines (#6150). While the web
     // search is open it takes the whole row: in 96 px its field sat on its
-    // Use button (#6644), and the title waits below until it closes.
+    // Use button (#6644), and the title waits below until it closes. A photo
+    // waiting to send says so in a sentence with two buttons, and takes the
+    // row the same way.
     <div
       data-testid="record-photo"
-      className={"space-y-2 " + (searching ? "max-sm:basis-full max-sm:w-full" : "max-sm:w-[var(--record-photo-w)] max-sm:shrink-0")}
+      className={"space-y-2 " + (searching ? "max-sm:basis-full max-sm:w-full" : "max-sm:w-[var(--record-photo-w)] max-sm:shrink-0 max-sm:has-[[data-testid=kept-photo]]:w-full")}
       style={{ "--record-photo-w": `${size}px` } as CSSProperties}
     >
       <EntityImageEdit

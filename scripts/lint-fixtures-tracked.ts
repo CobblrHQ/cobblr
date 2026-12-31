@@ -17,7 +17,7 @@ import { execFileSync } from "node:child_process";
 
 function sh(args: string[]): string {
   try {
-    return execFileSync("git", args, { encoding: "utf8" });
+    return execFileSync("git", args, { maxBuffer: 1024 * 1024 * 1024, encoding: "utf8" });
   } catch {
     return "";
   }

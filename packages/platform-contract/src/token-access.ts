@@ -133,6 +133,13 @@ const POST_READS = new Set(["/approval-requests/describe"]);
  *  may only look, which may run a script, may send it too. The route takes it
  *  from an assistant's door alone. */
 const OWN_RUN_REPORT = "/assistant-runs";
+/** The printer room (#10292): asking a question and taking one's own back is a
+ *  message to people, and an answer is a paired screen's; the route lets no
+ *  other token answer. */
+const ROOM_WRITES = [/^POST \/room\/questions$/, /^POST \/room\/questions\/[0-9a-f-]{36}\/withdraw$/, /^POST \/room\/(questions|approvals)\/[0-9a-f-]{36}\/answer$/];
+/** What a wall screen paired to one app asks of its own routes (#10295). They
+ *  let through only that screen's own token. */
+const APP_SCREEN_OWN = /^\/app-screens\/me\/(stream-ticket|frame-docs|confirmations|questions\/[0-9a-f-]{36}\/answer)$/;
 const STATION_PICK = /^\/station-devices\/crew\/[a-z0-9][a-z0-9-]{0,39}\/pick$/;
 
 export type TokenAccessVerdict = { ok: true } | { ok: false; code: string; message: string };
@@ -180,10 +187,12 @@ export function tokenAccessAllows(
   if (KERNEL_WORKSPACE_WRITES.some((r) => r.test(rel))) return { ok: false, code: "token_access", message: accessMessage(access) };
   if (access === "look") return { ok: false, code: "token_access", message: accessMessage(access) };
   if (CHANGE_PLATFORM_WRITES.has(rel)) return { ok: true };
+  if (ROOM_WRITES.some((r) => r.test(`${method} ${rel}`))) return { ok: true };
   // A shared screen naming who works at it, and ending that pick (#8845): a
   // hand-over between people, not a setting. The route lets through only
   // that station's own token.
   if ((method === "POST" || method === "DELETE") && STATION_PICK.test(rel)) return { ok: true };
+  if (method === "POST" && APP_SCREEN_OWN.test(rel)) return { ok: true };
   // A module's route is a record write only where its module says so
   // (module-write-changes.ts); one nothing names is refused.
   const mod = /^\/modules\/([a-z0-9_-]+)(\/.+)$/.exec(rel);

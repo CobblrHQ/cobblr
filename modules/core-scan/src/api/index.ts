@@ -16,6 +16,7 @@ import { importRouter } from "./import.js";
 import { hideFiledToken } from "../services/hide-filed-token.js";
 import { exportRouter } from "./export.js";
 import { entityImageRouter } from "./entity-image.js";
+import { productFactsRouter } from "./product-facts.js";
 import { recordPhotosRouter } from "./record-photos.js";
 import { qrRulesRouter } from "./qr-rules.js";
 import { barcodeLookupRouter } from "./barcode-lookup.js";
@@ -40,10 +41,12 @@ import { registerMarkArrivedDamagedAction } from "./mark-arrived-damaged-action.
 import { registerTakeBackPictureAction } from "./take-back-picture-action.js";
 import { registerPutBackMainPhotoAction } from "./put-back-main-photo-action.js";
 import { registerSetPhotoAction } from "./set-photo-action.js";
+import { registerMissingDetailsActions } from "./missing-details-action.js";
 
 registerTakeBackPictureAction();
 registerPutBackMainPhotoAction();
 registerSetPhotoAction();
+registerMissingDetailsActions();
 
 registerMarkArrivedDamagedAction();
 
@@ -91,6 +94,7 @@ router.use("/", putawayRouter); // put-away sessions: the shared execution engin
 router.use("/", importRouter); // bulk import (inbox-export interop + generic CSV)
 router.use("/", exportRouter); // bulk export (interop v1 envelope: JSON + CSV)
 router.use("/", entityImageRouter);
+router.use("/", productFactsRouter); // an item opened with empty product fields asks for them
 router.use("/", recordPhotosRouter); // pictures suggested for records made without one
 router.use("/", qrRulesRouter);
 router.use("/", barcodeLookupRouter);

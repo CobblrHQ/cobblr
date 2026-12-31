@@ -6,7 +6,7 @@ import { Refused } from "../refused.js";
 export function asyncHandler(handler: (req: Request, res: Response, next: NextFunction) => Promise<void>) {
   return (req: Request, res: Response, next: NextFunction): void => {
     void handler(req, res, next).catch((error: unknown) => {
-      if (error instanceof Refused) return void res.status(error.status).json({ error: { code: error.code, message: error.message } });
+      if (error instanceof Refused) return void res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.choices ? { details: { choices: error.choices } } : {}) } });
       next(error);
     });
   };

@@ -20,7 +20,7 @@ export interface CommandMessage extends StoredChatMessage {
   sections?: Record<string, RecoveredSection>;
   ledgerIds?: string[];
   undoable?: boolean;
-  ranCommand?: { id: string; message: string };
+  ranCommand?: { id: string; message: string; page_kind?: string };
   destination?: { kind: string; label: string };
 }
 
@@ -56,7 +56,7 @@ export function recoverCommandMessages<M extends CommandMessage>(messages: M[], 
       ...(out.pending ? { commandRequest: { command_id: run.command_id, request: run.request, durable: true as const } } : {}),
       content: (out.pending ? "" : out.ok ? "✓ " : "✗ ") + out.message,
       resolved: !out.pending, ledgerIds: out.ledger_ids ?? [], undoable: out.undoable !== false && !!out.ledger_ids?.length,
-      ...(out.ok ? { ranCommand: { id: run.command_id, message: run.request.message } } : {}),
+      ...(out.ok ? { ranCommand: { id: run.command_id, message: run.request.message, ...(run.request.page_kind ? { page_kind: run.request.page_kind } : {}) } } : {}),
       ...(out.destination ? { destination: out.destination } : {}),
       ...(out.touched?.length ? { refs: out.touched } : {}),
     } as M;

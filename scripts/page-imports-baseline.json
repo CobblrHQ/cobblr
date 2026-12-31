@@ -1,13 +1,5 @@
 [
   {
-    "file": "web/src/pages/AppsConfigPage.tsx",
-    "spec": "./AppPlayerPage"
-  },
-  {
-    "file": "web/src/pages/Dashboard.tsx",
-    "spec": "./ViewsPage"
-  },
-  {
     "file": "web/src/pages/InstancePage.tsx",
     "spec": "./MachinesPage"
   },

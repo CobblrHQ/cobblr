@@ -16,6 +16,7 @@ import { MarkdownText } from "@cobblr/platform-web";
 import { EntityTile, TILE_GRID } from "@cobblr/platform-web";
 import { publicFrameDocUrl } from "../lib/frame-doc";
 import type { AppTheme, AppBlock, AppPage } from "../lib/api";
+import { pageFacts, type AppPageFacts } from "../lib/app-page";
 import { statKey } from "@cobblr/platform-contract/stat-value";
 import {
   themeWrapperStyle,
@@ -60,7 +61,8 @@ viewData:function(id){return P((D.viewsById&&D.viewsById[id])||[]);},
 entity:function(k,i){return P((D.entitiesById&&D.entitiesById[k+":"+i])||null);},
 me:function(){return P({role:"public",grants:[]});},
 can:function(){return P(false);},
-invoke:ro,action:ro,
+page:function(){return P(D.page||null);},
+invoke:ro,action:ro,scan:ro,
 mount:function(t,loader,render){var el=typeof t==="string"?document.querySelector(t):t;if(!el)return P();el.textContent="Loading\\u2026";return P().then(loader).then(function(d){el.innerHTML="";render(el,d);}).catch(function(e){el.textContent="\\u26a0 "+((e&&e.message)||e);});}
 };
 })();</script>`;
@@ -75,7 +77,7 @@ mount:function(t,loader,render){var el=typeof t==="string"?document.querySelecto
  *
  *  Without a token there is nothing to ask with, so the block says so rather
  *  than showing an empty rectangle. */
-function CustomBlockFrame({ html, height, surfaceToken }: { html: string; height: number; surfaceToken?: string }) {
+function CustomBlockFrame({ html, height, surfaceToken }: { html: string; height: number | string; surfaceToken?: string }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -117,7 +119,7 @@ function CustomBlockFrame({ html, height, surfaceToken }: { html: string; height
   );
 }
 
-function customSrcDoc(html: string, theme: AppTheme | null | undefined, data: PublicAppData): string {
+function customSrcDoc(html: string, theme: AppTheme | null | undefined, data: PublicAppData & { page: AppPageFacts | null }): string {
   const bodyBg = theme?.bg ?? "#ffffff";
   const bodyText = theme?.text ?? "#334155";
   const bodyFont = customFontUrl(theme)
@@ -236,8 +238,8 @@ export function PublicAppPlayer({
             return (
               <CustomBlockFrame
                 key={`b-${i}`}
-                html={customSrcDoc(b.html, theme, data)}
-                height={b.height ?? 420}
+                html={customSrcDoc(b.html, theme, { ...data, page: pageFacts(app.pages, 0) })}
+                height={b.height === "fill" ? "max(320px, calc(100dvh - 9rem))" : (b.height ?? 420)}
                 surfaceToken={surfaceToken}
               />
             );

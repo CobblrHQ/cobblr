@@ -2,6 +2,11 @@
 
 User-facing changes, newest first. Dates are release dates.
 
+## 2026-12-31
+
+### Features
+- Add an outside camera watcher in Setup, AI failure detection, and match its printers to linked machines. See its bed checks and print warnings on the fleet card and printer page. Empty-bed reports never clear a bed or start a print. Failing reports share the existing alarm and Auto-pause setting, with retries after an interrupted post.
+
 ## 2026-12-30
 
 ### Security
@@ -13,9 +18,12 @@ User-facing changes, newest first. Dates are release dates.
 - An app can now be the whole screen, for a tablet on the wall: no header, nothing to scroll, the screen stays on, and it comes back by itself after an update or a lost network.
 - An app that shows your printers now knows which machine each one is, what spool is in each slot, and the file and layer of a print that was started from a slicer or on the printer itself.
 - An app now shows a printer's newest picture whichever way Cobblr gets it, with how long ago it was taken. When there is none, it says why.
+- An invoice now carries your customer's PO number, and issuing one asks first when fewer pieces came out good than it would bill.
 - Changing the filament on a Bambu P1P is one guided action now: Cobblr heats it, says when to pull the old spool out and push the new one in, and writes both spools down.
 - Each page of an app now has its own address, so you can bookmark one, and a tablet comes back to the page it was on after a reload.
+- Things you filed a while ago can get their empty details filled in: Cobblr shows what it found, each value with the site it came from, and fills only what you tick.
 - An app can now run on a wall screen nobody signs in on: pair it from your phone, choose what it may do to which machine, and take it away at any time.
+- Typing a customer's name that is already on file now uses that customer, on orders, quotes and invoices, instead of making another one. Customers lists the ones that share a name and merges them, with Undo.
 - Product authors can now say a product's menu, words, work areas, first run and screens in one checked file. Existing workspaces look and work as before.
 - A scan fills more of a product's fields by itself: what the listing already says, then one web search for the rest, and each value found that way names the site it came from.
 
@@ -25,6 +33,7 @@ User-facing changes, newest first. Dates are release dates.
 - A mistyped search on a busy server keeps what it found when one kind of record is slow, instead of answering "nothing found". Anything it could not search in time is named, with a Try again on the search page, and near matches are labelled as near matches.
 - Ways of working now saves names and layouts for operators and viewers. Choosing either role used to be refused with "Choose a role."
 - Without AI, Cobb read only the first 50 records of a list before offering to delete duplicates, sort it into sections or move things out of it. He now reads the whole list, up to 2,000 records, and says how many he read when there are more. Pressing Do it on "from this page" also keeps to that page, and "what is low" counts every low part instead of the first few.
+- The month's Sold figure and the "Sold for, less parts" report no longer count the tax on an invoice as sales. The tax is said beside them, and the accountant's file has a column for it.
 
 ## 2026-12-29
 
@@ -96,6 +105,7 @@ User-facing changes, newest first. Dates are release dates.
 ### Features
 - Deleting a project that has open tasks now asks whether to delete them too or keep them in your task list, the list and record menu share a cancellable choice, one Undo brings back the saved tasks without overwriting later edits, and the task list tells you when it is cut short and can be read to its end.
 - Lists can be kept to chosen people, roles and custom roles, with records inheriting the list's restriction.
+- Added Do the numbers agree? in Settings for owners and admins. It checks stock, purchases, builds, sales, files and automations against their own history and links to anything that differs, without changing it. Records with nothing to compare yet are counted on their own, never as a fault. The assistant and the API can run it too.
 - Assistants can move a record their connection just created to the right list, with missing fields named before moving and Undo afterwards.
 - Scripts keep one durable plan across chat and connected assistants. A plan's new record keeps its Undo receipt; taking it back separately leaves it alone. Whole-plan Undo protects later edits. Moving records keeps their private documents, messages and dismissed suggestions attached.
 - Set up a Discord channel and print updates for every printer with one approval.

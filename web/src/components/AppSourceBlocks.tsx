@@ -20,9 +20,12 @@ import {
   shapeSource, sourceRefusal,
   type ActivityRead, type AppSourceListing, type AttentionRead, type FloorPrinter, type FloorRead, type HistoryRead, type SourceRefusal,
 } from "../lib/app-sources";
+import { PRINTER_PICTURE_REASONS, readPictureAnswer } from "../lib/printer-picture";
 
 const CARD = "rounded-xl border border-line dark:border-slate-700 bg-surface dark:bg-slate-900";
 const REFRESH_MS = 15_000;
+/** Past this a picture says when it was taken. */
+const OLD_PICTURE_MS = 120_000;
 
 type Options = Record<string, string | number | boolean> | undefined;
 
@@ -110,7 +113,7 @@ const BED_WORDS: Record<FloorPrinter["bed_state"], string> = { clear: "Bed clear
 const deg = (t: { actual: number; target: number | null } | null) => (t ? `${Math.round(t.actual)}${t.target ? ` / ${Math.round(t.target)}` : ""}°` : null);
 
 function CameraPicture({ slug, printer, pictures }: { slug: string; printer: FloorPrinter; pictures: AppSourceListing | undefined }) {
-  const [state, setState] = useState<{ url: string | null; said: string | null }>({ url: null, said: null });
+  const [state, setState] = useState<{ url: string | null; said: string | null; takenAt: number | null }>({ url: null, said: null, takenAt: null });
   const bound = pictures ? bindAppSource(pictures, { connection_id: printer.connection_id, device_id: printer.device_id }) : null;
   const path = bound && bound.ok ? bound.path : null;
   useEffect(() => {
@@ -124,16 +127,22 @@ function CameraPicture({ slug, printer, pictures }: { slug: string; printer: Flo
         const res = await fetch(`/api/v1/orgs/${slug}${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {}, cache: "no-store" });
         if (!alive) return;
         if (!res.ok) {
-          setState((s) => ({ url: s.url, said: res.status === 401 || res.status === 403 ? "Your role cannot see camera pictures." : "No picture right now." }));
+          setState((s) => ({ ...s, said: res.status === 401 || res.status === 403 ? "Your role cannot see camera pictures." : "No picture right now." }));
           return;
         }
-        const next = URL.createObjectURL(await res.blob());
+        const got = await readPictureAnswer(res);
+        if (!alive) return;
+        if (!got.blob) {
+          setState((s) => ({ ...s, said: PRINTER_PICTURE_REASONS[got.reason] }));
+          return;
+        }
+        const next = URL.createObjectURL(got.blob);
         if (!alive) { URL.revokeObjectURL(next); return; }
         if (current) URL.revokeObjectURL(current);
         current = next;
-        setState({ url: next, said: null });
+        setState({ url: next, said: null, takenAt: got.age_sec === null ? null : Date.now() - got.age_sec * 1000 });
       } catch {
-        if (alive) setState((s) => ({ url: s.url, said: "No picture right now." }));
+        if (alive) setState((s) => ({ ...s, said: "No picture right now." }));
       }
     };
     void load();
@@ -141,7 +150,15 @@ function CameraPicture({ slug, printer, pictures }: { slug: string; printer: Flo
     return () => { alive = false; clearInterval(timer); if (current) URL.revokeObjectURL(current); };
   }, [slug, path]);
   if (!path) return null;
-  if (state.url) return <img src={state.url} alt={`${printer.name} camera`} className="w-full rounded-md object-cover aspect-video bg-subtle" />;
+  if (state.url) {
+    const old = state.takenAt !== null && Date.now() - state.takenAt >= OLD_PICTURE_MS;
+    return (
+      <figure className="relative">
+        <img src={state.url} alt={`${printer.name} camera${old ? `, ${relativeTime(new Date(state.takenAt!))}` : ""}`} className="w-full rounded-md object-cover aspect-video bg-subtle" />
+        {old && <figcaption data-testid="picture-age" className="absolute bottom-1 left-1 rounded bg-black/70 px-1.5 py-0.5 text-[11px] text-white">Taken {relativeTime(new Date(state.takenAt!))}</figcaption>}
+      </figure>
+    );
+  }
   return <div className="w-full rounded-md aspect-video bg-subtle flex items-center justify-center text-[11px] text-faint italic px-2 text-center">{state.said ?? "Loading the picture…"}</div>;
 }
 

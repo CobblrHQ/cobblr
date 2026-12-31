@@ -62,13 +62,14 @@ export function learnedAttributesOf(attributes: unknown): Record<string, unknown
 export interface LearnedMenuEntry {
   bundle_external_id?: string;
   from_bundles?: readonly string[];
-  fields: ReadonlyArray<{ name: string; type: string; choices?: string[] }>;
+  /** `learns`: a value off the field's list is kept too (field-choices.ts). */
+  fields: ReadonlyArray<{ name: string; type: string; choices?: string[]; learns?: boolean | null }>;
 }
 
 /** Which of `menu` the network's answer names, and the fields it fills: the
  *  table a bundle made (a live one first, then one the bundle would install),
  *  and only fields that table has, a choice field only with one of its own
- *  choices. Null when the answer names no table, or none here holds it. Pure. */
+ *  choices unless it learns new ones. Null when the answer names no table, or none here holds it. Pure. */
 export function learnedRouteFor<E extends LearnedMenuEntry>(attributes: unknown, menu: readonly E[]): { entry: E; fields: Record<string, string | number | boolean> } | null {
   if (!attributes || typeof attributes !== "object") return null;
   const a = attributes as Record<string, unknown>;
@@ -82,7 +83,8 @@ export function learnedRouteFor<E extends LearnedMenuEntry>(attributes: unknown,
     if (!key || !(key in a)) continue;
     const v = shareableValue(a[key]);
     if (v === null) continue;
-    if (f.choices?.length && typeof v === "string" && !f.choices.some((c) => c.toLowerCase() === v.toLowerCase())) continue;
+    const choice = typeof v === "string" ? f.choices?.find((c) => c.toLowerCase() === v.toLowerCase()) : undefined;
+    if (f.choices?.length && typeof v === "string" && choice === undefined && !f.learns) continue;
     // The network keeps every value as text: a number or a yes/no field takes
     // its own type back.
     if (f.type === "number" && typeof v === "string") {
@@ -93,7 +95,7 @@ export function learnedRouteFor<E extends LearnedMenuEntry>(attributes: unknown,
       if (v === "true" || v === "false") fields[f.name] = v === "true";
       continue;
     }
-    fields[f.name] = typeof v === "string" && f.choices?.length ? f.choices.find((c) => c.toLowerCase() === v.toLowerCase())! : v;
+    fields[f.name] = choice ?? v;
   }
   return { entry, fields };
 }

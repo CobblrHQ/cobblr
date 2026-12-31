@@ -21,10 +21,10 @@
 
 import { isNotAskingForIt } from "./not-asking-for-it.js";
 import type { Operation } from "./learned-commands.js";
+import { readSaid, readerOf, withWhatWasRead, type WorkspaceReader } from "./command-reader.js";
 import { commandProposes, type CommandContext, type CommandPlan, type CommandReader, type ModuleComputedCommand, type PlanSection } from "@cobblr/platform-contract/module-commands";
 import { kindNoun, readScoped, scopedRow, type ScopedRow } from "@cobblr/platform-contract/scoped-records";
 import type { WorkspaceApi } from "@cobblr/workspace-tools";
-import { getTool, fetchKinds } from "@cobblr/workspace-tools";
 import { rankFits, type FitTable } from "@cobblr/platform-contract/table-fit";
 import { fitTablesFor } from "./table-fit-menu.js";
 import { pluralise, countOf } from "@cobblr/platform-contract";
@@ -77,22 +77,39 @@ export interface ComputedCommand {
   description: string;
   /** Commands it wins over when both claim a sentence (a module's own say). */
   over?: readonly string[];
+  /** What it would do. The summary ends with what was read of what when a
+   *  list was not read to its end. */
   plan(ask: CommandAsk): Promise<ComputedPlan | null>;
-  instead?(ask: CommandAsk): Promise<{ answer: string; detail: string } | null>;
+  /** What to say when there is no plan: the command's own words, or that it
+   *  could not read everything, which is not the same as nothing to do. */
+  instead(ask: CommandAsk): Promise<InsteadSaid | null>;
 }
 
-/** The workspace as a command reads it: the kinds and lists the tools read,
- *  through the asker's own access, and no way to write. */
-export function readerOf(wsApi: WorkspaceApi): CommandReader {
+export interface InsteadSaid {
+  answer: string;
+  detail: string;
+}
+
+type Reading<T> = (ask: CommandAsk, read: WorkspaceReader) => Promise<T>;
+
+/** A command run with a reader of its own, that says what the reader did not
+ *  finish. Here, once, so no command can offer part of a list as all of it by
+ *  forgetting to say so (#10309). */
+function sayingWhatWasRead(plan: Reading<ComputedPlan | null>, instead?: Reading<InsteadSaid | null>): Pick<ComputedCommand, "plan" | "instead"> {
   return {
-    get: (path) => wsApi.request("GET", path),
-    kinds: () => fetchKinds(wsApi),
-    async list(kind) {
-      const r = await getTool("list_records")!.execute(wsApi, { kind, limit: 500 });
-      if (!r.ok) return null;
-      // The tool says so in a note when there are more than it returned.
-      const body = r.data as { items?: unknown[]; note?: string };
-      return { items: body.items ?? [], whole: !body.note };
+    async plan(ask) {
+      const read = readerOf(ask.wsApi);
+      const found = await plan(ask, read);
+      return found && { ...found, summary: withWhatWasRead(found.summary, read.unfinished()) };
+    },
+    async instead(ask) {
+      const own = await instead?.(ask, readerOf(ask.wsApi));
+      if (own) return own;
+      const read = readerOf(ask.wsApi);
+      const found = await plan(ask, read);
+      const short = read.unfinished();
+      if (found?.operations.length || !short.length) return null;
+      return { answer: "I could not check everything, so I have nothing to offer", detail: readSaid(short) };
     },
   };
 }
@@ -247,6 +264,8 @@ export function moveHeadline(o: {
   emptyPage?: boolean;
   /** What the scope is called: a named list ("Pantry"), or the page. */
   where?: string;
+  /** True when that scope was not read to its end: "none" is not known. */
+  unread?: boolean;
 }): string {
   const n = o.titles.length;
   const what = n === 1 ? o.titles[0]! : `${n}`;
@@ -254,9 +273,10 @@ export function moveHeadline(o: {
   // Nothing here. Say that before offering anything else, or the offer reads
   // as an answer to a question nobody asked.
   if (o.emptyPage) {
+    const none = noneHere("None", here, o);
     return o.creating
-      ? `None ${here}. Create ${withArticle(o.label)} section and move the ${what} elsewhere into it?`
-      : `None ${here}. Move the ${what} elsewhere into ${o.label}?`;
+      ? `${none} Create ${withArticle(o.label)} section and move the ${what} elsewhere into it?`
+      : `${none} Move the ${what} elsewhere into ${o.label}?`;
   }
   // Where from, said once: the page when that is what was searched, the one
   // list when there is one, and "every list" when the search was wider than
@@ -275,6 +295,12 @@ export function moveHeadline(o: {
     : `Move ${what}${from} into ${o.label}.`;
 }
 
+/** "None in Pantry." when all of Pantry was read, and only what was read of it
+ *  when it was not. */
+function noneHere(none: string, here: string, o: { where?: string; unread?: boolean }): string {
+  return o.unread ? `${none} in what was read of ${o.where ?? "this page"}.` : `${none} ${here}.`;
+}
+
 /** What the plan found and is NOT touching. Empty when there is nothing to
  *  add: a plan that took everything it found needs no footnote. */
 export function moveNote(o: {
@@ -285,6 +311,8 @@ export function moveNote(o: {
   sources?: string[];
   /** What the scope is called: a named list ("Pantry"), or the page. */
   where?: string;
+  /** True when that scope was not read to its end: "none" is not known. */
+  unread?: boolean;
 }): string {
   const total = o.here + o.elsewhere;
   const here = o.where ? `in ${o.where}` : "on this page";
@@ -293,7 +321,7 @@ export function moveNote(o: {
     // list is the shape this note gave up.
     const srcs = o.sources ?? [];
     const where = srcs.length ? `, in ${srcs.length > 1 ? `${srcs.slice(0, -1).join(", ")} and ${srcs[srcs.length - 1]}` : srcs[0]}` : "";
-    return `No ${o.term} ${here}. There ${o.elsewhere === 1 ? "is 1" : `are ${o.elsewhere}`} elsewhere${where}.`;
+    return `${noneHere(`No ${o.term}`, here, o)} There ${o.elsewhere === 1 ? "is 1" : `are ${o.elsewhere}`} elsewhere${where}.`;
   }
   const parts: string[] = [];
   if (o.elsewhere > 0) {
@@ -377,21 +405,23 @@ export function readSortRequest(message: string): { source?: string; thisPage?: 
 const SORT_MATCH =
   /\b(?:everything|the rest|rest of|all of (?:it|them|this|these)|what'?s left|the other (?:items|things|stuff|ones)|the others)\b[\s\S]{0,40}?\b(?:into|to)\s+(?:the\s+|their\s+|its\s+)?(?:right|correct|proper|matching|own)\s+(?:sections?|lists?|places?|spots?|locations?)\b|\bwhere (?:it|they|things|everything) belongs?\b|\b(?:sort|organi[sz]e|tidy(?:\s+up)?)\s+(?:the\s+|my\s+)?[a-z][a-z0-9'&\- ]{1,30}?\s+into\s+(?:sections|lists)\b/i;
 
-export const COMPUTED_COMMANDS: ComputedCommand[] = [
+type OwnCommand = Omit<ComputedCommand, "plan" | "instead"> & { plan: Reading<ComputedPlan | null> };
+
+const OWN: OwnCommand[] = [
   {
     id: "sort-into-lists",
     match: SORT_MATCH,
     template: "sort a list into sections",
     description: "Move each record in a list into the section its category names, and give a category with no section one of its own.",
-    async plan({ wsApi, message, pageKind }) {
+    async plan({ wsApi, message, pageKind }, read) {
       const said = readSortRequest(message);
       if (!said) return null;
-      const kinds = await fetchKinds(wsApi).catch(() => []);
+      const kinds = await read.kinds();
       const listNames = await defaultInstanceNames(wsApi);
       // The list to sort: the page, the one named, or one named anywhere in
       // the sentence. It has to be a list of a module that HAS lists.
-      const listed = new Set(kinds.filter((k) => !!k.instance_name).map((k) => k.module_name)); // registry-filter-ok: the modules that have lists, whose primary kinds count as lists too
-      const candidates = kinds.filter((k) => listed.has(k.module_name));
+      const haveLists = new Set(kinds.filter((k) => !!k.instance_name).map((k) => k.module_name)); // registry-filter-ok: the modules that have lists, whose primary kinds count as lists too
+      const candidates = kinds.filter((k) => haveLists.has(k.module_name));
       const byName = (name: string) =>
         candidates.find(
           (k) =>
@@ -409,11 +439,11 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       const fromInstance = scope.instance_name ?? scope.module_name ?? "";
       // registry-filter-ok: the SECTIONS a category can name are the module's named lists; the primary kind is the list being sorted, or a category nobody files things under
       const sections = kinds.filter((k) => k.module_name === scope.module_name && !!k.instance_name && k.id !== scope.id);
-      const r = await getTool("list_records")!.execute(wsApi, { kind: scope.id, limit: 500 });
-      if (!r.ok) return null;
+      const listed = await read.list(scope.id);
+      if (!listed) return null;
       type Rec = { id: string; title: string; category: string | null };
       const recs: Rec[] = [];
-      for (const rec of ((r.data as { items?: unknown[] })?.items ?? [])) {
+      for (const rec of listed.whole ? listed.items : listed.some) {
         const row = rec as { id?: unknown; title?: unknown; fields?: Record<string, unknown> };
         if (typeof row.id !== "string") continue;
         const cat = row.fields?.category_name;
@@ -461,11 +491,14 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
         const label = titleCase(category);
         const key = `new:${instanceSlug(category)}`;
         labels.set(key, `${label} (new section)`);
+        // The action by itself takes everything filed under the category, so a
+        // list that was not finished names the ones on the card.
+        const only = listed.whole ? {} : { ids: group.map((x) => x.id) };
         planSections.push({
           key,
           heading: `${group.length} into a new ${label} section`,
           lines: group.map((x) => ({ id: x.id, title: x.title, kind: scope.id })),
-          operations: [{ tool: "action", entity_kind: "", action_id: "platform:promote-category", payload: { from: fromInstance, category, display_name: label } }],
+          operations: [{ tool: "action", entity_kind: "", action_id: "platform:promote-category", payload: { from: fromInstance, category, display_name: label, ...only } }],
         });
         parts.push(`${group.length} into a new ${label} section`);
       }
@@ -475,7 +508,7 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       // The records it left are the card's own labelled block, each with its
       // reason, none hidden in a parenthesis.
       const leftRecs = [
-        ...alone.map((x) => ({ id: x.id, title: x.title, kind: scope.id, why: "alone in its category" })),
+        ...alone.map((x) => ({ id: x.id, title: x.title, kind: scope.id, why: listed.whole ? "alone in its category" : "the only one read in its category" })),
         ...uncategorised.map((x) => ({ id: x.id, title: x.title, kind: scope.id, why: "no category" })),
       ];
       return {
@@ -501,10 +534,10 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
     match: /\b(move|put|file|shift|get|take|pull|grab|drag)\b[\s\S]{0,60}\b(?:into|in|to|under)\s+(?:the\s+)?[a-z0-9'&\- ]{2,40}?\s+(?:section|list|group|tab)s?\b/i,
     template: "move things into another list",
     description: "Move records that already exist from one list into another, keeping their photos, history and labels.",
-    async plan({ wsApi, selectionIds, message, pageKind }) {
+    async plan({ wsApi, selectionIds, message, pageKind }, read) {
       const said = readMoveRequest(message);
       if (!said) return null;
-      const kinds = await fetchKinds(wsApi).catch(() => []);
+      const kinds = await read.kinds();
       // Several things, each into its own section ("grocery/ spices ... into
       // the dedicated sections"): one destination per thing, found or made
       // below. One thing, or several into one named list: one destination.
@@ -587,10 +620,12 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       // Everything on the page, matched or not, so the offer can name what it
       // is leaving there.
       const onPage: Array<{ id: string; title: string; kind: string }> = [];
+      const unfinished = new Set<string>();
       for (const k of everywhere) {
-        const r = await getTool("list_records")!.execute(wsApi, { kind: k.id, limit: 500 });
-        if (!r.ok) continue;
-        for (const rec of ((r.data as { items?: unknown[] })?.items ?? [])) {
+        const listed = await read.list(k.id);
+        if (!listed?.whole) unfinished.add(k.id);
+        if (!listed) continue;
+        for (const rec of listed.whole ? listed.items : listed.some) {
           const row = rec as { id?: unknown; title?: unknown };
           const id = typeof row.id === "string" ? row.id : null;
           if (!id) continue;
@@ -643,6 +678,8 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       // a dead end that knows the answer is worse than no dead end.
       const emptyPage = !!scopeKind && here.length === 0;
       const moving = emptyPage ? elsewhere : here;
+      // "None here" is only true of a list that was read to its end.
+      const unread = (scopeKind ? unfinished.has(scopeKind) : unfinished.size > 0) ? { unread: true } : {};
       const scoped = !!scopeKind && !emptyPage;
       if (!moving.length) return null;
       const modules = [...new Set(moving.map((x) => x.module))];
@@ -667,7 +704,7 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       // lists, or a plan the person did not think they were asking for.
       const named = sources.length > 1 || emptyPage ? moving.map((x) => reasoned(x, `${x.title} (in ${x.from})`)) : moving.map((x) => reasoned(x, x.title));
       const left = scoped ? onPage.filter((p) => !here.some((h) => h.id === p.id)) : [];
-      const note = moveNote({ term: termWord, here: here.length, elsewhere: elsewhere.length, emptyPage, sources, ...(where ? { where } : {}) });
+      const note = moveNote({ term: termWord, here: here.length, elsewhere: elsewhere.length, emptyPage, sources, ...unread, ...(where ? { where } : {}) });
       // The block of what it left: its label with the count, and the
       // continuation under it, only when there is one.
       const hint = left.length ? { leftHeading: leftHeadingFor(where ?? "this page", left.length), hint: LOOK_THROUGH_HINT } : {};
@@ -717,9 +754,9 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
         const { operations, lines } = flatten(sections, (s) => labels.get(s.key) ?? "");
         const list = (xs: string[]) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}` : xs[0] ?? "");
         const from = scoped ? ` from ${where ?? "this page"}` : sources.length === 1 ? ` from ${sources[0]}` : sources.length > 1 ? " from every list" : "";
-        const none = missing.length ? `No ${missing.join(" or ")} ${where ? `in ${where}` : "on this page"}. ` : "";
+        const none = missing.length ? `${noneHere(`No ${missing.join(" or ")}`, where ? `in ${where}` : "on this page", { ...unread, ...(where ? { where } : {}) })} ` : "";
         return {
-          summary: `${emptyPage ? "None here. " : ""}Move ${moving.length}${from}: ${list(parts)}.`,
+          summary: `${emptyPage ? `${noneHere("None", "here", { ...unread, ...(where ? { where } : {}) })} ` : ""}Move ${moving.length}${from}: ${list(parts)}.`,
           ...(none || note ? { note: `${none}${note}`.trim() } : {}),
           ...(left.length ? { also: left } : {}),
           ...hint,
@@ -730,7 +767,7 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
       }
       if (creating) {
         return {
-          summary: moveHeadline({ titles, label, creating: true, sources, scoped, emptyPage, ...(where ? { where } : {}) }),
+          summary: moveHeadline({ titles, label, creating: true, sources, scoped, emptyPage, ...unread, ...(where ? { where } : {}) }),
           ...(note ? { note } : {}),
           ...(left.length ? { also: left } : {}),
           ...hint,
@@ -748,7 +785,7 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
         };
       }
       return {
-        summary: moveHeadline({ titles, label, creating: false, sources, scoped, emptyPage, ...(where ? { where } : {}) }),
+        summary: moveHeadline({ titles, label, creating: false, sources, scoped, emptyPage, ...unread, ...(where ? { where } : {}) }),
         ...(note ? { note } : {}),
         ...(left.length ? { also: left } : {}),
         ...hint,
@@ -770,18 +807,20 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
     match: /\b(delete|remove|clean\s*up|clear|get\s+rid\s+of)\s+(the\s+)?(duplicates|duplicate\s+\w+s)\b|\b(delete|remove|clean\s*up|clear|get\s+rid\s+of)\s+duplicate\b(?!\s+\w)/i,
     template: "delete duplicates",
     description: "Find places with the same name in the same spot and remove the extra ones.",
-    async plan({ wsApi, selectionIds }) {
+    async plan({ selectionIds }, read) {
       // Every kind that has SAID how to read "the same place" for itself. A
       // kind that has not is left alone: two assets called "Drill" are usually
       // two drills, and guessing otherwise is the guess that deletes work.
-      const kinds = (await fetchKinds(wsApi).catch(() => [])).filter((k) => k.duplicate_scope);
+      const kinds = (await read.kinds()).filter((k) => k.duplicate_scope);
       const operations: Operation[] = [];
       const parts: string[] = [];
       for (const k of kinds) {
-        const r = await getTool("list_records")!.execute(wsApi, { kind: k.id, limit: 500 });
-        if (!r.ok) continue;
+        // Two alike among the ones read are two alike, whatever is left to
+        // read. That there may be more is said by the reader.
+        const listed = await read.list(k.id);
+        if (!listed) continue;
         const scopeField = String(k.duplicate_scope);
-        const rows = ((r.data as { items?: unknown[] })?.items ?? [])
+        const rows = (listed.whole ? listed.items : listed.some)
           .map((rec) => scopedRow(rec, scopeField))
           .filter((x): x is ScopedRow => !!x);
         // A selection SCOPES it: pointing at Rack 1 and saying "delete
@@ -811,11 +850,11 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
     match: /\b(fix|clear|clean\s*up|find)\s+(the\s+)?(broken|dead|orphan(ed)?)\s+(links?|references?|locations?|records?)\b|\borphan(s|ed)?\b/i,
     template: "fix broken links",
     description: "Find records filed in a place that no longer exists, and clear the dead link.",
-    async plan({ wsApi, selectionIds }) {
-      const scan = await readScoped(readerOf(wsApi));
-      // A capped list cannot tell "gone" from "not read yet", and clearing a
-      // good link is a real loss. Say nothing rather than guess.
-      if (!scan?.whole) return null;
+    async plan({ selectionIds }, read) {
+      // Null when a list was not finished: that can't tell "gone" from "not
+      // read yet", and clearing a good link is a real loss.
+      const scan = await readScoped(read);
+      if (!scan) return null;
       const operations: Operation[] = [];
       const names: string[] = [];
       for (const k of scan.kinds) {
@@ -847,11 +886,13 @@ export const COMPUTED_COMMANDS: ComputedCommand[] = [
   },
 ];
 
+export const COMPUTED_COMMANDS: ComputedCommand[] = OWN.map((c) => ({ ...c, ...sayingWhatWasRead((ask, read) => c.plan(ask, read)) }));
+
 /** The module commands as the ones above are run: with a reader over the same
  *  api, and held to what each said it proposes. */
 export function fromModule(c: ModuleComputedCommand): ComputedCommand {
-  const seen = ({ wsApi, message, selectionIds, pageKind }: CommandAsk): CommandContext => ({
-    read: readerOf(wsApi),
+  const seen = ({ message, selectionIds, pageKind }: CommandAsk, read: CommandReader): CommandContext => ({
+    read,
     message,
     ...(selectionIds?.length ? { selectionIds } : {}),
     ...(pageKind ? { pageKind } : {}),
@@ -862,14 +903,13 @@ export function fromModule(c: ModuleComputedCommand): ComputedCommand {
     template: c.template,
     description: c.description,
     over: c.over ?? [],
-    async plan(ask) {
-      const plan = await c.plan(seen(ask));
+    ...sayingWhatWasRead(async (ask, read) => {
+      const plan = await c.plan(seen(ask, read));
       const stray = [...(plan?.operations ?? []), ...(plan?.sections ?? []).flatMap((s) => s.operations)].find((op) => !commandProposes(c, op));
       if (!stray) return plan;
       console.warn(`[core-ai] ${c.id} offers nothing: its plan has ${stray.tool} of ${stray.action_id ?? stray.entity_kind}, which it never said it proposes`);
       return null;
-    },
-    ...(c.instead ? { instead: (ask: CommandAsk) => c.instead!(seen(ask)) } : {}),
+    }, c.instead ? (ask, read) => c.instead!(seen(ask, read)) : undefined),
   };
 }
 
@@ -901,11 +941,12 @@ function settled(claims: ComputedCommand[]): ComputedCommand[] {
 }
 
 /** What to say to a sent sentence its command could offer nothing for ("Which
- *  one? 2 parts fit"), or null. */
-export async function insteadSaid(ask: CommandAsk, fromModules: readonly ModuleComputedCommand[]): Promise<{ answer: string; detail: string } | null> {
+ *  one? 2 parts fit", or that a list was not read to its end), or null. */
+export async function insteadSaid(ask: CommandAsk, fromModules: readonly ModuleComputedCommand[]): Promise<InsteadSaid | null> {
   if (isNotAskingForIt(ask.message)) return null;
-  for (const c of claiming(ask.message, fromModules)) {
-    const said = await c.instead?.(ask).catch(() => null);
+  const own = COMPUTED_COMMANDS.find((c) => c.match.test(ask.message));
+  for (const c of [...(own ? [own] : []), ...claiming(ask.message, fromModules)]) {
+    const said = await c.instead(ask).catch(() => null);
     if (said) return said;
   }
   return null;

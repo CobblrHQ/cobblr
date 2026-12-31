@@ -51,6 +51,31 @@ export async function scanTargetOf(
   return { scannable, baseKind: resolved.base, instance: instance ?? resolved.instance };
 }
 
+/** The list a filing goes into: the one the request names, else the one its
+ *  kind names. A kind like `wine:item` sent alone made the record in the
+ *  module's own list and saved a kind that could not find it (#10324). */
+export async function listOfFiling(orgId: string, module: string | null | undefined, kind: string | null | undefined, instance: string | null | undefined): Promise<string | null> {
+  if (instance || !kind) return instance ?? null;
+  return (await platform().entities.resolveKind(orgId, fullKind(module, kind))).instance;
+}
+
+const fullKind = (module: string | null | undefined, kind: string): string => (kind.includes(":") || !module ? kind : `${module}:${kind}`);
+
+/** The record a filing made, by a kind that finds it. A scan filed before
+ *  `listOfFiling` may name a list the record is not in; the module it was made
+ *  in still has it under its own kind. Null: looked for and gone. Throws when
+ *  it could not be looked up, which is not the same as gone. */
+export async function recordMadeBy(orgId: string, module: string, kind: string, id: string): Promise<{ kind: string; title: string } | null> {
+  const named = fullKind(module, kind);
+  const base = (await platform().entities.resolveKind(orgId, named)).base;
+  const kinds = base !== named && base.startsWith(`${module}:`) ? [named, base] : [named];
+  for (const k of kinds) {
+    const found = await platform().entities.lookup(orgId, k, id);
+    if (found) return { kind: k, title: found.title };
+  }
+  return null;
+}
+
 /** A registry record's scan details: the module's scannable for its own kind,
  *  or for the module when the record is a synthesized instance kind. For the
  *  walks over `listKindsForOrg` (matching, duplicates), where the module name

@@ -117,7 +117,7 @@ interface AppBlock {
   label?: string;
   title?: string;
   html?: string;
-  height?: number;
+  height?: number | "fill";
   body?: string;
 }
 interface AppPage {

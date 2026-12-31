@@ -1,4 +1,5 @@
 import { returnInvoiceChoices } from "../order-money.js";
+import { findCustomer, whichCustomer } from "../customer-match.js";
 import { chooseReturnInvoiceLine } from "../return-invoice.js";
 import { startOrderWork, undoStartedOrderWork } from "../start-order-work.js";
 // /orders — sales orders + their nested /items, plus POST /:id/fulfill which
@@ -14,7 +15,7 @@ import { customFieldsToMetadata, withMetadataMerged } from "@cobblr/platform-con
 import { fieldCurrency } from "@cobblr/platform-contract/money";
 import { orderTotal } from "../invoice.js";
 import { whatWasSold } from "../owed.js";
-import { moneyOfOrders, orderMoney, recordReturn, undoReturn, invoiceTaxRates, beforeTax } from "../returns.js";
+import { moneyOfOrders, orderMoney, recordReturn, undoReturn, billedLines, issuedInvoices, beforeTax } from "../returns.js";
 import { recordPayment, syncPaid, undoPayment } from "../payments.js";
 import { heldByOthers, holdOrder, releaseHold, undoHold } from "../holds.js";
 import { accountingCsv, linesTheFileLeavesOut, MoneyFileRefused, summarise } from "../summary.js";
@@ -66,6 +67,8 @@ const OrderCreate = z.object({
   notes: z.string().max(RECORD_NOTES_MAX).nullable().optional(),
   metadata: z.record(z.unknown()).optional(),
 });
+/** A typed name is a customer on file when one has it (customer-match.ts); `new_customer` says it is somebody new. */
+const NewOrder = OrderCreate.extend({ new_customer: z.boolean().optional() });
 // Paid is read from the payments (#8838): a new order has none, so only a change can tick it.
 const OrderUpdate = OrderCreate.extend({ paid: z.boolean().optional() }).partial();
 
@@ -287,7 +290,8 @@ ordersRouter.get(
     const returns = await db.selectFrom("sales_returns").selectAll().where("order_id", "=", order.id).orderBy("created_at").execute();
     const shop = await platform().money.currency(tenantContext(req).org.id);
     const payments = await db.selectFrom("sales_payments").selectAll().where("order_id", "=", order.id).orderBy("paid_on").orderBy("created_at").execute();
-    const money = orderMoney(order, items, returns.map((r) => Number(r.refund_amount ?? 0)), shop, payments.map((p) => Number(p.amount)), (await invoiceTaxRates(db, [order.id])).get(order.id) ?? 0, beforeTax(payments));
+    const invoice = (await issuedInvoices(db, [order.id])).get(order.id);
+    const money = orderMoney(order, billedLines(items, invoice), returns.map((r) => Number(r.refund_amount ?? 0)), shop, payments.map((p) => Number(p.amount)), invoice?.taxRate ?? 0, beforeTax(payments));
     const parcels = await listParcels(db, order.id);
     const inParcels = await parcelledByLine(db, order.id);
     const parcelledItems = items.map((it) => ({ ...it, qty_in_parcels: inParcels.get(it.id) ?? 0 }));
@@ -302,39 +306,66 @@ ordersRouter.post(
   "/",
   asyncHandler(async (req, res) => {
     if (!requireRole(req, res, "owner", "admin", "member")) return;
-    const parsed = OrderCreate.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(OrderCreate.shape), "sales:order"));
+    const parsed = NewOrder.safeParse(await customFieldsToMetadata(req, req.body, Object.keys(NewOrder.shape), "sales:order"));
     if (!parsed.success) return badBody(res, parsed.error);
-    if (!(await customerIsHere(req, res, parsed.data.customer_id))) return;
+    const { new_customer, ...fields } = parsed.data;
+    if (!(await customerIsHere(req, res, fields.customer_id))) return;
     const db = tenantDb(req);
     const ctx = tenantContext(req);
-    const customerName = await customerNameFor(req, parsed.data.customer_id, parsed.data.customer_name);
-    const typedNumber = parsed.data.order_number?.trim();
-    const row = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+    const customerName = await customerNameFor(req, fields.customer_id, fields.customer_name);
+    const typedNumber = fields.order_number?.trim();
+    const userId = sessionUser(req)?.id ?? null;
+    const today = fields.order_date ?? (await platform().accounts.dayFor(userId));
+    const made = await platform().activity.transaction(ctx.org.id, db, async (trx, log) => {
+      let customer: { id: string | null; name: string | null } = { id: fields.customer_id ?? null, name: customerName ?? null };
+      let added: string | null = null;
+      if (!customer.id && customer.name) {
+        // The same lock every new order of this list takes: two at once cannot both add the customer.
+        await sql`select pg_advisory_xact_lock(hashtextextended(${`sales:create:${instanceOf(req)}`}, 0))`.execute(trx);
+        const known = await findCustomer(trx, instanceOf(req), { name: customer.name, new: new_customer }, true);
+        if ("ask" in known) return { row: null, ask: known.ask };
+        if ("found" in known && known.found) customer = known.found;
+        else if (new_customer) {
+          const c = await trx.insertInto("sales_customers").values({ instance: instanceOf(req), name: customer.name, email: null, phone: null, address: null, notes: null, metadata: {} }).returning(["id", "name"]).executeTakeFirstOrThrow();
+          await log({ orgId: ctx.org.id, userId, action: "customer_created", ref: { module: "sales", entityType: "customer", entityId: c.id }, diff: { name: c.name, instance: instanceOf(req) } });
+          customer = c;
+          added = c.id;
+        }
+      }
       if (typedNumber) await refuseTakenOrderNumber(trx, instanceOf(req), typedNumber);
       const row = await trx
         .insertInto("sales_orders")
         .values({
-          ...parsed.data,
+          ...fields,
           // An order starts on the day it was made, in the person's own day (#8788).
-          order_date: parsed.data.order_date ?? (await platform().accounts.dayFor(sessionUser(req)?.id ?? null)),
-          customer_name: customerName,
+          order_date: today,
+          customer_id: customer.id,
+          customer_name: customer.name,
           instance: instanceOf(req),
           order_number: typedNumber || (await nextOrderNumber(trx, instanceOf(req))),
-          status: parsed.data.status ?? "draft",
-          metadata: parsed.data.metadata ?? {},
+          status: fields.status ?? "draft",
+          metadata: fields.metadata ?? {},
         } as never)
         .returningAll()
         .executeTakeFirstOrThrow();
-      await orderHappened(trx, ctx.org.id, row.id, { kind: "status", to_status: row.status, by_user: sessionUser(req)?.id ?? null }, [], log);
+      await orderHappened(trx, ctx.org.id, row.id, { kind: "status", to_status: row.status, by_user: userId }, [], log);
       await log({
         orgId: ctx.org.id,
-        userId: sessionUser(req)?.id ?? null,
+        userId,
         action: "order_created",
         ref: { module: "sales", entityType: "order", entityId: row.id },
         diff: { name: row.order_number ?? row.customer_name ?? row.id, instance: instanceOf(req) },
       });
-      return row;
+      return { row, added };
     });
+    if (!made.row) {
+      const { code, error, choices } = await whichCustomer(db, made.ask);
+      res.status(409).json({ error: { code, message: error, details: { choices } } });
+      return;
+    }
+    const { row, added } = made;
+    // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
+    if (added) await platform().events.emit("sales.customer.created", { orgId: ctx.org.id, customerId: added, userId });
     // event-loss-ok: Order state, stock and money have their own saved receipts; this optional record notice is not fulfilment, shipping or payment itself.
     await platform().events.emit("sales.order.created", { orgId: ctx.org.id, orderId: row.id });
     const credit_warning = row.status === "draft" ? null : await creditWarningFor(db, row.customer_id, await platform().money.currency(ctx.org.id));

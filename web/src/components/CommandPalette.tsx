@@ -21,7 +21,7 @@ import { isFileHit, mergePaletteRows, paletteSectionHeader, PALETTE_RANK, tables
 import { tableOtherNames, type NounChoiceDecl } from "@cobblr/platform-contract/kind-label";
 import { useLater, useEscapeToClose, OverlayLayer, SnippetText, SearchInput, isShortcut, keyCap, OPEN_SHORTCUTS_EVENT } from "@cobblr/platform-web";
 import { SearchIncomplete } from "./SearchIncomplete";
-import { openSheetImport } from "../lib/sheet-import";
+import { openSheetImport } from "../lib/sheet-import-door";
 import { useExactHits } from "../lib/useExactHits";
 
 import { OPEN_ADD_SHEET_EVENT, OPEN_PALETTE_EVENT, hostGone, hostLoaded } from "./palette-events";

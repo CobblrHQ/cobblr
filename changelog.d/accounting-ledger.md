@@ -3,6 +3,7 @@ type: feature
 scope: accounting
 date: 2026-12-21
 docs_target: docs/user-guide/accounting.md#The books
+docs_published: 2026-12-31
 ---
 
 Keep your books in Cobblr with the new Accounting module: what customers owe, vendor bills matched to what arrived, checks and ACH files, and reports that always tie, with a check that names where the books and your records differ.

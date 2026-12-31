@@ -31,7 +31,7 @@ export const NOTIFICATION_TABS: AreaTab[] = [
 export function AreaTabs({ tabs, area }: { tabs: AreaTab[]; area: string }) {
   const { pathname } = useLocation();
   return (
-    <div className="flex items-center gap-1 mb-4">
+    <div className="flex flex-wrap items-center gap-1 mb-4">
       <span className="text-[10px] uppercase tracking-widest text-faint dark:text-slate-500 mr-2">
         {area}
       </span>
@@ -42,8 +42,10 @@ export function AreaTabs({ tabs, area }: { tabs: AreaTab[]; area: string }) {
             key={t.to}
             to={t.to}
             aria-current={on ? "page" : undefined}
+            // shrink-0: a finger's 44 px floor replaces a link's own, and at
+            // 200% text the padding took all of it, one letter a line.
             className={
-              "rounded-full px-3 py-1 text-xs font-medium transition " +
+              "shrink-0 rounded-full px-3 py-1 text-xs font-medium transition " +
               (on
                 ? "bg-accent/10 text-accent"
                 : "text-content/70 dark:text-mortar-200 hover:bg-surface dark:hover:bg-slate-800 border border-line dark:border-slate-700")

@@ -23,6 +23,8 @@ import { isStationQrScope, isStationScope, slicerKeyHeader, tokenScopeAllows } f
 import { ACCOUNT_ACTION_REFUSAL, isAccountAction, isOwnSignIn } from "./person-only.js";
 import { isStationCrewScope, stationAddressOfScope } from "@cobblr/platform-contract/station-screen";
 import { stationHasCrew } from "../platform/station-crews.js";
+import { appScreenSlugOfScope, type RequestScreen } from "@cobblr/platform-contract/app-screen";
+import { judgeScreenRequest } from "../platform/app-screens.js";
 import { perRequest, runWithActor, runVia, type Via } from "../lib/request-context.js";
 import { linkOrigin } from "../platform/link-origin.js";
 import { env } from "../env.js";
@@ -102,6 +104,10 @@ export interface SessionUser {
    *  in everything but the owner's switches, which open for "mcp" only
    *  (platform-contract ai-door.ts). */
   ai_door?: AiDoor | null;
+  /** Set when a wall screen paired to one app asks (#10295). It is nobody:
+   *  `id` is then the screen's own, `display_name` its name, and the role it
+   *  reads with is a member's. */
+  app_screen?: RequestScreen | null;
 }
 
 // H1 Tier B — server-side clamp for capability-scoped app tokens. The
@@ -139,6 +145,8 @@ export function appTokenPathAllowed(method: string, rel: string, appScope: strin
       // one is reachable with no change here. GET only, as the viewer.
       rel === "/modules/core-apps/sources" ||
       appSourcePathAllowed(rel) ||
+      // The room's open questions, to read (#10300). Answering through an app is a paired screen's alone.
+      rel === "/app-screens/questions" ||
       ownData
     );
   }
@@ -213,6 +221,8 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   "/registered-actions",
   /^\/modules\/digifab\/bench\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   "/modules/digifab/floor",
+  // How a question it asked the room stands (ask_the_room); never the answer route.
+  /^\/room\/questions\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
   "/modules/digifab/fleet",
   // what each machine runs against its cohort's target (read_machine_versions),
   // in the machines module or one collection of it
@@ -242,6 +252,9 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
   "/modules/core-locations/locations",
   // what needs me / what happened / what is coming
   "/attention",
+  // whether stock, orders, builds and files agree (check_numbers); the route
+  // itself answers only an owner or admin
+  "/number-checks/run",
   // edits and additions people sharing with this workspace suggested (list_suggestions)
   "/suggestions",
   // the person's own push devices and why a notification did or did not reach
@@ -327,7 +340,7 @@ const MCP_READ_PATHS: Array<string | RegExp> = [
 // have admitted every other platform route too, so it is named exactly.
 // Starting a service job is a write the gate decides (services.md section 9);
 // confirming one is a person's, in Cobblr, and is not here.
-const MCP_WRITE_PLATFORM_PATHS = new Set(["/actions/invoke", "/services/jobs"]);
+const MCP_WRITE_PLATFORM_PATHS = new Set(["/actions/invoke", "/services/jobs", "/room/questions"]);
 const MCP_WRITE_DENIED = /\/connections(\/|$)/; // credential-bearing module routes
 
 export function mcpWritePathAllowed(method: string, originalUrl: string, slug: string): boolean {
@@ -343,6 +356,8 @@ export function mcpWritePathAllowed(method: string, originalUrl: string, slug: s
   if (rel.includes("..")) return false;
   if (MCP_WRITE_DENIED.test(rel)) return false;
   if (MCP_WRITE_PLATFORM_PATHS.has(rel)) return true;
+  // Taking its own question to the room back.
+  if (method === "POST" && /^\/room\/questions\/[0-9a-f-]{36}\/withdraw$/i.test(rel)) return true;
   // Proposing "start it when that finishes" on a waiting job starts nothing;
   // the yes stays a person's, in Cobblr.
   if (method === "POST" && /^\/services\/jobs\/[A-Za-z0-9-]+\/trigger$/.test(rel)) return true;
@@ -585,7 +600,20 @@ export async function requireAuth(
     // full identity (incl. is_platform_admin), so this clamp is the ONLY thing
     // keeping a "feedback:triage" token out of every other admin surface.
     if (tokenScopes?.some((k) => k.startsWith("records:*:"))) await primeRecordCollections();
-    if (tokenScopes && !tokenScopeAllows(tokenScopes, req.method, req.originalUrl)) {
+    // A wall screen paired to one app: held to what that app reads, worked
+    // out from the app as it stands (platform/app-screens.ts). No static rule
+    // names its scope, so every other door that asks tokenScopeAllows refuses it.
+    let screen: RequestScreen | null = null;
+    const screenApp = tokenScopes?.map(appScreenSlugOfScope).find((s): s is string => !!s) ?? null;
+    if (screenApp && apiTokenId) {
+      const verdict = await judgeScreenRequest({ tokenId: apiTokenId, orgId: tokenGrant?.orgId ?? null, orgSlug: tokenGrant?.orgSlug ?? null, appSlug: screenApp, method: req.method, originalUrl: req.originalUrl });
+      if (!verdict.ok) {
+        res.status(verdict.status).json({ error: { code: verdict.code, message: verdict.message } });
+        return;
+      }
+      screen = verdict.screen;
+    }
+    if (tokenScopes && !screen && !tokenScopeAllows(tokenScopes, req.method, req.originalUrl)) {
       res.status(403).json({
         error: {
           code: "token_out_of_scope",
@@ -611,33 +639,35 @@ export async function requireAuth(
     // and nothing else, so a shift's rows never fall back to the approver.
     if (tokenScopes && tokenGrant?.orgId && req.method !== "GET" && !tokenScopes.some(isStationCrewScope)) {
       const address = tokenScopes.map(stationAddressOfScope).find((a): a is string => !!a);
-      if (address && !/\/station-devices\/crew\/[^/]+\/pick$/.test(req.originalUrl.split("?")[0]!) && (await stationHasCrew(tokenGrant.orgId, address))) {
+      // Looking a code up writes nothing: a screen says what it read before it asks who read it.
+      if (address && !/\/(?:station-devices\/crew\/[^/]+\/pick|stations\/screens\/[^/]+\/lookup)$/.test(req.originalUrl.split("?")[0]!) && (await stationHasCrew(tokenGrant.orgId, address))) {
         res.status(409).json({ error: { code: "station_who_first", message: "Pick who's working first." } });
         return;
       }
     }
     if (user.viewer_role === "viewer" && !guardViewer(req, res, { viewer_money: user.viewer_money === true, viewer_personal: user.viewer_personal === true })) return;
     req.session = {
-      id: user.id,
-      email: user.email,
-      display_name: user.display_name,
+      id: screen ? screen.id : user.id,
+      email: screen ? "" : user.email,
+      display_name: screen ? screen.name : user.display_name,
       auth_method: authMethod,
       api_token_id: apiTokenId,
-      is_platform_admin: isPlatformAdmin(user.email),
+      app_screen: screen,
+      is_platform_admin: !screen && isPlatformAdmin(user.email),
       app_scope: appScope,
       app_edit_kinds: appEditKinds,
       token_scopes: tokenScopes,
       token_access: tokenGrant?.access ?? null,
       token_org_id: tokenGrant?.orgId ?? null,
       token_expires_at: tokenGrant?.expiresAt ?? null,
-      must_reset_password: user.must_reset_password,
+      must_reset_password: !screen && user.must_reset_password,
       issued_at: tokenIssuedAt,
       signed_in_at: signedInAt,
       on_behalf: onBehalf,
       // How a titled work's title reads for this person: served rows are
       // composed with it (core-scan's withTitle), so every surface shows the
       // one format without each reading the account (#3061).
-      title_pref: user.title_pref ?? null,
+      title_pref: screen ? null : (user.title_pref ?? null),
       share_view: shareView,
       ai_door: aiDoorOf({
         relay: mcpReadSlug !== null || mcpWriteSlug !== null,
@@ -670,7 +700,9 @@ export async function requireAuth(
           ? { kind: "mcp" }
           : tokenScopes?.some((k) => isStationScope(k) || isStationQrScope(k))
             ? { kind: "surface", label: tokenName }
-            : null;
+            : screen
+              ? { kind: "surface", label: screen.name }
+              : null;
     const assistant = req.session.ai_door ?? (via?.kind === "assistant" || via?.kind === "mcp" ? via.kind : null) ?? selfCallAssistant(req);
     // Account actions are for a person's own sign-in (person-only.ts).
     // A scoped token is past tokenScopeAllows by now: it is on a route its
@@ -681,7 +713,7 @@ export async function requireAuth(
     }
     runWithActor(
       {
-        userId: user.id, authMethod, apiTokenId, onBehalf, titlePref: req.session.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
+        userId: req.session.id, screen: screen ? { id: screen.id, name: screen.name } : null, authMethod, apiTokenId, onBehalf, titlePref: req.session.title_pref ?? null, linkOrigin: linkOrigin(req), assistant,
         signedInAt: authMethod === "session" && !req.impersonation && !appScope && mcpReadSlug === null && mcpWriteSlug === null && shareViewSid === null ? signedInAt : null,
         door: req.impersonation ? `view-as:${req.impersonation.operatorId}` : apiTokenId ? `token:${apiTokenId}` : appScope ? `app:${appScope}` : mcpReadSlug !== null || mcpWriteSlug !== null ? "relay" : assistant ? `assistant:${assistant}` : "person",
         ...(req.impersonation ? { viewing: { orgId: req.impersonation.orgId, operatorId: req.impersonation.operatorId, personId: req.impersonation.targetId } } : {}),

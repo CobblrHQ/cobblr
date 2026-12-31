@@ -300,6 +300,14 @@ const WRITING = process.argv.includes("--write-baseline");
       registry.push({ area: "kernel", file: f, route, status: "action", detail: act[1]! });
       continue;
     }
+    const tool = above.match(TOOL_MARK);
+    if (tool) {
+      if (!TOOL_NAMES.has(tool[1]!)) {
+        findings.push({ where: `${f}:${r.line}`, route, problem: `AI-TOOL names "${tool[1]}", which packages/workspace-tools does not register` });
+      }
+      registry.push({ area: "kernel", file: f, route, status: "tool", detail: tool[1]! });
+      continue;
+    }
     if (REACH_MARK.test(above)) {
       registry.push({ area: "kernel", file: f, route, status: "no-door", detail: reachReason(above) });
       continue;
@@ -318,7 +326,7 @@ const WRITING = process.argv.includes("--write-baseline");
     findings.push({
       where: `${f}:${r.line}`,
       route,
-      problem: "no AI-ACTION / AI-REACH annotation (kernel route, not in the baseline)",
+      problem: "no AI-ACTION / AI-TOOL / AI-REACH annotation (kernel route, not in the baseline)",
     });
   }
 }

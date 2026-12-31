@@ -2,6 +2,7 @@
 // are the service done, made and numbered by Sales through its own actions.
 
 import { platform, type ActivityLogParams } from "@cobblr/platform-contract";
+import { customerChoices } from "@cobblr/platform-contract/customer-choice";
 import { z } from "zod";
 import type { Db } from "./db.js";
 import { countsOf, q4 } from "./counts.js";
@@ -13,15 +14,10 @@ export const InvoiceInput = z.object({
   shop_name: z.string().trim().min(1).max(200).optional(),
   tax_rate: z.coerce.number().min(0).max(100).default(0),
   deadline: z.string().date().nullable().default(null),
+  /** The answer to "which customer?", for a receipt that only has a typed name. */
+  customer_id: z.string().uuid().optional(),
+  new_customer: z.preprocess((v) => (v === "true" ? true : v === "false" ? false : v), z.boolean().optional()),
 });
-
-/** The one customer in Sales with this name, so a second invoice for a typed
- *  name lands on the same customer. Two of that name is not ours to guess. */
-async function customerNamed(orgId: string, name: string): Promise<string | null> {
-  const found = await platform().entities.list(orgId, "sales:customer", { q: name, limit: 50 });
-  const same = found.items.filter((e) => e.title.trim().toLowerCase() === name.trim().toLowerCase());
-  return same.length === 1 ? same[0]!.id : null;
-}
 
 export async function invoiceService(db: Db, orgId: string, userId: string | null, receiptId: string, input: z.output<typeof InvoiceInput>): Promise<{ order_id: string; invoice: unknown }> {
   if (!(await moduleIsOn(orgId, "sales:order"))) throw new Refused("no_sales", "Turn on Sales to invoice the work: it numbers the invoice and keeps what is owed.");
@@ -51,25 +47,29 @@ export async function invoiceService(db: Db, orgId: string, userId: string | nul
     if (!bill) throw new Refused("nothing_to_invoice", "The lot price already covers these pieces, so there is nothing more to invoice.");
     const lines = await db.selectFrom("customer_material_lines").selectAll().where("id", "in", bill.lines.map((x) => x.line_id)).execute();
     const known = receipt.customer_id ? await platform().entities.lookup(orgId, "sales:customer", receipt.customer_id) : null;
-    const customerId = known?.id ?? await customerNamed(orgId, receipt.customer_name);
+    const customerId = known?.id ?? input.customer_id;
     const event = { name: null, payload: {}, actor: { user_id: userId, display_name: null, auth_method: "session" as const }, timestamp: new Date().toISOString(), trigger_type: "user-invoked" as const };
     const order = (await platform().actions.invoke("sales:create-order", {
       orgId, userId, scope: "workspace", event,
       args: {
         source: { name: "customer-material", ref: bill.id },
-        customer: { name: receipt.customer_name, ...(customerId ? { id: customerId } : {}) },
+        // `typed`: a person here wrote the name, so Sales reads it as one typed on an order.
+        customer: { name: receipt.customer_name, ...(customerId ? { id: customerId } : { typed: true, ...(input.new_customer ? { new: true } : {}) }) },
         status: "confirmed",
-        notes: [`Work on your parts, receipt ${receipt.receipt_number}`, receipt.customer_po ? `Your PO ${receipt.customer_po}` : null].filter(Boolean).join(". "),
+        notes: `Work on your parts, receipt ${receipt.receipt_number}`,
+        ...(receipt.customer_po ? { metadata: { customer_po: receipt.customer_po } } : {}),
         items: bill.lines.map((x) => {
           const l = lines.find((y) => y.id === x.line_id)!;
           const lot = l.price_basis === "lot";
           return {
-            description: [l.service ?? "Processing", `on ${lot ? `${x.qty} ` : ""}${[l.part_number, l.description].filter(Boolean).join(" ")}`, receipt.customer_po ? `(PO ${receipt.customer_po})` : null].filter(Boolean).join(" "),
+            description: [l.service ?? "Processing", `on ${lot ? `${x.qty} ` : ""}${[l.part_number, l.description].filter(Boolean).join(" ")}`].join(" "),
             qty: lot ? 1 : x.qty, unit_price: Number(l.unit_price),
           };
         }),
       },
-    })) as { ok?: boolean; orderId?: string; error?: string } | null;
+    })) as { ok?: boolean; orderId?: string; customerId?: string | null; error?: string; code?: string; choices?: unknown } | null;
+    const choices = customerChoices(order);
+    if (choices) throw new Refused("which_customer", order?.error ?? "Say which customer this is for.", 409, choices);
     if (!order?.ok || !order.orderId) throw new Refused("not_invoiced", order?.error ?? "Sales did not take the invoice. Press it again: nothing is billed twice.");
     const invoice = (await platform().actions.invoke("sales:prepare-document", {
       orgId, userId, entity: { kind: "sales:order", id: order.orderId }, event,
@@ -78,6 +78,8 @@ export async function invoiceService(db: Db, orgId: string, userId: string | nul
     // The bill stays open until it has a number, so pressing again finishes it.
     if (!invoice?.ok) throw new Refused("not_invoiced", invoice?.error ?? "Sales did not number the invoice. Press it again: nothing is billed twice.");
     await db.updateTable("customer_material_invoices").set({ sales_order_id: order.orderId }).where("id", "=", bill.id).execute();
+    // The next invoice for this receipt is for the same customer, unasked.
+    if (!receipt.customer_id && order.customerId) await db.updateTable("customer_material_receipts").set({ customer_id: order.customerId }).where("id", "=", receiptId).where("customer_id", "is", null).execute();
     return { order_id: order.orderId, invoice };
   });
 }

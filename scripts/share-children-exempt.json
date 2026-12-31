@@ -1,4 +1,5 @@
 {
+  "inventory_number_openings": "Local stock comparison evidence, never portable record data; sharing or duplicating a part must not copy its opening balance.",
   "builds_change_items": "Which of the owner's parts a change order moves, and between which of their revisions: the shop's own approval paperwork, never carried when a record is shared.",
   "builds_components": "Each line names a part in the owner's inventory by id (part_id, not null), and the receiving workspace holds none of those parts: carrying a build's parts needs a line that can name a part the receiver does not have, a design of its own (#6252).",
   "builds_job_events": "A job's own history on the owner's floor: who started, counted and held what, and when. It stays with the owner (like builds_op_qty and builds_op_time).",

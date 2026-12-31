@@ -3,7 +3,7 @@
 import { platform } from "@cobblr/platform-contract";
 import { ActionRefusal } from "@cobblr/platform-contract/action-refusal";
 import { cutoverChanges, fileLineStamp, pairFileLines, registerCutoverLoader, type CutoverRecord, type CutoverValues } from "@cobblr/platform-contract/cutover";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { createOrder } from "./create-order.js";
 import type { SalesDB } from "./db.js";
 import { addLine, changeLine, removeLine } from "./order-lines.js";
@@ -76,7 +76,7 @@ export function registerSalesCutover(): void {
         const made = await createOrder(db, orgId, userId, {
           order_number: String(v.order_number), source: { name: `cutover:${source}`, ref: r.external_id },
           ...(r.refs.customer ? { customer: { id: r.refs.customer } } : {}),
-          ...(v.order_date ? { order_date: v.order_date } : {}), ...(v.due_date ? { due_date: v.due_date } : {}), ...(notes ? { notes } : {}),
+          ...(v.order_date ? { order_date: v.order_date } : {}), ...(v.due_date ? { due_date: v.due_date } : {}), ...(notes ? { notes, metadata: { customer_po: String(v.customer_po) } } : {}),
           items: lines,
         });
         if (!made.ok) throw new ActionRefusal(made.error);
@@ -89,12 +89,14 @@ export function registerSalesCutover(): void {
       if ("due_date" in changed) header.due_date = v.due_date;
       if ("customer_po" in changed) header.notes = notes;
       if ("customer" in changed && r.refs.customer) {
-        header.customer_id = r.refs.customer;
-        header.customer_name = (await platform().entities.lookup(orgId, "sales:customer", r.refs.customer))?.title ?? null;
+        // The file's customer may have been merged into another one since: the order goes to the one that was kept.
+        const now = await platform().entities.lookup(orgId, "sales:customer", r.refs.customer);
+        header.customer_id = now?.id ?? r.refs.customer;
+        header.customer_name = now?.title ?? null;
       }
       if (Object.keys(header).length) {
         await withOrderLock(db, orgId, userId, r.record_id, () => platform().activity.transaction(orgId, db, async (trx, log) => {
-          await trx.updateTable("sales_orders").set({ ...header, updated_at: new Date() } as never).where("id", "=", r.record_id).execute();
+          await trx.updateTable("sales_orders").set({ ...header, ...("customer_po" in changed ? { metadata: sql`metadata || ${JSON.stringify({ customer_po: v.customer_po ? String(v.customer_po) : "" })}::jsonb` } : {}), updated_at: new Date() } as never).where("id", "=", r.record_id).execute();
           await log({ orgId, userId, action: "order_updated", ref: { module: "sales", entityType: "order", entityId: r.record_id }, diff: header });
         }));
       }

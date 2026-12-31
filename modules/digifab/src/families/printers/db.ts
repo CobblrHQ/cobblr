@@ -1,6 +1,6 @@
 // The printers family's tables, added to the core's DigifabDB by declaration
 // merging, so the core's db.ts never names a family.
-import type { Generated } from "kysely";
+import type { ColumnType, Generated } from "kysely";
 
 declare module "../../db.js" {
   interface DigifabDB {
@@ -15,6 +15,7 @@ declare module "../../db.js" {
   digifab_timelapses: DigifabTimelapsesTable;
   digifab_timelapse_frames: DigifabTimelapseFramesTable;
   digifab_print_posts: DigifabPrintPostsTable;
+  digifab_filament_changes: DigifabFilamentChangesTable;
   }
 }
 export interface DigifabTimelapseSettingsTable {
@@ -62,6 +63,22 @@ export interface DigifabTimelapseFramesTable {
   confirmed_by: string | null;
   confirmed_by_user: string | null;
   keep: Generated<boolean>;
+}
+export interface DigifabFilamentChangesTable {
+  id: Generated<string>;
+  machine_id: string;
+  connection_id: string;
+  serial: string;
+  slot: Generated<string>;
+  step: string;
+  state: ColumnType<import("./filament-change.js").ChangeState, string, string>;
+  version: Generated<number>;
+  sending_at: Date | null;
+  asked: string | null;
+  started_by: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+  closed_at: Date | null;
 }
 export interface DigifabPrintPostsTable {
   id: Generated<string>;

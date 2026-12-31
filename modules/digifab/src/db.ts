@@ -298,6 +298,8 @@ export interface DigifabDeviceSettingsTable {
   camera_watch: boolean | null;
   /** "Purge only when the filament changes" for this printer: off until switched on (0113). */
   purge_on_change: Generated<boolean>;
+  /** Cobblr answers "is it coming out?" itself while filament is in the head: off until the owner allows it (0156). */
+  auto_confirm_filament: Generated<boolean>;
   created_at: Generated<Date>;
   updated_at: Generated<Date>;
 }
@@ -421,7 +423,24 @@ export interface DigifabLaserPlansTable {
   id: Generated<string>; connection_id: string; remote_device_id: string; library_id: string;
   plan: import("./sheet-layout.js").LaserPlan; run_id: string | null; created_at: Generated<Date>;
 }
+export interface DigifabOutsideWatchersTable {
+  id: string; label: string; key_hash: string;
+  rate_window: Generated<Date>; rate_count: Generated<number>; created_at: Generated<Date>;
+}
+export interface DigifabOutsidePrintersTable {
+  watcher_id: string; printer_id: string; name: string; machine_id: string | null;
+}
+export interface DigifabOutsideEventsTable {
+  watcher_id: string; id: string; printer_id: string;
+  kind: import("./families/printers/detectors/outside-watcher.js").OutsideKind;
+  channel: "bed" | "print" | "health"; taken_at: Date; received_at: Generated<Date>;
+  say: string; score: number | null;
+}
+
 export interface DigifabDB {
+  digifab_outside_watchers: DigifabOutsideWatchersTable;
+  digifab_outside_printers: DigifabOutsidePrintersTable;
+  digifab_outside_events: DigifabOutsideEventsTable;
   digifab_pending_rule_readings: { id: Generated<string>; connection_id: string; serial: string; event_key: string; telemetry: ColumnType<Omit<import("./rule-telemetry.js").RuleTelemetry, "lastKnownAt" | "observedAt"> & { lastKnownAt?: string | null; observedAt: string }, string, string> };
   digifab_job_notice_outbox: { id: Generated<string>; job_id: string; notice: Omit<Parameters<typeof import("./notify.js").notifyPrint>[1], "timing"> & { timing: { kind: "live" | "late"; after: string | null; by: string } }; delivered_at: Generated<Date | null>; created_at: Generated<Date> };
   digifab_late_rule_posts: {
@@ -493,6 +512,7 @@ export interface DigifabDB {
   digifab_failure_watch: DigifabFailureWatchTable;
   digifab_printer_cameras: DigifabPrinterCamerasTable;
   digifab_camera_feed: DigifabCameraFeedTable;
+  digifab_camera_last_picture: { connection_id: string; device_id: string; picture: Buffer; taken_at: Date };
   digifab_detectors: DigifabDetectorsTable;
   digifab_makes: DigifabMakesTable;
   digifab_make_steps: DigifabMakeStepsTable;

@@ -15,7 +15,9 @@ import { OfflineScreen } from "./components/OfflineScreen";
 import { OPEN_RECORD_ROUTE } from "@cobblr/platform-contract/instance-detail";
 import { lazy, Suspense, useEffect, useState, type ComponentProps } from "react";
 import { lazyShellHost } from "./lib/lazyShellHost";
+const NumberChecksPage = lazy(() => import("./pages/NumberChecksPage").then(m => ({ default: m.NumberChecksPage })));
 const VaultPage = lazy(() => import("./pages/VaultPage").then((m) => ({ default: m.VaultPage })));
+const RoomPage = lazy(() => import("./pages/RoomPage").then((m) => ({ default: m.RoomPage })));
 const ScriptPlanPage = lazy(() => import("./pages/ScriptPlanPage").then((m) => ({ default: m.ScriptPlanPage })));
 const AssistantChangePage = lazy(() => import("./pages/AssistantChangePage").then((m) => ({ default: m.AssistantChangePage })));
 const ApprovalsPage = lazy(() => import("./pages/ApprovalsPage").then((m) => ({ default: m.ApprovalsPage })));
@@ -77,6 +79,8 @@ const SandboxEnded = lazy(() => import("./pages/SandboxEnded").then((m) => ({ de
 const CarryPage = lazy(() => import("./pages/CarryPage").then((m) => ({ default: m.CarryPage })));
 import { pendingCarry, takeCarryGrant } from "./lib/carry-pending";
 import { pendingBring, takeBringFile } from "./lib/bring-pending";
+import { appPagePath } from "./lib/app-page";
+import { isFullDisplay } from "./lib/full-display";
 import { pendingShareInvite } from "./lib/share-invite-pending";
 const BringPage = lazy(() => import("./pages/BringPage").then((m) => ({ default: m.BringPage })));
 const EndingPreview = lazy(() => import("./pages/EndingPreview").then((m) => ({ default: m.EndingPreview })));
@@ -127,6 +131,7 @@ const PersonThingsPage = lazy(() => import("./pages/PersonThingsPage").then((m) 
 // A Station (#4640): a tablet a barcode scanner drives. Outside the workspace
 // shell: the tablet is approved, never signed in.
 const StationPage = lazy(() => import("./pages/StationPage").then((m) => ({ default: m.StationPage })));
+const AppScreenPage = lazy(() => import("./pages/AppScreenPage").then((m) => ({ default: m.AppScreenPage })));
 const StationHome = lazy(() => import("./pages/StationPage").then((m) => ({ default: m.StationHome })));
 const BindingsPage = lazy(() => import("./pages/BindingsPage").then((m) => ({ default: m.BindingsPage })));
 const RecordsPage = lazy(() => import("./pages/RecordsPage").then((m) => ({ default: m.RecordsPage })));
@@ -165,6 +170,7 @@ const ProductionTestPage = lazy(() => import("./pages/ProductionTestPage").then(
 const ProductionStationPage = lazy(() => import("./pages/ProductionStationPage").then(m => ({ default: m.ProductionStationPage })));
 const DigifabPage = lazy(() => import("./pages/DigifabPage").then((m) => ({ default: m.DigifabPage })));
 const PrinterSlotQuestionPage = lazy(() => import("./pages/PrinterSlotQuestionPage").then((m) => ({ default: m.PrinterSlotQuestionPage })));
+const PrinterFilamentChangePage = lazy(() => import("./pages/PrinterFilamentChangePage").then((m) => ({ default: m.PrinterFilamentChangePage })));
 const PrinterStationPage = lazy(() => import("./pages/PrinterStationPage").then((m) => ({ default: m.PrinterStationPage })));
 const EmbroideryPage = lazy(() => import("./pages/EmbroideryPage").then(m => ({ default: m.EmbroideryPage })));
 const FloorManagerPage = lazy(() => import("./pages/FloorManagerPage").then(m => ({ default: m.FloorManagerPage })));
@@ -468,6 +474,9 @@ function PublicRoutes() {
       <Route path="/station" element={<Suspense fallback={<BootScrim />}><StationHome /></Suspense>} />
       <Route path="/station/:slug" element={<Suspense fallback={<BootScrim />}><StationPage /></Suspense>} />
       <Route path="/station/:slug/:address" element={<Suspense fallback={<BootScrim />}><StationPage /></Suspense>} />
+      {/* /screen/<workspace>/<app>: a wall screen paired to one app (#10295).
+          The same setup as a station; it shows the app and nothing else. */}
+      <Route path="/screen/:slug/:appSlug" element={<Suspense fallback={<BootScrim />}><AppScreenPage /></Suspense>} />
       {/* The sandbox's ending, to look at: test-door boxes only. */}
       <Route path="/try/ended" element={<EndingPreview />} />
       {/* A kept trial's address saying yes to keeping another sandbox. */}
@@ -662,12 +671,13 @@ function LocationsConfigRedirect() {
   return <Navigate to={id ? `/locations/${id}` : "/locations"} replace />;
 }
 
-/** /w/:slug/app/:appSlug → the portal app player for the active workspace,
+/** /w/:slug/app/:appSlug(/:page) → the portal app player for the active workspace,
  *  so deep-links don't need to embed the slug. */
 function WorkspaceAppRedirect() {
-  const { appSlug } = useParams<{ appSlug: string }>();
+  const { appSlug, page } = useParams<{ appSlug: string; page?: string }>();
+  const { search } = useLocation();
   const { activeSlug } = useActiveOrg();
-  return <Navigate to={`/portal/${activeSlug}/app/${appSlug}`} replace />;
+  return <Navigate to={`/portal/${activeSlug}${appPagePath(appSlug!, page)}${search}`} replace />;
 }
 
 /** A person's own pages. Every role has them, so every shell that serves a workspace mounts this one list. */
@@ -735,6 +745,8 @@ function MemberOrgScopedRoutes() {
   // leak into it. Audit 2026-06-11: LabelsBasket polled /modules/labels/queue
   // (409 noise on every /admin page) and the operator got a "send feedback"
   // bubble pointed at themselves.
+  // An app on a wall is drawn alone: no pill, no countdown, no notice over it (#10294).
+  const wall = isFullDisplay(location);
   const onAdmin = location.pathname === "/admin" || location.pathname.startsWith("/admin/");
   // Only mount the labels print-basket when the labels module is actually
   // enabled. Otherwise its BasketWidget polls /modules/labels/queue every
@@ -794,7 +806,7 @@ function MemberOrgScopedRoutes() {
       <InstalledRenderers />
       {/* Always-on feedback button for every signed-in user — except the
           operator console, where the operator IS the recipient. */}
-      {!onAdmin && !fullSide && <FeedbackWidget />}
+      {!onAdmin && !fullSide && !wall && <FeedbackWidget />}
       {/* The strip that says what kind of workspace this is: a sandbox's
           countdown and Keep button, a trial's "yours until", nothing at all
           for a kept or self-hosted one.
@@ -804,9 +816,9 @@ function MemberOrgScopedRoutes() {
           portals to <body> anyway, so the only thing its position in the tree
           decides is WHETHER it mounts. Here it always does; the server says
           whether there is anything to draw. */}
-      <WorkspaceStateBar slug={activeSlug} />
+      {!wall && <WorkspaceStateBar slug={activeSlug} />}
       {/* The day a workspace set to be deleted goes, for everyone in it. */}
-      <WorkspaceDeletionBar slug={activeSlug} />
+      {!wall && <WorkspaceDeletionBar slug={activeSlug} />}
       {/* The one sheet a refusal opens, from whichever surface made the call,
           and the one that finishes an approved ask (?resume=<id>). */}
       <BlockedActionHost />
@@ -826,6 +838,7 @@ function MemberOrgScopedRoutes() {
           <Route path="/station/cell/:machineId" element={<CellStationPage />} />
           <Route path="/safety/robot-arms" element={<RobotSafetyPage />} />
           <Route path="/station/printer/:machineId" element={<PrinterStationPage />} />
+          <Route path="/station/printer/:machineId/filament" element={<PrinterFilamentChangePage />} />
           <Route path="/station/printer/:machineId/slot/:slot" element={<PrinterSlotQuestionPage />} />
           <Route path="/station/production/:connectionId" element={<ProductionStationPage />} />
           <Route path="/station/machine/:connectionId/:deviceId" element={<MachineStationPage />} />
@@ -981,6 +994,7 @@ function MemberOrgScopedRoutes() {
             <Route path="/lent-out" element={<LentOutPage />} />
             <Route path="/configuration/recently-deleted" element={<RecentlyDeletedPage />} />
             <Route path="/configuration/tidy" element={<TidySuggestionsPage />} />
+            <Route path="/configuration/number-checks" element={<NumberChecksPage />} />
             <Route path="/configuration/general" element={<GeneralSettingsPage />} />
             <Route path="/configuration/notification-audiences" element={<NotificationAudiencesPage />} />
             {/* Launcher PAGES (settings-cohesion): the dialogs, in-flow. */}
@@ -1109,6 +1123,8 @@ function MemberOrgScopedRoutes() {
           <Route path="/tags/:id" element={<TagDetailPage />} />
           <Route path="/discussion" element={<DiscussionInboxPage />} />
           <Route path="/maintenance" element={<MaintenancePage />} />
+          {/* What the machines ask, for whoever is near one (#10292). */}
+          <Route path="/room" element={<RoomPage />} />
           {/* A saved view as a full PAGE — outside the configuration shell.
               The dashboard's pinned-view cards land here so a view opens
               with the whole screen, not as a modal floating over the
@@ -1201,7 +1217,7 @@ function MemberOrgScopedRoutes() {
         {/* Convenience deep-link: /w/:slug/app/:appSlug → the portal app
             player (so a bundle's "Open the X app" next-step + dashboard
             setup card resolve without knowing the slug). */}
-        <Route path="/app/:appSlug" element={<WorkspaceAppRedirect />} />
+        <Route path="/app/:appSlug/:page?" element={<WorkspaceAppRedirect />} />
         {/* Member portal — sibling route, not nested under AppLayout.
             Same auth + tenant context (PlatformWebProvider above),
             different chrome. /portal/:slug/* is open to every role;
@@ -1209,7 +1225,7 @@ function MemberOrgScopedRoutes() {
         <Route path="/portal/:slug" element={<PortalLayout />}>
           <Route index element={<PortalHomePage />} />
           <Route path="views/:viewId" element={<PortalViewPage />} />
-          <Route path="app/:appSlug" element={<AppPlayerPage />} />
+          <Route path="app/:appSlug/:page?" element={<AppPlayerPage />} />
           <Route path="app/:appSlug/r/:kind/:id" element={<AppRecordPage />} />
           {/* Read-only floor plan for members — link it from the portal
               welcome markdown. */}
@@ -1232,7 +1248,7 @@ function MemberOrgScopedRoutes() {
           floating it in the empty bottom-right corner there reads as orphaned
           chrome. When it does float, it sits ABOVE the feedback pill (see
           BasketWidget) — the two used to overlap in that corner. */}
-      {!onAdmin && labelsEnabled && !fullSide && !labelsRowInSidebar && <LabelsBasket orgSlug={activeSlug} getToken={getToken} />}
+      {!onAdmin && !wall && labelsEnabled && !fullSide && !labelsRowInSidebar && <LabelsBasket orgSlug={activeSlug} getToken={getToken} />}
     </WorkspacePlatformWeb>
     </WorkspaceAccessBoundary>
   );

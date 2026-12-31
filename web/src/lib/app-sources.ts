@@ -8,6 +8,7 @@
 // never shown an empty block.
 
 import type { AppSourceListing } from "@cobblr/platform-contract/app-sources";
+import type { PrinterPictureReason } from "@cobblr/platform-contract/printer-picture";
 
 export type { AppSourceListing };
 
@@ -27,8 +28,17 @@ export interface FloorPrinter {
   state: FloorState;
   /** The state as the machine said it ("Running", "Operational"). */
   state_text: string;
-  /** The file it is on, when it is on one. */
+  /** The machine record this printer is linked to: what an action that needs the machine takes (`entityKind: machine.kind, entityId: machine.id`). Null when it is linked to none. */
+  machine: { kind: string; id: string; name: string; image_path: string | null } | null;
+  /** The file it is on, when it is on one, whoever started it. */
   file: string | null;
+  /** When the print on it began, when that is known. */
+  started_at: string | null;
+  /** The print on it was started outside Cobblr: a slicer, the maker's app, its own screen. */
+  started_outside: boolean;
+  /** The layer it is on and how many there are, when it prints and says so. */
+  layer: number | null;
+  total_layers: number | null;
   /** 0 to 100, or null when it is not printing or does not say. */
   progress: number | null;
   time_left_min: number | null;
@@ -38,8 +48,12 @@ export interface FloorPrinter {
   chamber: FloorTemp | null;
   /** Whether the bed is clear for the next print: "not_clear" after a finished print waits for its verdict, "unknown" when the machine does not say. */
   bed_state: BedState;
-  /** Whether the printer has a camera picture to read. */
+  /** The spool loaded in each slot, as Cobblr's records have it. */
+  spools: Array<{ slot: string; kind: string; id: string; name: string; material: string | null; color: string | null; grams_left: number | null }>;
+  /** Whether Cobblr can show a picture of this printer, by any route. */
   camera: boolean;
+  /** The last picture kept of it, and why there is none when `camera` is false. `cobblr.cameraFrame(printer, { details: true })` reads it. */
+  picture: { taken_at: string | null; reason: PrinterPictureReason | null };
   next_job: { id: string; name: string; pooled: boolean } | null;
   /** Print tasks in projects planned on this printer, the one to do first at the top. */
   planned: Array<{ task_id: string; title: string; ready: boolean; waiting_on: string[] }>;
@@ -72,6 +86,21 @@ function bedStateOf(d: Raw, state: FloorState): BedState {
   return state === "idle" ? "clear" : "unknown";
 }
 
+/** Whether there is a picture to ask for, by any route the server has: the
+ *  camera it reads itself, a relayed one, one found behind the bridge, or the
+ *  last picture the watch took. */
+function pictureOf(d: Raw): { camera: boolean; picture: FloorPrinter["picture"] } {
+  const finding = obj(d.camera_finding);
+  const taken_at = str(obj(d.camera_watch).last_picture_at);
+  const detector = d.managed_by_detector === true;
+  const reads = d.lan_camera === true || d.snapshot_relay === true || !!str(d.camera_url) || (!detector && finding.state === "found");
+  if (reads || taken_at) return { camera: true, picture: { taken_at, reason: null } };
+  // The server says nothing about cameras to someone who may not see them.
+  const told = "lan_camera" in d || "camera_finding" in d;
+  const reason: PrinterPictureReason = !told ? "no_access" : detector ? "detector" : finding.needs_setup === true ? "needs_setup" : "no_camera";
+  return { camera: false, picture: { taken_at: null, reason } };
+}
+
 export function shapeFloor(body: unknown): FloorRead {
   const printers: FloorPrinter[] = [];
   const connections: FloorConnection[] = [];
@@ -91,6 +120,8 @@ export function shapeFloor(body: unknown): FloorRead {
       const temps = obj(d.temps);
       const lost = obj(d.out_of_contact);
       const machine = obj(d.linked_machine);
+      const outside = obj(d.outside_print);
+      const busy = state === "printing" || state === "paused";
       printers.push({
         connection_id,
         connection: label,
@@ -98,15 +129,21 @@ export function shapeFloor(body: unknown): FloorRead {
         name: str(machine.name) ?? str(d.name) ?? "",
         state,
         state_text: str(d.state) ?? "",
-        file: str(job.file_ref),
-        progress: state === "printing" || state === "paused" ? progress : null,
-        time_left_min: num(live.remaining_min) ?? (eta === null ? null : Math.ceil(eta / 60)),
+        machine: str(machine.id) && str(machine.kind) ? { kind: String(machine.kind), id: String(machine.id), name: str(machine.name) ?? "", image_path: str(machine.image_path) } : null,
+        file: str(job.file_ref) ?? str(outside.file),
+        started_at: str(job.started_at) ?? str(outside.started_at),
+        started_outside: !str(job.id) && !!str(outside.id),
+        layer: busy ? num(live.layer_num) ?? num(outside.layer_num) : null,
+        total_layers: busy ? num(live.total_layers) ?? num(outside.total_layers) : null,
+        progress: busy ? progress ?? num(outside.progress) : null,
+        time_left_min: num(live.remaining_min) ?? (eta === null ? null : Math.ceil(eta / 60)) ?? num(outside.remaining_min),
         stage: str(d.stage),
         nozzle: temp(temps.nozzle),
         bed: temp(temps.bed),
         chamber: temp(temps.chamber),
         bed_state: bedStateOf(d, state),
-        camera: d.lan_camera === true || d.snapshot_relay === true || !!str(d.camera_url),
+        spools: arr(d.spools).flatMap((s) => (str(s.slot) && str(s.id) ? [{ slot: String(s.slot), kind: str(s.kind) ?? "", id: String(s.id), name: str(s.name) ?? "", material: str(s.material), color: str(s.color), grams_left: num(s.grams_left) }] : [])),
+        ...pictureOf(d),
         next_job: str(next.id) ? { id: String(next.id), name: str(next.file_ref) ?? "", pooled: next.pooled === true } : null,
         planned: arr(d.planned).flatMap((p) => (str(p.task_id) && str(p.title) ? [{ task_id: String(p.task_id), title: String(p.title), ready: p.ready !== false, waiting_on: Array.isArray(p.waiting_on) ? p.waiting_on.filter((w): w is string => typeof w === "string") : [] }] : [])),
         out_of_contact: d.out_of_contact ? { last_contact: str(lost.last_contact), error: str(lost.error) } : null,

@@ -114,6 +114,9 @@ surface, then stamps `docs_published:`.
   and `lint:changelog` names the page when an entry points at the index.
 - Contributor-facing / internal features opt out explicitly:
   `docs_target: none (<reason>)`.
+- A link in `## docs` may be written from the target page, from `changelog.d/` or
+  from `docs/`; the flush rewrites it for the page it lands in, and
+  `lint:changelog` refuses one that leads nowhere.
 - **`## docs` and a real `docs_target` belong to `type: feature` only.** The
   flush walks features and nothing else, so the same section on an
   `improvement` or a `fix` is never read: it looks staged and is dead. Five of

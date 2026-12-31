@@ -664,19 +664,21 @@ export function NewPartDialog({ onClose, onCreated, seed }: NewPartDialogProps) 
         {error && (
           <div className="text-xs text-ember-500 bg-ember-50 rounded-md px-3 py-2">{error}</div>
         )}
+        {/* As wide as its words before it grows, so larger text puts a button on
+            the next line: thirds of a phone gave "Create and add another" six lines. */}
         <div className="flex flex-wrap gap-2 pt-2">
           <button
             type="button"
             onClick={() => onClose(false)}
-            className="flex-1 rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition py-2"
+            className="flex-auto min-w-min rounded-md border border-line dark:border-slate-700 text-sm text-content dark:text-mortar-200 hover:bg-subtle dark:bg-slate-800/70 transition px-3 py-2"
           >
             Cancel
           </button>
-          {!seed && !receipt && <button type="submit" name="add-another" disabled={busy || barcode.blocked || !name.trim()} className="flex-1 rounded-md border border-line px-3 py-2 text-sm disabled:opacity-50">Create and add another</button>}
+          {!seed && !receipt && <button type="submit" name="add-another" disabled={busy || barcode.blocked || !name.trim()} className="flex-auto min-w-min rounded-md border border-line px-3 py-2 text-sm disabled:opacity-50">Create and add another</button>}
           <button
             type="submit"
             disabled={busy || barcode.blocked || !name.trim()}
-            className="flex-1 rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium py-2 transition disabled:opacity-50"
+            className="flex-auto min-w-min rounded-md bg-slate-700 hover:bg-slate-600 text-mortar-50 text-sm font-medium px-3 py-2 transition disabled:opacity-50"
           >
             {busy ? "…" : "Create"}
           </button>

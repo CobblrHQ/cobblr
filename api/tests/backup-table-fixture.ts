@@ -116,10 +116,13 @@ export async function fill(db: Database, workspace: string, userId: string, witn
     join information_schema.tables t on t.table_schema = c.table_schema and t.table_name = c.table_name
     where c.table_schema = 'public' and t.table_type = 'BASE TABLE' and c.table_name <> 'migrations'
     order by c.table_name, c.ordinal_position`.execute(db)).rows;
+  // A column's own rule before one it shares: a value is read from the first rule that names the column, and
+  // "ended" from (status = 'ended') = (outcome is not null) is no outcome. Unordered, the catalog decided.
   const checks = (await sql<Check>`select r.relname as table_name, pg_get_expr(c.conbin, c.conrelid) as expression,
-    array(select a.attname::text from unnest(c.conkey) k join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k) as columns
+    array(select a.attname::text from unnest(c.conkey) k join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k order by k) as columns
     from pg_constraint c join pg_class r on r.oid = c.conrelid join pg_namespace n on n.oid = r.relnamespace
-    where n.nspname = 'public' and c.contype = 'c'`.execute(db)).rows;
+    where n.nspname = 'public' and c.contype = 'c'
+    order by r.relname, cardinality(c.conkey), c.conname`.execute(db)).rows;
   // The database works these out from the row itself, so a rule on one is met by the columns it is made of.
   const generated = new Set(columns.filter((c: Column) => c.is_generated === "ALWAYS").map((c: Column) => `${c.table_name}.${c.column_name}`));
   const keys = (await sql<ForeignKey>`select r.relname as table_name, a.attname as column_name,

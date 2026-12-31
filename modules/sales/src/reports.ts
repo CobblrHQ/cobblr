@@ -156,14 +156,16 @@ function margin(orders: readonly ReportOrder[]): Report {
     const c = o.cost;
     const full = !!c && c.lines_without_cost === 0;
     const cost = full && c ? roundMoneyAmount(c.known, o.money.currency) : null;
-    const made = full && cost !== null ? roundMoneyAmount(o.money.net_total - cost, o.money.currency) : null;
-    return { order_id: o.id, customer_id: o.customer_id ?? null, order: o.order_number, customer: o.customer_name, what: o.what ?? null, status: o.status, currency: o.money.currency, revenue: o.money.net_total, cost, lines_without_cost: c ? c.lines_without_cost : null, margin: made, margin_percent: made !== null && o.money.net_total > 0 ? Math.round((made / o.money.net_total) * 1000) / 10 : null };
+    // The tax on a sale is not the shop's: what it sold for is before tax.
+    const revenue = roundMoneyAmount(o.money.net_total - o.money.net_tax, o.money.currency);
+    const made = full && cost !== null ? roundMoneyAmount(revenue - cost, o.money.currency) : null;
+    return { order_id: o.id, customer_id: o.customer_id ?? null, order: o.order_number, customer: o.customer_name, what: o.what ?? null, status: o.status, currency: o.money.currency, revenue, cost, lines_without_cost: c ? c.lines_without_cost : null, margin: made, margin_percent: made !== null && revenue > 0 ? Math.round((made / revenue) * 1000) / 10 : null };
   }).sort((a, b) => String(b.order).localeCompare(String(a.order)));
   const counted = rows.filter((r) => r.margin !== null);
   const totals = [...sumBy(counted.map((r) => ({ currency: r.currency, value: r.margin! })))].map(([currency, m]) => ({ currency, figures: { margin: roundMoneyAmount(m, currency) } }));
   const without = rows.length - counted.length;
   return {
-    kind: "margin", title: "Sold for, less parts", about: "What each order's lines sold for, less what its parts cost, for the lines that name a part with a cost. Labour is not counted, so this is not the margin.",
+    kind: "margin", title: "Sold for, less parts", about: "What each order's lines sold for before tax, less what its parts cost, for the lines that name a part with a cost. Labour is not counted, so this is not the margin.",
     columns: [col("order", "Order"), col("customer", "Customer"), col("what", "What"), col("status", "Status"), col("currency", "Currency"), col("revenue", "Sold for", "money"), col("cost", "Parts cost", "money"), col("lines_without_cost", "Lines with no cost", "number"), col("margin", "Less parts", "money"), col("margin_percent", "Less parts, %", "percent")],
     rows, totals,
     note: !seen ? "No part cost can be read here, so nothing is shown. Costs come from the parts the order lines name, and only people who may see costs get this." : without ? `${without} order${without === 1 ? " has" : "s have"} a line with no part or no cost, so its figure is left empty rather than guessed. Labour is not in these figures.` : "Labour is not in these figures.",

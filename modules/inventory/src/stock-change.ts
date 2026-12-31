@@ -68,7 +68,10 @@ export function stockChangeSaid(part: PartRow, delta: number): string {
 export type StockTarget =
   | { kind: "one"; ask: StockAsk; part: PartRow }
   | { kind: "many"; ask: StockAsk; parts: PartRow[] }
-  | { kind: "none"; ask: StockAsk };
+  | { kind: "none"; ask: StockAsk }
+  /** Not every part the words may name was read, so one that fits may be one
+   *  of two, and none may be one further on. */
+  | { kind: "unread"; ask: StockAsk };
 
 /** Read the message and find its part. Null when it is not a stock change, or
  *  the workspace has no parts to look in. */
@@ -78,17 +81,18 @@ export async function findStockTarget(read: CommandReader, message: string): Pro
   // The longest word narrows the read; every word is then checked here, so a
   // name with the words apart ("M3 x 10 bolts" for "M3 bolts") is still found.
   const needle = stem(wordsOf(ask.thing).sort((a, b) => b.length - a.length)[0] ?? ask.thing);
-  const r = await read.get(`/modules/inventory/parts?q=${encodeURIComponent(needle)}&limit=50`);
-  const rows = (r.body as { items?: PartRow[] }).items;
-  if (!Array.isArray(rows)) return null;
-  const parts = pickParts(rows, ask);
-  if (parts.length === 1) return { kind: "one", ask, part: parts[0]! };
-  return parts.length ? { kind: "many", ask, parts } : { kind: "none", ask };
+  const listed = await read.listAt(`/modules/inventory/parts?q=${encodeURIComponent(needle)}`, "part");
+  if (!listed) return null;
+  const parts = pickParts((listed.whole ? listed.items : listed.some) as PartRow[], ask);
+  // Two that fit are two however many are left to read.
+  if (parts.length > 1) return { kind: "many", ask, parts };
+  if (!listed.whole) return { kind: "unread", ask };
+  return parts.length ? { kind: "one", ask, part: parts[0]! } : { kind: "none", ask };
 }
 
 /** What Cobb says when it cannot offer the change: which one, or that there is
  *  no such part. */
-export function stockAskSaid(t: Exclude<StockTarget, { kind: "one" }>): { answer: string; detail: string } {
+export function stockAskSaid(t: Extract<StockTarget, { kind: "many" | "none" }>): { answer: string; detail: string } {
   const on = t.ask.place ? ` on ${t.ask.place}` : "";
   if (t.kind === "none") {
     return { answer: `No part here is called "${t.ask.thing}"${on}`, detail: "say it as the part is listed, or add it with + New in Inventory" };

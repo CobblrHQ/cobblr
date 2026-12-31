@@ -1,4 +1,5 @@
 import { groupListRows } from "@cobblr/platform-contract/grouped-list";
+import { mergedInto } from "../customer-match.js";
 // Entity-kind resolvers for sales — let other modules + core-views read
 // customers / orders / line items via platform().entities without our tables.
 
@@ -20,7 +21,10 @@ export function registerSalesResolvers(): void {
 
   platform().entities.registerResolver("sales:customer", async (orgId, id) => {
     const db = (await platform().tenants.getDb(orgId)) as Kysely<SalesDB>;
-    const row = await db.selectFrom("sales_customers").selectAll().where("id", "=", id).executeTakeFirst();
+    const read = (key: string) => db.selectFrom("sales_customers").selectAll().where("id", "=", key).executeTakeFirst();
+    let row = await read(id);
+    // An estimate or a receipt may still name a copy that was merged: it is the kept customer now.
+    if (!row) { const kept = await mergedInto(db, id); row = kept ? await read(kept) : undefined; }
     return row
       ? { kind: "sales:customer", id: row.id, title: row.name, detailUrl: `/sales/customers/${row.id}`, fields: { ...row } as Record<string, unknown> }
       : null;

@@ -291,6 +291,7 @@ export async function deleteMachineConnection(
   await db.deleteFrom("digifab_device_attention").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_device_settings").where("connection_id", "=", id).execute();
   await db.deleteFrom("digifab_device_snapshots").where("connection_id", "=", id).execute();
+  await db.deleteFrom("digifab_camera_last_picture").where("connection_id", "=", id).execute();
   await store().remove(orgId, id);
   // event-loss-ok: The connection store retains its own change event; this compatibility notice does not control device watching.
   void platform().events.emit("digifab.connection.deleted", { orgId, rowId: id });

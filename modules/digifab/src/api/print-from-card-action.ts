@@ -72,7 +72,7 @@ export function registerPrintFromCardAction(): void {
       ...(ctx.byAssistant ? { data: { held_for_bed: true, connection: connection.id, device: picked.device.id, printer: picked.device.name, file } } : {}),
     });
     if (ctx.args?.bed_clear === true) {
-      const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant, fresh: freshReadingOf(db, ctx.orgId, key) });
+      const said = await personMarksBedClear(db, key, { userId: ctx.userId, byAssistant: !!ctx.byAssistant, screen: ctx.screen?.name ?? null, fresh: freshReadingOf(db, ctx.orgId, key) });
       if (!said.ok) return said.code === "bed_printing" ? forTheBed(said.message) : { ok: false, error: said.message };
     }
     const bedClear = ctx.args?.bed_clear === true || await clearedSinceLastEnd(db, key);

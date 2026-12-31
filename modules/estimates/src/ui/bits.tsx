@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { SearchInput } from "@cobblr/platform-web";
+import { sameCustomerName } from "@cobblr/platform-contract/customer-choice";
 import { formatStoredMoney, formatUnitPrice } from "@cobblr/platform-contract/money";
 import type { EstimatesApi, Option, Paged } from "./api.js";
 
@@ -90,25 +91,33 @@ export function ShowMore({ list, noun }: { list: { items: unknown[]; total: numb
   );
 }
 
+const reach = (o: Option) => [o.fields.email, o.fields.phone].filter((v) => typeof v === "string" && v).join(", ");
+
 /** A name that may be a record of another app: typed freely, or picked from what matches. */
-export function NamePicker({ api, kind, name, linkedId, label, placeholder, onChange }: {
+export function NamePicker({ api, kind, name, linkedId, label, placeholder, sayOnFile = false, onChange }: {
   api: EstimatesApi; kind: "sales:customer" | "inventory:part"; name: string; linkedId: string | null; label: string; placeholder?: string;
+  /** Say who is on file under this very name while it is typed: for a person or company, which a name may repeat. */
+  sayOnFile?: boolean;
   onChange: (name: string, picked: Option | null) => void;
 }) {
   const [typing, setTyping] = useState(false);
-  const q = useSettled(name.trim());
-  const found = useQuery({ queryKey: ["estimates-find", api.slug, kind, q], queryFn: () => api.find(kind, q), enabled: typing && q.length > 0 && !linkedId });
+  // The search reads the letters as they are, so a doubled space would find nobody.
+  const q = useSettled(name.replace(/\s+/g, " ").trim());
+  const found = useQuery({ queryKey: ["estimates-find", api.slug, kind, q], queryFn: () => api.find(kind, q), enabled: (typing || sayOnFile) && q.length > 0 && !linkedId });
   const options = typing && !linkedId && name.trim() ? found.data ?? [] : [];
+  const same = sayOnFile && !linkedId ? (found.data ?? []).filter((o) => sameCustomerName(o.title, name)) : [];
   return (
     <div>
       <SearchInput value={name} aria-label={label} placeholder={placeholder} busy={found.isFetching} onChange={(v) => { setTyping(true); onChange(v, null); }} />
       {linkedId && <p className="mt-1 text-xs text-muted">Linked to the one on file. Type to change it.</p>}
+      {same.length === 1 && <p role="status" data-testid="customer-on-file" className="mt-1 text-xs text-muted">On file: {same[0]!.title}{reach(same[0]!) && ` (${reach(same[0]!)})`}.</p>}
+      {same.length > 1 && <p role="status" data-testid="customer-on-file" className="mt-1 text-xs text-muted">{same.length} customers on file have this name. Choose the one it is for.</p>}
       {options.length > 0 && (
         <ul aria-label={`${label}: matches on file`} className="mt-1 max-h-44 overflow-auto rounded border border-line bg-surface dark:border-slate-700 dark:bg-slate-900">
           {options.map((o) => (
             <li key={o.id}>
               <button type="button" onClick={() => { setTyping(false); onChange(o.title, o); }} className="min-h-[40px] w-full px-3 py-2 text-left text-sm hover:bg-subtle dark:hover:bg-slate-800">
-                {o.title}{o.subtitle && <span className="ml-2 text-xs text-muted">{o.subtitle}</span>}
+                {o.title}{(o.subtitle || reach(o)) && <span className="ml-2 text-xs text-muted">{o.subtitle || reach(o)}</span>}
               </button>
             </li>
           ))}

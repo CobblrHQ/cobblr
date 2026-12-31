@@ -34,6 +34,7 @@ import { announceNotificationChange } from "./notification-stream.js";
 // Registers the approval request as a subject whose cards settle; imported
 // here so every inbox read has it, whatever else the process has loaded.
 import "./approval-subject.js";
+import "./room-question-subject.js";
 import "./ai-held-change-subject.js";
 import "./assistant-start-request-subject.js";
 import { hasAuthEmailSender, sendAuthEmail } from "./hosted-seams.js";

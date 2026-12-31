@@ -15,6 +15,7 @@ import { machineHoldRefusal } from "../core/holds.js";
 import { devicesOf } from "./link-device-action.js";
 import { pickBambuDevice } from "./print-from-card-action.js";
 import type { CloudCommand } from "../drivers/types.js";
+import { askFilamentGuide, type FilamentAsk } from "../print-seams.js";
 
 type Args = Record<string, unknown> | undefined;
 const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
@@ -60,6 +61,17 @@ const COMMANDS: Record<string, (a: Args) => Built> = {
   },
 };
 
+/** The outside spool holder, as a tray number (bambu-cloud-commands.ts EXTERNAL_SPOOL). */
+const OUTSIDE_HOLDER = 254;
+
+/** The part of a filament command the printers family may guide; an AMS tray changes its own filament. */
+function filamentAsk(c: CloudCommand): Pick<FilamentAsk, "kind" | "temperature" | "answer"> | null {
+  if (c.kind === "load_filament") return c.tray === undefined || c.tray === OUTSIDE_HOLDER ? { kind: "load", temperature: c.temperature } : null;
+  if (c.kind === "unload_filament") return { kind: "unload", temperature: c.temperature };
+  if (c.kind === "filament_answer") return { kind: "answer", answer: c.answer };
+  return null;
+}
+
 export function registerBambuCloudCommandActions(): void {
   for (const [key, build] of Object.entries(COMMANDS)) {
     platform().actions.registerHandler(key, async (ctx) => {
@@ -84,7 +96,13 @@ export function registerBambuCloudCommandActions(): void {
       if (!isCloud(driver)) return { ok: false, error: `${connection.label} is not on the Bambu cloud, so Cobblr cannot send this from here.` };
       const held = await machineHoldRefusal(db, connection.id, picked.device.id);
       if (held) return { ok: false, error: held };
-      const sent = await driver.sendCloudCommand(picked.device.id, built.command);
+      const ask = filamentAsk(built.command);
+      const guided = ask ? await askFilamentGuide({ ...ask, orgId: ctx.orgId, userId: ctx.userId, connectionId: connection.id, deviceId: picked.device.id }) : null;
+      if (guided && "ok" in guided) {
+        return guided.ok ? { ok: true, summary: guided.summary, data: { connection: connection.id, device: picked.device.id, printer: picked.device.name } } : { ok: false, error: guided.error };
+      }
+      const command = guided && (built.command.kind === "load_filament" || built.command.kind === "unload_filament") ? { ...built.command, temperature: guided.temperature } : built.command;
+      const sent = await driver.sendCloudCommand(picked.device.id, command);
       if (!sent.ok) return { ok: false, error: sent.detail ?? "Nothing was sent." };
       return { ok: true, summary: `${built.says(picked.device.name)} (${connection.label}). ${sent.detail ?? ""}`.trim(), data: { connection: connection.id, device: picked.device.id, printer: picked.device.name } };
     });

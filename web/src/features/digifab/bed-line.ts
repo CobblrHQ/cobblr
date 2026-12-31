@@ -10,7 +10,7 @@ export function bedLine(bed: DigifabBed | undefined): string | null {
     const how = bed.ended_how ? HOW[bed.ended_how] : null;
     return `Bed: needs clearing${how ? `, print ${how}` : ""}${bed.sub_status ? `, ${bed.sub_status}` : ""}`;
   }
-  const by = bed.confirmed_by === "camera" ? "the camera" : bed.confirmed_by === "person_via_assistant" ? `a person${bed.confirmed_via ? ` through ${bed.confirmed_via}` : ", through an assistant"}` : bed.confirmed_by === "person" ? "a person" : null;
+  const by = bed.confirmed_by === "camera" ? "the camera" : bed.confirmed_by === "person_via_assistant" ? `a person${bed.confirmed_via ? ` through ${bed.confirmed_via}` : ", through an assistant"}` : bed.confirmed_by === "person" ? `a person${bed.confirmed_via ? ` at ${bed.confirmed_via}` : ""}` : null;
   return `Bed: clear${by ? `, confirmed by ${by}` : ""}`;
 }
 

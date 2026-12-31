@@ -1,6 +1,7 @@
 // Thin fetch wrapper for the sales REST surface + a generic part lookup (for
 // line items). Routes mount at /api/v1/orgs/:slug/modules/sales/...
 
+import type { CustomerChoice } from "@cobblr/platform-contract/customer-choice";
 import type { IntakeSetting } from "../intake.js";
 import type { LineAvailability } from "../availability.js";
 import { describeUnreadableBody, noteWorkspaceWrite, waitingCreates, workspaceFetch, uploadJson, type Edit } from "@cobblr/platform-web";
@@ -160,6 +161,7 @@ export interface OrderMoneyView {
   kept: number;
   refund_due: number;
   net_total: number;
+  net_tax?: number;
   owed: number;
   state: "paid" | "part" | "unpaid";
   impossible_lines: number;
@@ -195,7 +197,9 @@ export interface MoneySummaryView {
   currency: string;
   orders: number;
   cancelled: number;
+  /** Before tax. */
   sold: number;
+  tax: number;
   received: number;
   refunded: number;
   refund_due: number;
@@ -276,7 +280,7 @@ export interface ShipResult {
 
 export interface HistoryRow {
   id: string;
-  kind: "status" | "stock" | "shipped" | "email" | "work_order" | "line" | "delivered" | "return" | "payment" | "hold";
+  kind: "status" | "stock" | "shipped" | "email" | "work_order" | "line" | "delivered" | "return" | "payment" | "hold" | "invoice";
   from_status: string | null;
   to_status: string | null;
   detail: Record<string, unknown>;
@@ -286,6 +290,7 @@ export interface HistoryRow {
 }
 
 /** A list route's answer: this page, and how many there are in all. */
+export interface SameName { name: string; customers: Array<CustomerChoice & { order_count: number }> }
 export interface Paged<T> {
   items: T[];
   total: number | null;
@@ -322,6 +327,8 @@ export class SalesApiError extends Error {
     /** The platform's blocked-action sheet already offers the remedy (an app
      *  to turn on, a permission to ask for), so this page adds no dialog. */
     public remedied = false,
+    /** What the refusal asks about: the customers of one name, the lines that came out short. */
+    public details: unknown = null,
   ) {
     super(message);
   }
@@ -360,9 +367,9 @@ export class SalesApi {
       throw new SalesApiError(res.status, "non_json", describeUnreadableBody(res.status, raw));
     }
     if (!res.ok) {
-      const body = parsed as { error?: { code?: string; message?: string; blocked?: unknown }; doors?: FulfilDoor[] };
+      const body = parsed as { error?: { code?: string; message?: string; blocked?: unknown; details?: unknown }; doors?: FulfilDoor[] };
       const e = body.error;
-      throw new SalesApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`, Array.isArray(body.doors) ? body.doors : [], !!e?.blocked);
+      throw new SalesApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`, Array.isArray(body.doors) ? body.doors : [], !!e?.blocked, e?.details ?? null);
     }
     return parsed as T;
   }
@@ -429,7 +436,7 @@ export class SalesApi {
     return res.blob();
   }
   getOrder(id: string) { return this.req<SalesOrderDetail>("GET", `/orders/${id}`); }
-  createOrder(body: Partial<SalesOrder>) { return this.req<SalesOrder>("POST", "/orders", body); }
+  createOrder(body: Partial<SalesOrder> & { new_customer?: boolean }) { return this.req<SalesOrder>("POST", "/orders", body); }
   /** `edit` from editOf: only what changed, and what it was when the form opened (#7925). */
   updateOrder(id: string, edit: Edit<SalesOrder>) { return this.req<SalesOrder>("PATCH", `/orders/${id}`, edit.body, edit.headers); }
   deleteOrder(id: string) { return this.req<void>("DELETE", `/orders/${id}`); }
@@ -520,6 +527,10 @@ export class SalesApi {
   getCustomer(id: string) { return this.req<CustomerSummary>("GET", `/customers/${id}`); }
   createCustomer(body: Partial<Customer>) { return this.req<Customer>("POST", "/customers", body); }
   updateCustomer(id: string, edit: Edit<Customer>) { return this.req<Customer>("PATCH", `/customers/${id}`, edit.body, edit.headers); }
+  /** The names more than one customer has. */
+  sameNames() { return this.req<{ groups: SameName[]; total: number }>("GET", "/customers/same-name"); }
+  mergeCustomers(keep: string, copies: string[]) { return this.req<{ merge_id: string; kept: { id: string; name: string }; summary: string }>("POST", `/customers/${keep}/merge`, { customer_ids: copies }); }
+  undoMergeCustomers(keep: string, mergeId: string) { return this.req<{ restored: number }>("POST", `/customers/${keep}/merge/undo`, { merge_id: mergeId }); }
   deleteCustomer(id: string) { return this.req<void>("DELETE", `/customers/${id}`); }
   async relationship(id: string): Promise<CustomerRelationship> {
     return readRelationship(id, await this.req<Partial<CustomerRelationship>>("GET", `/customers/${id}/relationship`));
@@ -563,6 +574,8 @@ export interface DocumentRow {
   number: string;
   revision: string;
   snapshot: import("../invoice.js").SalesDocument;
+  /** The PO on an issued invoice and the one now on its order, when they are not the same. */
+  po_differs?: { invoice: string | null; order: string | null } | null;
   created_at: string;
 }
 export interface DocumentList {

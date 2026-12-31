@@ -4,6 +4,7 @@ import { downloadBlob, fieldPackControlClass, headerButton, NumberField, useCan,
 import { formatStoredMoney } from "@cobblr/platform-contract/money";
 import { orderWriteKey, type SalesApi, type DocumentRow } from "./api.js";
 import { errorSentence } from "@cobblr/platform-web";
+import { shortChoiceWords, shortLinesOf, type ShortChoice, type ShortLine } from "@cobblr/platform-contract/short-count";
 
 export function OrderDocuments({ api, orderId, disabled }: { api: SalesApi; orderId: string; disabled: boolean }) {
   const qc = useQueryClient();
@@ -38,11 +39,16 @@ export function OrderDocuments({ api, orderId, disabled }: { api: SalesApi; orde
     {editing && <DocumentForm key={editing} api={api} orderId={orderId} kind={editing} disabled={disabled} previous={documents.find(d => d.kind === editing)} shopName={list.data?.shop_name ?? ""} onCancel={() => setEditing(null)} onSaved={async kind => {
       setEditing(null);
       await qc.invalidateQueries({ queryKey: ["sales-documents", api.workspace, orderId] });
+      void qc.invalidateQueries({ queryKey: ["sales-order", orderId] });
+      void qc.invalidateQueries({ queryKey: ["sales-order-history", orderId] });
       await download(kind);
     }} />}
     {documents.map(doc => <div key={doc.id} className="rounded border border-line p-3 space-y-2 text-sm">
       <p className="font-medium">{doc.kind === "quote" ? "Quote" : "Invoice"} {doc.number}</p>
       <p>{doc.kind === "invoice" ? "Issued" : "Prepared"} {doc.snapshot.date}{doc.snapshot.deadline ? ` · ${doc.kind === "quote" ? "Valid until" : "Due"} ${doc.snapshot.deadline}` : ""} · {formatStoredMoney(doc.snapshot.total, "amount", { currency: doc.snapshot.currency })}</p>
+      {doc.kind === "invoice" && doc.snapshot.customer_po && <p>Your PO: {doc.snapshot.customer_po}</p>}
+      {doc.po_differs && <p role="status" data-testid="po-differs" className="text-ember-700 dark:text-ember-300">{doc.po_differs.invoice ? `This invoice says PO ${doc.po_differs.invoice}` : "This invoice carries no PO"}; the order now says {doc.po_differs.order ?? "none"}. An issued invoice is not changed.</p>}
+      {doc.snapshot.short_count && <p className="text-xs text-muted">{shortChoiceWords(doc.snapshot.short_count.choice, doc.snapshot.short_count.lines)}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" className={headerButton()} disabled={downloading} onClick={() => void download(doc.kind)}>Download {doc.kind === "quote" ? "quote" : "invoice"}</button>
         {maySend && <button type="button" className={headerButton()} disabled={!list.data?.email?.available || sent.isPending} onClick={async () => {
@@ -69,10 +75,12 @@ function DocumentForm({ api, orderId, kind, disabled, previous, shopName, onCanc
   const [logoFileId, setLogoFileId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const create = useMutation({
-    mutationFn: () => api.prepareDocument(orderId, { kind, shop_name: name.draft, deadline: deadline.draft || null, tax_rate: Number(tax.draft), logo_file_id: logoFileId }),
+    mutationFn: (said: { short_count?: ShortChoice; short_lines?: ShortLine[] }) => api.prepareDocument(orderId, { kind, shop_name: name.draft, deadline: deadline.draft || null, tax_rate: Number(tax.draft), logo_file_id: logoFileId, ...said }),
     onSuccess: () => onSaved(kind),
-    onError: e => toast.error(errorSentence(e)),
+    onError: e => { if (!shortLinesOf(e)) toast.error(errorSentence(e)); },
   });
+  const short = shortLinesOf(create.error);
+  const one = short?.length === 1 ? short[0]! : null;
   const busy = disabled || create.isPending || uploading;
   const logoArea = useRef<HTMLFormElement>(null);
   async function uploadLogo(file: File) {
@@ -84,7 +92,7 @@ function DocumentForm({ api, orderId, kind, disabled, previous, shopName, onCanc
     finally { setUploading(false); }
   }
   usePasteImage(logoArea, { enabled: !busy, accept: "image/png,image/jpeg", onFiles: files => { if (files[0]) void uploadLogo(files[0]); } });
-  return <form ref={logoArea} className="rounded border border-line p-3 space-y-3" onSubmit={e => { e.preventDefault(); if (!busy && qc.isMutating({ mutationKey: orderWriteKey(orderId) }) === 0) create.mutate(); }}>
+  return <form ref={logoArea} className="rounded border border-line p-3 space-y-3" onSubmit={e => { e.preventDefault(); if (!busy && qc.isMutating({ mutationKey: orderWriteKey(orderId) }) === 0) create.mutate({}); }}>
     <p className="font-medium text-sm">{kind === "quote" ? "Prepare quote" : "Issue invoice"}</p>
     {disabled && <p role="status" className="text-xs text-muted">Saving order changes…</p>}
     <label className="block text-sm">Shop name<input required disabled={busy} maxLength={200} aria-label="Shop name" className={fieldPackControlClass} value={name.draft} onChange={e => name.setDraft(e.target.value)} /></label>
@@ -95,6 +103,14 @@ function DocumentForm({ api, orderId, kind, disabled, previous, shopName, onCanc
     }} /></label>
     {logoFileId && <p className="text-xs text-muted">Logo ready.</p>}
     <p className="text-xs text-muted">{kind === "quote" ? "Preparing a quote does not confirm, fulfil or mark the order paid. Preparing it again replaces this quote with the order's current lines." : "Issuing allocates an invoice number and saves the current lines, prices, tax and due date. Check the order before continuing."}</p>
+    {short && create.error && <div role="alert" data-testid="short-count" className="rounded border border-line p-3 space-y-2 text-sm">
+      <p>{errorSentence(create.error)}</p>
+      <div className="flex flex-wrap gap-2">
+        {short.some(l => l.made > 0) && <button type="button" disabled={busy} className={headerButton("primary")} onClick={() => create.mutate({ short_count: "bill_made", short_lines: short })}>{one ? `Bill ${one.made}` : "Bill what was made"}</button>}
+        <button type="button" disabled={busy} className={headerButton()} onClick={() => create.mutate({ short_count: "bill_ordered", short_lines: short })}>{one ? `Bill ${one.ordered}` : "Bill what was ordered"}</button>
+      </div>
+      <p className="text-xs text-muted">Billing what was made leaves the rest open on the order.</p>
+    </div>}
     <div className="flex flex-wrap gap-2">
       <button type="submit" disabled={busy} className={headerButton("primary")}>{create.isPending ? "Preparing…" : kind === "quote" ? "Create quote" : "Issue invoice"}</button>
       <button type="button" disabled={busy} onClick={onCancel} className={headerButton()}>Cancel document</button>

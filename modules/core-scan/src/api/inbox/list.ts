@@ -3,6 +3,7 @@
 import { Router } from "express";
 import { TEXT_OR_NULL, objectWith } from "@cobblr/platform-contract/ai-output-schemas";
 import { regroupPack } from "../../services/pack-groups.js";
+import { forgetCorrected } from "../../services/research-pass.js";
 import { applyUserCategory, applyUserFieldPatch, candidateKind } from "../../services/user-fields.js";
 import { FiledQuantity } from "../../services/filed-quantity.js";
 import { type Request, type Response } from "express";
@@ -672,6 +673,12 @@ listRouter.patch(
       ...(parsed.data.category !== undefined ? (["category"] as const) : []),
       ...(parsed.data.destination !== undefined ? (["table"] as const) : []),
     ];
+    // A value looked up on the web that a person changed is wrong for this
+    // product: forgotten, so the next scan of it asks again.
+    if (parsed.data.fields !== undefined) {
+      const given = Object.fromEntries(Object.entries(parsed.data.fields).filter(([, v]) => v !== null && v !== ""));
+      await forgetCorrected(tenantContext(req).org.id, id, given).catch((err: Error) => console.warn("[core-scan] forgetting a corrected product fact:", err.message));
+    }
     if (changed.length) await appendScanHistory(db, id, { action: "edit", by: sessionUser(req)?.id ?? null, by_name: sessionUser(req)?.display_name ?? null, changed });
     // An inline rename of a barcode item ALSO propagates to the Barcode
     // Intelligence DB — the resolver's name was wrong and the human's is truth,

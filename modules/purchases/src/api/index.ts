@@ -1,3 +1,4 @@
+import "../number-check.js";
 import { registerPlannedOrderAction } from "./planned-order.js";
 import { registerPackageArrivals } from "../package-arrivals.js";
 // Default-exported Router for the purchases module. Mounted at

@@ -191,6 +191,15 @@ export function defaultModuleEntriesToHide(
   return hide;
 }
 
+/** The module a row nests under: its first dependency, when that one can have a
+ *  row here. A module that needs a platform module (the activity log, files)
+ *  has nothing to nest under, and nested anyway it was in no menu at all: that
+ *  is how Purchases and Sales left every nav. */
+export function navParentOf(m: { dependencies: readonly string[] }, withRow: ReadonlySet<string>): string | null {
+  const first = m.dependencies[0];
+  return first && withRow.has(first) ? first : null;
+}
+
 /** Order the top-level nav rows.
  *
  *  Precedence: (1) the per-device reorder (localStorage), then (2) the org-wide
@@ -474,17 +483,19 @@ export function useNavModules(activeSlug: string): NavModules {
   // A module this person pinned keeps its own row even when its named
   // collections would otherwise stand in for it.
   const hideDefaultModules = new Set([...defaultModuleEntriesToHide(instances.data?.items ?? [], nestedUnder)].filter((n) => !pinned.has(n)));
+  // A row the workspace hid still takes what nests under it with it.
+  const withRow = new Set(userFacing.map((m) => m.name).filter((n) => !hideDefaultModules.has(n)));
   const childrenByParent = new Map<string, OrgModuleListItem[]>();
   const rawTops: OrgModuleListItem[] = [];
   for (const m of userFacing) {
     if (hideDefaultModules.has(m.name)) continue;
     const withOverride = applyEntityKindOverride(m);
     if (withOverride.hidden) continue;
-    const firstDep = m.dependencies[0];
-    if (firstDep && enabledNames.has(firstDep)) {
-      const arr = childrenByParent.get(firstDep) ?? [];
+    const parent = navParentOf(m, withRow);
+    if (parent) {
+      const arr = childrenByParent.get(parent) ?? [];
       arr.push(withOverride);
-      childrenByParent.set(firstDep, arr);
+      childrenByParent.set(parent, arr);
     } else {
       rawTops.push(withOverride);
     }

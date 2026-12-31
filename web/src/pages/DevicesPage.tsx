@@ -16,6 +16,7 @@ import { DigifabPage } from "./DigifabPage";
 import { ESPHomeDevices } from "./ESPHomeDevices";
 import { PrintPage } from "./PrintPage";
 import { StationDevicesPanel } from "./StationDevicesPanel";
+import { AppScreensPanel } from "./AppScreensPanel";
 
 const TABS = [
   { id: "bridges", label: "Bridges" },
@@ -24,6 +25,8 @@ const TABS = [
   { id: "esphome", label: "ESPHome" },
   // A tablet a barcode scanner drives (#4640).
   { id: "stations", label: "Stations" },
+  // A wall screen that shows one app (#10295).
+  { id: "screens", label: "App screens" },
 ] as const;
 type TabId = (typeof TABS)[number]["id"];
 
@@ -34,7 +37,7 @@ export function DevicesPage() {
   const tab: TabId = TABS.some((t) => t.id === raw) ? (raw as TabId) : "bridges";
   const go = (t: TabId) =>
     setParams(t === "bridges" ? {} : { tab: t }, { replace: true });
-  // The station's QR (?tab=stations&approve=<code>) keeps its code on arrival.
+  // A screen's QR (?tab=stations&approve=<code>, or tab=screens) keeps its code on arrival.
 
   const tabCls = (on: boolean) =>
     "px-3 py-2 text-sm font-medium border-b-2 -mb-px transition " +
@@ -63,6 +66,7 @@ export function DevicesPage() {
       {tab === "printers" && <PrintPage embedded />}
       {tab === "esphome" && <ESPHomeDevices />}
       {tab === "stations" && <StationDevicesPanel />}
+      {tab === "screens" && <AppScreensPanel />}
     </div>
   );
 }

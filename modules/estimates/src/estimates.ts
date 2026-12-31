@@ -182,7 +182,7 @@ export interface Quoted { estimate: EstimateRow; order_id: string; order_number:
  * as they were. Asked twice, the order is the same one (Sales knows it by the
  * estimate it came from).
  */
-export async function quoteEstimate(db: Db, who: Who, id: string, input: { quantity: number; tax_rate: number }): Promise<Quoted> {
+export async function quoteEstimate(db: Db, who: Who, id: string, input: { quantity: number; tax_rate: number; customer_id?: string; new_customer?: boolean }): Promise<Quoted> {
   return platform().exclusive.serial(`estimates:quote:${who.orgId}:${id}`, async () => {
     const row = await getEstimate(db, id);
     if (row.superseded_by) throw new Refusal("superseded", `${row.number} has a newer version. Quote that one.`);
@@ -196,7 +196,10 @@ export async function quoteEstimate(db: Db, who: Who, id: string, input: { quant
     const currency = { currency: row.currency };
     const order = await must(who, "sales:create-order", {
       status: "draft",
-      customer: row.customer_id ? { id: row.customer_id } : { name: row.customer_name, ...(row.customer_email ? { email: row.customer_email } : {}) },
+      // `typed`: the order comes from an estimate, but a person here wrote the name.
+      customer: row.customer_id || input.customer_id
+        ? { id: row.customer_id ?? input.customer_id }
+        : { name: row.customer_name, ...(row.customer_email ? { email: row.customer_email } : {}), typed: true, ...(input.new_customer ? { new: true } : {}) },
       items: [
         // The customer's own parts are not ours to take out of stock: the line sells the work on them.
         { ...(row.part_id && !row.customer_part ? { part_id: row.part_id } : {}), description: [row.part_name, row.part_number].filter(Boolean).join(" · "), qty: main.qty, unit_price: main.unit_price, metadata: currency },

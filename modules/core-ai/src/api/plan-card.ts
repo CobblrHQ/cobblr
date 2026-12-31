@@ -35,6 +35,9 @@ export interface CodePlan {
   /** The sections are different readings of the sentence, one per command
    *  that claims it: doing one is the answer, and all of them never is. */
   pick_one?: true;
+  /** The kind the page listed when this was worked out. A run plans the
+   *  sentence again, and "from this page" means this one. */
+  page_kind?: string;
 }
 
 type Item = { summary: string; proposal: Record<string, unknown> };
@@ -118,6 +121,7 @@ export function planCard(hit: CodePlan, message: string) {
     // The destinations, each with its own Do this on the card.
     ...(hit.sections?.length ? { sections: hit.sections } : {}),
     ...(hit.pick_one ? { pick_one: true as const } : {}),
+    ...(hit.page_kind ? { page_kind: hit.page_kind } : {}),
   };
 }
 

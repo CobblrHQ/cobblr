@@ -62,6 +62,13 @@ interface MenuField {
   field_role?: string;
   /** A value typed into it becomes a choice for next time (#4516). */
   learns?: boolean;
+  /** What a number is counted in, whether the field is about the product or
+   *  this one unit, and how it is drawn. Not sent to the model; read by the
+   *  passes that fill a field from a listing or a page (listing-facts.ts,
+   *  product-research.ts). */
+  unit?: string;
+  fact_scope?: string;
+  renderer?: string;
 }
 
 /** One routable destination in the workspace (a table). The fit rule's
@@ -538,7 +545,7 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
     try {
       const res = await apiFetch(`${baseUrl}/api/v1/orgs/${slug}/field-defs?kind=${encodeURIComponent(kind)}`, { headers: auth });
       if (res.ok) {
-        const defs = ((await res.json()) as { items?: Array<{ name: string; display_label: string; type: string; help?: string | null; choices?: string[] | null; decode_role?: string | null; field_role?: string | null; learns?: boolean | null }> }).items ?? [];
+        const defs = ((await res.json()) as { items?: Array<{ name: string; display_label: string; type: string; help?: string | null; choices?: string[] | null; decode_role?: string | null; field_role?: string | null; learns?: boolean | null; unit?: string | null; fact_scope?: string | null; renderer?: string | null }> }).items ?? [];
         fields = defs
           .filter((d) => d.type !== "computed")
           .map((d) => ({
@@ -550,6 +557,9 @@ async function readScanMenu({ baseUrl, slug, token, orgId }: MenuRead): Promise<
             ...(d.decode_role ? { decode_role: d.decode_role } : {}),
             ...(d.field_role ? { field_role: d.field_role } : {}),
             ...(d.learns ? { learns: true } : {}),
+            ...(d.unit ? { unit: d.unit } : {}),
+            ...(d.fact_scope ? { fact_scope: d.fact_scope } : {}),
+            ...(d.renderer ? { renderer: d.renderer } : {}),
           }));
         // The table's GROUPING AXIS comes from the SEAM, not from this def list
         // (#3223). Where a kind's category lives is the kernel's question: a

@@ -7,21 +7,22 @@
 // only that station: scope `station:<address>`, held to the workspace, able
 // to change records and never settings. No password is typed on a shared
 // screen, and no token is stored here: it is minted when the tablet claims
-// it, once. Revoking it (Configuration → Devices) ends the tablet's access.
+// it, once. The code and the claim are screen-pairing.ts, shared with an
+// app's wall screen (#10295). Revoking it (Configuration → Devices) ends the tablet's access.
 
-import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
+import { ADMIN_TIER } from "@cobblr/platform-contract/org-roles";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { sql } from "kysely";
 import { meta } from "../db/meta.js";
 import { mintTokenString } from "../auth/api-tokens.js";
 import { STATION_CREW_TOKEN_SOURCE } from "./station-crews.js";
+import { approvePairing, claimPairing, pendingPairing, requestPairing, sha, type PairingRequest } from "./screen-pairing.js";
+import { announceSignInsEnded } from "./sign-ins-ended.js";
 import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
+import { roomMayOf, type RoomMay } from "@cobblr/platform-contract/room-question-rules";
 import {
-  STATION_CODE_ALPHABET,
-  STATION_CODE_LENGTH,
-  STATION_REQUEST_TTL_MS,
   STATION_TOKEN_ACCESS,
   isStationAddress,
-  normalizeStationCode,
   stationAddressOfScope,
   stationDeviceName,
   stationLabelOf,
@@ -30,66 +31,29 @@ import {
   stationQrScope,
 } from "@cobblr/platform-contract/station-screen";
 
-const sha = (s: string) => createHash("sha256").update(s).digest("hex");
-
 /** The source every station token carries, so the list and the revoke find
  *  them and nothing else. */
 export const STATION_TOKEN_SOURCE = "station approval";
 
-export type StationRequest = { request_id: string; poll_key: string; code: string; expires_at: string };
+export type StationRequest = PairingRequest;
 
-/** A tablet asks to become the station at `address` of the workspace `slug`.
- *  Whether the workspace exists is not said here: the code is only worth
- *  anything to someone signed in to it. */
+/** A tablet asks to become the station at `address` of the workspace `slug`. */
 export async function requestStationApproval(p: { slug: string; address: string }): Promise<StationRequest | null> {
-  if (!isStationAddress(p.address) || !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(p.slug)) return null;
-  await meta.deleteFrom("station_device_requests").where("expires_at", "<", new Date()).execute();
-  const pollKey = randomBytes(24).toString("base64url");
-  const expires = new Date(Date.now() + STATION_REQUEST_TTL_MS);
-  // A clash of two live codes is about one in 9e8 per pair; the unique index
-  // refuses it, and a second draw goes through.
-  for (let attempt = 0; attempt < 3; attempt++) {
-    let code = "";
-    for (let i = 0; i < STATION_CODE_LENGTH; i++) code += STATION_CODE_ALPHABET[randomInt(STATION_CODE_ALPHABET.length)];
-    const row = await meta
-      .insertInto("station_device_requests")
-      .values({ code_hash: sha(code), poll_hash: sha(pollKey), org_slug: p.slug, address: p.address, expires_at: expires })
-      .onConflict((oc) => oc.column("code_hash").doNothing())
-      .returning(["id"])
-      .executeTakeFirst();
-    if (row) return { request_id: row.id, poll_key: pollKey, code, expires_at: expires.toISOString() };
-  }
-  return null;
+  return isStationAddress(p.address) ? requestPairing(p) : null;
 }
 
 export type ApproveResult =
   | { ok: true; address: string; label: string }
-  | { ok: false; reason: "unknown" | "other_workspace" };
+  | { ok: false; reason: "unknown" | "other_workspace" | "too_many" };
 
 /** An owner or admin approves the tablet showing `code`. The approval names
  *  the person and the workspace; the token is minted at the claim. */
 export async function approveStation(p: { orgId: string; orgSlug: string; userId: string; code: unknown; label?: string | null }): Promise<ApproveResult> {
-  const code = normalizeStationCode(p.code);
-  if (!code) return { ok: false, reason: "unknown" };
-  const pending = await meta
-    .selectFrom("station_device_requests")
-    .select(["id", "org_slug", "address"])
-    .where("code_hash", "=", sha(code))
-    .where("approved_at", "is", null)
-    .where("expires_at", ">", new Date())
-    .executeTakeFirst();
-  if (!pending) return { ok: false, reason: "unknown" };
-  if (pending.org_slug !== p.orgSlug) return { ok: false, reason: "other_workspace" };
+  const pending = await pendingPairing({ orgSlug: p.orgSlug, userId: p.userId, code: p.code, mine: isStationAddress });
+  if (!pending.ok) return pending;
   const label = (p.label ?? "").trim().slice(0, 60) || stationLabelOf(pending.address);
-  const done = await meta
-    .updateTable("station_device_requests")
-    .set({ approved_by: p.userId, approved_org: p.orgId, approved_at: new Date(), label })
-    .where("id", "=", pending.id)
-    .where("approved_at", "is", null)
-    .returning(["address"])
-    .executeTakeFirst();
-  if (!done) return { ok: false, reason: "unknown" };
-  return { ok: true, address: done.address, label };
+  if (!(await approvePairing({ id: pending.id, orgId: p.orgId, userId: p.userId, label }))) return { ok: false, reason: "unknown" };
+  return { ok: true, address: pending.address, label };
 }
 
 export type ClaimResult =
@@ -97,60 +61,29 @@ export type ClaimResult =
   | { status: "approved"; token: string; slug: string; address: string; label: string }
   | { status: "gone" };
 
-/** The tablet's poll. Once approved, the first claim mints the token and
- *  marks the request claimed in the same statement, so two tabs racing with
- *  one poll key get one token. */
+/** The tablet's poll: its token, once, when it was approved. */
 export async function claimStation(requestId: string, pollKey: unknown): Promise<ClaimResult> {
-  if (typeof pollKey !== "string" || !/^[0-9a-f-]{36}$/.test(requestId)) return { status: "gone" };
-  const row = await meta
-    .selectFrom("station_device_requests")
-    .select(["expires_at", "approved_at", "claimed_at"])
-    .where("id", "=", requestId)
-    .where("poll_hash", "=", sha(pollKey))
-    .executeTakeFirst();
-  if (!row || row.claimed_at) return { status: "gone" };
-  if (!row.approved_at) {
-    return row.expires_at > new Date() ? { status: "pending", expires_at: row.expires_at.toISOString() } : { status: "gone" };
-  }
-  const claimed = await meta
-    .updateTable("station_device_requests")
-    .set({ claimed_at: new Date() })
-    .where("id", "=", requestId)
-    .where("claimed_at", "is", null)
-    .returning(["approved_by", "approved_org", "address", "label", "org_slug"])
-    .executeTakeFirst();
-  if (!claimed?.approved_by || !claimed.approved_org) return { status: "gone" };
-
-  // Whoever approved must still be able to: an approval by an admin who has
-  // since been removed does not outlive them.
-  const who = await meta
-    .selectFrom("org_memberships as m")
-    .innerJoin("orgs as o", "o.id", "m.org_id")
-    .innerJoin("users as u", "u.id", "m.user_id")
-    .select(["o.slug", "m.role", "u.active"])
-    .where("m.org_id", "=", claimed.approved_org)
-    .where("m.user_id", "=", claimed.approved_by)
-    .executeTakeFirst();
-  if (!who || !who.active || !roleSatisfies(who.role, ["owner", "admin"])) return { status: "gone" };
-
-  const label = claimed.label ?? stationLabelOf(claimed.address);
+  const claim = await claimPairing(requestId, pollKey, { mine: isStationAddress, approver: [...ADMIN_TIER] });
+  if (claim.status !== "claimed") return claim;
+  const { pairing } = claim;
+  const label = pairing.label ?? stationLabelOf(pairing.address);
   const { plaintext, hash, tokenPrefix } = mintTokenString();
   await meta
     .insertInto("api_tokens")
     .values({
-      user_id: claimed.approved_by,
+      user_id: pairing.approved_by,
       name: stationDeviceName(label),
       token_hash: hash,
       token_prefix: tokenPrefix,
       expires_at: null,
-      scopes: [stationScope(claimed.address)],
+      scopes: [stationScope(pairing.address)],
       source: STATION_TOKEN_SOURCE,
-      meta: { kind: "station", address: claimed.address, label },
-      org_id: claimed.approved_org,
+      meta: { kind: "station", address: pairing.address, label },
+      org_id: pairing.org_id,
       access: STATION_TOKEN_ACCESS,
     })
     .execute();
-  return { status: "approved", token: plaintext, slug: who.slug, address: claimed.address, label };
+  return { status: "approved", token: plaintext, slug: pairing.slug, address: pairing.address, label };
 }
 
 export interface StationDevice {
@@ -161,6 +94,8 @@ export interface StationDevice {
   approved_by: string;
   created_at: string;
   last_used_at: string | null;
+  /** What this screen may answer in the printer room, beside saying what a person sees. */
+  room: RoomMay;
 }
 
 /** The approved station devices of a workspace, newest first. */
@@ -177,7 +112,7 @@ export async function listStationDevices(orgId: string): Promise<StationDevice[]
   return rows.flatMap((r) => {
     const address = (r.scopes ?? []).map(stationAddressOfScope).find((a): a is string => !!a);
     if (!address) return [];
-    const m = (r.meta ?? {}) as { label?: unknown };
+    const m = (r.meta ?? {}) as { label?: unknown; room?: unknown };
     return [{
       id: r.id,
       name: r.name,
@@ -186,8 +121,55 @@ export async function listStationDevices(orgId: string): Promise<StationDevice[]
       approved_by: r.display_name || r.email,
       created_at: r.created_at.toISOString(),
       last_used_at: r.last_used_at ? r.last_used_at.toISOString() : null,
+      room: roomMayOf(m.room),
     }];
   });
+}
+
+/** What one paired screen may answer in the printer room (#10292). Kept with
+ *  the screen's own approval, so it ends with it and a screen approved again
+ *  starts with nothing allowed. False when there is no such screen. */
+export async function setStationRoom(orgId: string, tokenId: string, may: RoomMay): Promise<boolean> {
+  const r = await meta
+    .updateTable("api_tokens")
+    // jsonb-object-ok: one key of a small document, set beside what it holds.
+    .set({ meta: sql`coalesce(meta, '{}'::jsonb) || jsonb_build_object('room', ${JSON.stringify(may)}::jsonb)` as never })
+    .where("id", "=", tokenId)
+    .where("org_id", "=", orgId)
+    .where("source", "=", STATION_TOKEN_SOURCE)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  return Number(r.numUpdatedRows ?? 0) > 0;
+}
+
+export interface RoomScreen {
+  label: string;
+  may: RoomMay;
+  /** A member picked their name on it, and this request is theirs. */
+  crew: boolean;
+}
+
+/** The paired screen behind a request, with what its owner allows it, or null
+ *  for a token that is not a station's. Read on every ask: a permission taken
+ *  away holds from the next press. */
+export async function roomScreenOf(orgId: string, tokenId: string | null, scopes: readonly string[]): Promise<RoomScreen | null> {
+  if (!tokenId || !scopes.some((s) => stationAddressOfScope(s))) return null;
+  const own = await meta.selectFrom("api_tokens").select(["id", "meta", "source"]).where("id", "=", tokenId).where("org_id", "=", orgId).executeTakeFirst();
+  if (!own) return null;
+  const crew = own.source === STATION_CREW_TOKEN_SOURCE;
+  if (!crew && own.source !== STATION_TOKEN_SOURCE) return null;
+  const deviceId = crew ? (own.meta as { device_token_id?: unknown } | null)?.device_token_id : own.id;
+  if (typeof deviceId !== "string") return null;
+  const device = await meta
+    .selectFrom("api_tokens")
+    .select(["name", "meta"])
+    .where("id", "=", deviceId)
+    .where("org_id", "=", orgId)
+    .where("source", "=", STATION_TOKEN_SOURCE)
+    .where("revoked_at", "is", null)
+    .executeTakeFirst();
+  if (!device) return null;
+  return { label: device.name, may: roomMayOf((device.meta as { room?: unknown } | null)?.room), crew };
 }
 
 /** Stop one station device. True when there was one to stop. */
@@ -199,17 +181,21 @@ export async function revokeStationDevice(orgId: string, tokenId: string): Promi
     .where("org_id", "=", orgId)
     .where("source", "=", STATION_TOKEN_SOURCE)
     .where("revoked_at", "is", null)
+    .returning("user_id")
     .executeTakeFirst();
   // The members picked on that screen stop with it (#8845).
-  await meta
+  const picked = await meta
     .updateTable("api_tokens")
     .set({ revoked_at: new Date() })
     .where("org_id", "=", orgId)
     .where("source", "=", STATION_CREW_TOKEN_SOURCE)
     .where("revoked_at", "is", null)
     .where(sql<boolean>`meta->>'device_token_id' = ${tokenId}`)
+    .returning("user_id")
     .execute();
-  return Number(r.numUpdatedRows ?? 0) > 0;
+  // Its open stream closes now, not at its next check: a stopped screen shows nothing.
+  if (r) for (const userId of new Set([r.user_id, ...picked.map((t) => t.user_id)])) announceSignInsEnded(userId);
+  return !!r;
 }
 
 // ── A station's kitchen QR (#5353) ───────────────────────────────────────

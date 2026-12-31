@@ -397,7 +397,8 @@ async function rootOf(db: Db, id: string): Promise<string | null> {
 }
 
 async function change<T>(db: Db, orgId: string, who: Who, jobId: string | null, work: (c: Change) => Promise<T>): Promise<T> {
-  const day = await platform().accounts.dayFor(null);
+  // The day of whoever does it, as the rate form dates a rate (#9869).
+  const day = await platform().accounts.dayFor(who.userId);
   const costJobs = new Set<string>();
   const later: Change["later"] = [];
   const out = await platform().activity.transaction(orgId, db, async (trx, log) => {

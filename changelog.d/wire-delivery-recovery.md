@@ -3,6 +3,7 @@ type: feature
 scope: platform
 date: 2026-12-25
 docs_target: docs/modules/wire-composer.md#Interrupted deliveries
+docs_published: 2026-12-31
 ---
 Automations keep a delivery receipt before their actions start. Stock adjustments, package receiving, purchase outboxes and build completion stage deliveries with their business transactions, so a restart between commit and emit does not lose their automations. Interrupted deliveries recover in the workspace sweep; actions that may already have happened are shown for review. Owners and admins can Retry or Dismiss from the automations page or API. The assistant can inspect failures and take the person to their delivery choices. Resolving requires a person because it has no exact Undo. Loop refusals stop their own delivery and keep their activity explanation without failing the original change. Existing automations stay as configured and old events do not recruit new follow-ups.
 

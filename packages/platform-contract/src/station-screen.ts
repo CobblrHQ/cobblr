@@ -7,6 +7,8 @@
 // address grammar, the code alphabet and the settings for the api, the
 // core-scan module and the web, so none of them can disagree.
 
+import { isClockTime } from "@cobblr/platform-contract/room-question-rules";
+
 /** The access every token a station holds is minted at: the tablet's, a
  *  kitchen QR's and a picked member's. What the station's screen calls must
  *  pass this as well as its scope (#8845). */
@@ -181,7 +183,16 @@ export function stationQrScopeAllows(key: string, method: string, rel: string): 
 export const STATION_ACTIONS = ["ask", "add-one", "use-one"] as const;
 export type StationAction = (typeof STATION_ACTIONS)[number];
 
+/** What the screen is for: scanning things in and out, or standing in the
+ *  printer room and asking whoever is there (#10292). */
+export const STATION_MODES = ["scan", "room"] as const;
+export type StationMode = (typeof STATION_MODES)[number];
+
 export interface StationSettings {
+  mode: StationMode;
+  /** A room screen dims between these times of its own clock; null, never. */
+  dim_from: string | null;
+  dim_to: string | null;
   /** The default for a known thing (the issue's "Default action"). */
   action: StationAction;
   /** Every scan of a repeat counts in One-tap; otherwise a second scan of the
@@ -257,6 +268,9 @@ export function stationBackUrl(v: unknown): string | null {
 }
 
 export const DEFAULT_STATION_SETTINGS: StationSettings = {
+  mode: "scan",
+  dim_from: "22:00",
+  dim_to: "07:00",
   action: "ask",
   count_repeats: false,
   collections: [],
@@ -292,7 +306,11 @@ export function stationSettingsOf(raw: unknown): StationSettings {
   const d = DEFAULT_STATION_SETTINGS;
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
   const secs = Number(r.reset_seconds);
+  const clock = (v: unknown, or: string | null) => (v === null ? null : isClockTime(v) ? v : or);
   return {
+    mode: r.mode === "room" ? "room" : d.mode,
+    dim_from: clock(r.dim_from, d.dim_from),
+    dim_to: clock(r.dim_to, d.dim_to),
     action: (STATION_ACTIONS as readonly string[]).includes(r.action as string) ? (r.action as StationAction) : d.action,
     count_repeats: typeof r.count_repeats === "boolean" ? r.count_repeats : d.count_repeats,
     collections: Array.isArray(r.collections) ? r.collections.filter((k): k is string => typeof k === "string" && !!k.trim()).slice(0, 50) : d.collections,

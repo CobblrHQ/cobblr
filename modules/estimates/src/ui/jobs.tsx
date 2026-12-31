@@ -63,7 +63,7 @@ export function NewJob({ api, onClose, onCreated }: { api: EstimatesApi; onClose
         <CreateDraftNote draft={draft} />
         <p className="text-sm text-muted">For work nobody estimated. An accepted estimate makes its own job, with its operations.</p>
         <div><span className="mb-1 block text-xs text-muted">Part</span><NamePicker api={api} kind="inventory:part" label="Part" name={v.part} linkedId={v.partId} onChange={(part, o) => set({ part, partId: o?.id ?? null })} /></div>
-        <div><span className="mb-1 block text-xs text-muted">Customer</span><NamePicker api={api} kind="sales:customer" label="Customer" name={v.customer} linkedId={v.customerId} onChange={(customer, o) => set({ customer, customerId: o?.id ?? null })} /></div>
+        <div><span className="mb-1 block text-xs text-muted">Customer</span><NamePicker api={api} kind="sales:customer" sayOnFile label="Customer" name={v.customer} linkedId={v.customerId} onChange={(customer, o) => set({ customer, customerId: o?.id ?? null })} /></div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.theirs} onChange={(e) => set({ theirs: e.target.checked })} /><span>The customer sends us the parts</span></label>
         <FieldPack maxCols={2} items={[
           { need: fieldNeed("qty", { control: "number", label: "Pieces" }), node: <Field label="Pieces"><NumberField className="input" integer min={1} value={v.qty} onChange={(qty) => set({ qty })} label="Pieces" /></Field> },

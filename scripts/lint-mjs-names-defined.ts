@@ -44,7 +44,7 @@ function changedSinceMain(): string[] | null {
   if (process.env.LINT_ALL === "1") return null;
   try {
     const base = execFileSync("git", ["merge-base", "HEAD", "origin/main"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    const diff = (...a: string[]) => execFileSync("git", [...a], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter(Boolean);
+    const diff = (...a: string[]) => execFileSync("git", [...a], { maxBuffer: 1024 * 1024 * 1024, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).split("\n").filter(Boolean);
     // changed since the base: edited tracked files, and files the base does not have (new, committed or not)
     const inBase = new Set(diff("ls-tree", "-r", "--name-only", base, "--", ...ROOTS));
     const names = [...diff("diff", "--name-only", base, "--"), ...all.filter((f) => !inBase.has(f))];

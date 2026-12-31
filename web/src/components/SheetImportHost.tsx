@@ -3,7 +3,7 @@
 // first time it opens, not with every page (#4945).
 import { useEffect, useState } from "react";
 import { lazyOverlay } from "@cobblr/platform-web";
-import { OPEN_SHEET_IMPORT_EVENT } from "../lib/sheet-import";
+import { OPEN_SHEET_IMPORT_EVENT } from "../lib/sheet-import-door";
 
 const SheetImportSheet = lazyOverlay(() => import("./SheetImportSheet").then((m) => ({ default: m.SheetImportSheet })));
 

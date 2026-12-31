@@ -3,7 +3,7 @@
 
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { copyFile, link, mkdir, open, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { copyFile, link, mkdir, open, opendir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path, { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dirname } from "node:path";
@@ -60,6 +60,32 @@ export function resolveVariantPath(
 // route layers. Open core ships + falls back to this local-fs driver; the
 // cloud overlay calls platform().files.registerDriver(...) at boot to override.
 const localDriver: FilesDriver = {
+  async exists(orgId, fileId, path) {
+    try { return (await stat(resolveVariantPath(orgId, fileId, path))).isFile(); }
+    catch (error) { if (isGone(error)) return false; throw error; }
+  },
+  async *listPaths(orgId, signal) {
+    let root;
+    try { root = await opendir(workspaceDir(orgId)); }
+    catch (error) { if (isGone(error)) return; throw error; }
+    for await (const entry of root) {
+      signal.throwIfAborted();
+      if (!entry.isDirectory() || !/^[0-9a-f-]{36}$/i.test(entry.name)) continue;
+      // A folder or file removed while the listing runs is gone, not
+      // unreadable, and one gone file never hides the others beside it.
+      let names: string[];
+      try { names = await readdir(fileDir(orgId, entry.name)); }
+      catch (error) { if (isGone(error)) continue; throw error; }
+      for (const name of names) {
+        signal.throwIfAborted();
+        let found;
+        try { found = await stat(join(fileDir(orgId, entry.name), name)); }
+        catch (error) { if (isGone(error)) continue; throw error; }
+        // ctime: a linked upload keeps the modified time of the file it came from.
+        if (found.isFile()) yield { fileId: entry.name, path: name, storedAt: found.ctime };
+      }
+    }
+  },
   async put(orgId, fileId, relPath, bytes) {
     await mkdir(fileDir(orgId, fileId), { recursive: true });
     await writeFile(resolveVariantPath(orgId, fileId, relPath), bytes);
@@ -100,6 +126,12 @@ const localDriver: FilesDriver = {
     await rm(workspaceDir(orgId), { recursive: true, force: true });
   },
 };
+
+/** "No such file" is an answer; any other failure is not. */
+function isGone(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException).code;
+  return code === "ENOENT" || code === "ENOTDIR";
+}
 
 /** A workspace's folder under the files root. Refuses anything that is not a
  *  plain id, so a bad value can never name the root itself or a sibling. */
@@ -152,7 +184,7 @@ export async function eraseWorkspaceFiles(orgId: string, fileIds: string[], opts
 }
 
 /** The active blob driver: the overlay's override, else local disk. */
-function driver(): FilesDriver {
+export function driver(): FilesDriver {
   return platform().files.getDriver() ?? localDriver;
 }
 

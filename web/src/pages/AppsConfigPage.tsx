@@ -9,11 +9,13 @@ import { errorSentence } from "@cobblr/platform-web";
 import { productName, QueryError } from "@cobblr/platform-web";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, ArrowUp, ArrowDown, ExternalLink } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Plus, Trash2, ArrowUp, ArrowDown, ExternalLink, Monitor } from "lucide-react";
 import { Modal, useConfirm, usePageTitle, useToast } from "@cobblr/platform-web";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { ThemeEditor } from "../components/ThemeEditor";
-import { AppCodeNotice, CustomBlock } from "./AppPlayerPage";
+import { AppCodeNotice, CustomBlock } from "../features/apps/AppBlocks";
+import { pageFacts, type AppPageFacts } from "../lib/app-page";
 import { ConfigHeaderActions } from "../components/ConfigPageHeader";
 import {
   api,
@@ -258,7 +260,7 @@ export function AppsConfigPage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <div className="flex items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <input aria-label="App name"
                   value={editing.name}
                   onChange={(e) => setEditing({ ...editing, name: e.target.value })}
@@ -273,6 +275,12 @@ export function AppsConfigPage() {
                 >
                   <ExternalLink size={14} /> Open app
                 </a>
+                <Link
+                  to={`/configuration/devices?tab=screens&app=${editing.slug}`}
+                  className="inline-flex items-center gap-1.5 rounded-md border border-cobble-300 text-accent hover:bg-cobble-50 dark:hover:bg-cobble-900/20 text-sm font-medium px-3 py-1.5 whitespace-nowrap"
+                >
+                  <Monitor size={14} aria-hidden /> Show on a screen
+                </Link>
               </div>
 
               <label className="block">
@@ -334,6 +342,7 @@ export function AppsConfigPage() {
                           appSlug={editing.slug}
                           appTheme={editing.theme ?? null}
                           sources={appSources.data?.items ?? []}
+                          page={pageFacts(editing.pages, pi)}
                         />
                       </div>
                       <button type="button" onClick={() => removeBlock(pi, bi)} aria-label="Remove block" title="Remove block" className="text-faint hover:text-ember-500 p-1">
@@ -441,7 +450,9 @@ function BlockEditor({
   appSlug,
   appTheme,
   sources,
+  page,
 }: {
+  page: AppPageFacts | null;
   sources: AppSourceListing[];
   block: AppBlock;
   views: { id: string; name: string; entity_kind: string }[];
@@ -532,6 +543,23 @@ function BlockEditor({
             rows={6}
             className={inputCls + " font-mono text-[11px]"}
           />
+          <label className="flex items-center gap-2 text-[11px] text-muted">
+            Height
+            <select
+              value={String(block.height ?? "")}
+              onChange={(e) => {
+                const { height: _was, ...rest } = block;
+                onChange(e.target.value === "" ? rest : { ...rest, height: e.target.value === "fill" ? "fill" : Number(e.target.value) });
+              }}
+              className={inputCls + " max-w-xs"}
+            >
+              <option value="">Standard (360 px)</option>
+              <option value="fill">Fills the screen</option>
+              {[...new Set([240, 480, 720, 1000, ...(typeof block.height === "number" ? [block.height] : [])])].sort((a, b) => a - b).map((px) => (
+                <option key={px} value={px}>{px} px</option>
+              ))}
+            </select>
+          </label>
           <div className="flex items-center gap-2 pt-1">
             <button
               type="button"
@@ -570,6 +598,7 @@ function BlockEditor({
                 html={previewHtml}
                 height={280}
                 theme={appTheme}
+                page={page}
               />
             </div>
           )}

@@ -11,6 +11,8 @@ import { guestMayRead, guestMayWrite, guestRouteKey, portalShares } from "../aut
 import { isStationQrScope, isStationScope } from "../auth/scopes.js";
 import { holdForAPerson, workspacePath } from "../platform/ai-held-changes.js";
 import { replayOrRecord } from "../platform/request-replays.js";
+import { screenMaySeePicture } from "../platform/app-screens.js";
+import { roleSatisfies } from "@cobblr/platform-contract/org-roles";
 import { GATE_PROBE_HEADER, runInGateProbe, settleGateProbe, takeGateProbe } from "../lib/gate-probe.js";
 import { deleteRefusal, kindOfDeletePath } from "../platform/kind-delete.js";
 import { sandboxIsOver, trialIsOver } from "../platform/sandbox-over.js";
@@ -141,7 +143,10 @@ export async function withTenant(
 
   // Once per page: a read the page is made of asks again (#9024).
   const sessionId = req.session.id;
-  const row = await perRequest(`tenant:${sessionId}:${slug}`, () => meta
+  // A wall screen is no member. It stands while the owner who approved it
+  // still owns the workspace, and reads as a member would (#10295).
+  const screen = req.session.app_screen ?? null;
+  const found = await perRequest(`tenant:${sessionId}:${slug}`, () => meta
     .selectFrom("org_memberships as m")
     .innerJoin("orgs as o", "o.id", "m.org_id")
     .select([
@@ -160,9 +165,14 @@ export async function withTenant(
       "o.record_access_on", "o.private_lists_on",
       "m.role",
     ])
-    .where("m.user_id", "=", sessionId)
+    .where("m.user_id", "=", screen ? screen.approved_by : sessionId)
     .where("o.slug", "=", slug)
     .executeTakeFirst());
+  if (screen && !roleSatisfies(found?.role, ["owner"])) {
+    res.status(401).json({ error: { code: "app_screen_removed", message: "This screen was removed. Pair it again to use it." } });
+    return;
+  }
+  const row = screen && found ? { ...found, role: "member" as const } : found;
 
   if (!row) {
     res.status(404).json({ error: { code: "org_not_found", message: "Org not found" } });
@@ -234,6 +244,10 @@ export async function withTenant(
     const db = await getTenantDb(row.org_id);
     notePersonServed(row.org_id);
     if (row.role === "guest" && !(await guestMayPass(req, res, row, slug, db))) return;
+    if (screen && !(await screenMaySeePicture({ orgId: row.org_id, appSlug: screen.app_slug, codeRuns: screen.code_runs, originalUrl: req.originalUrl, attachedTo: (fileId) => pictureOf(db, fileId) }))) {
+      res.status(403).json({ error: { code: "app_screen_out_of_scope", message: "This screen shows one app and reads only what that app reads." } });
+      return;
+    }
     serveShapeVersion(res, row.org_id, row.shape_version);
     req.tenant = {
       org: { id: row.org_id, name: row.org_name, slug: row.org_slug },
@@ -269,8 +283,9 @@ export async function withTenant(
       return;
     }
     // A write sent again with its Idempotency-Key is answered as the first
-    // was, and runs nothing more (request-replays.ts, #7923).
-    if (await replayOrRecord(req, res, next, row.org_id, req.session.id)) return;
+    // was, and runs nothing more (request-replays.ts, #7923). Answers are kept
+    // per person, and a screen is nobody: its presses are single use instead.
+    if (!screen && await replayOrRecord(req, res, next, row.org_id, req.session.id)) return;
     // The hold's question to the route: does this person get past its gate?
     // The rest of the request runs inside the probe, which stops it there.
     const probe = takeGateProbe(req.get(GATE_PROBE_HEADER));
@@ -289,6 +304,15 @@ export async function withTenant(
       error: { code: "tenant_unavailable", message: (err as Error).message },
     });
   }
+}
+
+/** The records a picture belongs to; none for a file that is not a picture. */
+async function pictureOf(db: Awaited<ReturnType<typeof getTenantDb>>, fileId: string): Promise<Array<{ kind: string; id: string }>> {
+  const { rows } = await sql<{ kind: string; id: string }>`
+    select a.source_module || ':' || a.source_type as kind, a.source_id::text as id
+    from core_files_attachments a join core_files_files f on f.id = a.file_id
+    where f.id::text = ${fileId.toLowerCase()} and f.deleted_at is null and f.mime_type like 'image/%'`.execute(db);
+  return rows;
 }
 
 /** What a guest may reach, asked the same way whoever makes the request: the

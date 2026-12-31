@@ -21,7 +21,7 @@ const whoOf = (req: Request) => ({ orgId: tenantContext(req).org.id, userId: ses
 const dated = (req: Request, row: Parameters<typeof workCentreView>[0]) => datedWorkCentre(workCentreView(row), whoOf(req));
 async function keepRate(req: Request, row: { name: string; labour_rate: unknown; machine_rate: unknown; setup_rate: unknown }, on?: string | null): Promise<void> {
   if (!await platform().entities.listable(tenantContext(req).org.id, "builds:job")) return;
-  const r = await ask(whoOf(req), "builds:set-cost-rate", { work_centre: row.name, effective_on: on || await platform().accounts.dayFor(null), labour_rate: Number(row.labour_rate), machine_rate: Number(row.machine_rate), setup_rate: row.setup_rate === null ? null : Number(row.setup_rate) });
+  const r = await ask(whoOf(req), "builds:set-cost-rate", { work_centre: row.name, effective_on: on || await platform().accounts.dayFor(sessionUser(req)?.id ?? null), labour_rate: Number(row.labour_rate), machine_rate: Number(row.machine_rate), setup_rate: row.setup_rate === null ? null : Number(row.setup_rate) });
   if (!r.ok) throw new Refusal("rate_not_saved", r.error ?? "The dated rate was not saved. Open this work centre and save its rate again.");
 }
 const labelled = <T extends object>(req: Request, rows: T[]) => platform().entities.withFieldLabels(tenantContext(req).org.id, "estimates:work-centre", rows as Array<T & Record<string, unknown>>);

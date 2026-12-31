@@ -7,6 +7,9 @@ export const PINNED_WRITE_TOOLS = [
   // A thing a person owns, added through the scan inbox's intake (#4472):
   // a record write that runs the scan's checks first, not kernel config.
   "add_thing",
+  // One short question to whoever stands at a machine (#10291): it changes
+  // nothing until a person answers, and the asker can never answer it.
+  "ask_the_room",
   "create_record",
   // The plural of a record tool, not a bespoke config one: same rail, same
   // kinds, many at a time (2026-08-20). It adds no new REACH: same kind, same

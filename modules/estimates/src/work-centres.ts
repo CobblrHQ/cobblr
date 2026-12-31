@@ -56,11 +56,13 @@ async function askRates(who: Who, centre?: string): Promise<AskedRates> {
   return { ok: r.ok === true, hidden: data?.hidden, items: data?.items };
 }
 
-/** Every centre with the rate in force, from one question to Builds however long the list. */
+/** Every centre with the rate in force, from one question to Builds however long the list.
+ *  In force on the asker's own day, the one the rate form saves under: read by the day that has
+ *  arrived everywhere, a rate saved this morning did not count until the afternoon (#9869). */
 export async function datedWorkCentres(centres: WorkCentreView[], who: Who, on = ""): Promise<WorkCentreView[]> {
   if (!centres.length) return [];
   const asked = await askRates(who);
-  const day = on || await platform().accounts.dayFor(null);
+  const day = on || await platform().accounts.dayFor(who.userId);
   const by = new Map<string, RateRow[]>();
   // Builds keys a rate by the name in small letters, as its floor finds it.
   for (const r of asked.items ?? []) by.set(r.work_centre!, [...(by.get(r.work_centre!) ?? []), r]);
@@ -68,7 +70,7 @@ export async function datedWorkCentres(centres: WorkCentreView[], who: Who, on =
 }
 
 export async function datedWorkCentre(centre: WorkCentreView, who: Who, on = ""): Promise<WorkCentreView> {
-  return withRate(centre, await askRates(who, centre.name), on || await platform().accounts.dayFor(null));
+  return withRate(centre, await askRates(who, centre.name), on || await platform().accounts.dayFor(who.userId));
 }
 
 function withRate(centre: WorkCentreView, asked: AskedRates, day: string): WorkCentreView {

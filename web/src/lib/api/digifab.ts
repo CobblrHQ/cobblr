@@ -53,6 +53,37 @@ export interface DigifabLoaded {
   printer_says?: Array<{ slot: string; type: string | null; color: string | null; color_name?: string | null; present?: boolean }>;
 }
 
+/** Where a printer's guided filament change stands (digifab filament-change.ts). */
+export interface FilamentChangeView {
+  printer: { id: string; name: string };
+  /** The slot of the outside spool holder. */
+  slot: string;
+  linked: boolean;
+  /** Cobblr answers "is it coming out?" itself on this printer. */
+  auto_confirm: boolean;
+  heat: { nozzle: number | null; target: number | null } | null;
+  reachable: boolean;
+  change: {
+    id: string;
+    mode: "change" | "unload" | "load" | "record";
+    step: string;
+    open: boolean;
+    /** A command is on its way to the printer. */
+    busy: boolean;
+    steps: Array<{ id: string; label: string; state: "done" | "now" | "next" }>;
+    old: string | null;
+    next: string | null;
+    takes_a_spool: boolean;
+    /** The answer that stops it, while nothing is asked. */
+    stop_id: string | null;
+    waits_for_a_person: boolean;
+    question: { sentence: string; detail: string | null; answers: Array<{ id: string; label: string; effect: "say" | "heat"; swatch?: string | null }>; scan: boolean } | null;
+    says: string;
+    started_at: string;
+    ended_at: string | null;
+  } | null;
+}
+
 /** One spool as a slot's question shows it: what tells identical spools apart. */
 export interface SlotSpool {
   id: string;
@@ -327,7 +358,9 @@ export interface DigifabFleetDevice {
   linked_machine_id: string | null;
   /** The linked machine's own identity (name/photo/lifecycle state) — when
    *  present the tile wears it, so fleet and registry are one identity. */
-  linked_machine?: { id: string; name: string; image_path: string | null; state: string | null; detail_url?: string | null } | null;
+  linked_machine?: { kind?: string; id: string; name: string; image_path: string | null; state: string | null; detail_url?: string | null } | null;
+  /** The spool in each of its slots, when one is loaded (families/printers/floor-spools.ts). */
+  spools?: Array<{ slot: string; kind: string; id: string; name: string; material: string | null; color: string | null; grams_left: number | null }>;
   pool_id: string | null;
   pool_name: string | null;
   /** Cockpit: live temps the manager reports (°C), if any. */
@@ -368,7 +401,7 @@ export interface DigifabFleetDevice {
   bed?: DigifabBed;
   /** A print started outside Cobblr (the Bambu app, the printer's screen), while it prints. */
   outside_print?: DigifabOutsidePrint | null;
-  active_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; priority: number; attempts: number; max_attempts: number; eta_sec: number | null } | null;
+  active_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; status: string; progress: number | null; priority: number; attempts: number; max_attempts: number; eta_sec: number | null; started_at?: string | null } | null;
   /** What this machine will do next — the top queued job aimed at it (or its pool). */
   next_job: { id: string; file_ref: string; metadata?: Record<string, unknown>; pooled: boolean } | null;
   /** Print tasks in projects linked to this printer, the one to do first at the top. */
@@ -912,6 +945,13 @@ export const digifabApi = {
       `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/load`,
       { part_id: partId, ...(slot ? { slot } : {}) },
     ),
+  digifabFilamentChange: (slug: string, machineId: string) =>
+    request<FilamentChangeView>("GET", `/orgs/${slug}/modules/digifab/filament-change/${encodeURIComponent(machineId)}`),
+  /** Heats the printer: a person's own press, at the printer. */
+  digifabStartFilamentChange: (slug: string, machineId: string, body: { mode: "change" | "unload" | "load"; part_id?: string }) =>
+    request<FilamentChangeView>("POST", `/orgs/${slug}/modules/digifab/filament-change/${encodeURIComponent(machineId)}/start`, body),
+  digifabAnswerFilamentChange: (slug: string, changeId: string, body: { answer_id: string } | { scanned: string } | { part_id: string }) =>
+    request<FilamentChangeView>("POST", `/orgs/${slug}/modules/digifab/filament-change/${encodeURIComponent(changeId)}/answer`, body),
   digifabSlotQuestion: (slug: string, machineId: string, slot: string) =>
     request<SlotQuestion>("GET", `/orgs/${slug}/modules/digifab/loaded/${encodeURIComponent(machineId)}/slot/${encodeURIComponent(slot)}`),
   /** A label's code, the number written on a spool, a barcode or a few words: the spools it could be. */

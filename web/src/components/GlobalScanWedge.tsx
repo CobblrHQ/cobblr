@@ -5,7 +5,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CORNER_STACK, FloatingChrome, Modal, useToast } from "@cobblr/platform-web";
 import { MapPin, ScanLine } from "lucide-react";
-import { currentScanTarget } from "../lib/scanTarget";
+import { currentScanTarget, everyScanIsTaken } from "../lib/scanTarget";
 import { wedgeVerdict } from "../lib/scanPayload";
 import { useBarcodeWedge } from "../lib/useBarcodeWedge";
 import { resolveSessionBatch } from "../lib/scanSession";
@@ -208,6 +208,7 @@ export function GlobalScanWedge({ activeSlug }: { activeSlug: string }) {
   useBarcodeWedge({
     enabled: !!activeSlug && !onScanRoute,
     onScan: (code) => {
+      if (everyScanIsTaken()) return;
       // The lens's rule (lib/scanPayload.ts), so a scanner and the camera
       // never disagree about what a payload is. A retail code skips the
       // resolve round-trip: it cannot be a Cobblr label or a declared

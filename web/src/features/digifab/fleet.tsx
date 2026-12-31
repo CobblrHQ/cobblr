@@ -829,6 +829,11 @@ function readFleetSnap(slug: string): DigifabFleet | undefined {
   }
 }
 
+/** Two machine cards a row on a phone, three on a tablet, four on a desk, and fewer when a card would be under 8.5rem:
+ *  at 200% text two on a phone left a machine's name 38 px, one or two letters a line (#9869). */
+const CARD_GRID =
+  "grid gap-2 grid-cols-[repeat(auto-fill,minmax(min(100%,max(8.5rem,calc(50%-0.5rem))),1fr))] sm:grid-cols-[repeat(auto-fill,minmax(min(100%,max(8.5rem,calc(33.333%-0.5rem))),1fr))] lg:grid-cols-[repeat(auto-fill,minmax(min(100%,max(8.5rem,calc(25%-0.5rem))),1fr))]";
+
 export function FleetView({ slug, machineIds, scopeNoun }: {
   slug: string;
   /** Scope the floor to devices linked to these machines (the instance Fleet
@@ -904,7 +909,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
           <span className="text-xs font-mono text-faint">{fleet.isError ? "couldn't reach the farm, retrying" : "checking your machines…"}</span>
           {!fleet.isError && <RefreshCw size={13} className="animate-spin text-faint" />}
         </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+        <div className={CARD_GRID}>
           {[0, 1, 2].map((i) => (
             <div key={i} className="rounded-lg border border-line dark:border-slate-700 bg-subtle dark:bg-slate-800/50 p-2.5 animate-pulse space-y-2">
               <div className="h-3.5 w-2/3 rounded bg-line dark:bg-slate-700" />
@@ -1041,7 +1046,7 @@ export function FleetView({ slug, machineIds, scopeNoun }: {
             {!machineIds && <CameraAccessRequest slug={slug} />}
             {!machineIds && <CameraWatchPrompt slug={slug} hasPrinters={data.connections.some((c) => c.devices.some((x) => x.station_kind === "print" || !x.station_kind))} />}
             {sections.map((sec) => {
-              const gridCls = dense ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5" : mode === "cams" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : "grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2";
+              const gridCls = dense ? "grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8 gap-1.5" : mode === "cams" ? "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2" : CARD_GRID;
               const tile = (d: FDev) => {
                 const t = titleFor(d);
                 const k = `${d.connId}:${d.id}`;

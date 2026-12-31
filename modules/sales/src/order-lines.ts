@@ -7,7 +7,7 @@ import { platform } from "@cobblr/platform-contract";
 import { ActionRefusal } from "@cobblr/platform-contract/action-refusal";
 import { withOrderLock } from "./order-lock.js";
 import { withMetadataMerged } from "@cobblr/platform-contract/entity-metadata";
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import type { SalesDB } from "./db.js";
 import { orderHappened, type HistoryLog } from "./history.js";
 import { refreshHold, releaseLineHold } from "./holds.js";
@@ -73,12 +73,16 @@ async function refuseMissingPart(orgId: string, partId: string | null | undefine
   }
 }
 
+/** Lines are read back in the order of their time. Lines saved in one go would share now(), and come back shuffled. */
+const afterTheLastLine = (orderId: string) =>
+  sql<Date>`greatest(clock_timestamp(), (select max(created_at) + interval '1 microsecond' from sales_order_items where order_id = ${orderId}))`;
+
 export async function addLine(db: Db, orgId: string, userId: string | null, orderId: string, v: LineValues & { qty: number }, afterCommit?: Array<() => Promise<void>>, log?: HistoryLog) {
   refuseImpossibleNumbers(v);
   await refuseMissingPart(orgId, v.part_id);
   const row = await db
     .insertInto("sales_order_items")
-    .values({ ...v, description: v.description?.trim() || null, order_id: orderId, metadata: v.metadata ?? {} } as never)
+    .values({ ...v, description: v.description?.trim() || null, order_id: orderId, metadata: v.metadata ?? {}, created_at: afterTheLastLine(orderId) } as never)
     .returningAll()
     .executeTakeFirstOrThrow();
   await orderHappened(db, orgId, orderId, { kind: "line", detail: { change: "added", line_id: row.id, ...said(row) }, by_user: userId }, afterCommit, log);

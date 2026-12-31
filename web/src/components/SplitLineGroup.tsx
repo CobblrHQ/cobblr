@@ -197,10 +197,16 @@ export function SplitLineGroup({
                 <span data-testid="split-line-check">{summary.check}</span>
                 {summary.filed > 0 && <span> · {summary.filed} added</span>}
               </span>
-              {alike && alike.shared.length > 0 && (
+              {alike && alike.shared.length > 0 ? (
                 <span className="block text-xs text-muted" data-testid="split-line-shared">
                   <MetaParts parts={alike.shared.map(said)} />
                 </span>
+              ) : (
+                // Its line is kept while it is not known: arriving later, it
+                // pushed Add all down under a finger (#9869).
+                !alike && waiting.length >= 2 && (stillReading || !menu) && (
+                  <span className="block text-xs" aria-hidden data-testid="split-line-shared-place">&nbsp;</span>
+                )
               )}
             </span>
             <span className="shrink-0 pt-0.5 text-muted">{open ? <ChevronDown size={18} aria-hidden /> : <ChevronRight size={18} aria-hidden />}</span>

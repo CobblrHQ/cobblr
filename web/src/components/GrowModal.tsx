@@ -13,7 +13,7 @@ import { api } from "../lib/api";
 import { useAuth } from "../auth/AuthContext";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { displaySlug } from "../lib/workspaceSlug";
-import { CreateWorkspaceModal } from "./WorkspaceSwitcher";
+import { CreateWorkspaceModal } from "./WorkspaceDialogs";
 
 export function GrowModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { orgs } = useAuth();

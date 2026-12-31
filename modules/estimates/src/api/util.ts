@@ -11,7 +11,7 @@ export function asyncHandler<R extends Request = Request>(
   return (req: Request, res: Response, next: NextFunction): void => {
     void handler(req as R, res, next).catch((error) => {
       if (error instanceof Refusal) {
-        res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.module ? { module: error.module } : {}) } });
+        res.status(error.status).json({ error: { code: error.code, message: error.message, ...(error.module ? { module: error.module } : {}), ...(error.choices ? { details: { choices: error.choices } } : {}) } });
         return;
       }
       next(error);

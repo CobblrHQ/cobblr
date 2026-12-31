@@ -16,6 +16,7 @@ import { randomUUID } from "node:crypto";
 import type { Kysely, Updateable } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabCameraFeedTable, DigifabDB } from "../../../db.js";
+import { saveLastPicture } from "./last-picture.js";
 
 export const CAMERA_FEED_QUEUE = "digifab.camera-feed";
 /** Never look more often than this, whatever a reader asks. */
@@ -148,6 +149,8 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
   }
 
   if (!printing) {
+    const last = current.get(refKey(connId, deviceId));
+    if (wasPrinting && last) await saveLastPicture(db, connId, deviceId, { picture: last.jpeg, takenAt: new Date(last.at) }, true);
     await saveFeed(db, connId, deviceId, { print_key: wasPrinting ? printKey : (row?.print_key ?? null), last_state: nextState, watch_until: null, updated_at: now });
     return { next: null, delivered: [], took: false, ended: "not-printing" };
   }
@@ -174,6 +177,7 @@ export async function feedTick(db: Kysely<DigifabDB>, orgId: string, connId: str
       took = true;
       pictures += 1;
       current.set(refKey(connId, deviceId), { jpeg, at: now.getTime(), print, printKey: printKey! });
+      await saveLastPicture(db, connId, deviceId, { picture: jpeg, takenAt: now });
       const job = await ports.cobblrJob(db, connId, deviceId).catch(() => null);
       const picture: Picture = { orgId, connId, deviceId, jpeg, takenAt: now, print, printKey: printKey!, cobblrJobId: job?.id ?? null };
       for (const id of due) {

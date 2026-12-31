@@ -22,13 +22,15 @@
 //     cannot take it (it wants the person's token, which lives in the page),
 //     so the worker keeps the form (SHARE_CACHE) and sends the app to
 //     /scan/share, which reads it from there and adds it.
-//   - Never kept: writes (anything but GET, which the worker does not touch at
+//   - Never kept: what the printer room's wall shows, writes (anything but GET, which the worker does not touch at
 //     all, the share above apart), /healthz (it is how the app learns it is back), sign-in, streams,
 //     and any read an operator makes while viewing as someone: that person's
 //     data must not outlive the audited session on the operator's device.
 
-/** Paths whose answers must always come from the network. */
-const NEVER_KEEP = [/^\/api\/v1\/healthz/, /^\/api\/v1\/auth\//, /\/stream(\/|$|\?)/, /\/events(\/|$|\?)/];
+/** Paths whose answers must always come from the network. The printer room is
+ *  one (#10292): a wall that shows what a printer did an hour ago, or a
+ *  question since answered, is worse than one that says it has no contact. */
+const NEVER_KEEP = [/^\/api\/v1\/orgs\/[^/]+\/room(\/|$)/, /^\/api\/v1\/healthz/, /^\/api\/v1\/auth\//, /\/stream(\/|$|\?)/, /\/events(\/|$|\?)/];
 
 /** Where another app's share lands (the manifests' share_target action), and
  *  where the worker keeps it until the app has read it. */

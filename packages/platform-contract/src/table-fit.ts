@@ -203,6 +203,9 @@ export const GENERIC_NOUNS = new Set([
   // bundle. A yarn table's fibre choice "Blend" claimed two seasonings
   // because their names ended in it (#3003).
   "blend", "mix", "kit", "bundle", "combo", "assortment", "variety", "collection",
+  // Part of a place's name, not a thing: "Stardew Valley" is a game, and a
+  // wine table offers Napa Valley and Central Coast as regions.
+  "valley", "coast",
 ]);
 
 /** Words that name a property nearly every made thing has, so a table's
@@ -570,9 +573,23 @@ export function makeLexicalScorer(item: FitItem): {
       const words = ch.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3).map(stem);
       return words.some((w) => attrTokens.has(w) && !nounWords.has(w));
     };
+    const saidInFull = (ch: string): boolean =>
+      ch
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((w) => w.length >= 3)
+        .every((w) => attrTokens.has(stem(w)));
     for (const f of entry.fields) {
       if (hasWord(f.name) || hasWord(f.label)) score += 1;
       if (f.choices) {
+        const isAxisField = entry.category_field?.name !== undefined && f.name === entry.category_field.name;
+        const said = f.choices.filter((ch) => ch && (isAxisField ? axisHit(ch) : choiceHitAttr(ch)));
+        // One word of the item can graze many choices ("Valley", "Pinot",
+        // "Sauvignon"): then only a choice said in full is the item's, and
+        // none said in full is no answer, never the first on the list.
+        // The category axis keeps its looser reading: it says the aisle, and
+        // "Frozen" is enough for that.
+        const counted = new Set(said.length > 1 && !isAxisField ? said.filter(saidInFull) : said);
         for (const ch of f.choices) {
           // The choice names the thing itself ("…Nike Hoodie" and a
           // garment_type "Hoodie"). Not when the word is a generic one: a
@@ -583,8 +600,7 @@ export function makeLexicalScorer(item: FitItem): {
             headNamed = true;
             nameHits.push(ch);
           }
-          const isAxisField = entry.category_field?.name !== undefined && f.name === entry.category_field.name;
-          if (ch && (isAxisField ? axisHit(ch) : choiceHitAttr(ch))) {
+          if (counted.has(ch)) {
             score += 1; // a fill hint, no longer a 3-point routing vote
             if (hitsHead(ch) && !GENERIC_NOUNS.has(headStem)) {
               strong = true;

@@ -386,6 +386,7 @@ export async function tryGoUpc(upc: string): Promise<ProviderResult> {
 //   COBBLR_SCAN_UPCITEMDB / _KEY   upcitemdb (default on); key ⇒ paid endpoint
 //   COBBLR_SCAN_OPENFACTS          Open Facts trio (default on; free open data)
 //   COBBLR_SCAN_WEBSEARCH          DuckDuckGo web-search fallback (default on)
+//   COBBLR_SCAN_RESEARCH_DAILY     products looked up a day for empty fields (default 200, 0 off)
 export function envBool(name: string, dflt: boolean): boolean {
   const v = process.env[name];
   if (v === undefined || v.trim() === "") return dflt;

@@ -2651,4 +2651,17 @@ export const CAPABILITIES: Capability[] = [
     detect: /\bOpen\.file\s*\(/,
     use: "const zip = await zipOnDisk(path); try { await unzipper.Open.custom(zip.source) … } finally { await zip.close(); }",
   },
+  {
+    kind: "owns",
+    id: "assistant:a-command-reads-a-whole-list",
+    what: "the lists a command with no AI reads, page by page to the end or to a stated ceiling: readerOf in modules/core-ai/src/command-reader.ts",
+    why:
+      "\"delete duplicates\", sorting and moving between lists each asked list_records for 500 records, got one page of 50 and offered " +
+      "a plan over it as the whole list (#10309)",
+    owner: "modules/core-ai/src/command-reader.ts",
+    scope: ["modules/core-ai/src/*.ts", "modules/*/src/commands.ts", "modules/inventory/src/stock-change.ts"],
+    // The list tool called by hand, or a list address read with get: one page either way.
+    detect: /getTool\(\s*["'`]list_records["'`]\s*\)|\bread\.get\([^)]*[?&]limit=/,
+    use: "read.list(kind), or read.listAt(path, noun) for a list address of the module's own; a list with whole: false has no items, only some",
+  },
 ];

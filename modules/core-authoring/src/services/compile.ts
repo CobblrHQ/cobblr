@@ -478,7 +478,7 @@ OUTPUT — one JSON object, this exact shape:
 RULES:
 - Return the WHOLE revised app, not a diff — unchanged pages/blocks must round-trip verbatim. Keep the same app slug.
 - STRUCTURED blocks you may use: markdown / form (kind, mode:"create" or "edit", fields?; "edit" only on kinds marked [editable]) / action (action_id + kind) / scan. form.kind + action ids must come from the lists above.
-- CUSTOM blocks ({ "type": "custom", "html": ... }) stay self-contained fragments: inline <style>/<script>, no external scripts, no fetch(), data only via the injected window.cobblr bridge (viewData/entity/me/can/invoke/appLoad/appSave), under ~12,000 characters.
+- CUSTOM blocks ({ "type": "custom", "html": ... }) stay self-contained fragments: inline <style>/<script>, no external scripts, no fetch(), data only via the injected window.cobblr bridge (viewData/entity/me/can/scan/invoke/appLoad/appSave), under ~12,000 characters. Their "height" is pixels (80 to 2000) or "fill" (all the room the screen has).
 - slugs kebab-case (^[a-z0-9-]+$); 1-3 pages.
 - If the change is impossible with the kinds/actions/blocks above, say so in "interpretation" and return the app unchanged.`;
   },
@@ -509,11 +509,14 @@ THE \`window.cobblr\` BRIDGE your code may call (all return Promises):
 - cobblr.get(path) — a raw allowlisted GET (advanced)
 - cobblr.me() — { role, grants } for the current viewer
 - cobblr.can(actionId) — boolean: may the viewer run this action
+- cobblr.page() — { slug, title, index, pages } of the app's page this block is on (each page has its own address)
+- cobblr.scan({ kinds: ["filament:item"], prompt: "Show me the spool" }) — Cobblr opens the camera over your app and answers { status: "record", record: { kind, id, title } }, { status: "code", code } (a barcode no record here carries) or { status: "cancelled" }. Call it straight from a click handler, before any await: without a tap it rejects with code "needs_tap". kinds is optional. Never try to use the camera yourself; the sandbox has none and you never get a picture.
 - cobblr.invoke(actionId, { entityKind, entityId, args }) — run an action (a write)
 - cobblr.appLoad(key) / cobblr.appSave(key, value) — this app's OWN private key/value store (use this for the app's saved state; it can't touch real entities)
-- cobblr.floor() — every printer's live state, file, progress, temperatures, bed and whether it has a camera (read-only; it rejects with a sentence when the viewer may not see the floor)
+- cobblr.floor() — { printers } (read-only; it rejects with a sentence when the viewer may not see the floor). Each printer: connection_id, device_id, name, machine ({ kind, id, name } of its machine record or null: use these for an action on the machine, never match by name), state (printing, paused, idle, complete, offline, error, unknown), file, started_at, started_outside (begun in a slicer or on the printer), layer, total_layers, progress (0-100), time_left_min, nozzle / bed / chamber ({ actual, target } or null), bed_state (clear, not_clear, unknown), spools ([{ slot, kind, id, name, material, color, grams_left }]), camera (boolean), picture ({ taken_at, reason }), next_job, planned. Any of them can be null.
 - cobblr.printHistory({ days, printer, limit }) / cobblr.activity({ module, kind, limit }) / cobblr.attention() — recent prints, what was done in the workspace, what needs the owner (read-only)
-- cobblr.cameraFrame(printer) — a data-URL picture from a printer's camera, or null. An app can look at machines but never start, pause or stop one.
+- cobblr.cameraFrame(printer) — a data-URL picture from a printer's camera, at most two minutes old, or null. An app can look at machines but never start, pause or stop one.
+- cobblr.cameraFrame(printer, { details: true }) — the newest picture there is, however old: { dataUrl, taken_at, age_sec, live, reason, message }. Always show its age when age_sec is over a minute or so. With no picture dataUrl is null, reason is one of no_camera, needs_setup, camera_off, printer_off, detector, no_printer, no_access, unavailable, and message says it in words. Ask every 15 seconds or slower.
 - cobblr.mount(el, loader, render) — optional helper: shows loading/error around an async loader
 
 THE USER WANTS AN APP THAT:
@@ -527,7 +530,7 @@ OUTPUT — one JSON object, this exact shape:
     "name": "<short name>",
     "pages": [
       { "slug": "main", "title": "<Page Title>", "blocks": [
-        { "type": "custom", "html": "<the full HTML+CSS+JS fragment of the app>" }
+        { "type": "custom", "html": "<the full HTML+CSS+JS fragment of the app>", "height": "fill" }
       ] }
     ]
   }
@@ -536,6 +539,7 @@ OUTPUT — one JSON object, this exact shape:
 RULES:
 - ONE page with ONE custom block. slug + page.slug must be kebab-case.
 - The "html" is a self-contained fragment: inline <style> for CSS and <script> for JS; no external <script src>, no CDNs, no fetch(), no top-level network. Keep it under ~12,000 characters.
+- "height" is "fill" (all the room the screen has; use it for a dashboard or a screen on a wall, and lay the fragment out with height:100%, never a viewport unit or a set pixel height) or pixels from 80 to 2000. Adding ?display=full to the app's address shows it alone on the whole screen; the page then turns and resizes with the device, stays awake and reconnects by itself, so the fragment needs none of that. When a read fails keep showing the last answer with its time, and ask again on the next turn.
 - Touch data ONLY via window.cobblr.*. For the app's own saved state use appLoad/appSave (a private bag — NOT real entities). Reference kinds/actions/views by the ids listed above.
 - Make it actually work end-to-end for the described use — render real data with viewData/entity where relevant, and wire buttons to invoke/appSave. Guard every bridge call with try/catch and show a friendly message on error.
 - If the ask truly needs structured blocks (a plain create form, the scanner) instead of custom code, say so in "interpretation" — but otherwise build the working custom app.`;

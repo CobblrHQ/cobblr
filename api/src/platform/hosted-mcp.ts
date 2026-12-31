@@ -23,7 +23,7 @@
 import { createHash } from "node:crypto";
 import { platform } from "@cobblr/platform-contract";
 import { CODE_MODE_TOOLS, codeDoorHeaders, codeModeTool, mcpAnswerOf, planKeeper, progressTeller, type CodeModeAnswer, type RunEvent } from "@cobblr/code-mode";
-import { READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, hostedToolList, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
+import { getTool, READ_TOOLS_THAT_POST, RETRY_ARG, requestHeaders, hostedToolList, retryKeyOf, toolFromMcpName, workspaceLinks, type WorkspaceApi } from "@cobblr/workspace-tools";
 import { describeTool } from "@cobblr/platform-contract/tool-words";
 import type { PublicWebhookResponse } from "./hosted-seams.js";
 import { publicBaseUrl } from "@cobblr/platform-contract/public-url";
@@ -261,6 +261,14 @@ export { actionRefusal };
  *  may not apply on its own (#4574), so "no way to confirm" is never a reason
  *  to refuse it here. */
 export function relayRefusal(tool: string, mode: WriteMode): string | null {
+  const consentBy = getTool(tool)?.consentBy;
+  // A service job's consent is the server's gate, not the Changes setting:
+  // work that changes nothing runs even on Ask, and a physical job is
+  // refused there with what to do instead.
+  if (consentBy === "service-gate") return null;
+  // A question to a person changes nothing until they answer, so Ask has
+  // nothing to confirm; off still means the assistant asks nobody.
+  if (consentBy === "the-answer") return mode === "off" ? writeRefusal(tool, "off") : null;
   if (LEDGERED_TOOLS.has(tool)) {
     return mode === "off" ? (writeRefusal(tool, "off") ?? "Changes are turned off for this chat.") : null;
   }
@@ -284,10 +292,7 @@ export function toolsForWriteMode(mode: WriteMode, scripts = false): typeof HOST
     const reg = toolFromMcpName(t.name);
     // A plan exists only where the chat is given scripts.
     if (reg?.sentWhen === "scripts" && !scripts) return false;
-    // A service job's consent is the server's gate, not the Changes setting:
-    // work that changes nothing runs even on Ask, and a physical job is
-    // refused there with what to do instead.
-    if (!reg || reg.consentBy) return true;
+    if (!reg) return true;
     if (reg.mode === "read") return !READ_TOOLS_THAT_POST.has(reg.name);
     return relayRefusal(reg.name, mode) === null;
   });
@@ -447,7 +452,7 @@ async function callTool(name: string, args: Json, token: string, defaultSlug: st
     // A record write goes to the chat's own door, which applies it or offers
     // it for the person to confirm on the turn they are watching: a relayed
     // chat HAS a confirm step (#4574). Everything else is judged as before.
-    const refusal = tool.consentBy ? null : relayRefusal(tool.name, await writeModeFor(token, caller.slug));
+    const refusal = relayRefusal(tool.name, await writeModeFor(token, caller.slug));
     if (refusal) throw new Error(refusal);
     execToken = await signMcpWriteGrant(caller.userId, caller.slug);
   }

@@ -7,6 +7,8 @@
 // sections piled up in USER_GUIDE.md that way (audit H5). One source of truth for
 // the parse and the lookup keeps the two from drifting.
 
+import { existsSync } from "node:fs";
+import { join, posix } from "node:path";
 import { areaHolding, GUIDE_INDEX, stubTarget } from "./lib/user-guide.mjs";
 
 const HEADING_RE = /^(#{1,6})\s+(.*?)\s*$/;
@@ -106,6 +108,30 @@ export function paragraphsAlreadyIn(fileText, docsBody) {
     .split(/\n\s*\n/)
     .map(flat)
     .filter((para) => para.length >= 60 && have.includes(para));
+}
+
+/** A staged `## docs` body with its links written for the page it lands in.
+ *  An author reads the entry in changelog.d/, so a link is written from there,
+ *  or from docs/, as often as from the target page; copied as it stood, six
+ *  led nowhere and held every other page's docs back (2026-12-31). A link to
+ *  the target page itself becomes its bare #anchor. `missing` names the links
+ *  no reading of them finds; those are refused where the entry is written. */
+export function relinkBlurb(file, docsBody, root = ".") {
+  const home = posix.dirname(file);
+  const missing = [];
+  const body = String(docsBody).replace(/(\]\()([^)\s]+)((?:\s+"[^"]*")?\))/g, (whole, open, link, close) => {
+    if (/^([a-z][a-z0-9+.-]*:|#|\/)/i.test(link)) return whole;
+    const hash = link.indexOf("#");
+    const path = hash < 0 ? link : link.slice(0, hash);
+    const anchor = hash < 0 ? "" : link.slice(hash);
+    const at = [home, "changelog.d", "docs"].map((from) => posix.normalize(posix.join(from, path))).find((p) => !p.startsWith("..") && existsSync(join(root, p)));
+    if (!at) {
+      missing.push(link);
+      return whole;
+    }
+    return `${open}${at === file && anchor ? anchor : posix.relative(home, at) + anchor}${close}`;
+  });
+  return { body, missing };
 }
 
 /** Every heading TEXT in a markdown doc, in order — for "did you mean" hints. */

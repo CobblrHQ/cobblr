@@ -373,6 +373,9 @@ export type MachineDriverFactory = (cfg: ManagerConfig) => MachineDriver;
 export type CloudCommand =
   | { kind: "nozzle_temp"; value: number }
   | { kind: "bed_temp"; value: number }
-  | { kind: "load_filament"; tray?: number; temperature?: number }
+  /** `from`: what the filament still in the nozzle was heated to, when it was another one. */
+  | { kind: "load_filament"; tray?: number; temperature?: number; from?: number }
   | { kind: "unload_filament"; temperature?: number }
-  | { kind: "filament_answer"; answer: "done" | "retry" };
+  | { kind: "filament_answer"; answer: "done" | "retry" }
+  /** The external spool holder's own setting: what the printer says is on it. */
+  | { kind: "set_filament"; material: string; color: string; range: [number, number] };

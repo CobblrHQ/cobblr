@@ -33,14 +33,15 @@ function refusalFor(state: string | null): { code: "printer_still_printing" | "p
   return { code: "printer_still_printing", message: kind === "printing" ? "The printer says it is still printing." : `The printer says it is ${kind === "paused" ? "paused" : state}, not finished.` };
 }
 
-export async function personMarksBedClear(db: Kysely<DigifabDB>, key: BedKey, who: { userId: string | null; byAssistant?: boolean; via?: string | null; pictures?: string[]; fresh?: FreshReading }): Promise<ClearResult> {
+export async function personMarksBedClear(db: Kysely<DigifabDB>, key: BedKey, who: { userId: string | null; byAssistant?: boolean; via?: string | null; screen?: string | null; pictures?: string[]; fresh?: FreshReading }): Promise<ClearResult> {
   const before = await readBed(db, key);
+  const screen = who.byAssistant ? null : who.screen ?? null;
   const confirm = (d: Kysely<DigifabDB>) => confirmBedClear(d, key, {
     by: who.byAssistant ? "person_via_assistant" : "person", userId: who.userId,
-    via: who.byAssistant ? who.via ?? "assistant" : null, pictures: who.pictures,
+    via: who.byAssistant ? who.via ?? "assistant" : null, screen, pictures: who.pictures,
   });
   let said: ClearResult;
-  if (before.state === "printing" && before.print_ref && who.userId && who.fresh) {
+  if (before.state === "printing" && before.print_ref && (who.userId || screen) && who.fresh) {
     const early = justStarted(before.state_since);
     if (early) return { ok: false, code: "print_just_started", message: early, state: "printing" };
     const verdict = refusalFor(await who.fresh().catch(() => null));
@@ -67,7 +68,7 @@ export async function personMarksBedClear(db: Kysely<DigifabDB>, key: BedKey, wh
   if (said.ok && said.applied && before.print_ref) {
     const ref = { jobId: before.print_kind === "job" ? before.print_ref : null, observedPrintId: before.print_kind === "observed" ? before.print_ref : null };
     if (!(await printHasPartOutcomes(db, ref))) {
-      await recordPartOutcomes(db, { ...ref, ...key }, { wholePlate: "removed", by: { kind: who.byAssistant ? "assistant" : "person", userId: who.userId, via: who.byAssistant ? who.via ?? "assistant" : null }, pictures: who.pictures });
+      await recordPartOutcomes(db, { ...ref, ...key }, { wholePlate: "removed", by: { kind: who.byAssistant ? "assistant" : "person", userId: who.userId, via: who.byAssistant ? who.via ?? "assistant" : screen }, pictures: who.pictures });
     }
   }
   return said;

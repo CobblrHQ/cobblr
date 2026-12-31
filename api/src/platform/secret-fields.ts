@@ -1,7 +1,7 @@
 import { isMaskedSecret, isStoredSecret, mayRevealSecret, type SecretReadContext, type StoredSecretField } from "@cobblr/platform-contract/secret-field";
 import { fieldValueProblemsOf, InvalidFieldValueError } from "@cobblr/platform-contract/entity-metadata";
 import { fieldKindOf } from "@cobblr/platform-contract/kind-label";
-import { currentActor, perRequest } from "../lib/request-context.js";
+import { actingUserId, currentActor, perRequest } from "../lib/request-context.js";
 import { resolveFieldDefsForKind } from "./field-defs.js";
 import type { EntityWriter, ResolvedEntity } from "@cobblr/platform-contract";
 import { currentHistoryWrite } from "./record-history.js";
@@ -23,8 +23,7 @@ async function secretKindFor(orgId: string, kind: string, instance: unknown): Pr
 }
 
 async function creatorOf(orgId: string, kind: string, id?: string): Promise<string | null> {
-  const actor = currentActor();
-  if (!id) return actor?.userId ?? null;
+  if (!id) return actingUserId();
   const { baseKindOf } = await import("./entities.js");
   const [module, type] = (await baseKindOf(orgId, kind)).split(":");
   const { meta } = await import("../db/meta.js");

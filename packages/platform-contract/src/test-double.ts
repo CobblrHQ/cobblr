@@ -21,15 +21,24 @@ const DEFAULTS = {
     serial: <T>(_name: string, work: () => Promise<T>): Promise<T> => work(),
     run: async (_name: string, work: () => Promise<void>) => { await work(); return { ran: true as const }; },
   },
-  activity: { context: () => ({ orgId: null, chainId: null, reason: null }), decision: <T>(_rule: string, fn: () => T): T => fn(), explain: async (line: import("./story.js").ExplainedLine, persist?: (line: import("./story.js").ExplainedLine) => Promise<void>): Promise<void> => { if (persist) await persist(line); }, chain: <T>(fn: () => T, _id?: string): T => fn() },
+  activity: { fieldsPeopleEmptied: async () => new Map<string, Set<string>>(), context: () => ({ orgId: null, chainId: null, reason: null }), decision: <T>(_rule: string, fn: () => T): T => fn(), explain: async (line: import("./story.js").ExplainedLine, persist?: (line: import("./story.js").ExplainedLine) => Promise<void>): Promise<void> => { if (persist) await persist(line); }, chain: <T>(fn: () => T, _id?: string): T => fn() },
   deletedRecords: { exclusive: <T>(_orgId: string, _kind: string, _id: string, work: () => Promise<T>) => work() },
   fields: { hiddenNative: async () => [] as string[] },
+  // Tables a person made by hand.
+  instances: { madeBy: async () => new Map<string, string[]>() },
   db: {
     fanOut: <T, R>(_orgId: string, items: readonly T[], fn: (item: T, i: number) => Promise<R>) => mapLimit(items, FAN_OUT_SHARE, fn),
     share: <R>(_orgId: string, fn: () => Promise<R>) => fn(),
   },
   // A workspace where nothing is on hold.
   blocks: { on: async () => [], read: async () => ({ blocks: [], unchecked: [] }) },
+  // Nobody stands at the machine: a question is asked and never answered.
+  roomQuestions: {
+    ask: async () => ({ id: "00000000-0000-4000-8000-000000000000" }),
+    withdraw: async () => undefined,
+    open: async () => [],
+    onOutcome: () => undefined,
+  },
   // A workspace that restricts nothing.
   recordAccess: {
     changed: async () => undefined,
@@ -76,6 +85,7 @@ export const PLATFORM_NAMESPACES = [
   "addresses",
   "queue",
   "exclusive",
+  "numberChecks",
   "sweeps",
   "sharedCache",
   "notifications",
@@ -89,6 +99,7 @@ export const PLATFORM_NAMESPACES = [
   "services",
   "egress",
   "auth",
+  "roomQuestions",
   "pairings",
   "placement",
   "categoryAxis",
@@ -170,6 +181,15 @@ export function platformDouble<T extends object>(parts: T): T & Platform {
       kept.splice(i, 1);
     }
   };
+  // A test's own cache answers many keys as it answers one.
+  const cache = out.sharedCache as Record<string, unknown> | undefined;
+  if (cache && typeof cache.get === "function" && !("getMany" in cache)) {
+    cache.getMany = async (namespace: string, keys: readonly string[]) => {
+      const get = cache.get as (namespace: string, key: string) => Promise<unknown>;
+      const held = await Promise.all(keys.map(async (k) => [k, await get(namespace, k)] as const));
+      return new Map(held.filter(([, v]) => v !== null && v !== undefined));
+    };
+  }
   // A test that stands in a single lookup gets the batched one from it: an
   // entries list that moved from lookup per record to lookupMany (#9021)
   // threw inside every test that faked only lookup. Read at call time, so a

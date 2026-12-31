@@ -68,8 +68,9 @@ import { selfOrigin } from "@cobblr/platform-contract/self-api";
  *  table fit, the deterministic passes rerouteVerdict runs) bumps `version`
  *  and sets `since` to when it merges; every waiting row planned before it is
  *  then asked again. Earlier versions: "category-outranks-word" (#3004),
- *  "an-uncounted-roll-is-the-thing" (#9380). */
-export const REROUTE_RULE = { version: "a-choice-named-whole-is-the-thing", since: "2026-12-28T18:00:00Z" } as const;
+ *  "an-uncounted-roll-is-the-thing" (#9380),
+ *  "a-choice-named-whole-is-the-thing" (2026-12-28). */
+export const REROUTE_RULE = { version: "a-word-many-choices-share-is-no-choice", since: "2026-12-30T21:00:00Z" } as const;
 const SHIM = "modules/core-scan/src/services/reroute-keyword-rows.ts";
 
 /** Rows per workspace per tick. The plan is pure; the query is the cost. */

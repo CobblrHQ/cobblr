@@ -26,7 +26,7 @@ import { commonBulkFields } from "../platform/bulk-set-field.js";
 
 import { choiceLearns } from "@cobblr/platform-contract/field-choices";
 import { detailPathForEntity, kindIsHere, titleForEntity } from "../platform/entities.js";
-import { Router, type Request } from "express";
+import { Router, type Request, type Response } from "express";
 import { PLATFORM_ACTIONS } from "../platform/platform-actions.js";
 import { z } from "zod";
 import { bindingAskOf } from "@cobblr/platform-contract/binding-ask";
@@ -66,6 +66,8 @@ import { leaveStartRequest, refusalWithRequest } from "../platform/assistant-sta
 import { runOneStart, startContextOf, type StartContext } from "../platform/assistant-start.js";
 import { runOneWords, wordsContextOf, type WordsContext } from "../platform/assistant-owner-words.js";
 import { actionSafety } from "../platform/ai-action-door.js";
+import { screenOf, type RequestScreen } from "@cobblr/platform-contract/app-screen";
+import { judgePress, spendConfirmation, type PressRefusal } from "../platform/screen-press.js";
 import { askedByAnAssistant, doorRefusal, isUndoOnly, mayInvoke, permissionRefusal, type InvokeAsker } from "../platform/may-invoke.js";
 import { UNDO_ONLY_NEEDS_ITS_UNDO, undoOnlyVerdict } from "../platform/undo-only.js";
 import { actionGateOf } from "../platform/action-gates.js";
@@ -762,6 +764,7 @@ function askerOf(req: Request): InvokeAsker {
     tokenOrgId: req.session?.token_org_id ?? null,
     byToken: req.session?.auth_method === "api_token",
     via: currentVia()?.kind ?? null,
+    screen: !!screenOf(req),
     forPlan: isPlanRequest(req.headers[PLAN_HEADER]),
   };
 }
@@ -782,6 +785,9 @@ const InvokeBody = z.object({
   undo_id: optionalUuid(),
   /** Ask every gate and stop: whether it would run for this person here. */
   dry_run: z.boolean().optional(),
+  /** The one-time key of the question a wall screen's Player just asked and
+   *  had a yes to (screen-press.ts). Read for a paired screen only. */
+  screen_confirmation: optionalField(z.string().max(200)),
   /** The workspace owner's go-ahead for an assistant to start a print, as the
    *  assistant quotes it (assistant-start.ts). Read only for an action that
    *  declares `ownerMayAllow`; never passed on as an argument. */
@@ -920,6 +926,55 @@ async function affectedKindsOf(orgId: string, kind: string | null): Promise<stri
   return [...kinds];
 }
 
+/** A press on a paired wall screen: judged, confirmed once, run for nobody,
+ *  and written down as the screen's own. A template, a file, an old Undo and
+ *  a dry run are a person's; a screen that sends one is refused. */
+async function runScreenPress(req: Request, res: Response, screen: RequestScreen, asker: InvokeAsker, body: z.infer<typeof InvokeBody>): Promise<void> {
+  const orgId = req.tenant!.org.id;
+  const no = (r: PressRefusal) => void res.status(r.status).json({ error: { code: r.code, message: r.message } });
+  if (body.bindingId || body.undo_id || body.dry_run || body.authorization || uploadedFile(req)) return no({ status: 400, code: "app_screen_plain_press", message: "A screen sends an action, its machine and its arguments, and nothing else." });
+  const entity = body.entityKind && body.entityId ? { kind: body.entityKind, id: body.entityId } : null;
+  const judged = await judgePress({ orgId, screen, byAssistant: askedByAnAssistant(asker), actionId: body.actionId, target: { entity, args: body.args ?? {} } });
+  if ("refusal" in judged) return no(judged.refusal);
+  const unconfirmed = await spendConfirmation(screen, judged, body.screen_confirmation);
+  if (unconfirmed) return no(unconfirmed);
+  const { args, machine } = judged.press;
+  const onRecord = entity && (await getActionScope(body.actionId)) !== "workspace";
+  const found = onRecord ? await platform().entities.lookup(orgId, entity.kind, entity.id) : null;
+  let result: unknown;
+  try {
+    result = await platform().actions.invoke(body.actionId, {
+      orgId,
+      userId: null,
+      origin: requestOrigin(req),
+      scope: onRecord ? "entity" : "workspace",
+      ...(onRecord ? { entity: { ...entity, fields: found?.fields ?? {} } } : {}),
+      event: {
+        name: null,
+        payload: args,
+        actor: { user_id: null, display_name: screen.name, auth_method: "api_token", api_token_id: screen.id, api_token_name: screen.name },
+        timestamp: new Date().toISOString(),
+        trigger_type: "user-invoked",
+      },
+      args,
+      screen: { id: screen.id, name: screen.name },
+    });
+  } catch (err) {
+    const said = isActionRefusal(err) && err.message.trim() ? err.message : argumentRefusal(err);
+    const ref = said ? null : `act-${randomBytes(3).toString("hex")}`;
+    if (ref) console.error(`[actions] ${body.actionId} crashed on a screen (${ref}):`, err);
+    result = { ok: false, error: said ?? crashSentence(ref!), ...(ref ? { ref } : {}) };
+  }
+  const outcome = result as { ok?: unknown; error?: unknown } | null;
+  const failed = outcome?.ok === false;
+  // The machine has already been told; a line that cannot be written is
+  // logged loudly and never makes the press look undone.
+  await activity
+    .log({ orgId, action: "app_screen_pressed", ref: { module: null, entityType: "app_screen", entityId: screen.id }, diff: { name: `${judged.label} on ${machine.name}${failed ? ", which did not happen" : ""}`, action_id: body.actionId, machine, app: screen.app_slug, says: judged.press.says, ok: !failed, ...(failed ? { error: outcome?.error ?? null } : {}) } })
+    .catch((err: unknown) => console.error(`[app-screens] the press of ${body.actionId} was not written down:`, err));
+  res.json({ ok: true, result, affected: { kinds: await affectedKindsOf(orgId, onRecord ? entity.kind : null) } });
+}
+
 // AI-REACH: this IS the door. Every action the assistant runs arrives here,
 // so giving it one of its own would be a door into the door.
 platformOrgRouter.post(
@@ -957,6 +1012,13 @@ platformOrgRouter.post(
       // gives (may-invoke.ts, #7922): the actions list offers only what this
       // lets through, so nothing offered is refused here.
       const asker = askerOf(req);
+      // A wall screen has a door of its own: what its owner ticked, and a
+      // yes the Player took outside the app (#10302).
+      const screen = screenOf(req);
+      if (screen) {
+        await runScreenPress(req, res, screen, asker, parsed.data);
+        return;
+      }
       const target = { entityKind: parsed.data.entityKind ?? null, entityId: parsed.data.entityId ?? null, args: (parsed.data.args ?? null) as Record<string, unknown> | null };
       // An undo the platform handed this person for their own run is theirs
       // to run, whatever their role (#5193): exactly that step, once. Looked

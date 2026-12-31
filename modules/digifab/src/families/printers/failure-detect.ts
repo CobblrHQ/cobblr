@@ -24,7 +24,7 @@ import { noticeTiming } from "../../notice-timing.js";
 // Coordinate-not-control holds: we only ASK the manager to pause and read a
 // frame; the model + the pause both live where the hardware is.
 
-import type { Kysely } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { platform } from "@cobblr/platform-contract";
 import type { DigifabDB } from "../../db.js";
 import { buildDriverById, runControlWithCloudFallback } from "../../jobs-core.js";
@@ -194,7 +194,7 @@ async function loadDetectorCtx(
   return { pkg, ctx: { ...base, connection: { baseUrl: row.base_url, apiKey }, cameraId } };
 }
 
-export interface DetectResult { probability: number; source: "edge" | "llm" | "detector"; }
+export interface DetectResult { probability: number; source: "edge" | "llm" | "detector" | "outside-watcher"; }
 
 /** Sample once, via the backend the workspace configured. The two built-in
  *  backends (edge/llm) and the external services are all detector PACKAGES
@@ -311,14 +311,33 @@ const productionActions: FailureActions = {
 
 /** Score one picture of a printing printer, fold it into the print's score, and trip once per print. The
  *  watch's whole decision, for a print Cobblr started and for one nobody did. */
-export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, actions: FailureActions = productionActions): Promise<void> {
+export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, actions: FailureActions = productionActions, outside = false): Promise<void> {
+  const run = async (tx: Kysely<DigifabDB>) => {
+    await sql`SELECT pg_advisory_xact_lock(hashtext(${picture.connId}), hashtext(${picture.deviceId}))`.execute(tx);
+    await watchPictureLocked(tx, picture, actions, outside);
+  };
+  if (db.isTransaction) await run(db);
+  else await db.transaction().execute(run);
+}
+
+export async function outsideFailure(db: Kysely<DigifabDB>, picture: Picture): Promise<void> {
+  await watchPicture(db, picture, { ...productionActions, detect: async () => ({ probability: 1, source: "outside-watcher" }) }, true);
+}
+
+async function watchPictureLocked(db: Kysely<DigifabDB>, picture: Picture, actions: FailureActions, outside: boolean): Promise<void> {
   const { orgId, connId, deviceId } = picture;
   const cfg = await readFailureConfig(db);
-  if (!cfg.enabled) return;
+  if (!cfg.enabled && !outside) return;
   const prev = await db.selectFrom("digifab_failure_watch").selectAll().where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
 
-  // A new print resets the score and the flags.
-  const sameJob = prev?.job_key === picture.printKey;
+  const bed = await db.selectFrom("digifab_bed_state").select(["state", "print_ref", "state_since"])
+    .where("connection_id", "=", connId).where("remote_device_id", "=", deviceId).forUpdate().executeTakeFirst();
+  if (outside && bed?.state !== "printing") return;
+  if (bed?.state === "printing" && picture.takenAt.getTime() < new Date(bed.state_since).getTime()) return;
+  // The bed identifies the print even before its camera feed has noticed the start.
+  const boundary = bed?.state === "printing" ? new Date(bed.state_since).getTime() : null;
+  const printKey = boundary !== null && bed?.print_ref ? bed.print_ref : picture.printKey;
+  const sameJob = prev?.job_key === printKey || (boundary !== null && !!prev?.last_sample_at && new Date(prev.last_sample_at).getTime() >= boundary);
   let score = sameJob ? Number(prev!.score) : 0;
   let samples = sameJob ? Number(prev!.samples) : 0;
   const recent = sameJob ? String(prev!.recent ?? "").split(",").filter(Boolean).map(Number).filter(Number.isFinite) : [];
@@ -348,14 +367,14 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
   let kept = recent;
   if (res) {
     const f = foldPicture({ score, recent, probability: res.probability, layer: picture.print.layer, threshold: cfg.threshold });
-    score = f.score;
+    score = outside ? res.probability : f.score;
     kept = f.recent;
     rings = f.rings;
     samples += 1;
   }
 
   // The alert depends on the pictures alone: auto-pause decides only whether a pause is also sent.
-  const justTripped = !trippedAt && !!res && !!rings;
+  const justTripped = !trippedAt && !!res && (outside || !!rings);
   if (justTripped) trippedAt = now;
   // A pause that did not arrive is asked again on the next picture; the job is "paused" only when the printer was paused.
   if (trippedAt && cfg.auto_pause && !pausedAt) {
@@ -371,7 +390,7 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
     const job = picture.cobblrJobId ? await db.selectFrom("digifab_jobs").select(["id", "file_ref"]).where("id", "=", picture.cobblrJobId).executeTakeFirst() : null;
     // The job itself reads paused when the printer does (pollJob), never because a pause was asked for.
     const zone = (await platform().orgs?.get(orgId).catch(() => null))?.time_zone || "UTC";
-    const note = (pauseMissed ? `AI failure score ${score.toFixed(2)}. Cobblr could not pause it: the printer is still printing. Go to the printer.` : failureNote(score, cfg.auto_pause, !!pausedAt)) + " Picture taken " + picture.takenAt.toLocaleString("en-GB", { timeZone: zone }) + "; evaluated " + now.toLocaleString("en-GB", { timeZone: zone }) + ".";
+    const note = (outside ? "Outside watcher reported a failing print. " : "") + (pauseMissed ? `AI failure score ${score.toFixed(2)}. Cobblr could not pause it: the printer is still printing. Go to the printer.` : failureNote(score, cfg.auto_pause, !!pausedAt)) + " Picture taken " + picture.takenAt.toLocaleString("en-GB", { timeZone: zone }) + "; evaluated " + now.toLocaleString("en-GB", { timeZone: zone }) + ".";
     await db
       .insertInto("digifab_device_attention")
       .values({ connection_id: connId, remote_device_id: deviceId, job_id: job?.id ?? null, reason: "failure-suspected", note })
@@ -395,7 +414,7 @@ export async function watchPicture(db: Kysely<DigifabDB>, picture: Picture, acti
     });
   }
 
-  const row = { job_key: picture.printKey, score, samples, last_probability: res?.probability ?? (trippedAt && !justTripped ? prev?.last_probability ?? null : null), recent: kept.join(",") || null, last_source: res?.source ?? (trippedAt && !justTripped ? prev?.last_source ?? null : null), paused_at: pausedAt, pause_seen_at: pauseSeenAt, tripped_at: trippedAt, pause_failed_at: pauseFailedAt, last_sample_at: now, watch_at: now, updated_at: now };
+  const row = { job_key: printKey, score, samples, last_probability: res?.probability ?? (trippedAt && !justTripped ? prev?.last_probability ?? null : null), recent: kept.join(",") || null, last_source: res?.source ?? (trippedAt && !justTripped ? prev?.last_source ?? null : null), paused_at: pausedAt, pause_seen_at: pauseSeenAt, tripped_at: trippedAt, pause_failed_at: pauseFailedAt, last_sample_at: now, watch_at: now, updated_at: now };
   await db
     .insertInto("digifab_failure_watch")
     .values({ connection_id: connId, device_id: deviceId, ...row })
@@ -427,9 +446,11 @@ export function failureReader(actions: FailureActions = productionActions): Came
       // do the pictures (the alert is not repeated and nothing is scored: watchPicture returns early).
       const feed = await db.selectFrom("digifab_camera_feed").select("print_key").where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
       const w = await db.selectFrom("digifab_failure_watch").select(["job_key", "paused_at", "pause_seen_at", "tripped_at", "last_probability"]).where("connection_id", "=", connId).where("device_id", "=", deviceId).executeTakeFirst();
-      if (w?.tripped_at && w.paused_at && w.pause_seen_at && feed?.print_key && w.job_key === feed.print_key) return null;
+      const bed = await db.selectFrom("digifab_bed_state").select(["print_ref", "state"]).where("connection_id", "=", connId).where("remote_device_id", "=", deviceId).executeTakeFirst();
+      const printKey = bed?.state === "printing" ? bed.print_ref ?? feed?.print_key : feed?.print_key;
+      if (w?.tripped_at && w.paused_at && w.pause_seen_at && printKey && w.job_key === printKey) return null;
       // One picture that looks bad: look again in seconds, so the second opinion does not wait a whole interval.
-      if (w && !w.tripped_at && feed?.print_key && w.job_key === feed.print_key && w.last_probability != null && Number(w.last_probability) >= LOOK_AGAIN_AT) return Math.min(cfg.sample_interval_sec, BURST_SEC);
+      if (w && !w.tripped_at && printKey && w.job_key === printKey && w.last_probability != null && Number(w.last_probability) >= LOOK_AGAIN_AT) return Math.min(cfg.sample_interval_sec, BURST_SEC);
       return cfg.sample_interval_sec;
     },
     accept: (db, picture) => watchPicture(db, picture, actions),

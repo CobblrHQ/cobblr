@@ -42,7 +42,7 @@ import { FreeformAdd } from "./FreeformAdd";
 import { useAddByWords } from "../lib/useAddByWords";
 import { itemEnriching } from "../pages/scan-status";
 import { useMaterializeCapture } from "../lib/useMaterializeCapture";
-import { openSheetImport } from "../lib/sheet-import";
+import { openSheetImport } from "../lib/sheet-import-door";
 import { withArticle } from "@cobblr/platform-contract/plural";
 import { scanTrackedMatch } from "@cobblr/platform-contract/scan-triage";
 import { typedInThePanel } from "@cobblr/platform-contract/scan-source";

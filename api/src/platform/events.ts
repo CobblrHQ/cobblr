@@ -15,7 +15,7 @@ export { stageEvent as stage } from "./wire-transaction.js";
 import { EventPrerequisitePending, type EventDelivery } from "@cobblr/platform-contract";
 import { prepareWireEvent, deliverWireEvent } from "./wire-receipts.js";
 import { fireEvent } from "./wires.js";
-import { currentActor, runBecause, runChain, runOutsideRequestScope } from "../lib/request-context.js";
+import { actingUserId, currentActor, runBecause, runChain, runOutsideRequestScope } from "../lib/request-context.js";
 import { getEntry } from "../modules/registry.js";
 
 export type EventHandler<T = unknown> = (payload: T, delivery?: EventDelivery) => void | Promise<void>;
@@ -196,7 +196,7 @@ async function emitInChain<T>(eventName: string, payload: T, delivery?: EventDel
 export async function keep(transaction: unknown, record: string, name: string, payload: Record<string, unknown>): Promise<void> {
   const actor = currentActor();
   await appendProducerEvent(transaction, record, name, payload, {
-    user_id: actor?.userId ?? null, display_name: null,
+    user_id: actingUserId(), display_name: actor?.screen?.name ?? null,
     auth_method: actor?.authMethod ?? "system", api_token_id: actor?.apiTokenId ?? null,
   }, wireChainSnapshot());
 }

@@ -189,6 +189,9 @@ export interface ScanMenuField {
   field_role?: string;
   /** A typed value becomes a choice for next time (#4516). */
   learns?: boolean;
+  unit?: string;
+  /** A fact about the product or about this one unit (fact-scope.ts). */
+  fact_scope?: string;
 }
 
 /** One routable destination in the workspace scan menu — an enabled
@@ -821,6 +824,12 @@ export const scanApi = {
       provenance: string | null;
       note?: string;
     }>("POST", `/orgs/${slug}/modules/core-scan/decode`, { code }),
+  productFactsOpened: (slug: string, what: { item_id: string } | { record_id: string; kind?: string }) =>
+    request<{ looking: boolean; connect_ai: boolean; offer?: import("@cobblr/platform-contract/missing-details").RecordMissingDetails | null }>("POST", `/orgs/${slug}/modules/core-scan/product-facts/opened`, what),
+  missingDetails: (slug: string, kind: string) =>
+    request<{ offer: import("@cobblr/platform-contract/missing-details").ListMissingDetails | null }>("GET", `/orgs/${slug}/modules/core-scan/missing-details?kind=${encodeURIComponent(kind)}`),
+  reviewMissingDetails: (slug: string, kind: string) =>
+    request<import("@cobblr/platform-contract/missing-details").MissingDetailsReview>("GET", `/orgs/${slug}/modules/core-scan/missing-details/review?kind=${encodeURIComponent(kind)}`),
   lookupBarcode: (slug: string, code: string) =>
     request<import("@cobblr/platform-web").BarcodeLookup>("POST", `/orgs/${slug}/modules/core-scan/barcode-lookup`, { code }),
   takeBackScanPicture: (slug: string, by: { file_id?: string; item_id?: string }) =>

@@ -5,10 +5,11 @@
 import { useSyncExternalStore } from "react";
 import { FloatingChrome } from "@cobblr/platform-web";
 import { streamRefusedNotice, subscribeStreamRefused } from "../lib/live-stream";
+import { isFullDisplay } from "../lib/full-display";
 
 export function StreamRefusedNotice() {
   const notice = useSyncExternalStore(subscribeStreamRefused, streamRefusedNotice, () => null);
-  if (!notice) return null;
+  if (!notice || isFullDisplay(window.location)) return null;
   return (
     <FloatingChrome
       anchor="top"

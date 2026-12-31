@@ -66,6 +66,8 @@ export interface FieldProvenance {
    *  headline shows the decisive one and Source data lists them all. A stamp
    *  without a list reads as a one-entry list; nothing needs rewriting. */
   contributions?: Array<{ source: string; value?: string; photo?: string; at?: string }>;
+  /** The page a value found on the web came from (web-fact.ts). */
+  web?: { host: string; url: string; words?: string; others?: Array<{ value: string; host: string }> };
 }
 
 /** The metadata key the stamps live under, on an inbox row and on the entity

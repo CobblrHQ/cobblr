@@ -43,6 +43,20 @@ export function useScanTarget(target: ScanTarget | null): void {
   }, [on]);
 }
 
+// A sheet that asked for one scan (an app's, #10299) has every scan while it is up, whatever it names.
+let everyScan = 0;
+export function takeEveryScan(): () => void {
+  everyScan += 1;
+  let held = true;
+  return () => {
+    if (held) everyScan -= 1;
+    held = false;
+  };
+}
+export function everyScanIsTaken(): boolean {
+  return everyScan > 0;
+}
+
 /** What a scanned code names in this workspace: a Cobblr label, else an
  *  identifier a record declares (a serial, a lot code). Null when it names
  *  nothing, or several. */

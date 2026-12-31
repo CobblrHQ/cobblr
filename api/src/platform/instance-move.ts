@@ -206,6 +206,11 @@ export const SATELLITE_TABLES: SatelliteRef[] = [
   // The record's last photo search and the result its photo came from
   // (#4515): they follow the record, so its panel still shows them.
   { table: "core_scan_record_photo_searches", db: "tenant", kindCol: "entity_kind", idCol: "entity_id" },
+  // What may be filled in on one record, and what its person said "Not now"
+  // to (#10289): both follow it, and the next check drops a field the new
+  // list has not got.
+  { table: "core_scan_missing_details", db: "tenant", kindCol: "entity_kind", idCol: "entity_id" },
+  { table: "core_scan_missing_lookups", db: "tenant", kindCol: "entity_kind", idCol: "entity_id" },
 ];
 
 /** Kind-keyed tables that belong to the INSTANCE, not to any record, and are

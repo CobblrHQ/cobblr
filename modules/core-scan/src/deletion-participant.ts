@@ -39,6 +39,33 @@ export function registerDeletedIntake(): void {
       files: [],
     }),
   });
+  // What may be filled in on the record (services/missing-details.ts): worked
+  // out from the record and the product, so a restore has nothing to put back.
+  const detailsOf = async (orgId: string, ref: EntityRef) => {
+    const db = await dbIfTable<CoreScanDB>(orgId, "core_scan_missing_details");
+    return db ? db.selectFrom("core_scan_missing_details").select("entity_id").where("entity_id", "=", ref.id).execute() : [];
+  };
+  const lookupsOf = async (orgId: string, ref: EntityRef) => {
+    const db = await dbIfTable<CoreScanDB>(orgId, "core_scan_missing_lookups");
+    return db ? db.selectFrom("core_scan_missing_lookups").select("entity_id").where("entity_id", "=", ref.id).execute() : [];
+  };
+  platform().deletedRecords.registerParticipant("core-scan.missing-details", {
+    snapshot: async (orgId, ref) => [...(await detailsOf(orgId, ref)), ...(await lookupsOf(orgId, ref))],
+    restore: async () => {},
+    purge: async (orgId, ref) => {
+      const details = await dbIfTable<CoreScanDB>(orgId, "core_scan_missing_details");
+      await details?.deleteFrom("core_scan_missing_details").where("entity_id", "=", ref.id).execute();
+      const lookups = await dbIfTable<CoreScanDB>(orgId, "core_scan_missing_lookups");
+      await lookups?.deleteFrom("core_scan_missing_lookups").where("entity_id", "=", ref.id).execute();
+    },
+    broughtWith: async (orgId, ref) => ({
+      rows: [
+        { table: "core_scan_missing_details", ids: (await detailsOf(orgId, ref)).length ? [ref.id] : [] },
+        { table: "core_scan_missing_lookups", ids: (await lookupsOf(orgId, ref)).map(() => ref.id) },
+      ],
+      files: [],
+    }),
+  });
   platform().deletedRecords.registerParticipant("core-scan.intake", {
     snapshot: (orgId, ref) => itemsOf(orgId, ref),
     // A record restored later leaves its item where it now is: filing it again

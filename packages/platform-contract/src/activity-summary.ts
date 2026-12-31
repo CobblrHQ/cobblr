@@ -102,6 +102,11 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "allocation_reserved": "reserved",
   "api_token_created": "created",
   "api_token_revoked": "revoked",
+  "app_screen_approved": "allowed the wall screen",
+  "app_screen_permissions_set": "changed what the wall screen may do:",
+  "app_screen_removed": "removed the wall screen",
+  "app_screen_pressed": "pressed",
+  "app_screen_answered": "answered",
   "app_mode_cleared": "cleared the setup of",
   "app_mode_set": "set up",
   "approval_approved": "approved",
@@ -133,6 +138,8 @@ export const ACTIVITY_VERBS: Readonly<Record<string, string>> = {
   "customer_created": "created",
   "customer_deleted": "deleted",
   "customer_updated": "updated",
+  "customers_merge_undone": "took apart the merged copies of",
+  "customers_merged": "merged the copies of",
   "dashboard_layout_updated": "updated",
   "deleted": "deleted",
   "delivery_close_setting_changed": "changed delivery settings for",
@@ -500,6 +507,8 @@ export function activityActor(e: SummaryEntry, viewerId?: string): string {
   if (e.via_kind === "share") return text(e.via_label) ?? "Someone you share with";
   const sync = activitySyncSource(e);
   if (sync) return sync;
+  // A wall screen acts for nobody and is named itself (#10295).
+  if (e.via_kind === "surface" && text(e.via_label)) return text(e.via_label)!;
   if (e.via_kind === "automation") return text(e.via_label) ?? "An automation";
   return "Cobblr";
 }
@@ -518,6 +527,7 @@ export const KIND_WORDS: Readonly<Record<string, string>> = {
   pairing: "a link",
   workspace_link: "a link to another workspace",
   api_token: "an API token",
+  app_screen: "a wall screen",
   assistant_run: "the workspace",
   invite: "an invitation",
   binding: "a connection",

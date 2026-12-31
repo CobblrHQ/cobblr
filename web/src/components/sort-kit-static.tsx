@@ -38,6 +38,28 @@ export function loadSortKit(): Promise<SortKit> {
   return loading;
 }
 
+/** Run `then` now, or once the press under way has had its click. The two kits
+ *  draw different components, so changing over replaces every row: a link
+ *  replaced between press and release never gets its click. */
+function afterThePress(pressed: () => boolean, then: () => void): () => void {
+  if (!pressed()) {
+    then();
+    return () => {};
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const ends = ["pointerup", "pointercancel"] as const;
+  // The click comes after pointerup, in the same turn.
+  const ended = () => {
+    clearTimeout(timer);
+    timer = setTimeout(then, 0);
+  };
+  for (const e of ends) window.addEventListener(e, ended, true);
+  return () => {
+    clearTimeout(timer);
+    for (const e of ends) window.removeEventListener(e, ended, true);
+  };
+}
+
 /** The kit a shell list draws with: the static one until the drag code has
  *  loaded (fetched right after the first paint), then the real one. */
 export function useSortKit(): SortKit {
@@ -45,9 +67,22 @@ export function useSortKit(): SortKit {
   useEffect(() => {
     if (kit.draggable) return;
     let live = true;
+    let pressed = false;
+    let stopWaiting = () => {};
+    const down = () => { pressed = true; };
+    const up = () => { pressed = false; };
+    window.addEventListener("pointerdown", down, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
     // quiet: without the drag code the rows still read and open; only reordering waits, and the next mount retries.
-    void loadSortKit().then((k) => { if (live) setKit(k); }).catch(() => {});
-    return () => { live = false; };
+    void loadSortKit().then((k) => { if (live) stopWaiting = afterThePress(() => pressed, () => { if (live) setKit(k); }); }).catch(() => {});
+    return () => {
+      live = false;
+      stopWaiting();
+      window.removeEventListener("pointerdown", down, true);
+      window.removeEventListener("pointerup", up, true);
+      window.removeEventListener("pointercancel", up, true);
+    };
   }, [kit.draggable]);
   return kit;
 }

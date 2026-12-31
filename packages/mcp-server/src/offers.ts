@@ -85,6 +85,7 @@ export function offersWorkspaceTool(tool: Pick<WorkspaceTool, "name" | "mode">, 
  *  action: a `change` token may not make it, so it is not offered one. */
 export const WORKSPACE_TOOL_REACH: Record<string, { method: "GET" | "POST"; path: string }> = {
   invoke_service: { method: "POST", path: "/orgs/:slug/services/jobs" },
+  ask_the_room: { method: "POST", path: "/orgs/:slug/room/questions" },
 };
 
 /** Read the grant from the API. An API that does not report one is older

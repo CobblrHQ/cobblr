@@ -1,3 +1,4 @@
+import { outsideHoldFor } from "./families/printers/detectors/outside-watcher-read.js";
 import { eventTransaction, keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { noticeTiming, ObservationWatch } from "./notice-timing.js";
 import { lentPrinterRefusal } from "./lent-machines.js";
@@ -1222,6 +1223,8 @@ async function sendClaimed(
     // THE START GATE (bed-state.ts): Clear goes to Printing in the same transaction that claims this start, so two
     // starts racing for one bed cannot both pass. Every door that starts a print lands here, or in assignJob.
     if (deviceId && usesBedGate(sendDriver, { reviewRequired: !!reviewRequired, cnc, cutter })) {
+      const outsideHold = !knowing?.userId ? await outsideHoldFor(db, connectionId, deviceId) : null;
+      if (outsideHold) return { ok: false, code: "bed_not_clear", message: outsideHold };
       const gate = await claimBedForStart(db, { connectionId, deviceId }, { printRef: jobId, printKind: "job" });
       if (!gate.ok) return { ok: false, code: "bed_not_clear", message: gate.message };
       gatedDevice = deviceId;
@@ -1454,6 +1457,8 @@ export async function assignJob(
     }
     // The same start gate as sendJob: a print placed on a printer needs its bed Clear.
     if (usesBedGate(driver)) {
+      const outsideHold = !knowing?.userId ? await outsideHoldFor(db, job.connection_id, deviceId) : null;
+      if (outsideHold) { await releaseSend(db, jobId, token); return { ok: false, code: "bed_not_clear", message: outsideHold }; }
       const gate = await claimBedForStart(db, { connectionId: job.connection_id, deviceId }, { printRef: jobId, printKind: "job" });
       if (!gate.ok) {
         await releaseSend(db, jobId, token);

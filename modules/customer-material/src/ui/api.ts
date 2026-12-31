@@ -41,8 +41,9 @@ export interface NewLine {
 export interface NewReceipt { customer: { kind?: string; id?: string; name: string }; customer_po: string | null; packing_slip: string | null; notes: string | null; lines: NewLine[] }
 export interface WorkReport { line_id: string; processed?: number; scrapped?: number; short?: number; reason?: string | null; operation?: string | null; key: string }
 
+interface Said { code?: string; message?: string; details?: { choices?: unknown } }
 export class CustomerMaterialApiError extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message); }
+  constructor(public status: number, public code: string, message: string, public details?: { choices?: unknown }) { super(message); }
 }
 
 export class CustomerMaterialApi {
@@ -56,10 +57,10 @@ export class CustomerMaterialApi {
     const res = await workspaceFetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (!res.ok) {
       const raw = await res.text();
-      let e: { code?: string; message?: string } | undefined;
-      try { e = (JSON.parse(raw) as { error?: { code?: string; message?: string } }).error; }
+      let e: Said | undefined;
+      try { e = (JSON.parse(raw) as { error?: Said }).error; }
       catch { throw new CustomerMaterialApiError(res.status, "non_json", describeUnreadableBody(res.status, raw)); }
-      throw new CustomerMaterialApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`);
+      throw new CustomerMaterialApiError(res.status, e?.code ?? "error", e?.message ?? `Request failed (${res.status})`, e?.details);
     }
     if (method !== "GET") noteWorkspaceWrite(url, res);
     return res;
@@ -89,6 +90,6 @@ export class CustomerMaterialApi {
   sendBack(id: string, input: { lines?: Array<{ line_id: string; qty: number }>; tracking_number?: string | null; carrier?: string | null; notes?: string | null }) {
     return this.req<{ id: string; return_number: string }>("POST", `/receipts/${id}/returns`, input);
   }
-  invoice(id: string) { return this.req<{ order_id: string }>("POST", `/receipts/${id}/invoice`, {}); }
+  invoice(id: string, whose: { customer_id?: string; new_customer?: boolean } = {}) { return this.req<{ order_id: string }>("POST", `/receipts/${id}/invoice`, whose); }
   async packingList(returnId: string) { return (await this.send("GET", `/returns/${returnId}/packing-list.pdf`)).blob(); }
 }

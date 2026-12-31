@@ -39,7 +39,6 @@ import { MembersBorrowCard } from "../components/MembersBorrowCard";
 import { ReadFirstCard } from "../components/ReadFirstCard";
 import { SecurityCard } from "../components/SecurityCard";
 import { composeAttention } from "../lib/attention-cards";
-import { DatedCard } from "../components/DatedCard";
 import { DiscordReminderOffer } from "../components/DiscordReminderOffer";
 import { CONNECT_DISCORD_PATH, doorLeadsSomewhere } from "../lib/discord-connect";
 import { useDiscordStatus } from "../lib/useDiscordStatus";
@@ -65,6 +64,8 @@ import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { useAuth } from "../auth/AuthContext";
 // A tidy suggestion shows only when there is one, so its card loads with the page and not before it.
 const TidySuggestionCard = deferredPiece(() => import("../components/TidySuggestionCard").then((m) => ({ default: m.TidySuggestionCard })));
+// The same for a collection's overdue and coming-up card: a day with nothing due carries none of it.
+const DatedCard = deferredPiece(() => import("../components/DatedCard").then((m) => ({ default: m.DatedCard })), <li aria-hidden aria-busy="true" className="min-h-[2.75rem]" />);
 // Recent activity carries the activity-words table and the sentence builder (about
 // 8 KB of the dashboard's 350 KB first load, #5822). It is below the first screen
 // and loads with the page's own code (dashboardCode), so it is not on the way to
@@ -78,6 +79,8 @@ import { BundleDetailModal } from "../components/BundleDetailModalLazy";
 // Loaded with the dashboard only when it is drawn (#4945).
 import { PendingAiShareCallout } from "../components/PendingAiShareCallout";
 import { useNavModules, topDoor } from "../components/useNavModules";
+// Drawn only once its own read finds a parcel on the way, so the first load does not carry it.
+const ParcelsInFlight = lazy(() => import("../components/ParcelsInFlight").then((m) => ({ default: m.ParcelsInFlight })));
 // Shown only while an assistant waits for a yes, so the first load does not carry it.
 const StartRequestCard = lazy(() => import("../components/StartRequestCard").then((m) => ({ default: m.StartRequestCard })));
 const SourceBlock = lazy(() => import("../components/AppSourceBlocks").then((m) => ({ default: m.SourceBlock })));
@@ -94,7 +97,6 @@ import {
   type CalendarEvent,
 } from "../lib/api";
 import { useWorkspaceContentProbe, useSettledOnce, useFirstRunQuiet } from "../lib/workspaceContent";
-import { ParcelsInFlight } from "../components/ParcelsInFlight";
 // The photo picker behind this tile is the scan intake; it loads after the
 // first paint, holding its grid cell meanwhile (#5971).
 const AddPhotosTile = lazyWithPreload(() => import("../components/AddPhotosTile").then((m) => ({ default: m.AddPhotosTile })));
@@ -164,7 +166,7 @@ export function QuickLinks({ slug }: { slug: string }) {
 /** The page's code that loads beside it, started with the page's own chunk
  *  and in before the page is shown, so nothing arrives after it (#6563). */
 const dashboardCode = startPageCode(() =>
-  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), RecentActivity.preload(), TidySuggestionCard.preload(), loadModuleTiles()]),
+  Promise.all([WhatToDoPanel.preload(), AddPhotosTile.preload(), RecentActivity.preload(), TidySuggestionCard.preload(), DatedCard.preload(), loadModuleTiles()]),
 );
 
 export function Dashboard() {
@@ -243,7 +245,7 @@ function DashboardBody() {
           time-sensitive thing on this page, and it was previously visible only
           on the scan inbox or inside one order. Renders nothing when nothing is
           in flight. */}
-      <ParcelsInFlight slug={activeSlug} hasPurchases={enabled.has("purchases")} />
+      <Suspense fallback={<div aria-busy="true" />}><ParcelsInFlight slug={activeSlug} hasPurchases={enabled.has("purchases")} /></Suspense>
 
       {/* The cockpit (redesign B2): what needs me TODAY, derived from the
           trackers' own field semantics. Renders nothing when nothing needs you. */}

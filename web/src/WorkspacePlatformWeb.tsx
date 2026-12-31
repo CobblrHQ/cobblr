@@ -73,6 +73,9 @@ export function WorkspacePlatformWeb({ orgSlug, role, appMode, children }: { org
         cobbIcon={CobbHead}
         api={{
           lookupBarcode: api.lookupBarcode,
+          productFactsOpened: api.productFactsOpened,
+          missingDetails: api.missingDetails,
+          reviewMissingDetails: api.reviewMissingDetails,
           getMyCapabilities: (slug) => api.getMyCapabilities(slug),
           listEntityKinds: (slug) => api.listEntityKinds(slug),
           listActions: (slug, kind) => api.listActions(slug, kind),

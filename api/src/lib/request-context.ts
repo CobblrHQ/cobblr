@@ -41,6 +41,9 @@ export interface RequestActor {
    *  assistant, or the person's own screen. What one asks for, only it
    *  collects (secret-handoff.ts). */
   door?: string;
+  /** A wall screen paired to one app (#10295). It acts for no person:
+   *  `userId` is then the screen's own id and names nobody. */
+  screen?: { id: string; name: string } | null;
 }
 
 const storage = new AsyncLocalStorage<RequestActor>();
@@ -66,6 +69,13 @@ export function runWithActor<T>(actor: RequestActor, fn: () => T): T {
  *  (e.g. a wire firing on a timer, a boot-time backfill). */
 export function currentActor(): RequestActor | null {
   return storage.getStore() ?? null;
+}
+
+/** The person acting now, or null when nobody is: outside a request, and on a
+ *  wall screen, whose id is no account's. What is written down asks this. */
+export function actingUserId(): string | null {
+  const actor = storage.getStore();
+  return actor && !actor.screen ? actor.userId : null;
 }
 
 /** Whose grants and role decide in this workspace. A change made while viewing

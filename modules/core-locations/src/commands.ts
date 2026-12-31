@@ -19,7 +19,7 @@ export const commands: ModuleComputedCommand[] = [
     proposes: [{ write: "delete", kind: PLACE }],
     async plan({ read, selectionIds }) {
       const scan = await readScoped(read);
-      if (!scan?.whole) return null;
+      if (!scan) return null;
       // Anything that is somebody's scope is not empty, whatever kind it is:
       // a rack holding shelves, a bin holding parts.
       const occupied = new Set<string>();

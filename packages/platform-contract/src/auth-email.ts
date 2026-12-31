@@ -1,6 +1,11 @@
 /** Blob persistence driver. core-files ships + falls back to a local-disk
  *  driver; the overlay registers an S3/R2 driver via platform().files. */
 export interface FilesDriver {
+  exists?(orgId: string, fileId: string, relPath: string): Promise<boolean>;
+  /** `storedAt`, when the store knows it cheaply: bytes land before their
+   *  record does, so a file this new with no record is an upload on its way. */
+  listPaths?(orgId: string, signal: AbortSignal): AsyncIterable<{ fileId: string; path: string; storedAt?: Date }>;
+
   put(orgId: string, fileId: string, relPath: string, bytes: Uint8Array): Promise<void>;
   /** Store a file that is already on disk without reading it into memory (a
    *  link or copy on local disk, a streamed PUT to object storage). Optional:

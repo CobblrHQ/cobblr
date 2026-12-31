@@ -31,7 +31,7 @@ export function onAction(name: string, run: (ctx: ActionInvokeContext, db: Db, a
       if (name === "invoice-service" && (hidden.has("unit_price") || hidden.has("price_basis"))) throw new Refused("field_not_readable", '"unit_price" is hidden from you, so it cannot be used to invoice.', 403);
       return withoutHiddenFields({ ok: true, ...(await run(ctx, (await platform().tenants.getDb(ctx.orgId)) as Db, args)) }, hidden, true);
     } catch (e) {
-      if (e instanceof Refused) return { ok: false, error: e.message, code: e.code };
+      if (e instanceof Refused) return { ok: false, error: e.message, code: e.code, ...(e.choices ? { choices: e.choices } : {}) };
       throw e;
     }
   });

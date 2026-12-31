@@ -3,6 +3,7 @@ type: feature
 scope: core-ai
 date: 2026-12-23
 docs_target: docs/user-guide/ai.md#3.22 AI providers & the AI kill-switch (operator)
+docs_published: 2026-12-31
 ---
 
 Self-hosted Cobblr can use your own Claude subscription as its AI, through an optional extra container that is off unless you start it

@@ -121,6 +121,9 @@ export const WorkCentreUpdate = WorkCentreCreate.partial();
 export const QuoteBody = z.object({
   quantity: z.number().int().positive().max(MOST_PIECES),
   tax_rate: z.number().min(0).max(100).default(0),
+  /** The answer to "which customer?", for an estimate that only has a typed name. */
+  customer_id: z.string().uuid().optional(),
+  new_customer: z.boolean().optional(),
 });
 export const AcceptBody = z.object({
   quantity: z.number().int().positive().max(MOST_PIECES).optional(),

@@ -14,8 +14,8 @@ export interface Healthz {
 }
 
 /** /healthz now. */
-export async function readHealthz(): Promise<Healthz> {
-  const res = await fetch("/api/v1/healthz", { cache: "no-store" });
+export async function readHealthz(signal?: AbortSignal): Promise<Healthz> {
+  const res = await fetch("/api/v1/healthz", { cache: "no-store", ...(signal ? { signal } : {}) });
   if (!res.ok) return { ok: false };
   return { ...((await res.json()) as Omit<Healthz, "ok">), ok: true };
 }

@@ -32,8 +32,10 @@ export interface WorkspaceToolBase {
    *  chat proposal, the MCP Changes setting). "service-gate": the server's
    *  service gate does, from the capability's effect (service-consent.ts),
    *  and a job that needs a person waits on its own card. The door must not
-   *  also hold it, or a print asks twice. */
-  consentBy?: "service-gate";
+   *  also hold it, or a print asks twice. "the-answer": nothing changes until
+   *  a person answers what it asks, so no card stands in front of it, but it
+   *  still speaks to people: with Changes off it is not offered and not run. */
+  consentBy?: "service-gate" | "the-answer";
   /** Sent only in a workspace that can use it, not on every turn. Absent:
    *  always sent. "services": only when at least one service capability is
    *  connected here. "scripts": only chat models with scripts enabled. */
@@ -635,6 +637,9 @@ export const SCAN_BOOKKEEPING = new Set([
   "crop_box",
   "catalog_history",
   "user_hint",
+  // The provenance beside each field already names the page (web-fact.ts).
+  "research",
+  "researched",
 ]);
 
 /** One inbox item, whole, as the scan card knows it (#3854). The list stays

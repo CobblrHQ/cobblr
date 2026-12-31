@@ -7,12 +7,13 @@
 // the code filled in. A station a team shares names who works at it (#8845):
 // the tablet then asks "Who's working?" and records each change to them.
 import { useEffect, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import QRCode from "qrcode";
 import { Copy, Monitor } from "lucide-react";
 import { MutationError, NumberStepper, useToast } from "@cobblr/platform-web";
 import { DEFAULT_STATION_ADDRESS, isStationAddress, normalizeStationCode } from "@cobblr/platform-contract/station-screen";
+import { ROOM_MAY_NOTHING, type RoomMay } from "@cobblr/platform-contract/room-question-rules";
 import { api } from "../lib/api";
 import { useActiveOrg } from "../auth/ActiveOrgContext";
 import { errorSentence } from "@cobblr/platform-web";
@@ -94,6 +95,9 @@ export function StationDevicesPanel() {
         <p className="mt-1 text-sm text-muted">
           Each station has its own address. Open it on the tablet (scan this QR with it), plug in or pair a barcode scanner, and approve the code it shows. Add it to the tablet's home screen to keep it one tap away.
         </p>
+        <p className="mt-1 text-sm text-muted">
+          For a screen in the printer room, open one here, then choose Printer room in its settings: it shows the machines and asks what they need. The same questions are on your phone under <Link to="/room" className="text-accent underline">Questions from the machines</Link>.
+        </p>
         <div className="mt-3 flex flex-wrap items-start gap-4">
           <div className="space-y-2">
             <label className="block text-sm">
@@ -146,6 +150,7 @@ export function StationDevicesPanel() {
                     /station/{slug}/{d.address} · approved by {d.approved_by} · {d.last_used_at ? `last used ${new Date(d.last_used_at).toLocaleString()}` : "not used yet"}
                   </div>
                   <StationCrewEditor slug={slug} address={d.address} />
+                  <StationRoomEditor slug={slug} id={d.id} label={d.label} may={d.room ?? ROOM_MAY_NOTHING} />
                 </div>
                 <button
                   type="button"
@@ -162,6 +167,52 @@ export function StationDevicesPanel() {
         )}
         <MutationError mutation={revoke} className="mt-2" />
       </section>
+    </div>
+  );
+}
+
+const ROOM_CHOICES: ReadonlyArray<{ key: keyof RoomMay; label: string; short: string }> = [
+  { key: "heat", label: "Heat a machine, or feed filament", short: "heat and feed" },
+  { key: "start", label: "Start a print", short: "start a print" },
+  { key: "approvals", label: "Answer approval requests, with the rights of whoever answers", short: "answer approvals" },
+];
+
+/** What one paired screen may answer in the printer room (#10292). Saying
+ *  what a person sees is always allowed; the rest is off until it is ticked
+ *  here, and the server holds the screen to it. */
+function StationRoomEditor({ slug, id, label, may }: { slug: string; id: string; label: string; may: RoomMay }) {
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const save = useMutation({
+    mutationFn: (next: RoomMay) => api.setStationRoom(slug, id, next),
+    onSuccess: () => {
+      toast.success(`Saved for ${label}.`);
+      void qc.invalidateQueries({ queryKey: ["station-devices", slug] });
+    },
+  });
+  const allowed = ROOM_CHOICES.filter((c) => may[c.key]).map((c) => c.short);
+  return (
+    <div className="mt-2 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted">In the printer room it may say what a person sees{allowed.length ? `, ${allowed.join(", ")}` : ", nothing more"}</span>
+        <button type="button" onClick={() => setOpen((v) => !v)} className="min-h-[44px] rounded-lg border border-line px-3 dark:border-slate-600" aria-expanded={open}>
+          {open ? "Done" : "What it may answer"}
+        </button>
+      </div>
+      {open && (
+        <fieldset className="mt-2 rounded-lg border border-line p-3 dark:border-slate-700" disabled={save.isPending}>
+          <legend className="sr-only">What {label} may answer in the printer room</legend>
+          <p className="text-muted">Anyone who can reach the screen can press what you allow here.</p>
+          {ROOM_CHOICES.map((c) => (
+            <label key={c.key} className="flex min-h-[44px] items-center gap-2">
+              <input type="checkbox" checked={may[c.key]} onChange={(e) => save.mutate({ ...may, [c.key]: e.target.checked })} />
+              {c.label}
+            </label>
+          ))}
+          <MutationError mutation={save} />
+        </fieldset>
+      )}
     </div>
   );
 }

@@ -22,30 +22,48 @@ export async function bridgeLabel(orgId: string): Promise<string> {
 }
 
 export type PictureTaken = { jpeg: Buffer } | { jpeg: null; why: string };
+/** `none`: no camera is known for the printer, as opposed to one that did not answer. */
+export type BytesTaken = { bytes: Buffer } | { bytes: null; none: boolean; why: string };
 
-/** One picture, or the one short reason there is none, worded for a message ("the camera did not answer through the bridge"). */
-export async function takeCameraPictureOrWhy(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<PictureTaken> {
+export const isPng = (b: Buffer): boolean => b[0] === 0x89 && b[1] === 0x50;
+const isJpeg = (b: Buffer): boolean => b[0] === 0xff && b[1] === 0xd8;
+
+/** One picture as the camera gave it, a JPEG or a PNG (PrusaLink's is one), or the one short reason there is none. */
+export async function takeCameraBytesOrWhy(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<BytesTaken> {
   const lan = await bambuCameraDriverFor(orgId, connId, deviceId).catch(() => null);
   const setting = await db.selectFrom("digifab_device_settings").select("camera_url").where("connection_id", "=", connId).where("remote_device_id", "=", deviceId).executeTakeFirst();
-  const source = await cameraSourceFor(
-    lan,
-    setting?.camera_url,
-    () => buildDriverById(db, orgId, connId),
-    async (driver) => (await fetchDevicesCached(db, driver, connId)).devices.find((d) => d.id === deviceId)?.camera_url,
-  ).catch(() => null);
-  if (!source) return { jpeg: null, why: "no camera is set up for this printer" };
-  if ("address" in source) {
-    const frame = await oneGrabAtATime(`${connId}:${deviceId}`, async () => { const f = await frameFromAddress(source.address); return f?.type === "image/jpeg" ? f.bytes : null; }).catch(() => null);
-    return frame ? { jpeg: frame } : { jpeg: null, why: "the camera address did not answer with a picture" };
+  let source: Awaited<ReturnType<typeof cameraSourceFor>>;
+  try {
+    source = await cameraSourceFor(
+      lan,
+      setting?.camera_url,
+      () => buildDriverById(db, orgId, connId),
+      async (driver) => (await fetchDevicesCached(db, driver, connId)).devices.find((d) => d.id === deviceId)?.camera_url,
+    );
+  } catch {
+    return { bytes: null, none: false, why: "the printer's manager did not answer" };
   }
-  // A manager's picture can be a PNG (PrusaLink's is): the readers take JPEGs.
-  const jpeg = await oneGrabAtATime(`${connId}:${deviceId}`, async () => {
-    const f = await source.driver.getCameraFrame!();
-    return f && f.length && f[0] === 0xff && f[1] === 0xd8 ? f : null;
+  if (!source) return { bytes: null, none: true, why: "no camera is set up for this printer" };
+  if ("address" in source) {
+    const bytes = await oneGrabAtATime(`${connId}:${deviceId}`, async () => (await frameFromAddress(source.address))?.bytes ?? null).catch(() => null);
+    return bytes?.length ? { bytes } : { bytes: null, none: false, why: "the camera address did not answer with a picture" };
+  }
+  const driver = source.driver;
+  const bytes = await oneGrabAtATime(`${connId}:${deviceId}`, async () => {
+    const f = await driver.getCameraFrame!();
+    return f && f.length && (isJpeg(f) || isPng(f)) ? f : null;
   }).catch(() => null);
-  if (jpeg) return { jpeg };
-  const through = lan && source.driver === lan ? await bridgeLabel(orgId) : "its manager";
-  return { jpeg: null, why: `the camera did not answer through ${through}` };
+  if (bytes?.length) return { bytes };
+  const through = lan && driver === lan ? await bridgeLabel(orgId) : "its manager";
+  return { bytes: null, none: false, why: `the camera did not answer through ${through}` };
+}
+
+/** One JPEG, or the one short reason there is none, worded for a message ("the camera did not answer through the bridge"). */
+export async function takeCameraPictureOrWhy(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<PictureTaken> {
+  const got = await takeCameraBytesOrWhy(db, orgId, connId, deviceId);
+  if (!got.bytes) return { jpeg: null, why: got.why };
+  // The readers take JPEGs.
+  return isPng(got.bytes) ? { jpeg: null, why: "the camera gives a kind of picture the watch can't read" } : { jpeg: got.bytes };
 }
 
 export async function takeCameraPicture(db: Kysely<DigifabDB>, orgId: string, connId: string, deviceId: string): Promise<Buffer | null> {

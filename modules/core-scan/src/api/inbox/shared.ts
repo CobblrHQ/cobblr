@@ -1,6 +1,7 @@
 // What more than one group of the scan inbox's routes uses.
 // Split from api/inbox.ts by route group (#7385); inbox.ts mounts the groups in order.
 import { bulkDoubt } from "../../services/bulk-doubt.js";
+import { fillFromWhatIsKnown, researchedPatch, startResearch, tableOfEntry } from "../../services/research-pass.js";
 import { applyModelFacts } from "../../services/model-facts.js";
 import { linkInVault } from "../../services/vault-original.js";
 import { createMatchQueue } from "../../services/match-queue.js";
@@ -1449,6 +1450,19 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
     });
     if (modelFacts?.filled.length || modelFacts?.spread) console.log(`[core-scan] ${opts.itemId}: model facts filled ${modelFacts.filled.join(", ") || "none"}; learned ${modelFacts.learned.join(", ") || "none"}, filled into ${modelFacts.spread} other row(s)`);
 
+    // What this instance has already looked up about the product, and what the
+    // listing on the row says of itself (research-pass.ts): empty product
+    // fields only, after what the workspace itself knows.
+    const researchTo = candidates[0] ? menu.find((e) => e.module === candidates[0]!.module && (e.instance ?? null) === (candidates[0]!.instance ?? null)) : undefined;
+    const researchTable = researchTo ? tableOfEntry(researchTo) : null;
+    const productFacts = researchTable
+      ? await fillFromWhatIsKnown({ row, candidate: candidates[0] as { fields?: Record<string, unknown> }, table: researchTable, provenance: fieldProvenance }).catch((err: Error) => {
+          console.error(`[core-scan] ${opts.itemId}: product facts not applied:`, err.message);
+          return null;
+        })
+      : null;
+    if (productFacts?.filled.length) console.log(`[core-scan] ${opts.itemId}: already known about this product: ${productFacts.filled.join(", ")}`);
+
     // Whatever pass wrote a route, what is stored is a list that is here or an
     // offer that says it is not (#10073).
     const standing = candidatesAsTheyStand(
@@ -1517,6 +1531,7 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
           // The whole map, re-derived: `||` replaces the key, which is what
           // lets a stamp for a field the route no longer fills go away.
           [FIELD_PROVENANCE_KEY]: fieldProvenance,
+          ...(productFacts ? researchedPatch(row.suggested_metadata, productFacts.researched) : {}),
           ...(followed ? { user_fields: followed } : {}),
         })}::jsonb` as never,
         // The routing's sentence joins the lookup's verdict; it never replaces
@@ -1717,6 +1732,10 @@ export async function matchItemNow(opts: MatchItemOpts): Promise<unknown[] | nul
     } catch (e) {
       console.error(`[core-scan] finalize stamp for ${opts.itemId} failed:`, (e as Error).message);
     }
+    // The fields nobody here could fill, asked of the web once per product
+    // (research-pass.ts). The scan is stored and settled by now, and a replay,
+    // which spends nothing, asks nothing.
+    if (!opts.replay && researchTable) startResearch({ orgId: opts.orgId, itemId: opts.itemId, userId: opts.userId ?? null, table: researchTable });
     // Normalise secondary routing across same-series siblings in this session so
     // the shelf routes uniformly (deterministic; #3 of the routing-consistency
     // work, on top of the tightened model prompt).

@@ -57,7 +57,8 @@ export const Block = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("custom"),
     html: z.string().max(200_000),
-    height: z.number().int().min(80).max(2000).optional(),
+    // Pixels, or "fill": all the room the screen has for it.
+    height: z.union([z.number().int().min(80).max(2000), z.literal("fill")]).optional(),
   }),
 ]);
 export const Page = z.object({

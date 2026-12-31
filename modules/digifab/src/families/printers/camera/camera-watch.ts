@@ -10,7 +10,7 @@ import type { DigifabDB } from "../../../db.js";
 import type { FailureConfig } from "../failure-detect.js";
 import type { StoredCamera } from "./find-camera.js";
 
-export type WatchWhy = "watching" | "printer-off" | "workspace-off" | "not-chosen" | "detection-off" | "no-camera" | "owned-by-detector";
+export type WatchWhy = "outside-watcher" | "outside-quiet" | "watching" | "printer-off" | "workspace-off" | "not-chosen" | "detection-off" | "no-camera" | "owned-by-detector";
 
 export interface WatchState {
   /** Pictures of this printer are scored for a failure while it prints. */
@@ -23,6 +23,8 @@ export interface WatchState {
 }
 
 const WORDS: Record<WatchWhy, string> = {
+  "outside-watcher": "Watched by the outside watcher",
+  "outside-quiet": "Not watching: the outside watcher is quiet",
   watching: "Watching for failures",
   "printer-off": "Not watching: switched off for this printer",
   "workspace-off": "Not watching: the workspace chose not to watch printers",
@@ -33,7 +35,7 @@ const WORDS: Record<WatchWhy, string> = {
 };
 
 /** PURE. Is this printer watched, and if not, the reason a person can act on. */
-export function watchState(input: { cfg: Pick<FailureConfig, "enabled" | "camera_watch_default">; printerSwitch: boolean | null; camera: Pick<StoredCamera, "state"> | null; ownedByDetector: boolean }): WatchState {
+function ownWatchState(input: { cfg: Pick<FailureConfig, "enabled" | "camera_watch_default">; printerSwitch: boolean | null; camera: Pick<StoredCamera, "state"> | null; ownedByDetector: boolean; outside?: { watching: boolean; why: string }[] }): WatchState {
   const { cfg, printerSwitch, camera, ownedByDetector } = input;
   const state = (why: WatchWhy): WatchState => ({ watching: why === "watching" || why === "owned-by-detector", why, printer_switch: printerSwitch, label: WORDS[why] });
   if (ownedByDetector) return state("owned-by-detector");
@@ -82,4 +84,11 @@ export function detectorSaid(backend: FailureConfig["backend"], detectorLabel: s
   if (backend === "llm") return { kind: "llm", label: "vision AI" };
   if (backend === "detector") return { kind: "detector", label: detectorLabel ?? "an outside detector" };
   return known(lastSource) ?? { kind: "auto", label: "the edge model, vision AI if the bridge has none" };
+}
+
+export function watchState(input: Parameters<typeof ownWatchState>[0]): WatchState {
+  const own = ownWatchState(input);
+  if (own.watching || !input.outside?.length) return own;
+  if (input.outside.some(w => w.watching)) return { ...own, watching: true, why: "outside-watcher", label: WORDS["outside-watcher"] };
+  return { ...own, why: "outside-quiet", label: `Not watching: ${input.outside[0]!.why}` };
 }

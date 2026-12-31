@@ -1,3 +1,4 @@
+import type { PlatformNumberChecks } from "./number-checks.js";
 import type { PlatformAccounts, PlatformEntitlements, PlatformMetering, PlatformTelemetry } from "@cobblr/platform-contract/overlay-seams";
 import type { PlatformActions } from "@cobblr/platform-contract/module-actions";
 import type { PlatformRecordAccess } from "@cobblr/platform-contract/record-access";
@@ -9,6 +10,7 @@ import type { PlatformAuth, PlatformQueue } from "@cobblr/platform-contract/queu
 import type { PlatformBlocks } from "@cobblr/platform-contract/blocks";
 import type { PlatformCalendar } from "@cobblr/platform-contract/calendar";
 import type { PlatformCatalogs, PlatformCategoryAxis, PlatformFields, PlatformPairings, PlatformTags } from "@cobblr/platform-contract/fields-tags-catalogs";
+import type { PlatformRoomQuestions } from "@cobblr/platform-contract/room-question";
 import type { PlatformConnections, PlatformEgress, PlatformSharedCache } from "@cobblr/platform-contract/connections";
 import type { PlatformDb, PlatformOrgs, PlatformTenants } from "@cobblr/platform-contract/tenancy";
 import type { PlatformDevices } from "@cobblr/platform-contract/devices";
@@ -70,6 +72,7 @@ export interface Platform {
   addresses: PlatformAddresses;
   queue: PlatformQueue;
   exclusive: PlatformExclusive;
+  numberChecks: PlatformNumberChecks;
   sweeps: PlatformSweeps;
   sharedCache: PlatformSharedCache;
   notifications: PlatformNotifications;
@@ -85,6 +88,8 @@ export interface Platform {
   egress: PlatformEgress;
   auth: PlatformAuth;
   pairings: PlatformPairings;
+  /** Questions for whoever stands at a machine (room-question.ts). */
+  roomQuestions: PlatformRoomQuestions;
   placement: PlatformPlacement;
   categoryAxis: PlatformCategoryAxis;
   tags: PlatformTags;

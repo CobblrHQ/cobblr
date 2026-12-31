@@ -169,6 +169,8 @@ arrives per-request as a Bearer header). See `docs/modules/mcp-server.md` →
 "Remote transport".
 
 - `cobblr_list_entries`: the dated entries about one record, newest first (a printer's changes), by type and since a date or a named moment.
+- `cobblr_check_numbers`: whether stock, purchases, builds, sales, files and automations agree with their own saved history, for owners and admins. It reports differences and what could not be compared, and changes nothing.
+- `cobblr_ask_the_room`: asks whoever stands at a machine one question with a few answers. It shows on the printer room's screen, on phones and on the machine's page. Called again with its `question_id` it says who answered what, that nobody answered in time, or that it was withdrawn. An assistant can ask and never answer; it may have three questions open at once.
 - `cobblr_read_kiln`: kiln telemetry, firing hours, wear reminders and paged firing logs.
 - `cobblr_read_robot_arm`: a robot arm's state (connection, mode, program, safety, service), its programs by family and revision, its compatibility record, open program copies with their re-teach checklists, its backups with their restore tests, and paged commands sent.
 - `cobblr_read_machine_care`: any machine's alarm history (code, words, program, step, camera frame, who acknowledged it and how far it was escalated) and its observed use over the last hours: running, idle, in fault and unseen time, with how much of the time was observed.

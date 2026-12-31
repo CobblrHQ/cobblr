@@ -2,6 +2,7 @@
 // for the quote and the order, Builds for the routing a job runs on.
 
 import { platform } from "@cobblr/platform-contract";
+import { customerChoices } from "@cobblr/platform-contract/customer-choice";
 import { Refusal } from "./refusal.js";
 
 export interface Who { orgId: string; userId: string | null }
@@ -28,5 +29,5 @@ export async function ask(who: Who, action: string, args: Record<string, unknown
 export async function must(who: Who, action: string, args: Record<string, unknown>, entity?: { kind: string; id: string }): Promise<Answer> {
   const r = await ask(who, action, args, entity);
   if (r.ok) return r;
-  throw new Refusal(r.code ?? "refused", r.error ?? "That could not be done.", 409, typeof r.module === "string" ? r.module : undefined);
+  throw new Refusal(r.code ?? "refused", r.error ?? "That could not be done.", 409, typeof r.module === "string" ? r.module : undefined, customerChoices(r) ?? undefined);
 }

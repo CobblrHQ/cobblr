@@ -1,6 +1,6 @@
 {
   "name": "@cobblr/platform-web",
-  "version": "0.13.20",
+  "version": "0.13.23",
   "private": true,
   "type": "module",
   "sideEffects": [

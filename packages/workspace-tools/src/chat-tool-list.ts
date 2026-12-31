@@ -29,7 +29,7 @@ export function chatToolList(prefs: { read_tools: boolean; write_mode: "off" | "
     .filter((t) => !t.module || !opts.modules || opts.modules.has(t.module))
     // A part's tools only where the part is on: the module list names it `<module>/<part>`.
     .filter((t) => !t.part || !t.module || !opts.modules || opts.modules.has(`${t.module}/${t.part}`))
-    .filter((t) => (t.consentBy ? true : t.mode === "read" ? prefs.read_tools : prefs.write_mode !== "off"))
+    .filter((t) => (t.consentBy === "service-gate" ? true : t.mode === "read" ? prefs.read_tools : prefs.write_mode !== "off"))
     .map((t) => ({
       name: t.name,
       description:

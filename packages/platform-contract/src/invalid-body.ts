@@ -12,8 +12,9 @@
 
 /** A zod (v3) issue, as much of it as a sentence needs. */
 export interface BodyIssue {
-  path: ReadonlyArray<string | number>;
-  code: string;
+  /** Absent on a refusal a route wrote itself: its message says it all. */
+  path?: ReadonlyArray<string | number>;
+  code?: string;
   message: string;
   maximum?: number | bigint;
   minimum?: number | bigint;
@@ -38,6 +39,7 @@ const countOf = (n: number | bigint, one: string) => `${n} ${one}${Number(n) ===
 
 /** One issue as a sentence a person can act on. */
 export function issueSentence(issue: BodyIssue): string {
+  if (!issue.path) return `${issue.message.charAt(0).toUpperCase()}${issue.message.slice(1).replace(/\.$/, "")}.`;
   const field = fieldWords(issue.path);
   const n = (v: number | bigint | undefined) => (v === undefined ? "" : String(v));
   switch (issue.code) {
@@ -73,5 +75,5 @@ export function invalidBodyMessage(issues: ReadonlyArray<BodyIssue> | null | und
 /** Does a refusal's details name this field (its first path step)? A form
  *  says the message beside that field instead of below the form. */
 export function refusesField(details: unknown, field: string): boolean {
-  return Array.isArray(details) && details.some((d) => Array.isArray((d as BodyIssue | null)?.path) && (d as BodyIssue).path[0] === field);
+  return Array.isArray(details) && details.some((d) => Array.isArray((d as BodyIssue | null)?.path) && (d as BodyIssue).path?.[0] === field);
 }

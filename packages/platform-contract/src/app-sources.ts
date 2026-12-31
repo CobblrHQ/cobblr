@@ -17,7 +17,8 @@ import { z } from "zod";
 
 /** A name kept by the SDK itself; a source's method may not shadow one. */
 export const APP_SDK_RESERVED_METHODS = [
-  "get", "viewData", "entity", "me", "can", "invoke", "action", "image", "appLoad", "appSave", "mount", "source", "sources",
+  "get", "viewData", "entity", "me", "can", "invoke", "action", "image", "appLoad", "appSave", "mount", "source", "sources", "page", "scan",
+  "questions", "answer", "onQuestions",
 ] as const;
 
 const SEGMENT = /^[A-Za-z0-9_-]+$/;

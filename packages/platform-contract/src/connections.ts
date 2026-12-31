@@ -189,6 +189,9 @@ export interface PlatformEgress {
 export interface PlatformSharedCache {
   /** The stored JSON value, or null if absent or expired. */
   get<T = unknown>(namespace: string, key: string): Promise<T | null>;
+  /** Many keys in one read, for a caller that would otherwise ask once per
+   *  row of a list. A key that is absent or expired is not in the answer. */
+  getMany<T = unknown>(namespace: string, keys: readonly string[]): Promise<Map<string, T>>;
   /** Upsert a value. `ttlSeconds` omitted ⇒ never expires (stable reference
    *  data like a resolved product). */
   put(namespace: string, key: string, value: unknown, ttlSeconds?: number): Promise<void>;

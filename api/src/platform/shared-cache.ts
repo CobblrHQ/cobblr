@@ -24,6 +24,26 @@ export async function get<T = unknown>(namespace: string, key: string): Promise<
   return row.value as T;
 }
 
+/** Keys in one read of at most this many at a time: a list of thousands asks a
+ *  handful of times, never once a row. */
+const MANY = 1000;
+
+export async function getMany<T = unknown>(namespace: string, keys: readonly string[]): Promise<Map<string, T>> {
+  const out = new Map<string, T>();
+  const wanted = [...new Set(keys)];
+  const now = Date.now();
+  for (let i = 0; i < wanted.length; i += MANY) {
+    const rows = await meta
+      .selectFrom("shared_cache")
+      .select(["key", "value", "expires_at"])
+      .where("namespace", "=", namespace)
+      .where("key", "in", wanted.slice(i, i + MANY))
+      .execute();
+    for (const row of rows) if (!row.expires_at || new Date(row.expires_at).getTime() > now) out.set(row.key, row.value as T);
+  }
+  return out;
+}
+
 export async function put(
   namespace: string,
   key: string,

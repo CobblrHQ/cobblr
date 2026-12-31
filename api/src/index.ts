@@ -1,4 +1,5 @@
 import "./fips-boot.js";
+import { registerNumberCheck, registeredNumberChecks } from "@cobblr/platform-contract/number-checks";
 import { registerProducerEventRecovery, keepEvent, deliverKeptEvents } from "@cobblr/platform-contract/event-outbox";
 import { registerWireRecovery } from "./platform/wire-receipts.js";
 import { configureWorkerSessions } from "@cobblr/platform-contract/worker-session";
@@ -17,6 +18,7 @@ import { readEnabledPlaceValues } from "./platform/placement-values.js";
 import { argChoicesFor } from "./platform/action-arg-choices.js";
 import { secretPresenceDb } from "./platform/secret-presence.js";
 import { registerDeletedRelations } from "./platform/deleted-relations.js";
+import { bundlesByInstance } from "./platform/bundle-claims.js";
 import { money, startExchangeRates } from "./platform/money.js";
 import { roundMoneyAmount } from "@cobblr/platform-contract/money";
 function mergeExcluded(totals: import("@cobblr/platform-contract/money").MoneyTotal[]): Record<string, number> {
@@ -66,7 +68,7 @@ import { sql, type Kysely, type Generated } from "kysely";
 import { env } from "./env.js";
 import { meta, metaPool, pingMeta } from "./db/meta.js";
 import { applyConnectionBudget } from "./db/apply-connection-budget.js";
-import { currentActor, currentAutomaticOrg, currentBecause, currentVia, perRequest, readingOnly, runChain, runBecause, currentChainId, permissionsAre } from "./lib/request-context.js";
+import { actingUserId, currentActor, currentAutomaticOrg, currentBecause, currentVia, perRequest, readingOnly, runChain, runBecause, currentChainId, permissionsAre } from "./lib/request-context.js";
 import { explain } from "./platform/explain.js";
 import { registerStorySource } from "./platform/story-sources.js";
 import { endOpenStreams } from "./lib/event-stream.js";
@@ -128,6 +130,7 @@ import { registerTraceSweep } from "./platform/activity-trace.js";
 import { changeWithHistory } from "./platform/activity-outbox.js";
 import { registerTenantMigrationsCatchUp } from "./platform/tenant-migrations-catch-up.js";
 import { registerDiscordCardCopies } from "./platform/discord-card-copies.js";
+import { registerRoomQuestionsSweep, roomQuestions } from "./platform/room-questions.js";
 import { registerRequestReplaysSweep } from "./platform/request-replays.js";
 import { registerSecretHandoffSweep } from "./platform/secret-handoff.js";
 import { registerHistoryWriter } from "./platform/history-store.js";
@@ -518,7 +521,7 @@ async function boot() {
     deletedRecords,
     dispositions: { markGone: dispositions.markGone, bringBack: dispositions.bringBack },
     money,
-    activity: { log: activity.log, explain, chain: runChain, decision: (rule, fn, orgId) => runChain(() => runBecause({ rule }, fn, orgId)), context: () => ({ orgId: currentAutomaticOrg(), chainId: currentChainId(), reason: currentBecause() }), registerStorySource, transaction: changeWithHistory, logMany: activity.logMany, createdNamesMatching: activity.createdNamesMatching, entryOf: activity.entryOf, changeSince: activity.changeSince, newestChangeOn: activity.newestChangeOn, registerHistoryWriter },
+    activity: { log: activity.log, explain, chain: runChain, decision: (rule, fn, orgId) => runChain(() => runBecause({ rule }, fn, orgId)), context: () => ({ orgId: currentAutomaticOrg(), chainId: currentChainId(), reason: currentBecause() }), registerStorySource, transaction: changeWithHistory, logMany: activity.logMany, createdNamesMatching: activity.createdNamesMatching, fieldsPeopleEmptied: activity.fieldsPeopleEmptied, entryOf: activity.entryOf, changeSince: activity.changeSince, newestChangeOn: activity.newestChangeOn, registerHistoryWriter },
     events: { emit: events.emit, on: events.on, stage: events.stage, keep: events.keep, flush: events.flush },
     tenants: {
       getDb: async (orgId) => secretPresenceDb(orgId, await getTenantDb(orgId)),
@@ -778,10 +781,12 @@ async function boot() {
       hasPendingJob: queue.hasPendingJob,
     },
     exclusive: { run: runExclusive, serial: runSerialised },
+    numberChecks: { register: registerNumberCheck, list: registeredNumberChecks },
     sweeps: tenantSweeps,
     tidy,
     sharedCache: {
       get: sharedCache.get,
+      getMany: sharedCache.getMany,
       put: sharedCache.put,
       del: sharedCache.del,
     },
@@ -953,6 +958,7 @@ async function boot() {
           })),
         );
       },
+      madeBy: bundlesByInstance,
     },
     // The one place that knows where a kind's grouping axis is stored: a
     // choice field with field_role "category", or the module's own taxonomy
@@ -1017,7 +1023,7 @@ async function boot() {
     accounts: {
       registerLifecycleHooks: hostedSeams.registerLifecycleHooks,
       dayFor: dayForPerson,
-      currentUserId: () => currentActor()?.userId ?? null,
+      currentUserId: () => actingUserId(),
       personForUser: async (orgId, userId) => {
         const { personForUser } = await import("./platform/people.js");
         return personForUser(orgId, userId);
@@ -1135,6 +1141,8 @@ async function boot() {
       hasEmailSender: hostedSeams.hasAuthEmailSender,
       sendEmail: hostedSeams.sendAuthEmail,
     },
+    // A question for whoever stands at the machine (#10292).
+    roomQuestions,
     // B1 from 2026-05-25-audit.md: pairings + catalogs platform
     // surfaces so modules stop SELECTing each other's tables.
     pairings: {
@@ -2115,6 +2123,7 @@ async function boot() {
   registerTenantMigrationsCatchUp();
   registerRequestReplaysSweep();
   registerDiscordCardCopies();
+  registerRoomQuestionsSweep();
   recordAccess.registerRecordPoliciesSweep();
   registerSecretHandoffSweep();
   registerWarrantyReminders();

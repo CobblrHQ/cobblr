@@ -1,3 +1,4 @@
+import "../number-check.js";
 // Default-exported Router. Mounted at
 //   /api/v1/orgs/:slug/modules/core-files/
 // by the platform, with requireAuth + withTenant already applied.

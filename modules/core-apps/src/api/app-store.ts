@@ -82,12 +82,12 @@ export function hasCustomCode(pages: unknown): boolean {
   return customBlocks(pages).length > 0;
 }
 
-function customBlocks(pages: unknown): Array<{ html: string; height?: number }> {
-  const out: Array<{ html: string; height?: number }> = [];
+function customBlocks(pages: unknown): Array<{ html: string; height?: number | "fill" }> {
+  const out: Array<{ html: string; height?: number | "fill" }> = [];
   for (const page of Array.isArray(pages) ? pages : []) {
     for (const b of Array.isArray((page as { blocks?: unknown })?.blocks) ? ((page as { blocks: unknown[] }).blocks) : []) {
       const block = b as { type?: unknown; html?: unknown; height?: unknown } | null;
-      if (block?.type === "custom") out.push({ html: String(block.html ?? ""), ...(typeof block.height === "number" ? { height: block.height } : {}) });
+      if (block?.type === "custom") out.push({ html: String(block.html ?? ""), ...(typeof block.height === "number" || block.height === "fill" ? { height: block.height } : {}) });
     }
   }
   return out;

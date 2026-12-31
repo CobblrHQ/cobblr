@@ -38,8 +38,8 @@ export const PRODUCT_ROLES: ReadonlySet<string> = new Set(["pack", "outer-size"]
 const PRODUCT_TYPES = new Set(["text", "number", "boolean", "measure", "select", "choice", "multiselect", "tags"]);
 
 /** Field names that say the value is about the unit or the person, whatever
- *  role they declare. */
-const UNIT_NAME = /note|comment|remark|descr|serial|price|cost|paid|value|seller|vendor|shop|store|bought|purchase|order|receipt|location|where|place|shelf|bin|room|lot|batch|dye|date|year|owner|assignee|email|phone|address|url|link|warranty|condition|rating|review|status|qty|quantity|count|stock/i;
+ *  role they declare. A country is where a product is made, not a count. */
+const UNIT_NAME = /note|comment|remark|descr|serial|price|cost|paid|value|seller|vendor|shop|store|bought|purchase|order|receipt|location|where|place|shelf|bin|room|lot|batch|dye|date|year|owner|assignee|email|phone|address|url|link|warranty|condition|rating|review|status|qty|quantity|count(?!r)|stock/i;
 
 /** The scope a field declares, or null when it declares none. */
 export function declaredFactScope(def: Pick<ScopedFieldDef, "fact_scope">): FactScope | null {

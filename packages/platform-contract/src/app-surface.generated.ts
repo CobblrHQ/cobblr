@@ -289,6 +289,17 @@ export const GENERATED_SURFACE: Capability[] = [
     ]
   },
   {
+    "feature": "Do the numbers agree?",
+    "does": "Compare stock, orders, builds and files without changing them.",
+    "where": "/configuration/number-checks",
+    "also": [
+      "numbers",
+      "check",
+      "stock",
+      "support"
+    ]
+  },
+  {
     "feature": "OpenAPI",
     "does": "Auto-generated OpenAPI 3.1 spec: entity-kind schemas + platform paths. Drop into Swagger UI or Insomnia.",
     "where": "/configuration/openapi",

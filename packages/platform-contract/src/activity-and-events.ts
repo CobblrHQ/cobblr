@@ -161,6 +161,11 @@ export interface PlatformActivity {
    *  first said, since a heal's own rewrite is not an entry (#6303). A record
    *  whose entry is gone (retention) is not in the answer. */
   createdNamesMatching(orgId: string, p: { module: string; entityType: string; pattern: string; limit?: number }): Promise<Array<{ entityId: string; name: string }>>;
+  /** The fields a person has emptied on these records, by record: a value was
+   *  there and the edit left none. For a filler that must leave a field alone
+   *  once somebody cleared it. Changes the platform made on its own do not
+   *  count, and a record nobody emptied a field of is not in the answer. */
+  fieldsPeopleEmptied(orgId: string, p: { module: string; entityType: string; ids: readonly string[] }): Promise<Map<string, Set<string>>>;
   /** The newest entry of `action` on one record, or null for none: where a
    *  run that logs its own line when it is done ends. */
   entryOf(orgId: string, p: { entityId: string; action: string }): Promise<number | null>;

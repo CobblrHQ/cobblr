@@ -16,7 +16,7 @@ import { withArticle } from "@cobblr/platform-contract/plural";
 import type { ActivityEntry } from "../lib/api";
 import { AUTOMATION_ACTIONS, activityVerb, automationWords, updatedFieldsWords, viaWords } from "../lib/activity-words";
 import { activityKind } from "../lib/activityKind";
-import { openSheetImport } from "../lib/sheet-import";
+import { openSheetImport } from "../lib/sheet-import-door";
 import { useDetailRoute } from "../lib/useDetailRoute";
 import type { useKindLabels } from "../lib/useKindLabels";
 import { useActiveOrg } from "../auth/ActiveOrgContext";

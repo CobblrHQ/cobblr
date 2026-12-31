@@ -200,7 +200,8 @@ export class BambuCloudDriver implements MachineDriver {
     return this.transport.live(this.connId, serial)?.cancelled === true;
   }
 
-  private modelOf(serial: string): string {
+  /** The model this account lists for a printer, "" when it does not say. */
+  modelOf(serial: string): string {
     return this.storedFull.find((d) => d.serial === serial)?.model ?? this.stored.find((d) => d.serial === serial)?.model ?? "";
   }
 
@@ -215,6 +216,10 @@ export class BambuCloudDriver implements MachineDriver {
   async sendCloudCommand(deviceId: string, command: CloudCommand): Promise<CommandResult> {
     const name = this.storedFull.find((d) => d.serial === deviceId)?.name ?? this.stored.find((d) => d.serial === deviceId)?.name;
     return sendCloudCommand(this.transport, { connId: this.connId, serial: deviceId, model: this.modelOf(deviceId), name, command });
+  }
+  /** Why this printer's firmware takes no heating over the cloud, or null. */
+  firmwareRefusal(deviceId: string, name: string): string | null {
+    return lockedFirmwareRefusal(this.modelOf(deviceId), this.transport.live(this.connId, deviceId)?.firmware ?? null, name);
   }
   async resolvePlacement(): Promise<PlacementResolution> {
     return { kind: "none", matchedName: null, deviceIds: [] };

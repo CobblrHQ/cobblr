@@ -725,8 +725,9 @@ buildsRouter.get(
 buildsRouter.get(
   "/trace",
   asyncHandler(async (req, res) => {
-    const code = String(req.query.code ?? "").trim();
-    if (!code) return badBody(res, { issues: [{ message: "code is required" }] } as never);
+    const asked = z.object({ code: z.string({ required_error: "Give the lot or serial code to trace." }).trim().min(1, "Give the lot or serial code to trace.") }).safeParse(req.query);
+    if (!asked.success) return badBody(res, asked.error);
+    const { code } = asked.data;
     const db = tenantDb(req);
     const [produced, consumed] = await Promise.all([
       db

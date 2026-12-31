@@ -29,6 +29,7 @@ export const HUMAN_ONLY_ACTIONS: Readonly<Record<string, HumanOnly>> = {
   "platform:hand-off-things": { does: "hands everything one person owns to another", where: "Configuration → People, Hand off" },
   "platform:approve-request": { does: "decides what a person may do", where: "the request's card" },
   "platform:deny-request": { does: "decides what a person may do", where: "the request's card" },
+  "platform:answer-room-question": { does: "answers for the person standing at the machine", where: "the question on the printer room's screen, their phone or the machine's page" },
   "platform:sign-in-phone-for": { does: "signs a phone in as someone else", where: "Configuration → Permissions, Accounts: Sign in their phone" },
 };
 

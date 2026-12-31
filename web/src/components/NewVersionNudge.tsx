@@ -15,6 +15,7 @@ import { RefreshCw, X } from "lucide-react";
 import { FloatingChrome, forgetCreateDrafts, useConfirm } from "@cobblr/platform-web";
 import { isSandboxSession } from "../lib/sandbox-session";
 import { healthzAtLoad, readHealthz } from "../lib/healthz";
+import { isFullDisplay } from "../lib/full-display";
 
 const POLL_MS = 3 * 60_000;
 
@@ -51,7 +52,8 @@ export function NewVersionNudge() {
       clearInterval(t);
     };
   }, []);
-  if (!stale || dismissed) return null;
+  // A wall screen moves to the new build by itself (wall-contact).
+  if (!stale || dismissed || isFullDisplay(window.location)) return null;
   return (
     <FloatingChrome
       anchor="top"

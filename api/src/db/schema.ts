@@ -1842,6 +1842,32 @@ export interface StationDeviceRequestsTable {
   label: string | null;
   approved_at: Date | null;
   claimed_at: Date | null;
+  /** What the owner chose for an app's screen, kept from the approval to the claim (#10295). */
+  ask: Generated<unknown | null>;
+}
+
+/** A wall screen paired to one app (#10295), by the token it holds; platform migration 345. */
+export interface AppScreensTable {
+  token_id: string;
+  org_id: string;
+  app_slug: string;
+  name: string;
+  approved_by: string;
+  allowed: Generated<unknown>;
+  allowed_signature: string;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+/** A one-time confirmation the App Player drew for one press (#10302). */
+export interface AppScreenConfirmationsTable {
+  id: Generated<string>;
+  token_id: string;
+  key_hash: string;
+  bound_hash: string;
+  created_at: Generated<Date>;
+  expires_at: Date;
+  used_at: Date | null;
 }
 
 /** A station's kitchen QR key (#5353), by hash; platform migration 209. */
@@ -1870,6 +1896,35 @@ export interface StationMemberPinsTable {
   user_id: string;
   pin_hash: string;
   updated_at: Generated<Date>;
+}
+
+/** A question for whoever stands at the machine (platform/room-questions.ts). */
+export interface RoomQuestionsTable {
+  id: Generated<string>;
+  org_id: string;
+  key: string;
+  source: string;
+  asked_by: string | null;
+  subject: { kind: string; id: string; name: string } | null;
+  sentence: string;
+  detail: string | null;
+  answers: Array<{ id: string; label: string; effect: "say" | "heat" | "start"; swatch?: string | null }>;
+  scan: string | null;
+  image_file_id: string | null;
+  urgency: "now" | "soon" | "whenever";
+  revision: Generated<number>;
+  asked_at: Generated<Date>;
+  expires_at: Date;
+  state: Generated<"open" | "answered" | "expired" | "withdrawn">;
+  answer_id: string | null;
+  scanned: string | null;
+  answered_by: string | null;
+  answered_name: string | null;
+  closed_at: Date | null;
+  delivered_at: Date | null;
+  delivery_attempts: Generated<number>;
+  next_delivery_at: Date | null;
+  delivery_error: string | null;
 }
 
 export interface EdgePairingCodesTable {
@@ -2317,8 +2372,11 @@ export interface MetaDB {
   edge_pairing_codes: EdgePairingCodesTable;
   station_device_requests: StationDeviceRequestsTable;
   station_qr_keys: StationQrKeysTable;
+  app_screens: AppScreensTable;
+  app_screen_confirmations: AppScreenConfirmationsTable;
   station_crews: StationCrewsTable;
   station_member_pins: StationMemberPinsTable;
+  room_questions: RoomQuestionsTable;
   edge_relay_jobs: EdgeRelayJobsTable;
   edge_blobs: EdgeBlobsTable;
   users: UsersTable;
